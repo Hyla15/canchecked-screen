@@ -1,0 +1,137 @@
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace dash {
+
+// Screen geometry helpers. Layouts work in proportions of the screen and ask the
+// viewport where content fits, so the same layout works on round and rectangular panels
+// of any resolution.
+
+struct Rect {
+    int16_t x = 0, y = 0, w = 0, h = 0;
+
+    bool empty() const { return w <= 0 || h <= 0; }
+    int16_t right() const { return int16_t(x + w); }
+    int16_t bottom() const { return int16_t(y + h); }
+};
+
+// AMOLED controllers such as the CO5300 ignore windows whose x/y/w/h are odd. Align
+// inwards so the result stays inside the original area.
+inline Rect alignEvenInward(Rect r) {
+    const int16_t x0 = int16_t((r.x + 1) & ~1);
+    const int16_t y0 = int16_t((r.y + 1) & ~1);
+    const int16_t x1 = int16_t(r.right() & ~1);
+    const int16_t y1 = int16_t(r.bottom() & ~1);
+    return Rect{x0, y0, int16_t(x1 - x0), int16_t(y1 - y0)};
+}
+
+class Viewport {
+public:
+    Viewport() = default;
+    Viewport(int16_t width, int16_t height, bool round)
+        : width_(width), height_(height), round_(round) {}
+
+    int16_t width() const { return width_; }
+    int16_t height() const { return height_; }
+    bool round() const { return round_; }
+    int16_t cx() const { return int16_t(width_ / 2); }
+    int16_t cy() const { return int16_t(height_ / 2); }
+    int16_t radius() const { return int16_t((width_ < height_ ? width_ : height_) / 2); }
+
+    // Horizontal band between y and y+h (fractions 0..1 of the height), as wide as the
+    // visible area allows over its full height, minus `margin` pixels on each side.
+    // Even-aligned for AMOLED controllers.
+    Rect band(float yFrac, float hFrac, int16_t margin = 8) const {
+        return bandPx(int16_t(yFrac * height_), int16_t(hFrac * height_), margin);
+    }
+
+    // Same as band(), in pixels.
+    Rect bandPx(int16_t y, int16_t h, int16_t margin = 8) const {
+        int16_t halfW = int16_t(width_ / 2);
+        if (round_) {
+            // Narrowest row of the band is the one farthest from the centre.
+            const float r = float(radius());
+            const float dyTop = std::fabs(float(y - cy()));
+            const float dyBot = std::fabs(float(y + h - cy()));
+            const float dy = dyTop > dyBot ? dyTop : dyBot;
+            halfW = dy >= r ? 0 : int16_t(std::sqrt(r * r - dy * dy));
+        }
+        halfW = int16_t(halfW - margin);
+        if (halfW < 0) halfW = 0;
+        return alignEvenInward(Rect{int16_t(cx() - halfW), y, int16_t(halfW * 2), h});
+    }
+
+    // Largest centred axis-aligned rectangle that is fully visible (inscribed square on a
+    // round screen).
+    Rect safeArea(int16_t margin = 0) const {
+        if (!round_) {
+            return alignEvenInward(
+                Rect{margin, margin, int16_t(width_ - 2 * margin), int16_t(height_ - 2 * margin)});
+        }
+        const int16_t half = int16_t(float(radius()) / 1.41421356f) - margin;
+        return alignEvenInward(Rect{int16_t(cx() - half), int16_t(cy() - half), int16_t(half * 2),
+                                    int16_t(half * 2)});
+    }
+
+private:
+    int16_t width_ = 0;
+    int16_t height_ = 0;
+    bool round_ = false;
+};
+
+// Splits `r` into `n` columns with `gap` pixels between them, even-aligned.
+inline std::vector<Rect> splitColumns(Rect r, int n, int16_t gap) {
+    std::vector<Rect> out;
+    if (n <= 0) return out;
+    const int16_t w = int16_t((r.w - gap * (n - 1)) / n);
+    for (int i = 0; i < n; ++i) {
+        out.push_back(alignEvenInward(Rect{int16_t(r.x + i * (w + gap)), r.y, w, r.h}));
+    }
+    return out;
+}
+
+// Same, in rows.
+inline std::vector<Rect> splitRows(Rect r, int n, int16_t gap) {
+    std::vector<Rect> out;
+    if (n <= 0) return out;
+    const int16_t h = int16_t((r.h - gap * (n - 1)) / n);
+    for (int i = 0; i < n; ++i) {
+        out.push_back(alignEvenInward(Rect{r.x, int16_t(r.y + i * (h + gap)), r.w, h}));
+    }
+    return out;
+}
+
+inline Rect offsetRect(Rect r, int16_t dx, int16_t dy) {
+    return Rect{int16_t(r.x + dx), int16_t(r.y + dy), r.w, r.h};
+}
+
+// Screen rotation in quarter turns clockwise (0..3), as used by LovyanGFX's setRotation:
+// with rotation 1 the logical origin sits at the panel's top-right corner, logical x runs
+// down the panel and logical y runs right to left.
+// Maps a rectangle in logical (rotated) coordinates to panel coordinates. panelW/panelH
+// are the panel's own size. A sprite drawn with the same rotation and pushed unrotated to
+// the returned rectangle shows upright on the rotated screen.
+inline Rect rotateToPanel(Rect r, uint8_t rotation, int16_t panelW, int16_t panelH) {
+    switch (rotation & 3) {
+        case 1: return Rect{int16_t(panelW - (r.y + r.h)), r.x, r.h, r.w};
+        case 2: return Rect{int16_t(panelW - (r.x + r.w)), int16_t(panelH - (r.y + r.h)), r.w, r.h};
+        case 3: return Rect{r.y, int16_t(panelH - (r.x + r.w)), r.h, r.w};
+        default: return r;
+    }
+}
+
+// Logical point -> panel point for the same rotation (used to check rotateToPanel).
+inline void rotatePointToPanel(int16_t x, int16_t y, uint8_t rotation, int16_t panelW, int16_t panelH,
+                               int16_t& px, int16_t& py) {
+    switch (rotation & 3) {
+        case 1: px = int16_t(panelW - 1 - y); py = x; break;
+        case 2: px = int16_t(panelW - 1 - x); py = int16_t(panelH - 1 - y); break;
+        case 3: px = y; py = int16_t(panelH - 1 - x); break;
+        default: px = x; py = y; break;
+    }
+}
+
+}  // namespace dash

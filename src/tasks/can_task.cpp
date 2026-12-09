@@ -1,0 +1,270 @@
+// CAN task: owns the TWAI driver, decodes frames into the value table with the decode
+// table of the active profile, keeps per-ID statistics and guards the bus against a wrong
+// bitrate.
+
+#include <Arduino.h>
+
+#include <cmath>
+#include <memory>
+
+#include "app/app_state.h"
+#include "app/runtime.h"
+#include "can/bitrate_detect.h"
+#include "can/can_driver.h"
+#include "tasks.h"
+
+namespace tasks {
+namespace {
+
+using RuntimePtr = std::shared_ptr<const app::Runtime>;
+
+// Watchdog: in normal mode a wrong bitrate makes the controller send error frames, which
+// disturbs the ECU. If a whole window has errors but no valid frame, go listen-only.
+constexpr uint32_t kWatchdogWindowMs = 1000;
+constexpr uint32_t kWatchdogMinErrors = 20;
+constexpr uint32_t kRedetectIntervalMs = 5000;
+
+CanDriver* driver = nullptr;
+
+struct BusControl {
+    uint32_t bitrate = 500000;      // from the active profile
+    bool autoBitrate = true;
+    bool forcedListenOnly = false;  // set by the watchdog
+    uint32_t windowStartMs = 0;
+    uint32_t windowFrames = 0;
+    uint32_t windowErrors = 0;
+    uint32_t lastRedetectMs = 0;
+};
+
+void setState(app::CanState s) { app::status.canState.store(uint8_t(s)); }
+
+void publishRunning(const CanDriver& d) {
+    app::status.bitrate.store(d.bitrate());
+    app::status.listenOnly.store(d.listenOnly());
+    setState(d.listenOnly() ? app::CanState::ListenOnly : app::CanState::Running);
+}
+
+void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
+    const CanConfig cfg = app::getConfig().can;
+    uint32_t rate = bc.bitrate;
+
+    if (bc.autoBitrate && allowAuto) {
+        setState(app::CanState::Detecting);
+        bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin);
+        for (size_t i = 0; i < r.probeCount; ++i) {
+            const bitrate::Probe& p = r.probes[i];
+            app::logf("[can] probe %lu kbit/s: %lu frames, %lu errors (bit %lu stuff %lu form %lu ack %lu)",
+                      (unsigned long)(p.bitrate / 1000), (unsigned long)p.frames,
+                      (unsigned long)p.counters.busErrors, (unsigned long)p.counters.bitErrors,
+                      (unsigned long)p.counters.stuffErrors, (unsigned long)p.counters.formErrors,
+                      (unsigned long)p.counters.ackErrors);
+        }
+        if (r.found) {
+            // Clean frames mean another node ACKs at this bitrate: normal mode is safe.
+            rate = r.bitrate;
+            bc.forcedListenOnly = false;
+            app::logf("[can] detected %lu kbit/s", (unsigned long)(rate / 1000));
+        } else {
+            app::logf("[can] no clean frames; using the profile's %lu kbit/s",
+                      (unsigned long)(rate / 1000));
+        }
+    }
+
+    const bool listenOnly = cfg.listenOnly || bc.forcedListenOnly;
+    if (!d.start(cfg.txPin, cfg.rxPin, rate, listenOnly)) {
+        app::logf("[can] failed to start TWAI (tx=%d rx=%d)", cfg.txPin, cfg.rxPin);
+        setState(app::CanState::Stopped);
+        return;
+    }
+    d.resetCounters();
+    bc.windowStartMs = millis();
+    bc.windowFrames = 0;
+    bc.windowErrors = 0;
+    publishRunning(d);
+    app::logf("[can] running at %lu kbit/s, %s", (unsigned long)(rate / 1000),
+              listenOnly ? "listen-only" : "normal mode (ACK, no transmit)");
+}
+
+void processFrame(const dash::CanFrame& f, const app::Runtime& rt, bool demo) {
+    if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+        app::frameStats.record(f);
+        xSemaphoreGive(app::statsMutex);
+    }
+
+    if (!demo) rt.profile.table.decode(f, app::values, f.timestampMs);
+
+    app::status.lastFrameMs.store(f.timestampMs);
+    app::status.anyFrame.store(true);
+    app::status.framesRx.fetch_add(1);
+
+    if (app::LogMode(app::requests.logMode.load()) == app::LogMode::Raw) {
+        if (xQueueSend(app::rawLogQueue, &f, 0) != pdTRUE) app::status.logDrops.fetch_add(1);
+    }
+}
+
+// Plausible, recognisable motion for every value, so layouts can be judged on the bench.
+float demoValue(dash::Channel ch, float t, float rpm) {
+    using dash::Channel;
+    const float load = (rpm - 900.0f) / 6100.0f;  // 0..1
+    const float pi2 = 2.0f * float(M_PI);
+    switch (ch) {
+        case Channel::Rpm: return rpm;
+        case Channel::Tps: return 100.0f * load;
+        case Channel::Map: return 30.0f + 140.0f * load;
+        case Channel::Clt: return 85.0f + 10.0f * sinf(t * pi2 / 30.0f);
+        case Channel::Iat: return 30.0f + 5.0f * sinf(t * pi2 / 45.0f);
+        case Channel::Afr: return 14.7f - 2.5f * load + 0.2f * sinf(t * 3.0f);
+        case Channel::Lambda: return (14.7f - 2.5f * load) / 14.7f;
+        case Channel::AfrTarget: return 14.7f - 2.5f * load;
+        case Channel::Batt: return 13.9f + 0.2f * sinf(t * pi2 / 20.0f);
+        case Channel::IgnAdv: return 10.0f + 25.0f * load;
+        case Channel::OilPress: return 150.0f + 350.0f * load;
+        case Channel::OilTemp: return 95.0f + 8.0f * sinf(t * pi2 / 60.0f);
+        case Channel::FuelPress: return 300.0f + 3.0f * sinf(t * 5.0f);
+        case Channel::Egt1: return 400.0f + 450.0f * load;
+        case Channel::Gear: return float(1 + (int(t / 6.0f) % 5));
+        case Channel::Speed: return 20.0f + 100.0f * load;
+        case Channel::ProtectionFlags: return 0.0f;
+        case Channel::Count: break;
+    }
+    return 0.0f;
+}
+
+void updateDemo(const app::Runtime& rt, uint32_t now) {
+    const float t = float(now) / 1000.0f;
+    // RPM sweeps idle..7000 in 8 s.
+    const float rpm = 900.0f + 6100.0f * (0.5f - 0.5f * cosf(t * 2.0f * float(M_PI) / 8.0f));
+    const auto& entries = rt.profile.catalog.entries();
+    for (size_t slot = 0; slot < entries.size(); ++slot) {
+        const dash::CatalogEntry& e = entries[slot];
+        float v;
+        if (e.source.kind == dash::ValueSource::Kind::Channel) {
+            v = demoValue(e.source.channel, t, rpm);
+        } else {
+            v = 50.0f + 50.0f * sinf(t * 0.5f + float(slot));  // anything that moves
+        }
+        app::values.set(slot, v, now);
+    }
+}
+
+void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
+    if (!d.running()) return;
+
+    if (d.errorState() == CanDriver::ErrorState::BusOff) {
+        setState(app::CanState::BusOff);
+        if (d.recover()) app::logf("[can] bus-off, recovering");
+        return;
+    }
+
+    if (now - bc.windowStartMs < kWatchdogWindowMs) return;
+    const CanDriver::Counters c = d.counters();
+    const uint32_t frames = c.rxFrames - bc.windowFrames;
+    const uint32_t errors = c.busErrors - bc.windowErrors;
+    bc.windowFrames = c.rxFrames;
+    bc.windowErrors = c.busErrors;
+    bc.windowStartMs = now;
+
+    if (!d.listenOnly() && frames == 0 && errors >= kWatchdogMinErrors) {
+        app::logf("[can] %lu bus errors and no valid frame at %lu kbit/s: wrong bitrate or "
+                  "wiring. Going listen-only to stop disturbing the bus. Set the bitrate with "
+                  "'bitrate <250|500|1000>'.",
+                  (unsigned long)errors, (unsigned long)(d.bitrate() / 1000));
+        bc.forcedListenOnly = true;
+        bc.lastRedetectMs = now;
+        startBus(d, bc, /*allowAuto=*/false);
+        setState(app::CanState::Errors);
+        return;
+    }
+
+    if (bc.forcedListenOnly) {
+        if (frames > 0 && errors == 0) {
+            // Clean traffic at this bitrate (another node ACKs): safe to ACK again.
+            app::logf("[can] clean frames at %lu kbit/s, back to normal mode",
+                      (unsigned long)(d.bitrate() / 1000));
+            bc.forcedListenOnly = false;
+            startBus(d, bc, /*allowAuto=*/false);
+        } else if (bc.autoBitrate && now - bc.lastRedetectMs >= kRedetectIntervalMs) {
+            bc.lastRedetectMs = now;
+            startBus(d, bc, /*allowAuto=*/true);
+            if (d.running() && d.listenOnly() && !app::getConfig().can.listenOnly) {
+                setState(app::CanState::Errors);
+            }
+        } else {
+            setState(app::CanState::Errors);
+        }
+    }
+}
+
+void canTask(void*) {
+    static CanDriver d(256);
+    driver = &d;
+
+    RuntimePtr rt = app::runtime();
+    uint32_t gen = app::runtimeGeneration();
+    BusControl bc;
+    bc.bitrate = rt->profile.meta.bitrate;
+    bc.autoBitrate = rt->profile.meta.autoBitrate;
+    startBus(d, bc, /*allowAuto=*/true);
+
+    uint32_t lastTick = 0;
+    uint32_t lastDemo = 0;
+    dash::CanFrame f;
+
+    for (;;) {
+        bool restart = app::requests.canRestart.exchange(false);
+
+        // A new profile or screen config: slots may mean something else now.
+        if (app::runtimeGeneration() != gen) {
+            gen = app::runtimeGeneration();
+            rt = app::runtime();
+            app::values.clearAll();
+            const dash::ProfileMeta& m = rt->profile.meta;
+            if (m.bitrate != bc.bitrate || m.autoBitrate != bc.autoBitrate) restart = true;
+        }
+        if (restart) {
+            bc = BusControl{};
+            bc.bitrate = rt->profile.meta.bitrate;
+            bc.autoBitrate = rt->profile.meta.autoBitrate;
+            startBus(d, bc, /*allowAuto=*/true);
+        }
+
+        const bool demo = app::requests.demo.load();
+        if (d.running() && d.receive(f, pdMS_TO_TICKS(5))) {
+            processFrame(f, *rt, demo);
+            // Drain whatever else is queued before doing housekeeping.
+            for (int i = 0; i < 64 && d.receive(f, 0); ++i) processFrame(f, *rt, demo);
+        } else if (!d.running()) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+
+        const uint32_t now = millis();
+        if (demo && now - lastDemo >= 20) {
+            lastDemo = now;
+            updateDemo(*rt, now);
+        }
+        if (now - lastTick >= 100) {
+            lastTick = now;
+            if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+                app::frameStats.tick(now);
+                xSemaphoreGive(app::statsMutex);
+            }
+            watchdog(d, bc, now);
+        }
+    }
+}
+
+}  // namespace
+
+void startCan() {
+    xTaskCreatePinnedToCore(canTask, "can", 8192, nullptr, kCanPriority, nullptr, kCanCore);
+}
+
+CanDriver::Counters canCounters() {
+    return driver ? driver->counters() : CanDriver::Counters{};
+}
+
+CanDriver::ErrorState canErrorState() {
+    return driver ? driver->errorState() : CanDriver::ErrorState::Active;
+}
+
+}  // namespace tasks

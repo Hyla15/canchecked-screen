@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "about": "Shared decode vectors, checked by test/js/vectors.test.mjs (JS) and test/test_profile (C++). Expected values are worked out by hand, not generated. expect null = signal does not fit in the frame.",
+  "signals": [
+    { "name": "ME442 RPM", "sig": { "start": 0, "len": 16, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 8, "data": "D0 07 00 00 00 00 00 00", "expect": 2000 },
+    { "name": "ME442 CLT positive", "sig": { "start": 32, "len": 16, "order": "intel", "signed": true, "type": "int", "factor": 0.1, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 55 03 00 00", "expect": 85.3 },
+    { "name": "ME442 CLT negative", "sig": { "start": 32, "len": 16, "order": "intel", "signed": true, "type": "int", "factor": 0.1, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 97 FF 00 00", "expect": -10.5 },
+    { "name": "ME442 AFR_Target factor+offset", "sig": { "start": 48, "len": 8, "order": "intel", "signed": false, "type": "int", "factor": 0.05, "offset": 7.5 }, "dlc": 8, "data": "00 00 00 00 00 00 96 00", "expect": 15.0 },
+    { "name": "ME442 Fuel_Eth_Perc last byte", "sig": { "start": 56, "len": 8, "order": "intel", "signed": false, "type": "int", "factor": 0.5, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 00 00 00 AA", "expect": 85 },
+    { "name": "ME442 Vehicle_Speed odd byte", "sig": { "start": 24, "len": 16, "order": "intel", "signed": false, "type": "int", "factor": 0.008, "offset": 0 }, "dlc": 8, "data": "00 00 00 10 27 00 00 00", "expect": 80 },
+    { "name": "Intel across byte boundary", "sig": { "start": 4, "len": 8, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 2, "data": "F0 0F", "expect": 255 },
+    { "name": "Intel signed nibble", "sig": { "start": 0, "len": 4, "order": "intel", "signed": true, "type": "int", "factor": 1, "offset": 0 }, "dlc": 1, "data": "0E", "expect": -2 },
+    { "name": "Intel single bit set", "sig": { "start": 3, "len": 1, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 1, "data": "08", "expect": 1 },
+    { "name": "Intel 32-bit unsigned max", "sig": { "start": 0, "len": 32, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 4, "data": "FF FF FF FF", "expect": 4294967295 },
+    { "name": "Intel 32-bit signed min", "sig": { "start": 0, "len": 32, "order": "intel", "signed": true, "type": "int", "factor": 1, "offset": 0 }, "dlc": 4, "data": "00 00 00 80", "expect": -2147483648 },
+    { "name": "Negative factor", "sig": { "start": 0, "len": 8, "order": "intel", "signed": false, "type": "int", "factor": -1, "offset": 100 }, "dlc": 1, "data": "0A", "expect": 90 },
+    { "name": "Motorola 16-bit aligned", "sig": { "start": 7, "len": 16, "order": "motorola", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 2, "data": "12 34", "expect": 4660 },
+    { "name": "Motorola 12-bit from bit 3", "sig": { "start": 3, "len": 12, "order": "motorola", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 2, "data": "AB CD", "expect": 3021 },
+    { "name": "Motorola signed from byte 2", "sig": { "start": 23, "len": 16, "order": "motorola", "signed": true, "type": "int", "factor": 1, "offset": 0 }, "dlc": 4, "data": "00 00 FF 9C", "expect": -100 },
+    { "name": "Motorola inside one byte", "sig": { "start": 5, "len": 3, "order": "motorola", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 1, "data": "28", "expect": 5 },
+    { "name": "Motorola with factor", "sig": { "start": 7, "len": 16, "order": "motorola", "signed": false, "type": "int", "factor": 0.1, "offset": -40 }, "dlc": 8, "data": "03 E8 00 00 00 00 00 00", "expect": 60 },
+    { "name": "Float32 Intel 13.25", "sig": { "start": 0, "len": 32, "order": "intel", "signed": true, "type": "float32", "factor": 1, "offset": 0 }, "dlc": 4, "data": "00 00 54 41", "expect": 13.25 },
+    { "name": "Float32 Motorola -0.5", "sig": { "start": 7, "len": 32, "order": "motorola", "signed": false, "type": "float32", "factor": 1, "offset": 0 }, "dlc": 4, "data": "BF 00 00 00", "expect": -0.5 },
+    { "name": "Float32 with factor", "sig": { "start": 32, "len": 32, "order": "intel", "signed": false, "type": "float32", "factor": 2, "offset": 1 }, "dlc": 8, "data": "00 00 00 00 00 00 C0 3F", "expect": 4 },
+    { "name": "Float64 Intel 1.5", "sig": { "start": 0, "len": 64, "order": "intel", "signed": false, "type": "float64", "factor": 1, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 00 00 F8 3F", "expect": 1.5 },
+    { "name": "Does not fit: Intel past dlc", "sig": { "start": 8, "len": 16, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 2, "data": "00 00", "expect": null },
+    { "name": "Does not fit: Motorola past dlc", "sig": { "start": 7, "len": 16, "order": "motorola", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 1, "data": "00", "expect": null },
+    { "name": "Does not fit: Intel past bit 63", "sig": { "start": 60, "len": 8, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 00 00 00 00", "expect": null }
+  ],
+  "profiles": {
+    "me442": [
+      { "name": "ME1_1 engine", "id": 768, "ext": false, "data": "AC 0D C7 01 92 27 FA 00", "expect": { "rpm": 3500, "tps": 45.5, "map": 101.3, "iat": 25 } },
+      { "name": "ME1_1 short frame updates RPM only", "id": 768, "ext": false, "data": "AC 0D", "expect": { "rpm": 3500 } },
+      { "name": "ME1_2 AFR", "id": 769, "ext": false, "data": "00 00 90 00 00 00 96 00", "expect": { "afr": 14.7, "afr_target": 15 } },
+      { "name": "ME1_3 ignition negative", "id": 770, "ext": false, "data": "CE FF 00 00 00 00 00 00", "expect": { "ign_adv": -5 } },
+      { "name": "ME1_5 temperatures and battery", "id": 772, "ext": false, "data": "B6 03 AC 0D 55 03 8A 00", "expect": { "oil_temp": 95, "oil_press": 350, "clt": 85.3, "batt": 13.8 } },
+      { "name": "ME1_6 gear, speed, protection", "id": 773, "ext": false, "data": "03 00 00 10 27 05 00 00", "expect": { "gear": 3, "speed": 80, "protection_flags": 5 } },
+      { "name": "ME1_7 fuel pressure", "id": 774, "ext": false, "data": "00 00 00 3C 00 00 00 00", "expect": { "fuel_press": 300 } },
+      { "name": "ME1_8 EGT", "id": 775, "ext": false, "data": "34 21 00 00 00 00 00 00", "expect": { "egt1": 850 } },
+      { "name": "ME1_In_1 speed is not the speed channel", "id": 832, "ext": false, "data": "10 27 00 00 00 00 00 00", "expect": {} },
+      { "name": "Extended frame with the same number is another message", "id": 768, "ext": true, "data": "AC 0D C7 01 92 27 FA 00", "expect": {} },
+      { "name": "Unknown message", "id": 1, "ext": false, "data": "FF FF FF FF FF FF FF FF", "expect": {} }
+    ]
+  }
+}

@@ -1,0 +1,177 @@
+#include "layout.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace dash {
+namespace {
+
+std::vector<const Layout*>& registry() {
+    static std::vector<const Layout*> layouts;  // constructed on first use: no init-order issue
+    return layouts;
+}
+
+}  // namespace
+
+bool Layout::supports(const Viewport& vp) const {
+    const LayoutMeta& m = meta();
+    if (vp.round() ? !m.supportsRound : !m.supportsRect) return false;
+    return vp.width() >= m.minWidth && vp.height() >= m.minHeight;
+}
+
+double Layout::setting(const LayoutSettings& settings, const char* key) const {
+    for (const SettingSpec& s : meta().settings) {
+        if (std::strcmp(s.key, key) != 0) continue;
+        double v = settings.get(key, s.defaultValue);
+        if (v < s.min) v = s.min;
+        if (v > s.max) v = s.max;
+        if (s.type != SettingType::Float) v = std::round(v);
+        return v;
+    }
+    return settings.get(key, 0.0);
+}
+
+bool LayoutRegistry::add(const Layout* layout) {
+    if (layout == nullptr || find(layout->meta().id) != nullptr) return false;
+    registry().push_back(layout);
+    return true;
+}
+
+const Layout* LayoutRegistry::find(const std::string& id) {
+    for (const Layout* l : registry()) {
+        if (id == l->meta().id) return l;
+    }
+    return nullptr;
+}
+
+std::vector<const Layout*> LayoutRegistry::all() {
+    std::vector<const Layout*> out = registry();
+    std::sort(out.begin(), out.end(), [](const Layout* a, const Layout* b) {
+        if (a->meta().order != b->meta().order) return a->meta().order < b->meta().order;
+        return std::strcmp(a->meta().id, b->meta().id) < 0;
+    });
+    return out;
+}
+
+std::vector<const Layout*> LayoutRegistry::compatible(const Viewport& vp) {
+    std::vector<const Layout*> out;
+    for (const Layout* l : all()) {
+        if (l->supports(vp)) out.push_back(l);
+    }
+    return out;
+}
+
+std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig& page,
+                                        const ScreenConfig& screen, const ValueCatalog& catalog) {
+    std::vector<AssignedValue> out(meta.slots.size());
+
+    auto screenIndexOf = [&](const std::string& key) {
+        for (size_t i = 0; i < screen.values.size(); ++i) {
+            if (screen.values[i].key == key) return int(i);
+        }
+        return -1;
+    };
+
+    if (!page.autoAssign) {
+        for (size_t i = 0; i < out.size() && i < page.assign.size(); ++i) {
+            const std::string& key = page.assign[i];
+            if (key.empty()) continue;
+            out[i].slot = catalog.findKey(key);
+            out[i].screenValue = screenIndexOf(key);
+        }
+        return out;
+    }
+
+    // Candidates: enabled values the profile can decode, in list order.
+    struct Candidate {
+        int screenValue;
+        int slot;
+        bool taken;
+    };
+    std::vector<Candidate> candidates;
+    for (size_t i = 0; i < screen.values.size(); ++i) {
+        const ScreenValue& v = screen.values[i];
+        if (!v.enabled) continue;
+        int slot = catalog.findKey(v.key);
+        if (slot < 0 || !catalog[size_t(slot)].available) continue;
+        bool dup = false;
+        for (const Candidate& c : candidates) dup = dup || c.slot == slot;
+        if (!dup) candidates.push_back({int(i), slot, false});
+    }
+
+    auto take = [&](size_t slotIndex, Candidate& c) {
+        out[slotIndex].slot = c.slot;
+        out[slotIndex].screenValue = c.screenValue;
+        c.taken = true;
+    };
+
+    // Pass 1: preferred channels.
+    for (size_t i = 0; i < meta.slots.size(); ++i) {
+        for (Channel ch : meta.slots[i].preferred) {
+            const int slot = catalog.findChannel(ch);
+            bool placed = false;
+            for (Candidate& c : candidates) {
+                if (!c.taken && c.slot == slot) {
+                    take(i, c);
+                    placed = true;
+                    break;
+                }
+            }
+            if (placed) break;
+        }
+    }
+    // Pass 2: everything else in list order.
+    for (size_t i = 0; i < meta.slots.size(); ++i) {
+        if (out[i].slot >= 0) continue;
+        for (Candidate& c : candidates) {
+            if (!c.taken) {
+                take(i, c);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+namespace {
+
+std::string makeSample(const CatalogEntry& e, uint8_t decimals) {
+    int digits = 4;
+    bool negative = false;
+    if (e.hasRange) {
+        const float big = std::fmax(std::fabs(e.rangeMin), std::fabs(e.rangeMax));
+        digits = 1;
+        for (float limit = 10.0f; big >= limit && digits < 4; limit *= 10.0f) ++digits;
+        negative = e.rangeMin < 0;
+    }
+    std::string s = negative ? "-" : "";
+    s.append(size_t(digits), '8');
+    if (decimals > 0) {
+        s.push_back('.');
+        s.append(decimals, '8');
+    }
+    return s;
+}
+
+}  // namespace
+
+ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
+                        const ValueCatalog& catalog) {
+    ValueDisplay d;
+    if (a.slot < 0 || size_t(a.slot) >= catalog.size()) return d;
+    const CatalogEntry& e = catalog[size_t(a.slot)];
+    d.label = e.label;
+    d.unit = e.unit;
+    d.decimals = e.decimals;
+    if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
+        const ScreenValue& v = screen.values[size_t(a.screenValue)];
+        if (!v.label.empty()) d.label = v.label;
+        if (!v.unit.empty()) d.unit = v.unit;
+        if (v.decimals >= 0) d.decimals = uint8_t(v.decimals);
+    }
+    d.sample = makeSample(e, d.decimals);
+    return d;
+}
+
+}  // namespace dash

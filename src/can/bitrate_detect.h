@@ -1,0 +1,40 @@
+#pragma once
+
+#include <Arduino.h>
+
+#include "can_driver.h"
+
+// Automatic bitrate detection: try each candidate bitrate briefly in listen-only mode
+// (never disturbs the bus) until error-free frames arrive.
+//
+// Limitation: in listen-only mode the dashboard does not ACK. When the dashboard and the
+// ECU are the only two nodes, nobody ACKs, so the ECU's frames end in ACK errors and no
+// clean frame is ever received. Detection then fails, and the caller falls back to the
+// configured bitrate in normal mode (see can_task.cpp), guarded by an error watchdog.
+namespace bitrate {
+
+constexpr size_t kMaxProbes = 4;
+constexpr uint32_t kCandidates[] = {500000, 1000000, 250000};
+
+struct Probe {
+    uint32_t bitrate = 0;
+    uint32_t frames = 0;
+    CanDriver::Counters counters;
+    bool started = false;
+};
+
+struct Result {
+    bool found = false;
+    uint32_t bitrate = 0;
+    Probe probes[kMaxProbes];
+    size_t probeCount = 0;
+};
+
+// Probes each candidate for up to `windowMs`. A candidate wins with at least `minFrames`
+// frames and zero bus errors. Leaves the driver stopped.
+Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs = 300,
+              uint32_t minFrames = 5);
+
+void print(const Result& r, Print& out);
+
+}  // namespace bitrate

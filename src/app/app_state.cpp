@@ -1,0 +1,80 @@
+#include "app_state.h"
+
+#include <cstdarg>
+
+namespace app {
+
+dash::ValueTable values(kSlotCount);
+dash::FrameStats frameStats(128, 1000);
+SemaphoreHandle_t statsMutex = nullptr;
+QueueHandle_t rawLogQueue = nullptr;
+Status status;
+Requests requests;
+
+namespace {
+DeviceConfig sharedConfig;
+SemaphoreHandle_t configMutex = nullptr;
+QueueHandle_t logLineQueue = nullptr;
+constexpr UBaseType_t kRawLogQueueLength = 512;
+constexpr UBaseType_t kLogLineQueueLength = 32;
+
+struct LogLine {
+    char text[kLogLineLen];
+};
+}  // namespace
+
+void init(const DeviceConfig& initial) {
+    sharedConfig = initial;
+    configMutex = xSemaphoreCreateMutex();
+    statsMutex = xSemaphoreCreateMutex();
+    rawLogQueue = xQueueCreate(kRawLogQueueLength, sizeof(dash::CanFrame));
+    logLineQueue = xQueueCreate(kLogLineQueueLength, sizeof(LogLine));
+    configASSERT(configMutex && statsMutex && rawLogQueue && logLineQueue);
+}
+
+void logf(const char* fmt, ...) {
+    LogLine line;
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line.text, sizeof line.text, fmt, args);
+    va_end(args);
+    if (logLineQueue == nullptr || xQueueSend(logLineQueue, &line, 0) != pdTRUE) {
+        status.logDrops.fetch_add(1);
+    }
+}
+
+bool popLogLine(char* buf, size_t len) {
+    LogLine line;
+    if (logLineQueue == nullptr || xQueueReceive(logLineQueue, &line, 0) != pdTRUE) return false;
+    strlcpy(buf, line.text, len);
+    return true;
+}
+
+DeviceConfig getConfig() {
+    xSemaphoreTake(configMutex, portMAX_DELAY);
+    DeviceConfig copy = sharedConfig;
+    xSemaphoreGive(configMutex);
+    return copy;
+}
+
+bool updateConfig(void (*fn)(DeviceConfig&, void*), void* ctx) {
+    xSemaphoreTake(configMutex, portMAX_DELAY);
+    fn(sharedConfig, ctx);
+    DeviceConfig copy = sharedConfig;
+    xSemaphoreGive(configMutex);
+    return config::save(copy);
+}
+
+const char* canStateName(CanState s) {
+    switch (s) {
+        case CanState::Stopped: return "stopped";
+        case CanState::Detecting: return "detecting";
+        case CanState::Running: return "running";
+        case CanState::ListenOnly: return "listen-only";
+        case CanState::Errors: return "errors";
+        case CanState::BusOff: return "bus-off";
+    }
+    return "?";
+}
+
+}  // namespace app

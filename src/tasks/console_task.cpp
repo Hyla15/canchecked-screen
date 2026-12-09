@@ -1,0 +1,358 @@
+// Serial console for bench work before the web interface exists (phase 3).
+// Type "help" in the serial monitor (115200 baud, line ending LF or CR+LF).
+
+#include <Arduino.h>
+#include <esp_heap_caps.h>
+
+#include "app/app_state.h"
+#include "app/runtime.h"
+#include "dashcore/layout.h"
+#include "storage/profile_store.h"
+#include "tasks.h"
+
+namespace tasks {
+namespace {
+
+constexpr size_t kLineMax = 96;
+
+void printHelp() {
+    Serial.println(
+        "Commands:\n"
+        "  help                         this list\n"
+        "  stats                        CAN counters, memory, uptime\n"
+        "  config                       show device configuration\n"
+        "  profile                      active profile, its values and warnings\n"
+        "  profile reload               re-read profile and screen config\n"
+        "  profile list | use <id>      stored profiles / switch profile\n"
+        "  values                       live values with their slots\n"
+        "  bitrate <125|250|500|1000|auto>  CAN bitrate of the active profile\n"
+        "  listen <on|off>              listen-only (no ACK) or normal mode\n"
+        "  pins <tx> <rx>               CAN transceiver pins (restarts CAN)\n"
+        "  log <off|summary|raw>        serial output of CAN frames\n"
+        "  demo <on|off>                fake values without CAN\n"
+        "  layouts                      available layouts\n"
+        "  layout <id>                  layout of the current page\n"
+        "  page <n>                     show page n\n"
+        "  shift <on|off>               pixel shift against burn-in\n"
+        "  bright <0-255>               display brightness\n"
+        "  rotate <0|90|180|270>        turn the picture clockwise (reboots)\n"
+        "  panel <auto|co5300|sh8601>   display controller, auto = detect (reboots)\n"
+        "  offset <x> <y> | auto        display RAM offset (reboots)\n"
+        "  reboot                       restart the dashboard");
+}
+
+void printStats() {
+    const CanDriver::Counters c = canCounters();
+    const char* es = "active";
+    switch (canErrorState()) {
+        case CanDriver::ErrorState::Active: es = "active"; break;
+        case CanDriver::ErrorState::Warning: es = "warning"; break;
+        case CanDriver::ErrorState::Passive: es = "passive"; break;
+        case CanDriver::ErrorState::BusOff: es = "bus-off"; break;
+    }
+    size_t ids = 0;
+    uint32_t untracked = 0;
+    if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        ids = app::frameStats.size();
+        untracked = app::frameStats.untracked();
+        xSemaphoreGive(app::statsMutex);
+    }
+    Serial.printf("Uptime:   %.1f s\n", millis() / 1000.0);
+    Serial.printf("CAN:      %s, %lu kbit/s%s, controller %s\n",
+                  app::canStateName(app::CanState(app::status.canState.load())),
+                  (unsigned long)(app::status.bitrate.load() / 1000),
+                  app::status.listenOnly.load() ? " listen-only" : "", es);
+    Serial.printf("Frames:   %lu received, %lu dropped (RX queue full), %u IDs, %lu untracked\n",
+                  (unsigned long)c.rxFrames, (unsigned long)c.rxQueueDrops, unsigned(ids),
+                  (unsigned long)untracked);
+    Serial.printf("Errors:   %lu (bit %lu, stuff %lu, form %lu, ack %lu)\n",
+                  (unsigned long)c.busErrors, (unsigned long)c.bitErrors,
+                  (unsigned long)c.stuffErrors, (unsigned long)c.formErrors,
+                  (unsigned long)c.ackErrors);
+    Serial.printf("Log:      %lu lines/frames dropped\n",
+                  (unsigned long)app::status.logDrops.load());
+    Serial.printf("Memory:   internal %u free (min %u), PSRAM %u free of %u\n",
+                  unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                  unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+                  unsigned(ESP.getFreePsram()), unsigned(ESP.getPsramSize()));
+}
+
+bool parseOnOff(const char* arg, bool& out) {
+    if (!arg) return false;
+    if (strcasecmp(arg, "on") == 0 || strcmp(arg, "1") == 0) { out = true; return true; }
+    if (strcasecmp(arg, "off") == 0 || strcmp(arg, "0") == 0) { out = false; return true; }
+    return false;
+}
+
+void rebootSoon() {
+    Serial.println("Rebooting...");
+    Serial.flush();
+    delay(200);
+    ESP.restart();
+}
+
+void saved(bool ok) { Serial.println(ok ? "Saved." : "Could not save the configuration!"); }
+
+void reportReload(bool ok, const std::string& err) {
+    if (ok) {
+        Serial.println("Reloaded.");
+    } else {
+        Serial.printf("Reload failed: %s\n", err.c_str());
+    }
+}
+
+void printProfile() {
+    auto rt = app::runtime();
+    const dash::ProfileRuntime& p = rt->profile;
+    Serial.printf("Profile:  %s (%s)%s\n", p.meta.name.c_str(), p.meta.id.c_str(),
+                  rt->profileFromSeed ? " - BUILT-IN COPY" : "");
+    if (rt->profileFromSeed) Serial.printf("          stored profile unusable: %s\n", rt->profileProblem.c_str());
+    Serial.printf("CAN:      %lu kbit/s, %s\n", (unsigned long)(p.meta.bitrate / 1000),
+                  p.meta.autoBitrate ? "auto-detect at start" : "fixed");
+    Serial.printf("Decoding: %u signals in %u messages, %u of %u slots\n",
+                  unsigned(p.table.entryCount()), unsigned(p.table.messageCount()),
+                  unsigned(p.catalog.size()), unsigned(app::kSlotCount));
+    for (const dash::CatalogEntry& e : p.catalog.entries()) {
+        Serial.printf("  %-24s %-10s %s%s\n", e.source.key().c_str(), e.label.c_str(), e.unit.c_str(),
+                      e.available ? "" : "  (not in profile)");
+    }
+    for (const std::string& w : p.warnings) Serial.printf("Warning:  %s\n", w.c_str());
+    for (const std::string& w : rt->screenWarnings) Serial.printf("Screen:   %s\n", w.c_str());
+}
+
+void printValues() {
+    auto rt = app::runtime();
+    const uint32_t now = millis();
+    const auto& entries = rt->profile.catalog.entries();
+    for (size_t slot = 0; slot < entries.size(); ++slot) {
+        const dash::CatalogEntry& e = entries[slot];
+        const dash::ValueReading r = app::values.read(slot, now, app::kStaleAfterMs);
+        if (r.state == dash::ValueState::Missing) {
+            Serial.printf("%2u %-24s --\n", unsigned(slot), e.source.key().c_str());
+        } else {
+            Serial.printf("%2u %-24s %.*f %s%s\n", unsigned(slot), e.source.key().c_str(),
+                          int(e.decimals), double(r.value), e.unit.c_str(),
+                          r.state == dash::ValueState::Stale ? "  (stale)" : "");
+        }
+    }
+}
+
+void printLayouts() {
+    auto rt = app::runtime();
+    const std::string current = rt->screen.page().layout;
+    for (const dash::Layout* l : dash::LayoutRegistry::all()) {
+        const dash::LayoutMeta& m = l->meta();
+        Serial.printf("%s %-12s %s: %s (%u values)\n", current == m.id ? "*" : " ", m.id, m.name,
+                      m.description, unsigned(m.slots.size()));
+    }
+}
+
+// Applies a change to the screen config, saves it and reloads.
+template <typename Fn>
+void changeScreen(Fn fn) {
+    dash::ScreenConfig cfg = app::runtime()->screen;
+    if (!fn(cfg)) return;
+    std::string err;
+    if (app::saveScreen(cfg, err)) {
+        Serial.println("Saved.");
+    } else {
+        Serial.printf("Could not save: %s\n", err.c_str());
+    }
+}
+
+void handle(char* line) {
+    char* save = nullptr;
+    char* cmd = strtok_r(line, " \t", &save);
+    if (cmd == nullptr) return;
+    char* a1 = strtok_r(nullptr, " \t", &save);
+    char* a2 = strtok_r(nullptr, " \t", &save);
+
+    if (strcasecmp(cmd, "help") == 0 || strcmp(cmd, "?") == 0) {
+        printHelp();
+    } else if (strcasecmp(cmd, "stats") == 0) {
+        printStats();
+    } else if (strcasecmp(cmd, "config") == 0) {
+        config::print(app::getConfig(), Serial);
+    } else if (strcasecmp(cmd, "profile") == 0) {
+        std::string err;
+        if (a1 == nullptr) {
+            printProfile();
+        } else if (strcasecmp(a1, "reload") == 0) {
+            reportReload(app::reloadRuntime(err), err);
+        } else if (strcasecmp(a1, "list") == 0) {
+            profiles::Index idx;
+            if (!profiles::readIndex(idx, err)) {
+                Serial.printf("No profile index: %s\n", err.c_str());
+                return;
+            }
+            for (const profiles::IndexEntry& e : idx.profiles) {
+                Serial.printf("%s %-12s %s\n", e.id == idx.active ? "*" : " ", e.id.c_str(), e.name.c_str());
+            }
+        } else if (strcasecmp(a1, "use") == 0 && a2) {
+            if (!profiles::setActive(a2, err)) {
+                Serial.printf("Cannot switch: %s\n", err.c_str());
+                return;
+            }
+            reportReload(app::reloadRuntime(err), err);
+        } else {
+            Serial.println("Use: profile [reload|list|use <id>]");
+        }
+    } else if (strcasecmp(cmd, "values") == 0) {
+        printValues();
+    } else if (strcasecmp(cmd, "bitrate") == 0 && a1) {
+        const dash::ProfileMeta meta = app::runtime()->profile.meta;
+        uint32_t rate = meta.bitrate;  // kept as fallback when switching to auto
+        bool autoRate = false;
+        if (strcasecmp(a1, "auto") == 0) {
+            autoRate = true;
+        } else {
+            const long k = strtol(a1, nullptr, 10);
+            if (k != 250 && k != 500 && k != 1000 && k != 125) {
+                Serial.println("Use 125, 250, 500, 1000 or auto.");
+                return;
+            }
+            rate = uint32_t(k) * 1000;
+        }
+        std::string err;
+        if (!profiles::setCanSettings(rate, autoRate, err)) {
+            Serial.printf("Could not save: %s\n", err.c_str());
+            return;
+        }
+        Serial.printf("Profile %s: %lu kbit/s %s. ", meta.id.c_str(), (unsigned long)(rate / 1000),
+                      autoRate ? "(auto)" : "(fixed)");
+        reportReload(app::reloadRuntime(err), err);
+        app::requests.canRestart.store(true);
+    } else if (strcasecmp(cmd, "listen") == 0) {
+        bool on;
+        if (!parseOnOff(a1, on)) { Serial.println("Use: listen on|off"); return; }
+        saved(app::updateConfig([](DeviceConfig& c, void* p) { c.can.listenOnly = *static_cast<bool*>(p); },
+                                &on));
+        app::requests.canRestart.store(true);
+    } else if (strcasecmp(cmd, "pins") == 0 && a1 && a2) {
+        int pins[2] = {atoi(a1), atoi(a2)};
+        if (pins[0] < 0 || pins[0] > 48 || pins[1] < 0 || pins[1] > 48 || pins[0] == pins[1]) {
+            Serial.println("Invalid pins.");
+            return;
+        }
+        saved(app::updateConfig(
+            [](DeviceConfig& c, void* p) {
+                auto* x = static_cast<int*>(p);
+                c.can.txPin = int8_t(x[0]);
+                c.can.rxPin = int8_t(x[1]);
+            },
+            pins));
+        app::requests.canRestart.store(true);
+    } else if (strcasecmp(cmd, "log") == 0 && a1) {
+        if (strcasecmp(a1, "off") == 0) app::requests.logMode.store(uint8_t(app::LogMode::Off));
+        else if (strcasecmp(a1, "summary") == 0) app::requests.logMode.store(uint8_t(app::LogMode::Summary));
+        else if (strcasecmp(a1, "raw") == 0) app::requests.logMode.store(uint8_t(app::LogMode::Raw));
+        else Serial.println("Use: log off|summary|raw");
+    } else if (strcasecmp(cmd, "demo") == 0) {
+        bool on;
+        if (!parseOnOff(a1, on)) { Serial.println("Use: demo on|off"); return; }
+        app::requests.demo.store(on);
+        Serial.println(on ? "Demo on: fake values." : "Demo off: values go stale until CAN data arrives.");
+    } else if (strcasecmp(cmd, "layouts") == 0) {
+        printLayouts();
+    } else if (strcasecmp(cmd, "layout") == 0 && a1) {
+        const dash::Layout* l = dash::LayoutRegistry::find(a1);
+        if (l == nullptr) {
+            Serial.println("Unknown layout. Type 'layouts'.");
+            return;
+        }
+        changeScreen([&](dash::ScreenConfig& c) {
+            c.page().layout = l->meta().id;
+            c.page().autoAssign = true;
+            c.page().assign.clear();
+            return true;
+        });
+    } else if (strcasecmp(cmd, "page") == 0 && a1) {
+        const long n = strtol(a1, nullptr, 10);
+        changeScreen([&](dash::ScreenConfig& c) {
+            if (n < 1 || size_t(n) > c.pages.size()) {
+                Serial.printf("Use 1..%u.\n", unsigned(c.pages.size()));
+                return false;
+            }
+            c.activePage = uint8_t(n - 1);
+            return true;
+        });
+    } else if (strcasecmp(cmd, "shift") == 0) {
+        bool on;
+        if (!parseOnOff(a1, on)) { Serial.println("Use: shift on|off"); return; }
+        changeScreen([&](dash::ScreenConfig& c) {
+            c.pixelShift = on;
+            return true;
+        });
+    } else if (strcasecmp(cmd, "bright") == 0 && a1) {
+        const long v = strtol(a1, nullptr, 10);
+        if (v < 0 || v > 255) { Serial.println("Use 0..255."); return; }
+        uint8_t level = uint8_t(v);
+        app::requests.brightness.store(level);
+        saved(app::updateConfig([](DeviceConfig& c, void* p) { c.display.brightness = *static_cast<uint8_t*>(p); },
+                                &level));
+    } else if (strcasecmp(cmd, "panel") == 0 && a1) {
+        PanelType t;
+        if (!panelTypeFromName(a1, t)) { Serial.println("Use: panel auto|co5300|sh8601"); return; }
+        saved(app::updateConfig([](DeviceConfig& c, void* p) { c.display.panel = *static_cast<PanelType*>(p); },
+                                &t));
+        rebootSoon();
+    } else if (strcasecmp(cmd, "rotate") == 0 && a1) {
+        const long deg = strtol(a1, nullptr, 10);
+        if (deg != 0 && deg != 90 && deg != 180 && deg != 270) { Serial.println("Use: rotate 0|90|180|270"); return; }
+        uint8_t quarter = uint8_t(deg / 90);
+        saved(app::updateConfig([](DeviceConfig& c, void* p) { c.display.rotation = *static_cast<uint8_t*>(p); },
+                                &quarter));
+        rebootSoon();
+    } else if (strcasecmp(cmd, "offset") == 0 && a1 && (a2 || strcasecmp(a1, "auto") == 0)) {
+        const bool autoOffset = strcasecmp(a1, "auto") == 0;
+        int16_t off[2] = {int16_t(autoOffset ? -1 : atoi(a1)), int16_t(autoOffset ? -1 : atoi(a2))};
+        if (!autoOffset && (off[0] < 0 || off[0] > 64 || off[1] < 0 || off[1] > 64)) {
+            Serial.println("Use 0..64, or 'offset auto'.");
+            return;
+        }
+        saved(app::updateConfig(
+            [](DeviceConfig& c, void* p) {
+                auto* x = static_cast<int16_t*>(p);
+                c.display.offsetX = x[0];
+                c.display.offsetY = x[1];
+            },
+            off));
+        rebootSoon();
+    } else if (strcasecmp(cmd, "reboot") == 0) {
+        rebootSoon();
+    } else {
+        Serial.printf("Unknown command '%s'. Type 'help'.\n", cmd);
+    }
+}
+
+void consoleTask(void*) {
+    char line[kLineMax];
+    size_t len = 0;
+    for (;;) {
+        while (Serial.available() > 0) {
+            const int ch = Serial.read();
+            if (ch == '\r' || ch == '\n') {
+                if (len > 0) {
+                    line[len] = '\0';
+                    Serial.printf("> %s\n", line);
+                    handle(line);
+                    len = 0;
+                }
+            } else if (ch == 0x08 || ch == 0x7F) {
+                if (len > 0) --len;
+            } else if (len < kLineMax - 1 && ch >= 0x20) {
+                line[len++] = char(ch);
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
+}  // namespace
+
+void startConsole() {
+    xTaskCreatePinnedToCore(consoleTask, "console", 8192, nullptr, kConsolePriority, nullptr,
+                            kConsoleCore);
+}
+
+}  // namespace tasks

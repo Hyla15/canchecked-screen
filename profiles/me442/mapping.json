@@ -1,0 +1,329 @@
+{
+  "schema": 1,
+  "channels": {
+    "rpm": {
+      "msg": 768,
+      "ext": false,
+      "signal": "RPM",
+      "auto": false,
+      "convert": null
+    },
+    "tps": {
+      "msg": 768,
+      "ext": false,
+      "signal": "TPS",
+      "auto": false,
+      "convert": null
+    },
+    "map": {
+      "msg": 768,
+      "ext": false,
+      "signal": "MAP",
+      "auto": false,
+      "convert": null
+    },
+    "iat": {
+      "msg": 768,
+      "ext": false,
+      "signal": "IAT",
+      "auto": false,
+      "convert": null
+    },
+    "afr": {
+      "msg": 769,
+      "ext": false,
+      "signal": "AFRCurr_1",
+      "auto": false,
+      "convert": null
+    },
+    "afr_target": {
+      "msg": 769,
+      "ext": false,
+      "signal": "AFR_Target",
+      "auto": false,
+      "convert": null
+    },
+    "ign_adv": {
+      "msg": 770,
+      "ext": false,
+      "signal": "IgnAdvAngle",
+      "auto": false,
+      "convert": null
+    },
+    "oil_temp": {
+      "msg": 772,
+      "ext": false,
+      "signal": "Oil_T",
+      "auto": false,
+      "convert": null
+    },
+    "oil_press": {
+      "msg": 772,
+      "ext": false,
+      "signal": "Oil_P",
+      "auto": false,
+      "convert": null
+    },
+    "clt": {
+      "msg": 772,
+      "ext": false,
+      "signal": "CLT",
+      "auto": false,
+      "convert": null
+    },
+    "batt": {
+      "msg": 772,
+      "ext": false,
+      "signal": "VBAT",
+      "auto": false,
+      "convert": null
+    },
+    "gear": {
+      "msg": 773,
+      "ext": false,
+      "signal": "Gear_Pos",
+      "auto": false,
+      "convert": null
+    },
+    "speed": {
+      "msg": 773,
+      "ext": false,
+      "signal": "Vehicle_Speed",
+      "auto": false,
+      "convert": null
+    },
+    "protection_flags": {
+      "msg": 773,
+      "ext": false,
+      "signal": "EPS_Ev_Msk",
+      "auto": false,
+      "convert": null
+    },
+    "fuel_press": {
+      "msg": 774,
+      "ext": false,
+      "signal": "Fuel_Press",
+      "auto": false,
+      "convert": null
+    },
+    "egt1": {
+      "msg": 775,
+      "ext": false,
+      "signal": "EGT_1",
+      "auto": false,
+      "convert": null
+    }
+  },
+  "overrides": [],
+  "manual": [],
+  "snapshot": {
+    "rpm": {
+      "msg": 768,
+      "ext": false,
+      "signal": "RPM",
+      "start": 0,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": ""
+    },
+    "tps": {
+      "msg": 768,
+      "ext": false,
+      "signal": "TPS",
+      "start": 16,
+      "len": 16,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "%"
+    },
+    "map": {
+      "msg": 768,
+      "ext": false,
+      "signal": "MAP",
+      "start": 32,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.01,
+      "offset": 0,
+      "unit": "kPa"
+    },
+    "iat": {
+      "msg": 768,
+      "ext": false,
+      "signal": "IAT",
+      "start": 48,
+      "len": 16,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "deg C"
+    },
+    "afr": {
+      "msg": 769,
+      "ext": false,
+      "signal": "AFRCurr_1",
+      "start": 16,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.05,
+      "offset": 7.5,
+      "unit": ""
+    },
+    "afr_target": {
+      "msg": 769,
+      "ext": false,
+      "signal": "AFR_Target",
+      "start": 48,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.05,
+      "offset": 7.5,
+      "unit": ""
+    },
+    "ign_adv": {
+      "msg": 770,
+      "ext": false,
+      "signal": "IgnAdvAngle",
+      "start": 0,
+      "len": 16,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "deg"
+    },
+    "oil_temp": {
+      "msg": 772,
+      "ext": false,
+      "signal": "Oil_T",
+      "start": 0,
+      "len": 16,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "deg C"
+    },
+    "oil_press": {
+      "msg": 772,
+      "ext": false,
+      "signal": "Oil_P",
+      "start": 16,
+      "len": 16,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "kPa"
+    },
+    "clt": {
+      "msg": 772,
+      "ext": false,
+      "signal": "CLT",
+      "start": 32,
+      "len": 16,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "deg C"
+    },
+    "batt": {
+      "msg": 772,
+      "ext": false,
+      "signal": "VBAT",
+      "start": 48,
+      "len": 16,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "V"
+    },
+    "gear": {
+      "msg": 773,
+      "ext": false,
+      "signal": "Gear_Pos",
+      "start": 0,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": ""
+    },
+    "speed": {
+      "msg": 773,
+      "ext": false,
+      "signal": "Vehicle_Speed",
+      "start": 24,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.008,
+      "offset": 0,
+      "unit": "kph"
+    },
+    "protection_flags": {
+      "msg": 773,
+      "ext": false,
+      "signal": "EPS_Ev_Msk",
+      "start": 40,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": ""
+    },
+    "fuel_press": {
+      "msg": 774,
+      "ext": false,
+      "signal": "Fuel_Press",
+      "start": 24,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 5,
+      "offset": 0,
+      "unit": "kPa"
+    },
+    "egt1": {
+      "msg": 775,
+      "ext": false,
+      "signal": "EGT_1",
+      "start": 0,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "deg C"
+    }
+  }
+}

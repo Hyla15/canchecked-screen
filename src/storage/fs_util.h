@@ -1,0 +1,44 @@
+#pragma once
+
+#include <FS.h>
+
+#include <string>
+
+#include "dashcore/json_scan.h"
+
+namespace storage {
+
+// Reads a whole (small) file. Returns false if it does not exist or cannot be read.
+bool readFile(const char* path, std::string& out);
+
+// Writes atomically: to "<path>.tmp" first, then renames over the old file, so a power
+// loss never leaves a half-written file behind.
+bool writeFileAtomic(const char* path, const uint8_t* data, size_t len);
+inline bool writeFileAtomic(const char* path, const std::string& s) {
+    return writeFileAtomic(path, reinterpret_cast<const uint8_t*>(s.data()), s.size());
+}
+
+// Creates a directory and its parents.
+bool makeDirs(const char* path);
+
+// Buffered byte source over an open file, for streaming JSON.
+class FileSource : public dash::ByteSource {
+public:
+    explicit FileSource(fs::File& f) : file_(f) {}
+    int read() override {
+        if (pos_ >= len_) {
+            len_ = file_.read(buf_, sizeof buf_);
+            pos_ = 0;
+            if (len_ == 0) return -1;
+        }
+        return buf_[pos_++];
+    }
+
+private:
+    fs::File& file_;
+    uint8_t buf_[512];
+    size_t pos_ = 0;
+    size_t len_ = 0;
+};
+
+}  // namespace storage

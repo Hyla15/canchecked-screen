@@ -1,0 +1,146 @@
+#include "can_driver.h"
+
+#include <esp_timer.h>
+
+#include <cstring>
+
+CanDriver::CanDriver(size_t queueLength) {
+    queue_ = xQueueCreate(queueLength, sizeof(dash::CanFrame));
+    configASSERT(queue_);
+}
+
+CanDriver::~CanDriver() {
+    stop();
+    if (queue_) vQueueDelete(queue_);
+}
+
+bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly) {
+    stop();
+
+    twai_onchip_node_config_t cfg = {};
+    cfg.io_cfg.tx = gpio_num_t(txPin);
+    cfg.io_cfg.rx = gpio_num_t(rxPin);
+    cfg.io_cfg.quanta_clk_out = GPIO_NUM_NC;
+    cfg.io_cfg.bus_off_indicator = GPIO_NUM_NC;
+    cfg.bit_timing.bitrate = bitrate;
+    cfg.tx_queue_depth = 1;  // never used: the firmware does not transmit
+    cfg.fail_retry_cnt = 0;
+    cfg.flags.enable_listen_only = listenOnly ? 1 : 0;
+
+    twai_node_handle_t node = nullptr;
+    esp_err_t err = twai_new_node_onchip(&cfg, &node);
+    if (err != ESP_OK) {
+        log_e("twai_new_node_onchip failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    twai_event_callbacks_t cbs = {};
+    cbs.on_rx_done = &CanDriver::onRxDone;
+    cbs.on_error = &CanDriver::onError;
+    cbs.on_state_change = &CanDriver::onStateChange;
+    err = twai_node_register_event_callbacks(node, &cbs, this);
+    if (err == ESP_OK) err = twai_node_enable(node);
+    if (err != ESP_OK) {
+        log_e("TWAI start failed: %s", esp_err_to_name(err));
+        twai_node_delete(node);
+        return false;
+    }
+
+    xQueueReset(queue_);
+    errorState_.store(uint8_t(ErrorState::Active));
+    node_ = node;
+    bitrate_ = bitrate;
+    listenOnly_ = listenOnly;
+    return true;
+}
+
+void CanDriver::stop() {
+    if (node_ == nullptr) return;
+    twai_node_handle_t node = node_;
+    node_ = nullptr;
+    twai_node_disable(node);
+    twai_node_delete(node);
+}
+
+bool CanDriver::receive(dash::CanFrame& out, TickType_t timeout) {
+    return xQueueReceive(queue_, &out, timeout) == pdTRUE;
+}
+
+CanDriver::Counters CanDriver::counters() const {
+    Counters c;
+    c.rxFrames = rxFrames_.load();
+    c.rxQueueDrops = rxQueueDrops_.load();
+    c.busErrors = busErrors_.load();
+    c.bitErrors = bitErrors_.load();
+    c.stuffErrors = stuffErrors_.load();
+    c.formErrors = formErrors_.load();
+    c.ackErrors = ackErrors_.load();
+    return c;
+}
+
+void CanDriver::resetCounters() {
+    rxFrames_ = 0;
+    rxQueueDrops_ = 0;
+    busErrors_ = 0;
+    bitErrors_ = 0;
+    stuffErrors_ = 0;
+    formErrors_ = 0;
+    ackErrors_ = 0;
+}
+
+bool CanDriver::recover() {
+    if (node_ == nullptr) return false;
+    return twai_node_recover(node_) == ESP_OK;
+}
+
+// --- ISR callbacks (TWAI ISR is not in IRAM in this build, so neither are these) ----
+
+bool CanDriver::onRxDone(twai_node_handle_t handle, const twai_rx_done_event_data_t*,
+                                   void* ctx) {
+    auto* self = static_cast<CanDriver*>(ctx);
+    uint8_t buf[TWAI_FRAME_MAX_LEN] = {};
+    twai_frame_t rx = {};
+    rx.buffer = buf;
+    rx.buffer_len = sizeof buf;
+    if (twai_node_receive_from_isr(handle, &rx) != ESP_OK) return false;
+
+    dash::CanFrame f;
+    f.id = rx.header.id;
+    f.extended = rx.header.ide;
+    f.rtr = rx.header.rtr;
+    f.dlc = rx.header.dlc > 8 ? 8 : uint8_t(rx.header.dlc);
+    std::memcpy(f.data, buf, sizeof f.data);
+    f.timestampMs = uint32_t(esp_timer_get_time() / 1000);
+
+    self->rxFrames_.fetch_add(1, std::memory_order_relaxed);
+    BaseType_t woken = pdFALSE;
+    if (xQueueSendFromISR(self->queue_, &f, &woken) != pdTRUE) {
+        self->rxQueueDrops_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return woken == pdTRUE;
+}
+
+bool CanDriver::onError(twai_node_handle_t, const twai_error_event_data_t* e,
+                                  void* ctx) {
+    auto* self = static_cast<CanDriver*>(ctx);
+    self->busErrors_.fetch_add(1, std::memory_order_relaxed);
+    if (e->err_flags.bit_err) self->bitErrors_.fetch_add(1, std::memory_order_relaxed);
+    if (e->err_flags.stuff_err) self->stuffErrors_.fetch_add(1, std::memory_order_relaxed);
+    if (e->err_flags.form_err) self->formErrors_.fetch_add(1, std::memory_order_relaxed);
+    if (e->err_flags.ack_err) self->ackErrors_.fetch_add(1, std::memory_order_relaxed);
+    return false;
+}
+
+bool CanDriver::onStateChange(twai_node_handle_t,
+                                        const twai_state_change_event_data_t* e, void* ctx) {
+    auto* self = static_cast<CanDriver*>(ctx);
+    uint8_t s = uint8_t(ErrorState::Active);
+    switch (e->new_sta) {
+        case TWAI_ERROR_ACTIVE: s = uint8_t(ErrorState::Active); break;
+        case TWAI_ERROR_WARNING: s = uint8_t(ErrorState::Warning); break;
+        case TWAI_ERROR_PASSIVE: s = uint8_t(ErrorState::Passive); break;
+        case TWAI_ERROR_BUS_OFF: s = uint8_t(ErrorState::BusOff); break;
+    }
+    self->errorState_.store(s, std::memory_order_relaxed);
+    return false;
+}

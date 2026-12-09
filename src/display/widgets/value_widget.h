@@ -1,0 +1,66 @@
+#pragma once
+
+#include <LovyanGFX.hpp>
+
+#include "dashcore/value_table.h"
+#include "display/display_driver.h"
+
+// Shared building block: a value with label and unit, drawn into its own sprite and
+// pushed only when the visible text changes (dirty check per widget). Missing or stale
+// values show "--" in a dimmed colour; layouts do not have to handle that themselves.
+class ValueWidget {
+public:
+    struct Style {
+        const lgfx::IFont* valueFont = nullptr;
+        const lgfx::IFont* labelFont = nullptr;
+        uint16_t valueColor = 0xFFFF;
+        uint16_t labelColor = 0x8410;
+        uint16_t unitColor = 0xBDF7;
+        uint16_t staleColor = 0x4208;
+        uint16_t background = 0x0000;
+        float labelHeightFrac = 0.18f;  // share of the widget height for the label row
+    };
+
+    // `label` and `unit` must outlive the widget (string literals or channel metadata).
+    // Sample text sizes the value font: the widest string the widget must fit, e.g. "8888".
+    void setup(DisplayDriver* display, Rect area, const char* label, const char* unit,
+               uint8_t decimals, const char* sampleText, const Style& style);
+
+    // Optional bar along the bottom (e.g. an RPM bar), from `min` to `max`.
+    void setBar(bool enabled, float min, float max);
+
+    bool allocate();
+
+    // Redraws when the formatted text, its freshness or the bar length changed, or when
+    // `force` is set.
+    // Returns true if the sprite was pushed to the panel.
+    bool update(const dash::ValueReading& reading, bool force = false);
+
+    const Rect& area() const { return area_; }
+
+private:
+    void computeFontScale();
+    void render(const char* text, bool fresh, int16_t barPx);
+    int16_t barHeight() const;
+    int16_t barPixels(const dash::ValueReading& reading) const;
+    int16_t drawUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly);
+
+    DisplayDriver* display_ = nullptr;
+    lgfx::LGFX_Sprite sprite_;
+    Rect area_;
+    const char* label_ = "";
+    const char* unit_ = "";
+    const char* sample_ = "8888";
+    uint8_t decimals_ = 0;
+    Style style_;
+    float valueScale_ = 1.0f;
+    float labelScale_ = 1.0f;
+    char shown_[16] = {};
+    bool shownFresh_ = false;
+    bool bar_ = false;
+    float barMin_ = 0;
+    float barMax_ = 1;
+    int16_t shownBarPx_ = -1;
+    bool allocated_ = false;
+    bool drawnOnce_ = false;
+};

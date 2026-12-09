@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "me442",
+  "name": "ME442 (MX-5 NB)",
+  "createdAt": "2026-12-07T22:15:15Z",
+  "updatedAt": "2026-12-07T22:15:15Z",
+  "source": {
+    "fileName": "ME1_4.dbc",
+    "size": 3285,
+    "sha256": "2d20e06760fda1922242b9020a0baad60dc144ffaa595fb73d9011a5a433565d",
+    "version": ""
+  },
+  "can": {
+    "bitrate": 500000,
+    "bitrateMode": "auto"
+  }
+}

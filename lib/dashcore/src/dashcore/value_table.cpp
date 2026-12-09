@@ -1,0 +1,82 @@
+#include "value_table.h"
+
+#include <cstring>
+
+namespace dash {
+namespace {
+
+inline uint32_t floatToBits(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof u);
+    return u;
+}
+
+inline float bitsToFloat(uint32_t u) {
+    float f;
+    std::memcpy(&f, &u, sizeof f);
+    return f;
+}
+
+}  // namespace
+
+ValueTable::ValueTable(size_t capacity) : capacity_(capacity), slots_(new Slot[capacity]) {}
+
+void ValueTable::set(size_t slot, float value, uint32_t nowMs) {
+    if (slot >= capacity_) return;
+    Slot& s = slots_[slot];
+    const uint32_t seq = s.seq.load(std::memory_order_relaxed);
+    s.seq.store(seq + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    s.valueBits.store(floatToBits(value), std::memory_order_relaxed);
+    s.timestampMs.store(nowMs, std::memory_order_relaxed);
+    s.valid.store(true, std::memory_order_relaxed);
+    s.seq.store(seq + 2, std::memory_order_release);
+}
+
+void ValueTable::clear(size_t slot) {
+    if (slot >= capacity_) return;
+    Slot& s = slots_[slot];
+    const uint32_t seq = s.seq.load(std::memory_order_relaxed);
+    s.seq.store(seq + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    s.valid.store(false, std::memory_order_relaxed);
+    s.seq.store(seq + 2, std::memory_order_release);
+}
+
+void ValueTable::clearAll() {
+    for (size_t i = 0; i < capacity_; ++i) clear(i);
+}
+
+ValueReading ValueTable::read(size_t slot, uint32_t nowMs, uint32_t staleAfterMs) const {
+    ValueReading r;
+    if (slot >= capacity_) return r;
+    const Slot& s = slots_[slot];
+
+    uint32_t bits = 0, ts = 0;
+    bool valid = false;
+    for (;;) {
+        const uint32_t before = s.seq.load(std::memory_order_acquire);
+        if (before & 1u) continue;  // write in progress
+        bits = s.valueBits.load(std::memory_order_relaxed);
+        ts = s.timestampMs.load(std::memory_order_relaxed);
+        valid = s.valid.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (s.seq.load(std::memory_order_relaxed) == before) break;
+    }
+
+    if (!valid) return r;
+    r.value = bitsToFloat(bits);
+    // A reader takes `nowMs` once and may read a value the writer stored after that moment:
+    // the timestamp is then a little ahead of `nowMs`. That value is brand new (age 0), not
+    // ~49 days old, which the plain unsigned subtraction would make of it.
+    const uint32_t ahead = ts - nowMs;
+    if (ahead != 0 && ahead <= kMaxAheadMs) {
+        r.ageMs = 0;
+    } else {
+        r.ageMs = nowMs - ts;  // unsigned subtraction handles millis() wrap-around
+    }
+    r.state = (r.ageMs > staleAfterMs) ? ValueState::Stale : ValueState::Fresh;
+    return r;
+}
+
+}  // namespace dash

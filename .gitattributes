@@ -1,0 +1,18 @@
+# Normalise text files to LF in the repository
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# DBC files are test fixtures and user data: keep them byte-for-byte
+*.dbc -text
+
+# Binary assets
+*.bin binary
+*.png binary
+*.jpg binary
+*.gz binary
+*.ttf binary
+*.otf binary

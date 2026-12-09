@@ -1,0 +1,45 @@
+# PlatformIO build output and local state
+.pio/
+.pioenvs/
+.piolibdeps/
+.cache/
+compile_commands.json
+
+# VS Code: keep only the recommended-extensions file
+.vscode/*
+!.vscode/extensions.json
+
+# PlatformIO IDE writes its own suggestions next to existing files (*.optional)
+*.optional
+
+# Generated at build time (gzipped web assets embedded in the firmware)
+src/generated/
+
+# Node / JS tooling
+node_modules/
+npm-debug.log*
+
+# Python (build scripts)
+__pycache__/
+*.pyc
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Secrets and local overrides (never commit WiFi passwords, tokens, ...)
+.env
+.env.*
+secrets*
+*_local.ini
+
+# Logs and CAN captures from the car
+*.log
+captures/
+
+# OS and editor clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+*.swp
+*~
+.idea/

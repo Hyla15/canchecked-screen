@@ -1,0 +1,14 @@
+{
+  "name": "dashcore",
+  "version": "0.2.0",
+  "description": "Platform-independent core of the CAN dashboard: signal decoding, profiles, decode table, value table, channel metadata, frame statistics and screen layouts. No Arduino or ESP-IDF dependencies, so it also runs in native unit tests.",
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "dependencies": {
+    "bblanchon/ArduinoJson": "7.4.3"
+  },
+  "build": {
+    "libArchive": false
+  }
+}

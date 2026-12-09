@@ -1,0 +1,73 @@
+#pragma once
+
+#include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
+
+#include <atomic>
+
+#include "config/device_config.h"
+#include "dashcore/can_frame.h"
+#include "dashcore/frame_stats.h"
+#include "dashcore/value_table.h"
+
+// State shared between the FreeRTOS tasks. Ownership rules:
+//  - values:      written only by the CAN task, read by display (and later web) tasks.
+//  - frameStats:  guarded by statsMutex.
+//  - config:      guarded by configMutex; use getConfig()/updateConfig().
+//  - status:      atomics, written by the CAN task.
+namespace app {
+
+// Number of value-table slots. Which value lives in which slot is decided by the active
+// profile (see app/runtime.h and dash::ValueCatalog).
+constexpr size_t kSlotCount = 64;
+
+// How long a value stays valid without a new frame before the screen shows "--".
+constexpr uint32_t kStaleAfterMs = 500;
+
+enum class CanState : uint8_t { Stopped, Detecting, Running, ListenOnly, Errors, BusOff };
+enum class LogMode : uint8_t { Off, Summary, Raw };
+
+struct Status {
+    std::atomic<uint8_t> canState{uint8_t(CanState::Stopped)};
+    std::atomic<uint32_t> bitrate{0};
+    std::atomic<bool> listenOnly{false};
+    std::atomic<uint32_t> lastFrameMs{0};
+    std::atomic<bool> anyFrame{false};
+    std::atomic<uint32_t> framesRx{0};
+    std::atomic<uint32_t> logDrops{0};
+};
+
+struct Requests {
+    std::atomic<bool> canRestart{false};  // re-read CAN settings, re-detect bitrate if auto
+    std::atomic<bool> demo{false};        // fake values instead of CAN data
+    std::atomic<uint8_t> logMode{uint8_t(LogMode::Summary)};
+    std::atomic<int16_t> brightness{-1};  // >=0: apply to the panel, then reset to -1
+};
+
+extern dash::ValueTable values;
+extern dash::FrameStats frameStats;
+extern SemaphoreHandle_t statsMutex;
+extern QueueHandle_t rawLogQueue;  // dash::CanFrame items, filled only in LogMode::Raw
+extern Status status;
+extern Requests requests;
+
+void init(const DeviceConfig& initial);
+
+DeviceConfig getConfig();
+// Applies `fn` to the shared config under the mutex and saves it to LittleFS.
+bool updateConfig(void (*fn)(DeviceConfig&, void*), void* ctx);
+
+const char* canStateName(CanState s);
+
+// Queues a log line for the serial log task, so time-critical tasks never block on the
+// USB serial port. Lines that do not fit in the queue are dropped (and counted).
+void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+
+// Pops one queued log line into `buf`. Returns false when the queue is empty.
+bool popLogLine(char* buf, size_t len);
+
+constexpr size_t kLogLineLen = 160;
+
+}  // namespace app

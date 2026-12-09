@@ -1,0 +1,183 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  parseDbc, decodeDbcBytes, extractBitDescriptions, toSignalsLayer,
+} from '../../web/js/dbc/parser.js';
+
+const fixture = (name) => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
+const me14 = () => parseDbc(decodeDbcBytes(readFileSync(fixture('ME1_4.dbc'))));
+const msg = (dbc, id, ext = false) => dbc.messages.find((m) => m.id === id && m.ext === ext);
+const sig = (m, name) => m.signals.find((s) => s.name === name);
+
+test('ME1_4: all messages are found, nothing is lost', () => {
+  const dbc = me14();
+  assert.deepEqual(dbc.warnings, []);
+  assert.deepEqual(
+    dbc.messages.map((m) => m.id).sort((a, b) => a - b),
+    [768, 769, 770, 771, 772, 773, 774, 775, 832],
+  );
+  const counts = Object.fromEntries(dbc.messages.map((m) => [m.name, m.signals.length]));
+  assert.deepEqual(counts, {
+    ME1_8: 4, ME1_7: 5, ME1_In_1: 1, ME1_6: 4, ME1_4: 5, ME1_5: 4, ME1_3: 4, ME1_2: 6, ME1_1: 4,
+  });
+  for (const m of dbc.messages) {
+    assert.equal(m.ext, false);
+    assert.equal(m.dlc, 8);
+    assert.equal(m.tx, '');
+  }
+});
+
+test('ME1_4: signal fields', () => {
+  const dbc = me14();
+  const rpm = sig(msg(dbc, 768), 'RPM');
+  assert.deepEqual(
+    { start: rpm.start, len: rpm.len, order: rpm.order, signed: rpm.signed, factor: rpm.factor, offset: rpm.offset },
+    { start: 0, len: 16, order: 'intel', signed: false, factor: 1, offset: 0 },
+  );
+  const clt = sig(msg(dbc, 772), 'CLT');
+  assert.equal(clt.signed, true);
+  assert.equal(clt.factor, 0.1);
+  assert.equal(clt.unit, 'deg C');
+  const afr = sig(msg(dbc, 769), 'AFR_Target');
+  assert.equal(afr.offset, 7.5);
+  assert.equal(afr.min, 7.5);
+  assert.equal(afr.max, 20.25);
+  const oilT = sig(msg(dbc, 772), 'Oil_T');
+  assert.equal(oilT.min, -3276.8);
+  assert.equal(oilT.max, 3276.7);
+});
+
+test('ME1_4: [0|0] means "no range" and is never used to clamp', () => {
+  const dbc = me14();
+  const map = sig(msg(dbc, 768), 'MAP');
+  assert.equal(map.min, null);
+  assert.equal(map.max, null);
+  // [0|255] is a real range.
+  const knock = sig(msg(dbc, 774), 'Knock_Evs_Cnt');
+  assert.equal(knock.min, 0);
+  assert.equal(knock.max, 255);
+});
+
+test('ME1_4: same signal name in two messages stays separate', () => {
+  const dbc = me14();
+  const a = sig(msg(dbc, 773), 'Vehicle_Speed');
+  const b = sig(msg(dbc, 832), 'Vehicle_Speed');
+  assert.equal(a.start, 24);
+  assert.equal(b.start, 0);
+});
+
+test('ME1_4: multi-line comment and bit descriptions', () => {
+  const dbc = me14();
+  const eps = sig(msg(dbc, 773), 'EPS_Ev_Msk');
+  assert.match(eps.comment, /^Bitmask\./);
+  assert.ok(eps.comment.includes('\n6 - Overboost'));
+  assert.deepEqual(eps.bits, {
+    0: 'Oil Temperature', 1: 'Oil Pressure', 2: 'Fuel Pressure', 3: 'Lambda',
+    4: 'EGT', 5: 'Knock', 6: 'Overboost',
+  });
+  // Other signals have no comment.
+  assert.equal(sig(msg(dbc, 768), 'RPM').comment, null);
+});
+
+test('ME1_4: signals layer is plain JSON with the schema fields', () => {
+  const layer = toSignalsLayer(me14());
+  assert.equal(layer.schema, 1);
+  const json = JSON.parse(JSON.stringify(layer));
+  assert.deepEqual(json, layer);
+  const s = layer.messages[0].signals[0];
+  assert.deepEqual(Object.keys(s), [
+    'name', 'start', 'len', 'order', 'signed', 'type', 'factor', 'offset', 'min', 'max', 'unit',
+    'mux', 'comment', 'values', 'bits',
+  ]);
+  assert.equal('receivers' in s, false);
+});
+
+test('Windows-1252 bytes are decoded (degree sign as 0xB0)', () => {
+  const bytes = new Uint8Array([...Buffer.from('BO_ 1 A: 8 X\n SG_ T : 0|8@1+ (1,0) [0|0] "'), 0xb0, ...Buffer.from('C" X\n')]);
+  const dbc = parseDbc(decodeDbcBytes(bytes));
+  assert.equal(dbc.messages[0].signals[0].unit, '°C');
+});
+
+test('extended IDs, Motorola, multiplexing, value tables, float types', () => {
+  const text = [
+    'VERSION "1.2"',
+    '',
+    'NS_ :',
+    '\tCM_',
+    '\tSIG_VALTYPE_',
+    '',
+    'BS_:',
+    'BU_: ECU DASH',
+    '',
+    'BO_ 2566844926 Ext_Msg: 8 ECU',
+    ' SG_ Mode M : 0|8@1+ (1,0) [0|0] "" DASH',
+    ' SG_ A m0 : 8|16@1- (0.5,-10) [0|0] "bar" DASH',
+    ' SG_ B m1 : 15|12@0+ (1,0) [0|4095] "" DASH',
+    '',
+    'BO_ 100 Floats: 8 ECU',
+    ' SG_ F32 : 0|32@1- (1,0) [0|0] "" DASH',
+    ' SG_ Gear : 32|4@1+ (1,0) [0|15] "" DASH',
+    '',
+    'BO_ 3221225472 VECTOR__INDEPENDENT_SIG_MSG: 0 Vector__XXX',
+    ' SG_ Orphan : 0|8@1+ (1,0) [0|0] "" Vector__XXX',
+    '',
+    'CM_ BO_ 100 "Float test";',
+    'CM_ "network comment";',
+    'BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;',
+    'BA_ "GenMsgCycleTime" BO_ 100 20;',
+    'VAL_ 100 Gear 0 "N" 1 "1st" 2 "2nd" ;',
+    'VAL_TABLE_ Gears 0 "N" 1 "1st";',
+    'SIG_VALTYPE_ 100 F32 : 1;',
+    '',
+  ].join('\r\n');
+  const dbc = parseDbc(text);
+  assert.equal(dbc.version, '1.2');
+  assert.deepEqual(dbc.warnings, []);
+  assert.equal(dbc.messages.length, 2, 'independent pseudo-message is dropped');
+
+  const ext = msg(dbc, 0x18fef1fe, true);
+  assert.ok(ext, 'extended message');
+  assert.equal(ext.tx, 'ECU');
+  assert.deepEqual(sig(ext, 'Mode').mux, { role: 'multiplexor' });
+  assert.deepEqual(sig(ext, 'A').mux, { switch: 'Mode', value: 0 });
+  assert.equal(sig(ext, 'A').offset, -10);
+  const b = sig(ext, 'B');
+  assert.equal(b.order, 'motorola');
+  assert.deepEqual(b.mux, { switch: 'Mode', value: 1 });
+  assert.deepEqual(b.receivers, ['DASH']);
+
+  const f = msg(dbc, 100);
+  assert.equal(f.comment, 'Float test');
+  assert.equal(sig(f, 'F32').type, 'float32');
+  assert.equal(sig(f, 'Gear').type, 'int');
+  assert.deepEqual(sig(f, 'Gear').values, { 0: 'N', 1: '1st', 2: '2nd' });
+});
+
+test('broken non-signal statements become warnings, broken signals are errors', () => {
+  const ok = parseDbc('BO_ 1 A: 8 X\n SG_ S : 0|8@1+ (1,0) [0|0] "" X\nVAL_ 1 S 0 "x" garbage garbage;\nCM_ SG_ 1 S "hi";\n');
+  assert.equal(ok.messages[0].signals[0].comment, 'hi');
+  // "garbage" after the values ends the value list; the rest of the statement is skipped.
+  assert.deepEqual(ok.messages[0].signals[0].values, { 0: 'x' });
+
+  const bad = parseDbc('BO_ 1 A: 8 X\nSIG_VALTYPE_ 1 ;\nCM_ SG_ 1 S "after";\n');
+  assert.equal(bad.warnings.length, 1);
+  assert.match(bad.warnings[0], /SIG_VALTYPE_/);
+
+  assert.throws(() => parseDbc('BO_ 1 A: 8 X\n SG_ S : 0|8@2+ (1,0) [0|0] "" X\n'), /byte order/);
+  assert.throws(() => parseDbc('BO_ 1 A: 8 X\n SG_ S : 0|0@1+ (1,0) [0|0] "" X\n'), /length/);
+  assert.throws(() => parseDbc(' SG_ S : 0|8@1+ (1,0) [0|0] "" X\n'), /outside a message/);
+});
+
+test('escaped quotes in strings', () => {
+  const dbc = parseDbc('BO_ 1 A: 8 X\n SG_ S : 0|8@1+ (1,0) [0|0] "" X\nCM_ SG_ 1 S "say \\"hi\\"";\n');
+  assert.equal(dbc.messages[0].signals[0].comment, 'say "hi"');
+});
+
+test('extractBitDescriptions', () => {
+  assert.equal(extractBitDescriptions(null), null);
+  assert.equal(extractBitDescriptions('just text'), null);
+  assert.equal(extractBitDescriptions('0 - only one'), null);
+  assert.deepEqual(extractBitDescriptions('bit 3: Lambda\nBit 12 = Knock'), { 3: 'Lambda', 12: 'Knock' });
+});

@@ -1,0 +1,43 @@
+#pragma once
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "app/runtime.h"
+#include "dashcore/layout.h"
+#include "display_driver.h"
+#include "widgets/status_widget.h"
+#include "widgets/value_widget.h"
+
+// Draws the active page: picks its layout from the registry, assigns values to the slots,
+// creates the shared widgets and keeps them up to date. Rebuilds itself when the profile
+// or screen config changes, and moves the whole picture a few pixels now and then against
+// AMOLED burn-in.
+class LayoutEngine {
+public:
+    bool begin(DisplayDriver& display);
+    void update(uint32_t nowMs);
+
+private:
+    struct Item {
+        ValueWidget widget;
+        size_t slot = 0;
+        std::string label;
+        std::string unit;
+        std::string sample;
+    };
+
+    void rebuild();
+    void updateStatus(uint32_t nowMs, bool force);
+
+    DisplayDriver* display_ = nullptr;
+    std::shared_ptr<const app::Runtime> rt_;
+    uint32_t generation_ = 0;
+    bool built_ = false;
+    const dash::Layout* layout_ = nullptr;
+    std::vector<std::unique_ptr<Item>> items_;
+    StatusWidget status_;
+    size_t shiftIndex_ = 0;
+    uint32_t lastShiftMs_ = 0;
+};

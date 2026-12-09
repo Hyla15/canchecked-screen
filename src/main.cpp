@@ -1,0 +1,94 @@
+// CAN dashboard firmware: read-only display of live ECU data (ME442 first).
+//
+// All work happens in FreeRTOS tasks (see src/tasks/). setup() only loads the
+// configuration, prints a boot report and starts the tasks.
+
+#include <Arduino.h>
+#include <esp_chip_info.h>
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
+
+#include "app/app_state.h"
+#include "app/runtime.h"
+#include "config/device_config.h"
+#include "storage/profile_store.h"
+#include "tasks/tasks.h"
+
+#ifndef FW_VERSION
+#define FW_VERSION "0.0.0-unknown"
+#endif
+
+namespace {
+
+void printPartitions() {
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    esp_partition_iterator_t it =
+        esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
+    while (it != nullptr) {
+        const esp_partition_t* p = esp_partition_get(it);
+        Serial.printf("  %-9s 0x%06lx %6lu KB%s\n", p->label, (unsigned long)p->address,
+                      (unsigned long)(p->size / 1024), p == running ? "  <- running" : "");
+        it = esp_partition_next(it);
+    }
+    esp_partition_iterator_release(it);
+}
+
+void printBootReport(const DeviceConfig& cfg, bool fsOk) {
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    Serial.println();
+    Serial.println("=== CAN dashboard ===");
+    Serial.printf("Firmware: %s (built %s %s)\n", FW_VERSION, __DATE__, __TIME__);
+    Serial.printf("Chip:     %s rev %u, %u cores, %lu MHz\n", ESP.getChipModel(),
+                  unsigned(chip.revision), unsigned(chip.cores),
+                  (unsigned long)ESP.getCpuFreqMHz());
+    Serial.printf("Flash:    %lu MB, PSRAM: %lu KB\n",
+                  (unsigned long)(ESP.getFlashChipSize() / (1024 * 1024)),
+                  (unsigned long)(ESP.getPsramSize() / 1024));
+    Serial.println("Partitions:");
+    printPartitions();
+    Serial.printf("LittleFS: %s\n", fsOk ? "mounted" : "NOT mounted (using defaults)");
+    config::print(cfg, Serial);
+}
+
+void loadProfile(bool fsOk) {
+    std::string log;
+    if (fsOk) profiles::ensureSeeded(log);
+    if (!log.empty()) Serial.printf("Profiles: %s\n", log.c_str());
+    std::string err;
+    if (!app::reloadRuntime(err)) Serial.printf("Profile:  NOT loaded: %s\n", err.c_str());
+    auto rt = app::runtime();
+    const dash::ProfileRuntime& p = rt->profile;
+    Serial.printf("Profile:  %s%s, %u values, CAN %lu kbit/s %s\n", p.meta.name.c_str(),
+                  rt->profileFromSeed ? " (built-in copy)" : "", unsigned(p.catalog.size()),
+                  (unsigned long)(p.meta.bitrate / 1000), p.meta.autoBitrate ? "auto" : "fixed");
+    Serial.printf("Screen:   page %u of %u, layout '%s'\n", unsigned(rt->screen.activePage + 1),
+                  unsigned(rt->screen.pages.size()), rt->screen.page().layout.c_str());
+}
+
+}  // namespace
+
+void setup() {
+    Serial.begin(115200);
+    // Native USB: give a serial monitor a moment to attach so the boot report is visible.
+    const uint32_t t0 = millis();
+    while (!Serial && millis() - t0 < 1500) delay(10);
+
+    const bool fsOk = config::mountFs();
+    DeviceConfig cfg;
+    config::load(cfg);
+    app::init(cfg);
+    printBootReport(cfg, fsOk);
+    loadProfile(fsOk);
+
+    tasks::startSerialLog();
+    tasks::startCan();
+    tasks::startDisplay();
+    tasks::startConsole();
+    Serial.println("Type 'help' for commands.");
+}
+
+void loop() {
+    // Nothing to do here: the Arduino loop task is not needed.
+    vTaskDelete(nullptr);
+}

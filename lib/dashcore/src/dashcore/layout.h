@@ -1,0 +1,119 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "channels.h"
+#include "screen_config.h"
+#include "value_catalog.h"
+#include "viewport.h"
+
+// Screen layouts. A layout only decides geometry: where each slot goes on a given screen.
+// The shared widgets (src/display/widgets) draw the values, handle "--" for stale data
+// and redraw only what changed, so a new layout is one source file in layouts/ that
+// registers itself with DASH_REGISTER_LAYOUT.
+
+namespace dash {
+
+enum class WidgetKind : uint8_t {
+    BigValue,  // the main number, optionally with a bar
+    Value,     // a normal value with label and unit
+};
+
+struct LayoutSlotSpec {
+    const char* name;
+    WidgetKind kind;
+    std::vector<Channel> preferred;  // automatic assignment takes the first one available
+};
+
+enum class SettingType : uint8_t { Bool, Int, Float };
+
+struct SettingSpec {
+    const char* key;
+    const char* label;
+    SettingType type;
+    double defaultValue;
+    double min;
+    double max;
+};
+
+struct LayoutMeta {
+    const char* id;           // stable, used in display.json
+    const char* name;
+    const char* description;
+    bool supportsRound;
+    bool supportsRect;
+    uint16_t minWidth;
+    uint16_t minHeight;
+    std::vector<LayoutSlotSpec> slots;
+    std::vector<SettingSpec> settings;
+    int order;                // position in lists
+};
+
+struct LayoutPlacement {
+    std::vector<Rect> slots;  // one per LayoutMeta::slots entry; empty = not shown
+    Rect status;              // CAN status line; empty = none
+};
+
+class Layout {
+public:
+    virtual ~Layout() = default;
+    virtual const LayoutMeta& meta() const = 0;
+
+    // Places the slots on the screen. `used[i]` tells whether slot i has a value; layouts
+    // give the space of unused slots to the others. All rects are even-aligned (AMOLED)
+    // and stay inside the visible area with room for a 2-pixel shift (burn-in).
+    virtual LayoutPlacement arrange(const Viewport& vp, const LayoutSettings& settings,
+                                    const std::vector<bool>& used) const = 0;
+
+    bool supports(const Viewport& vp) const;
+    // A setting's value, clamped to its range; the default if not set.
+    double setting(const LayoutSettings& settings, const char* key) const;
+};
+
+class LayoutRegistry {
+public:
+    static bool add(const Layout* layout);
+    static const Layout* find(const std::string& id);
+    static std::vector<const Layout*> all();  // by order, then id
+    static std::vector<const Layout*> compatible(const Viewport& vp);
+};
+
+// Registers a layout class at start-up. dashcore is linked without an archive
+// (library.json "libArchive": false), so the registration is never dropped by the linker.
+#define DASH_REGISTER_LAYOUT(Type)                                                   \
+    namespace {                                                                      \
+    const Type kLayoutInstance_##Type;                                               \
+    [[maybe_unused]] const bool kLayoutRegistered_##Type =                           \
+        ::dash::LayoutRegistry::add(&kLayoutInstance_##Type);                        \
+    }
+
+// --- Assigning values to slots -------------------------------------------------------
+
+struct AssignedValue {
+    int slot = -1;         // value-table slot (index in the catalog); -1 = empty
+    int screenValue = -1;  // index in ScreenConfig::values, for label/unit overrides
+};
+
+// Which value goes into each layout slot.
+//  - Explicit (page.assign): the listed keys, in slot order.
+//  - Automatic: first every slot gets its preferred channel if available, then the
+//    remaining slots are filled with the remaining enabled values in list order.
+// Disabled values and values the profile cannot decode are skipped in automatic mode.
+std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig& page,
+                                        const ScreenConfig& screen, const ValueCatalog& catalog);
+
+struct ValueDisplay {
+    std::string label;
+    std::string unit;
+    uint8_t decimals = 0;
+    std::string sample;  // widest text the widget must fit, e.g. "-188" or "88.8"
+};
+
+// Label, unit and decimals for an assigned value: catalog defaults with the screen
+// config's overrides applied.
+ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
+                        const ValueCatalog& catalog);
+
+}  // namespace dash

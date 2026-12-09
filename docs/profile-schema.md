@@ -1,0 +1,271 @@
+# Profile and screen configuration format (schema 1)
+
+A **profile** describes one ECU: which CAN messages it sends and which signal means what.
+The **screen configuration** describes what the dashboard shows. The two are independent:
+the screen refers to *logical channels* (`rpm`, `clt`, ...) where possible, so switching
+to another ECU keeps the screen setup working.
+
+All files are UTF-8 JSON on the LittleFS partition. Every file has a `schema` number.
+A firmware refuses files with a higher number than it knows, so it never misreads them.
+Older numbers are migrated on load; the hooks are in `src/storage/profile_store.cpp` and
+`lib/dashcore/src/dashcore/screen_config.cpp`.
+
+## Files on the device
+
+```
+/config/device.json            hardware: pins, panel, CAN mode (src/config/device_config.h)
+/config/display.json           screen configuration (this document, below)
+/profiles/index.json           list of profiles and the active one
+/profiles/<id>/profile.json    meta data and CAN settings
+/profiles/<id>/source.dbc      layer 1: the uploaded DBC, byte for byte
+/profiles/<id>/signals.json    layer 2: signal definitions read from the DBC
+/profiles/<id>/mapping.json    layer 3: logical channels, overrides, manual signals
+```
+
+The firmware has the seed profiles from `profiles/` in the repository built in. They are
+written on first start, when `/profiles/index.json` does not exist yet. If the stored
+active profile cannot be read, the firmware uses its built-in copy and says so in the log
+and in `profile`.
+
+### index.json
+
+```json
+{ "schema": 1, "active": "me442", "profiles": [ { "id": "me442", "name": "ME442 (MX-5 NB)" } ] }
+```
+
+Profile ids use `a-z`, `0-9`, `_` and `-`, with at most 32 characters.
+
+## Layer 1: source.dbc
+
+This is the original file, stored unchanged. Every other layer can be derived from it
+again, and a newer parser can re-read it.
+
+## Layer 2: signals.json
+
+This layer is made by the DBC parser in the browser (`web/js/dbc/parser.js`), so the
+device never parses DBC text. It holds the definitions as the DBC states them, with
+nothing corrected.
+
+```json
+{
+  "schema": 1,
+  "messages": [
+    {
+      "id": 772, "ext": false, "name": "ME1_5", "dlc": 8, "tx": "", "mode": "broadcast",
+      "comment": null,
+      "signals": [
+        {
+          "name": "CLT", "start": 32, "len": 16, "order": "intel", "signed": true,
+          "type": "int", "factor": 0.1, "offset": 0, "min": null, "max": null,
+          "unit": "deg C", "mux": null, "comment": null, "values": null, "bits": null
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Message fields:**
+
+| Field | Meaning |
+|---|---|
+| `id`, `ext` | Identifier without the DBC's bit 31. `ext: true` means a 29-bit identifier. The same number in a standard and an extended frame is two different messages. |
+| `dlc` | Length in bytes from the DBC. Frames may be shorter: a signal that does not fit in the received frame is skipped. |
+| `tx` | Sending node; `Vector__XXX` becomes `""`. |
+| `mode` | `broadcast` only. `poll` (request/response) is reserved for later. |
+| `comment` | `CM_ BO_` text, or `null`. |
+
+**Signal fields:**
+
+| Field | Meaning |
+|---|---|
+| `start`, `len` | Exactly as in the DBC. `intel`: `start` is the least significant bit. `motorola`: `start` is the most significant bit in the DBC "sawtooth" numbering, where bit 7 is the MSB of byte 0 and bit 8 is the LSB of byte 1. |
+| `order` | `intel` (`@1`) or `motorola` (`@0`). |
+| `signed` | `@…-` in the DBC. |
+| `type` | `int`, `float32` or `float64` (`SIG_VALTYPE_` 1 or 2; the length must be 32 or 64). |
+| `factor`, `offset` | physical = raw × factor + offset |
+| `min`, `max` | The DBC range. `[0\|0]` in the DBC means "not given" and is stored as `null`. A range is never used to clamp values. |
+| `unit` | As written in the DBC (`deg C`, `kph`, ...). The display unit is derived from it (`°C`, `km/h`). |
+| `mux` | `null`; `{"role":"multiplexor"}`; or `{"switch":"Mode","value":3}`. A multiplexed signal is only present when the multiplexor has that value. Extended multiplexing (`SG_MUL_VAL_`) is not supported, and the parser warns about it. |
+| `comment` | `CM_ SG_` text, which may span several lines. |
+| `values` | Value table from `VAL_`, for example `{"0":"N","1":"1st"}`. |
+| `bits` | Bit descriptions taken from the comment when at least two lines look like `0 - Oil Temperature` or `bit 3: Lambda`, for example `{"0":"Oil Temperature", ...}`. |
+
+The device reads this file one message at a time (`dash::loadSignals`). It keeps only the
+signals that are mapped or shown, so its memory use does not grow with the DBC's size.
+
+## Layer 3: mapping.json
+
+```json
+{
+  "schema": 1,
+  "channels": {
+    "rpm": { "msg": 768, "ext": false, "signal": "RPM", "auto": false, "convert": null },
+    "clt": { "msg": 772, "ext": false, "signal": "CLT", "auto": false,
+             "convert": { "from": "K", "to": "degC", "scale": 1, "offset": -273.15 } }
+  },
+  "overrides": [
+    { "msg": 772, "ext": false, "signal": "CLT", "set": { "factor": 0.1 } }
+  ],
+  "manual": [
+    { "msg": 900, "ext": false, "signal": "Boost", "dlc": 2,
+      "def": { "start": 7, "len": 16, "order": "motorola", "signed": false,
+               "factor": 0.1, "offset": 0, "unit": "kPa" } }
+  ],
+  "snapshot": {
+    "clt": { "msg": 772, "ext": false, "signal": "CLT", "start": 32, "len": 16, "order": "intel",
+             "signed": true, "type": "int", "factor": 0.1, "offset": 0, "unit": "deg C" }
+  }
+}
+```
+
+- **A signal is always identified by `msg` + `ext` + `signal`.** Signal names repeat
+  across messages; ME1_4 has `Vehicle_Speed` in both 773 and 832.
+- **`channels`:** maps a logical channel to a signal.
+  - `auto` says whether automatic mapping (phase 4) chose it.
+  - `convert` is an affine conversion applied after decoding: `value × scale + offset`.
+    `from` and `to` are for display only. Every conversion needed (K→°C, °F→°C, psi→kPa,
+    λ→AFR) is affine.
+  - Unknown channel ids are ignored with a warning.
+- **`overrides`:** change single fields of a signal (`start`, `len`, `order`, `signed`,
+  `type`, `factor`, `offset`, `unit`). The original stays in `signals.json`, so an
+  override can always be reverted.
+- **`manual`:** signals that are not in the DBC. A manual signal with the same reference
+  as a DBC signal takes precedence.
+- **`snapshot`:** the definition of each mapped signal at the moment it was mapped. When a
+  new DBC is uploaded, comparing against the snapshot shows "defined differently" or "no
+  longer exists" (phase 4).
+
+### profile.json
+
+```json
+{
+  "schema": 1, "id": "me442", "name": "ME442 (MX-5 NB)",
+  "createdAt": "2026-12-07T22:15:15Z", "updatedAt": "2026-12-07T22:15:15Z",
+  "source": { "fileName": "ME1_4.dbc", "size": 3285, "sha256": "…", "version": "" },
+  "can": { "bitrate": 500000, "bitrateMode": "auto" }
+}
+```
+
+The CAN bitrate belongs to the ECU, so it is stored in the profile.
+
+- `bitrateMode: "auto"` probes 500k, 1M and 250k in listen-only mode at start. If that
+  fails, it falls back to `bitrate`.
+- `"fixed"` always uses `bitrate`.
+- The console command `bitrate` changes the active profile.
+
+## Value keys
+
+The screen configuration and the value catalog use one text key per value:
+
+| Key | Meaning |
+|---|---|
+| `rpm`, `clt`, … | logical channel (list below) |
+| `768:RPM` | signal `RPM` in the standard frame 768 (decimal) |
+| `x419360254:Name` | signal `Name` in the extended frame 419360254 |
+
+## Logical channels
+
+| id | Label | Unit | Decimals | Plausible range |
+|---|---|---|---|---|
+| `rpm` | RPM | | 0 | 0 … 12000 |
+| `tps` | TPS | % | 0 | −5 … 105 |
+| `map` | MAP | kPa | 0 | 0 … 400 |
+| `clt` | CLT | °C | 0 | −40 … 150 |
+| `iat` | IAT | °C | 0 | −40 … 120 |
+| `afr` | AFR | | 1 | 6 … 25 |
+| `lambda` | Lambda | λ | 2 | 0.4 … 1.7 |
+| `afr_target` | AFR tgt | | 1 | 6 … 25 |
+| `batt` | Batt | V | 1 | 6 … 18 |
+| `ign_adv` | Ign | ° | 1 | −30 … 60 |
+| `oil_press` | Oil P | kPa | 0 | 0 … 1200 |
+| `oil_temp` | Oil T | °C | 0 | −40 … 170 |
+| `fuel_press` | Fuel P | kPa | 0 | 0 … 1000 |
+| `egt1` | EGT | °C | 0 | −40 … 1250 |
+| `gear` | Gear | | 0 | 0 … 8 |
+| `speed` | Speed | km/h | 0 | 0 … 300 |
+| `protection_flags` | Prot | | 0 | bit mask |
+
+The plausible range catches a wrong DBC or wrong scaling. It is not meant to judge the
+engine. The source is `lib/dashcore/src/dashcore/channels.cpp`.
+
+## Screen configuration: /config/display.json
+
+```json
+{
+  "schema": 1,
+  "values": [
+    { "key": "rpm" },
+    { "key": "clt", "label": "Water" },
+    { "key": "774:Knock_Evs_Cnt", "label": "Knock", "enabled": false, "decimals": 0 }
+  ],
+  "pages": [
+    { "layout": "big1small4", "assign": "auto", "settings": { "bigBar": 1, "barMax": 7500 } },
+    { "layout": "grid6", "assign": ["rpm", "clt", "", "774:Knock_Evs_Cnt"], "settings": {} }
+  ],
+  "activePage": 0,
+  "pixelShift": true
+}
+```
+
+If the file is missing, the defaults apply.
+
+- **Defaults:** every channel in the order `rpm, clt, afr, batt, oil_temp, oil_press, iat,
+  map, tps, speed, gear, ign_adv, afr_target, fuel_press, egt1, lambda`, and the pages
+  `big1small4` and `grid6`.
+- **`values`:** the values that may be shown, in order of importance. `label`, `unit` and
+  `decimals` override the defaults. A channel that the active profile does not provide is
+  allowed: it is skipped, or shows `--` when it is assigned explicitly.
+- **`assign`:**
+  - `"auto"`: each layout slot first gets its preferred channel. The remaining slots are
+    filled with the enabled values in list order, skipping values the profile cannot
+    decode.
+  - A list: one key per slot, in slot order. `""` leaves a slot empty; layouts give the
+    space of empty slots to the others.
+- **`settings`:** numbers, with booleans as 0/1. Unknown keys are kept.
+- **`pixelShift`:** moves the picture in 2-pixel steps every 3 minutes, against AMOLED
+  burn-in.
+
+## Layouts
+
+A layout only decides geometry. The shared widgets draw the values, show `--` for missing
+or stale data, and redraw only what changed. A new layout is one file in
+`lib/dashcore/src/dashcore/layouts/` with `DASH_REGISTER_LAYOUT`.
+
+| id | Name | Slots (preferred channels) | Settings |
+|---|---|---|---|
+| `big1small4` | One big + four small | big (rpm), small1 (clt), small2 (afr, lambda), small3 (batt), small4 (oil_temp, iat) | `bigBar` (0/1, default 1), `barMin` (0), `barMax` (7500) |
+| `grid6` | Grid | six cells (rpm, clt, afr/lambda, batt, oil_temp, oil_press/iat) | none |
+
+Both layouts support round and rectangular screens of 200×160 pixels or more.
+
+**Round screens:** each row is as wide as the circle allows at that height.
+
+**`big1small4`:**
+- portrait and round: small values in rows of two below the big value;
+- landscape: beside it.
+
+**`grid6`:**
+- portrait and round: up to 3 values in one column, more in rows of 2;
+- landscape: up to 3 in one row, more in 2 rows.
+
+The native tests (`test/test_layout`) check every combination of used slots on six screen
+types. Every rect must be even-aligned, inside the visible area (also after the 2-pixel
+shift) and free of overlap.
+
+## Numbers
+
+ArduinoJson 7 stores numbers with few digits as `float` and rounds the last bit
+imprecisely, for example `0.05` becomes 0.049999997. The firmware reads profile numbers
+with `dash::jsonNumber`, which recovers every decimal with up to 6 significant digits
+exactly. That covers DBC factors and offsets. Values in the value table are `float`.
+
+## Seed profile and tests
+
+- **`profiles/me442/`:** generated from `test/fixtures/ME1_4.dbc` by
+  `node tools/make_profile.mjs`. The channel table is in `tools/profiles/me442.mjs`.
+  `node tools/make_profile.mjs --check` and the JS tests fail when the committed files are
+  out of date.
+- **`test/fixtures/decode_vectors.json`:** shared test vectors with expected values worked
+  out by hand. The JS decoder (`test/js/`) and the C++ decoder (`test/test_profile`) must
+  both produce them. They include all ME442 channels from real frame layouts.

@@ -1,0 +1,13 @@
+{
+  "name": "can-checked-screen",
+  "private": true,
+  "type": "module",
+  "description": "Browser code and tools for the CAN dashboard. No runtime dependencies.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"test/js/*.test.mjs\"",
+    "profile:me442": "node tools/make_profile.mjs"
+  }
+}
