@@ -1,5 +1,5 @@
 {
-  "name": "can-checked-screen",
+  "name": "canchecked-screen",
   "private": true,
   "type": "module",
   "description": "Browser code and tools for the CAN dashboard. No runtime dependencies.",
