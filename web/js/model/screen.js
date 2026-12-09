@@ -210,3 +210,55 @@ export function slotLabel(name, kind) {
   const text = word.charAt(0).toUpperCase() + word.slice(1);
   return m ? `${text} ${m[2]}` : text;
 }
+
+// Alerts per value (display.json values[].alerts), as lib/dashcore/screen_config.
+export const MAX_ALERTS = 4;
+export const ALERT_STYLES = [
+  { value: 'number', label: 'Number in colour' },
+  { value: 'background', label: 'Background in colour' },
+  { value: 'flash', label: 'Whole screen flashes' },
+];
+
+export function addAlert(cfg, index) {
+  const v = cfg.values[index];
+  if (!v) return false;
+  v.alerts = v.alerts || [];
+  if (v.alerts.length >= MAX_ALERTS) return false;
+  // A new rule starts as the mildest style; red is the usual alarm colour.
+  v.alerts.push({ when: 'above', limit: 0, style: 'number', color: '#FF0000' });
+  return true;
+}
+
+export function removeAlert(cfg, index, rule) {
+  const v = cfg.values[index];
+  if (!v || !v.alerts || rule < 0 || rule >= v.alerts.length) return false;
+  v.alerts.splice(rule, 1);
+  if (!v.alerts.length) delete v.alerts;
+  return true;
+}
+
+export function setAlert(cfg, index, rule, field, value) {
+  const a = cfg.values[index]?.alerts?.[rule];
+  if (!a) return false;
+  if (field === 'limit') {
+    const n = Number(String(value).replace(',', '.'));
+    if (String(value).trim() === '' || !Number.isFinite(n)) return false;
+    a.limit = n;
+  } else if (field === 'when') {
+    a.when = value === 'below' ? 'below' : 'above';
+  } else if (field === 'style') {
+    if (!ALERT_STYLES.some((s) => s.value === value)) return false;
+    a.style = value;
+  } else if (field === 'color') {
+    if (!/^#[0-9a-fA-F]{6}$/.test(value)) return false;
+    a.color = value.toUpperCase();
+  } else {
+    return false;
+  }
+  return true;
+}
+
+// One line for the value list, e.g. "above 105 · below 10".
+export function alertSummary(alerts) {
+  return (alerts || []).map((a) => `${a.when === 'below' ? 'below' : 'above'} ${a.limit}`).join(', ');
+}

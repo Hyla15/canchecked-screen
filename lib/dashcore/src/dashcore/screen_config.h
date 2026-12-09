@@ -16,12 +16,33 @@ namespace dash {
 constexpr int kScreenSchema = 1;
 
 // One value the user wants available on screen, with optional display overrides.
+// How an alert shows, from mild to severe.
+enum class AlertStyle : uint8_t {
+    Number,      // the value's number in the alert colour
+    Background,  // the value's background in the alert colour
+    Flash,       // the whole screen background flashes in the alert colour
+};
+
+const char* alertStyleName(AlertStyle s);
+bool alertStyleFromName(const char* name, AlertStyle& out);
+
+// One alert rule of a value: active while the value is above (or below) the limit.
+struct AlertRule {
+    bool above = true;  // true: value >= limit; false: value <= limit
+    float limit = 0.0f;
+    AlertStyle style = AlertStyle::Number;
+    uint32_t color = 0xFF0000;  // 0xRRGGBB
+};
+
+constexpr size_t kMaxAlertsPerValue = 4;
+
 struct ScreenValue {
     std::string key;    // ValueSource key: "rpm", "768:RPM", "x419360254:Name"
     bool enabled = true;
     std::string label;  // empty: default label
     std::string unit;   // empty: default unit
     int8_t decimals = -1;  // -1: default
+    std::vector<AlertRule> alerts;
 };
 
 // Layout settings: numbers by key (booleans as 0/1). Unknown keys are kept, so a setting

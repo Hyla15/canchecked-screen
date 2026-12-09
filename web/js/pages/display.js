@@ -8,6 +8,9 @@ import {
   ask, debounce, field, h, replace, segmented, svg, switchRow,
 } from '../ui.js';
 import {
+  ALERT_STYLES, MAX_ALERTS, addAlert, alertSummary, removeAlert, setAlert,
+} from '../model/screen.js';
+import {
   DEFAULT_THEME, MAX_PAGES, REFRESH_MAX, addPage, addValue, addableValues, canonical, clampRefresh,
   clone, movePage, moveItem, refreshText, removePage, removeValue, sameConfig, setAuto,
   setSlot, setValueEnabled, setValueOverride, slotLabel, switchLayout, valueDisplay,
@@ -421,7 +424,8 @@ export async function mount(view, ctx) {
         h('button', {
           class: 'ghost grow', style: { textAlign: 'left', padding: '0' }, 'aria-expanded': String(st.openValue === v.key),
           onclick: () => { st.openValue = st.openValue === v.key ? null : v.key; renderValues(); },
-        }, title, h('div', { class: 'sub' }, `${v.key}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`)),
+        }, title, h('div', { class: 'sub' }, `${v.key}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`),
+        v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts)}`) : null),
         h('label', { class: 'switch' }, toggle));
       item.append(head);
       if (st.openValue === v.key) {
@@ -436,6 +440,7 @@ export async function mount(view, ctx) {
           field('Label', label, 'Empty: the name from the profile.'),
           field('Unit', unit),
           field('Decimals', dec),
+          alertsEditor(i, disp.unit),
           h('div', { class: 'row' },
             h('button', { class: 'small', disabled: i === 0, onclick: () => { moveItem(d.values, i, -1); changed({ values: true }); } }, '↑ Earlier'),
             h('button', { class: 'small', disabled: i === d.values.length - 1, onclick: () => { moveItem(d.values, i, 1); changed({ values: true }); } }, '↓ Later'),
@@ -480,6 +485,47 @@ export async function mount(view, ctx) {
       h('div', { class: 'list' }, rows),
       h('div', { style: { marginTop: '12px' } }, addSel));
     valuesHost.open = open;
+  }
+
+  // Alert rules of value `i`: above/below a limit, how it shows, which colour.
+  function alertsEditor(i, unit) {
+    const d = st.draft;
+    const box = h('div', { class: 'stack' });
+    const edited = () => changed({ pages: false, editor: false });
+    const draw = () => {
+      const v = d.values[i];
+      const list = (v && v.alerts) || [];
+      replace(box,
+        h('h3', null, 'Alerts'),
+        list.length ? null : h('p', { class: 'small muted' }, 'Colour the number, colour the background, or flash the whole screen when this value is too high or too low.'),
+        list.map((a, j) => {
+          const when = h('select', { 'aria-label': 'When', onchange: () => { setAlert(d, i, j, 'when', when.value); edited(); } },
+            h('option', { value: 'above', selected: a.when !== 'below' }, 'Above'),
+            h('option', { value: 'below', selected: a.when === 'below' }, 'Below'));
+          const limit = h('input', {
+            type: 'number', step: 'any', value: String(a.limit), 'aria-label': 'Limit',
+            oninput: () => {
+              const ok = setAlert(d, i, j, 'limit', limit.value);
+              limit.style.outline = ok ? '' : '2px solid var(--danger)';
+              if (ok) edited();
+            },
+          });
+          const style = h('select', { 'aria-label': 'How it shows', onchange: () => { setAlert(d, i, j, 'style', style.value); edited(); } },
+            ALERT_STYLES.map((s) => h('option', { value: s.value, selected: s.value === a.style }, s.label)));
+          const color = h('input', { type: 'color', value: (a.color || '#FF0000').toLowerCase(), 'aria-label': 'Alert colour',
+            oninput: () => { setAlert(d, i, j, 'color', color.value); edited(); } });
+          return h('div', { class: 'alert-rule' },
+            h('div', { class: 'row' }, when, limit, unit ? h('span', { class: 'muted' }, unit) : null),
+            h('div', { class: 'row' }, style),
+            h('div', { class: 'row' }, color, h('span', { class: 'grow small muted' }, 'Colour'),
+              h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
+        }),
+        list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
+        list.length ? h('p', { class: 'small muted' }, 'Works on every page, whichever page is shown. An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. When several alerts are on, the strongest wins: flash, then background, then number.') : null,
+        v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
+    };
+    draw();
+    return box;
   }
 
   function renderLook() {

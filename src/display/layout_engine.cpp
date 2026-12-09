@@ -50,6 +50,16 @@ void LayoutEngine::rebuild() {
     const dash::ScreenConfig& screen = rt_->screen;
     const uint16_t background = dash::toRgb565(screen.theme.background);
     display_->fill(background);
+    themeBg_ = background;
+    shownBg_ = background;
+
+    // Alerts cover every value with rules, also those on other pages: a flash shows on
+    // whatever page is up.
+    alerts_.configure(screen.values);
+    alertSlots_.assign(screen.values.size(), -1);
+    for (size_t i = 0; i < screen.values.size(); ++i) {
+        if (alerts_.hasRules(i)) alertSlots_[i] = rt_->profile.catalog.findKey(screen.values[i].key);
+    }
 
     const dash::PageConfig& page = screen.page();
     layout_ = dash::LayoutRegistry::find(page.layout);
@@ -82,12 +92,15 @@ void LayoutEngine::rebuild() {
         const dash::ValueDisplay d = dash::displayFor(assigned[i], screen, rt_->profile.catalog);
         auto item = std::make_unique<Item>();
         item->slot = size_t(assigned[i].slot);
+        item->screenValue = assigned[i].screenValue;
         item->label = d.label;
         item->unit = d.unit;
         item->sample = d.sample;
         const Rect r = dash::offsetRect(placement.slots[i], dx, dy);
+        const ValueWidget::Style style = styleFor(meta.slots[i].kind, r, screen.theme);
+        item->baseValue = style.valueColor;
         item->widget.setup(gfx, r, item->label.c_str(), item->unit.c_str(), d.decimals,
-                           item->sample.c_str(), styleFor(meta.slots[i].kind, r, screen.theme));
+                           item->sample.c_str(), style);
         const bool big = meta.slots[i].kind == dash::WidgetKind::BigValue;
         item->smoother.setInterval(big ? 0 : dash::refreshIntervalMs(screen.refresh));
         if (big) {
@@ -126,9 +139,38 @@ void LayoutEngine::update(uint32_t nowMs) {
         force = true;
     }
 
+    // Alerts react to the raw readings, not to the averaged ones.
+    for (size_t i = 0; i < alertSlots_.size(); ++i) {
+        if (alertSlots_[i] < 0) continue;
+        alerts_.update(i, app::values.read(size_t(alertSlots_[i]), nowMs, app::kStaleAfterMs), nowMs);
+    }
+    uint32_t flashRgb = 0;
+    const bool flashing = alerts_.flash(flashRgb) && dash::flashOn(nowMs);
+    const uint16_t pageBg = flashing ? dash::toRgb565(flashRgb) : themeBg_;
+    if (pageBg != shownBg_) {
+        shownBg_ = pageBg;
+        display_->fill(pageBg);
+        status_.setBackground(pageBg);
+        force = true;
+    }
+
     for (auto& item : items_) {
+        const dash::AlertState a =
+            item->screenValue >= 0 ? alerts_.state(size_t(item->screenValue)) : dash::AlertState{};
+        uint16_t value = item->baseValue;
+        uint16_t bg = pageBg;
+        if (a.active) {
+            const uint16_t c = dash::toRgb565(a.color);
+            if (a.style == dash::AlertStyle::Background) {
+                bg = c;
+            } else if (a.style == dash::AlertStyle::Number || !flashing) {
+                value = c;  // a flashing value also shows its number in colour between flashes
+            }
+        }
+        if (value == bg) value = bg == item->baseValue ? uint16_t(~bg) : item->baseValue;  // stay readable
+        const bool recolor = item->widget.setColors(value, bg);
         const bool due = item->smoother.feed(app::values.read(item->slot, nowMs, app::kStaleAfterMs), nowMs);
-        if (due || force) item->widget.update(item->smoother.shown(), force);
+        if (due || force || recolor) item->widget.update(item->smoother.shown(), force || recolor);
     }
     updateStatus(nowMs, force);
 }

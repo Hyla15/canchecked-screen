@@ -121,3 +121,23 @@ test('slot labels and reconnect delays', () => {
   assert.equal(slotLabel('gauge', 'value'), 'Gauge');
   assert.deepEqual([0, 1, 2, 3, 10].map(reconnectDelay), [500, 1000, 2000, 4000, 4000]);
 });
+
+test('alerts per value', async () => {
+  const { addAlert, removeAlert, setAlert, alertSummary, MAX_ALERTS } = await import('../../web/js/model/screen.js');
+  const cfg = config();
+  for (let i = 0; i < MAX_ALERTS; i++) assert.ok(addAlert(cfg, 1));
+  assert.equal(addAlert(cfg, 1), false, 'at most 4 per value');
+  assert.ok(setAlert(cfg, 1, 0, 'limit', '105,5'));
+  assert.equal(cfg.values[1].alerts[0].limit, 105.5);
+  assert.equal(setAlert(cfg, 1, 0, 'limit', ''), false, 'an empty limit keeps the old one');
+  assert.equal(setAlert(cfg, 1, 0, 'limit', 'abc'), false);
+  assert.ok(setAlert(cfg, 1, 1, 'when', 'below'));
+  assert.ok(setAlert(cfg, 1, 1, 'style', 'flash'));
+  assert.equal(setAlert(cfg, 1, 1, 'style', 'buzzer'), false);
+  assert.ok(setAlert(cfg, 1, 1, 'color', '#00ff00'));
+  assert.equal(cfg.values[1].alerts[1].color, '#00FF00');
+  assert.equal(setAlert(cfg, 1, 1, 'color', 'green'), false);
+  assert.equal(alertSummary(cfg.values[1].alerts.slice(0, 2)), 'above 105.5, below 0');
+  for (let i = 0; i < MAX_ALERTS; i++) assert.ok(removeAlert(cfg, 1, 0));
+  assert.equal(cfg.values[1].alerts, undefined, 'no empty list left in display.json');
+});

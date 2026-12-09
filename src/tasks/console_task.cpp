@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
+#include <esp_wifi.h>
 
 #include "app/app_state.h"
 #include "app/runtime.h"
@@ -44,6 +45,7 @@ void printHelp() {
         "  offset <x> <y> | auto        display RAM offset (reboots)\n"
         "  wifi                         Wi-Fi status, with the access point password\n"
         "  wifi reset                   default access point (MX5-Dash), home network off\n"
+        "  wifi scan                    list the networks the dashboard can see\n"
         "  reboot                       restart the dashboard");
 }
 
@@ -154,6 +156,45 @@ void printWifi() {
     } else {
         Serial.printf("Network:      '%s' %s %s%s\n", s.staSsid.c_str(), net::staStateName(s.sta),
                       s.staIp.c_str(), s.staProblem.empty() ? "" : (" - " + s.staProblem).c_str());
+    }
+    // What the radio itself reports, to tell a settings problem from a radio problem.
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    esp_wifi_get_mode(&mode);
+    uint8_t primary = 0;
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+    esp_wifi_get_channel(&primary, &second);
+    int8_t power = 0;
+    esp_wifi_get_max_tx_power(&power);
+    wifi_config_t ap = {};
+    esp_wifi_get_config(WIFI_IF_AP, &ap);
+    wifi_country_t country = {};
+    esp_wifi_get_country(&country);
+    const char* modeName = mode == WIFI_MODE_AP ? "AP" : mode == WIFI_MODE_STA ? "STA" : mode == WIFI_MODE_APSTA ? "AP+STA" : "off";
+    Serial.printf("Radio:        %s, channel %u, max power %.1f dBm, country %.2s ch %u-%u, AP '%.32s' (%s, hidden %u)\n",
+                  modeName, unsigned(primary), power / 4.0, country.cc, unsigned(country.schan),
+                  unsigned(country.schan + country.nchan - 1), reinterpret_cast<const char*>(ap.ap.ssid),
+                  ap.ap.authmode == WIFI_AUTH_OPEN ? "open" : "WPA2", unsigned(ap.ap.ssid_hidden));
+}
+
+void scanWifi() {
+    net::requestScan();
+    Serial.println("Scanning (a few seconds)...");
+    bool running = true;
+    uint32_t age = 0;
+    std::vector<net::ScanEntry> list;
+    const uint32_t start = millis();
+    delay(500);
+    while (millis() - start < 12000) {
+        list = net::scanResults(running, age);
+        if (!running && age < 15000) break;
+        delay(250);
+    }
+    if (list.empty()) {
+        Serial.println("No networks seen. The radio or its antenna may not work.");
+        return;
+    }
+    for (const net::ScanEntry& e : list) {
+        Serial.printf("  %4d dBm  %s%s\n", int(e.rssi), e.ssid.c_str(), e.open ? "  (open)" : "");
     }
 }
 
@@ -345,6 +386,10 @@ void handle(char* line) {
         if (a1 && strcasecmp(a1, "reset") == 0) {
             std::string err;
             Serial.println(net::resetToDefaults(err) ? "Wi-Fi back to the default access point." : err.c_str());
+            return;
+        }
+        if (a1 && strcasecmp(a1, "scan") == 0) {
+            scanWifi();
             return;
         }
         printWifi();

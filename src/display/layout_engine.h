@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "app/runtime.h"
+#include "dashcore/alerts.h"
 #include "dashcore/layout.h"
 #include "dashcore/value_smoother.h"
 #include "display_driver.h"
@@ -28,6 +29,8 @@ private:
         ValueWidget widget;
         dash::ValueSmoother smoother;  // display.json "refresh"; the big value is never slowed
         size_t slot = 0;
+        int screenValue = -1;     // index in display.json "values" (alert rules), -1: none
+        uint16_t baseValue = 0;   // number colour without an alert
         std::string label;
         std::string unit;
         std::string sample;
@@ -43,6 +46,10 @@ private:
     const dash::Layout* layout_ = nullptr;
     std::vector<std::unique_ptr<Item>> items_;
     StatusWidget status_;
+    dash::AlertEvaluator alerts_;
+    std::vector<int> alertSlots_;  // per display.json value: catalog slot, -1 without rules
+    uint16_t themeBg_ = 0;
+    uint16_t shownBg_ = 0;         // what the screen background is now (flash on or off)
     uint16_t statusText_ = 0xBDF7;
     size_t shiftIndex_ = 0;
     uint32_t lastShiftMs_ = 0;

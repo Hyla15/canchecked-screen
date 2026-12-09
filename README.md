@@ -30,7 +30,7 @@ Nothing needs internet: the page is built into the firmware.
 | Tab | What it does |
 |---|---|
 | **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob, CAN status, demo values. |
-| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). The value list (on/off, label, unit, decimals, order). Refresh speed 0–10, colours, pixel shift, brightness, rotation. Edits stay a draft until Save, also across a reload. |
+| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). The value list (on/off, label, unit, decimals, order) with alerts per value: number in colour, background in colour, or the whole screen flashing. Refresh speed 0–10, colours, pixel shift, brightness, rotation. Edits stay a draft until Save, also across a reload. |
 | **Network** | Optional home network or phone hotspot, for updates from the internet later (phase 3B). Settings of the dashboard's own Wi-Fi. |
 | **Update** | Install `firmware.bin` (from `.pio/build/dash/`). The file is checked first; a new firmware that does not start properly is rolled back by itself. |
 
@@ -90,6 +90,7 @@ hangs.
 | `nav left\|right\|up\|down\|click` | same as the knob: page back/forward, brighter/dimmer |
 | `wifi` | Wi-Fi status, with the dashboard Wi-Fi password |
 | `wifi reset` | dashboard Wi-Fi back to MX5-Dash / mx5dashboard, home network off |
+| `wifi scan` | the networks the dashboard can see (checks the radio and antenna) |
 | `shift on\|off` | pixel shift against AMOLED burn-in |
 | `bright 0-255` | display brightness |
 | `rotate 0\|90\|180\|270` | turn the picture clockwise (reboots); 90 = USB-C at the bottom |

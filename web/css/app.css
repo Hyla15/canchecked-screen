@@ -185,6 +185,11 @@ button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
 .badge.on { background: rgba(77, 163, 255, 0.18); color: #9fcaff; }
 .badge.warn { background: rgba(245, 165, 36, 0.18); color: #ffd58a; }
 
+/* Alert rules */
+.alert-rule { border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: var(--bg); }
+.alert-rule .row + .row { margin-top: 8px; }
+.alert-rule select, .alert-rule input[type="number"] { width: auto; flex: 1 1 110px; min-width: 0; }
+
 /* Layout cards with preview */
 .layouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .layout-card { text-align: left; padding: 10px; height: auto; min-height: 0; display: block; font-weight: 500; }

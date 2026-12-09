@@ -3,9 +3,11 @@
 #include <unity.h>
 
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 
+#include <dashcore/alerts.h>
 #include <dashcore/layout.h>
 #include <dashcore/nav.h>
 #include <dashcore/screen_config.h>
@@ -485,6 +487,103 @@ void test_rotate_to_panel_matches_sprite_rotation() {
     TEST_ASSERT_EQUAL_INT(0, py);
 }
 
+static dash::ValueReading fresh(float v) {
+    dash::ValueReading r;
+    r.state = dash::ValueState::Fresh;
+    r.value = v;
+    return r;
+}
+
+void test_alert_rules_round_trip_and_tolerance() {
+    const char* json = R"({"schema":1,"values":[
+        {"key":"clt","alerts":[
+            {"when":"above","limit":105,"style":"number","color":"#FFA500"},
+            {"when":"above","limit":110.5,"style":"flash","color":"#ff0000"},
+            {"when":"below","limit":-5,"style":"background"},
+            {"limit":1},
+            {"when":"above","limit":1,"style":"number","color":"red"}]}],
+        "pages":[{"layout":"grid6","assign":"auto"}]})";
+    dash::ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(dash::parseScreenConfig(json, strlen(json), cfg, warnings, err));
+    const auto& a = cfg.values[0].alerts;
+    TEST_ASSERT_EQUAL(4, int(a.size()));  // the one without a style is dropped
+    TEST_ASSERT_TRUE(a[0].above);
+    TEST_ASSERT_EQUAL_HEX32(0xFFA500, a[0].color);
+    TEST_ASSERT_TRUE(a[1].style == dash::AlertStyle::Flash);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 110.5f, a[1].limit);
+    TEST_ASSERT_FALSE(a[2].above);
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000, a[2].color);  // default colour
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000, a[3].color);  // "red" is refused, default kept
+    TEST_ASSERT_EQUAL(2, int(warnings.size()));
+
+    const std::string text = dash::serializeScreenConfig(cfg);
+    dash::ScreenConfig back;
+    warnings.clear();
+    TEST_ASSERT_TRUE(dash::parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_EQUAL(0, int(warnings.size()));
+    TEST_ASSERT_EQUAL(4, int(back.values[0].alerts.size()));
+    TEST_ASSERT_TRUE(back.values[0].alerts[2].style == dash::AlertStyle::Background);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, -5.0f, back.values[0].alerts[2].limit);
+    TEST_ASSERT_EQUAL_STRING(text.c_str(), dash::serializeScreenConfig(back).c_str());
+}
+
+void test_alert_evaluator() {
+    std::vector<dash::ScreenValue> values(3);
+    values[0].key = "clt";
+    values[0].alerts = {{true, 105, dash::AlertStyle::Number, 0xFFA500},
+                        {true, 110, dash::AlertStyle::Flash, 0xFF0000},
+                        {false, 10, dash::AlertStyle::Background, 0x0000FF}};
+    values[1].key = "batt";
+    values[1].enabled = false;  // a value that is off never alerts
+    values[1].alerts = {{false, 12, dash::AlertStyle::Flash, 0x00FF00}};
+    values[2].key = "afr";
+    dash::AlertEvaluator ev;
+    ev.configure(values);
+    TEST_ASSERT_TRUE(ev.hasRules(0));
+    TEST_ASSERT_FALSE(ev.hasRules(1));
+    TEST_ASSERT_FALSE(ev.hasRules(2));
+
+    ev.update(0, fresh(90), 0);
+    TEST_ASSERT_FALSE(ev.state(0).active);
+    ev.update(0, fresh(106), 100);
+    TEST_ASSERT_TRUE(ev.state(0).active);
+    TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Number);
+    TEST_ASSERT_EQUAL_HEX32(0xFFA500, ev.state(0).color);
+    uint32_t color = 0;
+    TEST_ASSERT_FALSE(ev.flash(color));
+
+    ev.update(0, fresh(111), 200);  // both active: the flash wins
+    TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Flash);
+    TEST_ASSERT_TRUE(ev.flash(color));
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000, color);
+
+    ev.update(0, fresh(107), 300);  // below the flash limit: the flash is held for a second
+    TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Flash);
+    ev.update(0, fresh(100), 200 + dash::kAlertHoldMs);
+    TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Number);  // the number rule held longer
+    ev.update(0, fresh(100), 100 + dash::kAlertHoldMs + 400);
+    TEST_ASSERT_FALSE(ev.state(0).active);
+
+    ev.update(0, fresh(115), 5000);
+    dash::ValueReading stale;
+    stale.state = dash::ValueState::Stale;
+    stale.value = 115;
+    ev.update(0, stale, 5050);  // missing data ends the alert at once
+    TEST_ASSERT_FALSE(ev.state(0).active);
+    TEST_ASSERT_FALSE(ev.flash(color));
+
+    ev.update(0, fresh(5), 6000);
+    TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Background);
+    TEST_ASSERT_EQUAL_HEX32(0x0000FF, ev.state(0).color);
+
+    ev.update(1, fresh(11), 6000);
+    TEST_ASSERT_FALSE(ev.state(1).active);
+    TEST_ASSERT_TRUE(dash::flashOn(0));
+    TEST_ASSERT_FALSE(dash::flashOn(dash::kFlashHalfPeriodMs));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_registry_has_both_layouts);
@@ -504,5 +603,7 @@ int main(int, char**) {
     RUN_TEST(test_screen_config_new_fields_tolerant);
     RUN_TEST(test_refresh_levels_and_colors);
     RUN_TEST(test_nav_actions_and_pages);
+    RUN_TEST(test_alert_rules_round_trip_and_tolerance);
+    RUN_TEST(test_alert_evaluator);
     return UNITY_END();
 }

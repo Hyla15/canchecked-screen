@@ -33,7 +33,8 @@ Status (2026-12-09):
 
 ## Phase 3B: alerts, sniffer, GitHub updates
 
-- **Alerts**, configurable per value, with three strengths:
+- **Alerts** (built 2026-12-09, still to be seen on the real screen), configurable per
+  value, with three strengths:
   1. the value's number changes colour;
   2. the value's background changes colour;
   3. the most severe: the **whole screen background flashes** in a configurable colour.

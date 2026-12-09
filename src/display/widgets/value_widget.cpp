@@ -54,6 +54,13 @@ int16_t ValueWidget::barPixels(const dash::ValueReading& reading) const {
     return int16_t(frac * inner);
 }
 
+bool ValueWidget::setColors(uint16_t valueColor, uint16_t background) {
+    if (valueColor == style_.valueColor && background == style_.background) return false;
+    style_.valueColor = valueColor;
+    style_.background = background;
+    return true;
+}
+
 bool ValueWidget::allocate() {
     if (display_ == nullptr || area_.empty()) return false;
     // Internal RAM is kept for Wi-Fi and the web server: only tiny sprites go there. PSRAM is

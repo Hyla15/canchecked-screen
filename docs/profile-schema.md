@@ -243,8 +243,19 @@ If the file is missing, the defaults apply.
   - A value that goes missing, or comes back, is shown at once.
   - The big value is never averaged.
 - **`theme`:** colours as `#RRGGBB` (shown as RGB565 on the screen).
+- **`alerts`** (per value, at most 4):
+  `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`.
+  - `number`: the number turns that colour.
+  - `background`: the background of that value turns that colour.
+  - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page.
+    Between the flashes the value's number shows in that colour.
+  - When several alerts of a value are on, `flash` beats `background`, which beats
+    `number`. Between two of the same style, the last in the list wins.
+  - An alert stays on for 1 s after the value is back, against flicker.
+  - Missing data or a value that is switched off never alerts.
+  - Alerts react to the raw readings, not to the averaged ones (see `refresh`).
 - **Pages:** at most 8; more are ignored with a warning.
-- **Compatibility:** `saved`, `refresh` and `theme` are optional and the schema stays 1.
+- **Compatibility:** `saved`, `refresh`, `theme` and `alerts` are optional and the schema stays 1.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update
   keeps working.
 

@@ -31,6 +31,9 @@ public:
     void setBar(bool enabled, float min, float max);
 
     bool allocate();
+    // Alert colours for the number and the background (the label and unit keep theirs).
+    // Returns true if they changed; then call update() with force.
+    bool setColors(uint16_t valueColor, uint16_t background);
 
     // Redraws when the formatted text, its freshness or the bar length changed, or when
     // `force` is set.

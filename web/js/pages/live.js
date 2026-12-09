@@ -35,16 +35,17 @@ export async function mount(view, ctx) {
     h('section', null,
       h('div', { class: 'row between' }, h('h2', null, 'Values'), profileNote),
       valuesGrid),
-    h('details', { class: 'card', style: { marginTop: '14px' } },
+    h('div', { style: { height: '14px' } }),
+    h('details', { class: 'card' },
       h('summary', null, 'Remote control'),
       h('p', { class: 'small muted' }, 'These buttons do what the knob will do: left and right change the page, up and down change the brightness.'),
       h('div', { class: 'remote' }, NAV.map((n) => h('button', {
         class: n.a, title: n.title, 'aria-label': n.title, onclick: () => nav(n.a),
       }, n.label)))),
+    h('section', { class: 'card' }, demoHost),
     h('details', { class: 'card' },
       h('summary', null, 'CAN bus'),
-      canInfo,
-      demoHost));
+      canInfo));
 
   async function step(dir) {
     if (!lastMsg || !lastMsg.pages) return;

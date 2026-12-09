@@ -2,6 +2,9 @@
 
 #include <ArduinoJson.h>
 
+#include <cmath>
+#include <cstring>
+
 #include "json_number.h"
 
 namespace dash {
@@ -203,6 +206,26 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             v.unit = o["unit"] | "";
             int d = o["decimals"] | -1;
             v.decimals = int8_t(d < -1 ? -1 : (d > 6 ? 6 : d));
+            for (JsonObjectConst a : o["alerts"].as<JsonArrayConst>()) {
+                if (v.alerts.size() >= kMaxAlertsPerValue) {
+                    warnings.push_back("display.json: " + v.key + " has more than " +
+                                       std::to_string(kMaxAlertsPerValue) + " alerts, the rest is ignored");
+                    break;
+                }
+                AlertRule r;
+                const char* when = a["when"] | "above";
+                r.above = std::strcmp(when, "below") != 0;
+                if (!a["limit"].is<float>() || !alertStyleFromName(a["style"] | "", r.style)) {
+                    warnings.push_back("display.json: an alert of " + v.key + " is incomplete and ignored");
+                    continue;
+                }
+                r.limit = a["limit"].as<float>();
+                if (!std::isfinite(r.limit)) continue;
+                if (!a["color"].isNull() && !parseColor(a["color"], r.color)) {
+                    warnings.push_back("display.json: an alert colour of " + v.key + " is not #RRGGBB");
+                }
+                v.alerts.push_back(r);
+            }
             cfg.values.push_back(v);
         }
     }
@@ -254,6 +277,26 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     return true;
 }
 
+const char* alertStyleName(AlertStyle s) {
+    switch (s) {
+        case AlertStyle::Number: return "number";
+        case AlertStyle::Background: return "background";
+        case AlertStyle::Flash: return "flash";
+    }
+    return "number";
+}
+
+bool alertStyleFromName(const char* name, AlertStyle& out) {
+    if (name == nullptr) return false;
+    for (AlertStyle s : {AlertStyle::Number, AlertStyle::Background, AlertStyle::Flash}) {
+        if (std::strcmp(name, alertStyleName(s)) == 0) {
+            out = s;
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string serializeScreenConfig(const ScreenConfig& cfg) {
     JsonDocument doc;
     doc["schema"] = kScreenSchema;
@@ -265,6 +308,16 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         if (!v.label.empty()) o["label"] = v.label;
         if (!v.unit.empty()) o["unit"] = v.unit;
         if (v.decimals >= 0) o["decimals"] = v.decimals;
+        if (!v.alerts.empty()) {
+            JsonArray alerts = o["alerts"].to<JsonArray>();
+            for (const AlertRule& r : v.alerts) {
+                JsonObject a = alerts.add<JsonObject>();
+                a["when"] = r.above ? "above" : "below";
+                a["limit"] = r.limit;
+                a["style"] = alertStyleName(r.style);
+                a["color"] = colorText(r.color);
+            }
+        }
     }
     JsonArray pages = doc["pages"].to<JsonArray>();
     for (const PageConfig& p : cfg.pages) {
