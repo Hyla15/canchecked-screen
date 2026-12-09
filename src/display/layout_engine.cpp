@@ -8,7 +8,6 @@ constexpr uint16_t kGreen = 0x07E0;
 constexpr uint16_t kAmber = 0xFD20;
 constexpr uint16_t kRed = 0xF800;
 constexpr uint16_t kBlue = 0x3D9F;
-constexpr uint16_t kTextGrey = 0xBDF7;
 
 // Burn-in protection: every few minutes the picture moves to the next offset (2 px steps,
 // even for the AMOLED window alignment). Layouts leave room for this.
@@ -16,8 +15,13 @@ constexpr uint32_t kShiftIntervalMs = 3 * 60 * 1000;
 constexpr int8_t kShifts[][2] = {{0, 0},  {2, 0},   {2, 2},   {0, 2}, {-2, 2},
                                  {-2, 0}, {-2, -2}, {0, -2}, {2, -2}};
 
-ValueWidget::Style styleFor(dash::WidgetKind kind, const Rect& r) {
+ValueWidget::Style styleFor(dash::WidgetKind kind, const Rect& r, const dash::Theme& theme) {
     ValueWidget::Style s;
+    s.valueColor = dash::toRgb565(theme.value);
+    s.labelColor = dash::toRgb565(theme.label);
+    s.unitColor = dash::toRgb565(theme.unit);
+    s.background = dash::toRgb565(theme.background);
+    s.barColor = dash::toRgb565(theme.bar);
     if (kind == dash::WidgetKind::BigValue) {
         s.valueFont = &fonts::DejaVu72;
         s.labelFont = &fonts::DejaVu24;
@@ -43,9 +47,10 @@ void LayoutEngine::rebuild() {
     DisplayDriver* gfx = display_;
     const Viewport& vp = display_->viewport();
     items_.clear();  // pushes are synchronous, so no sprite is still being sent
-    display_->fill(0x0000);
-
     const dash::ScreenConfig& screen = rt_->screen;
+    const uint16_t background = dash::toRgb565(screen.theme.background);
+    display_->fill(background);
+
     const dash::PageConfig& page = screen.page();
     layout_ = dash::LayoutRegistry::find(page.layout);
     if (layout_ == nullptr || !layout_->supports(vp)) {
@@ -82,8 +87,10 @@ void LayoutEngine::rebuild() {
         item->sample = d.sample;
         const Rect r = dash::offsetRect(placement.slots[i], dx, dy);
         item->widget.setup(gfx, r, item->label.c_str(), item->unit.c_str(), d.decimals,
-                           item->sample.c_str(), styleFor(meta.slots[i].kind, r));
-        if (meta.slots[i].kind == dash::WidgetKind::BigValue) {
+                           item->sample.c_str(), styleFor(meta.slots[i].kind, r, screen.theme));
+        const bool big = meta.slots[i].kind == dash::WidgetKind::BigValue;
+        item->smoother.setInterval(big ? 0 : dash::refreshIntervalMs(screen.refresh));
+        if (big) {
             item->widget.setBar(layout_->setting(page.settings, "bigBar") != 0,
                                 float(layout_->setting(page.settings, "barMin")),
                                 float(layout_->setting(page.settings, "barMax")));
@@ -92,6 +99,8 @@ void LayoutEngine::rebuild() {
         items_.push_back(std::move(item));
     }
     status_.setup(gfx, dash::offsetRect(placement.status, dx, dy), &fonts::DejaVu24);
+    status_.setBackground(background);
+    statusText_ = dash::toRgb565(screen.theme.unit);
     memoryOk = status_.allocate() && memoryOk;
     if (!memoryOk) app::logf("[display] not enough memory for all widgets");
 
@@ -118,7 +127,8 @@ void LayoutEngine::update(uint32_t nowMs) {
     }
 
     for (auto& item : items_) {
-        item->widget.update(app::values.read(item->slot, nowMs, app::kStaleAfterMs), force);
+        const bool due = item->smoother.feed(app::values.read(item->slot, nowMs, app::kStaleAfterMs), nowMs);
+        if (due || force) item->widget.update(item->smoother.shown(), force);
     }
     updateStatus(nowMs, force);
 }
@@ -161,5 +171,5 @@ void LayoutEngine::updateStatus(uint32_t nowMs, bool force) {
                 break;
         }
     }
-    status_.update(text, dot, kTextGrey, force);
+    status_.update(text, dot, statusText_, force);
 }

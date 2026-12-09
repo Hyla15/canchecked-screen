@@ -18,6 +18,9 @@ inline bool writeFileAtomic(const char* path, const std::string& s) {
     return writeFileAtomic(path, reinterpret_cast<const uint8_t*>(s.data()), s.size());
 }
 
+// Deletes a file. True if it is gone (also when it did not exist).
+bool removeFile(const char* path);
+
 // Creates a directory and its parents.
 bool makeDirs(const char* path);
 

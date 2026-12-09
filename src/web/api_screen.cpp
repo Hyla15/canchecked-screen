@@ -1,0 +1,331 @@
+// Screen API: the values the profile provides, the layouts, the screen configuration
+// (display.json), a preview of a page, which page is shown, navigation, brightness and
+// rotation.
+
+#include <Arduino.h>
+#include <LittleFS.h>
+
+#include <string>
+#include <vector>
+
+#include "app/app_state.h"
+#include "app/runtime.h"
+#include "dashcore/channels.h"
+#include "dashcore/layout.h"
+#include "dashcore/nav.h"
+#include "http.h"
+#include "input/nav_input.h"
+#include "server.h"
+
+namespace web {
+namespace {
+
+constexpr size_t kMaxScreenJson = 32 * 1024;
+
+const char* kindName(dash::WidgetKind k) { return k == dash::WidgetKind::BigValue ? "big" : "value"; }
+
+const char* settingTypeName(dash::SettingType t) {
+    switch (t) {
+        case dash::SettingType::Bool: return "bool";
+        case dash::SettingType::Int: return "int";
+        case dash::SettingType::Float: return "float";
+    }
+    return "int";
+}
+
+void putRect(JsonObject o, const dash::Rect& r) {
+    o["x"] = r.x;
+    o["y"] = r.y;
+    o["w"] = r.w;
+    o["h"] = r.h;
+}
+
+void putViewport(JsonDocument& doc, const dash::Viewport& vp) {
+    JsonObject s = doc["screen"].to<JsonObject>();
+    s["w"] = vp.width();
+    s["h"] = vp.height();
+    s["round"] = vp.round();
+}
+
+// The layout used for a page: the configured one, or the first that fits (as the screen does).
+const dash::Layout* layoutFor(const std::string& id, const dash::Viewport& vp, bool& fallback) {
+    const dash::Layout* l = dash::LayoutRegistry::find(id);
+    fallback = l == nullptr || !l->supports(vp);
+    if (fallback) {
+        const auto ok = dash::LayoutRegistry::compatible(vp);
+        l = ok.empty() ? nullptr : ok.front();
+    }
+    return l;
+}
+
+esp_err_t getCatalog(httpd_req_t* req) {
+    const auto rt = app::runtime();
+    JsonDocument doc;
+    doc["gen"] = app::runtimeGeneration();
+    doc["pg"] = rt->profileGeneration;
+    JsonObject prof = doc["profile"].to<JsonObject>();
+    prof["id"] = rt->profile.meta.id;
+    prof["name"] = rt->profile.meta.name;
+    prof["fromSeed"] = rt->profileFromSeed;
+    prof["problem"] = rt->profileProblem;
+    prof["bitrate"] = rt->profile.meta.bitrate;
+    prof["autoBitrate"] = rt->profile.meta.autoBitrate;
+    JsonArray warnings = prof["warnings"].to<JsonArray>();
+    for (const std::string& w : rt->profile.warnings) warnings.add(w);
+
+    const dash::ValueCatalog& cat = rt->profile.catalog;
+    JsonArray values = doc["values"].to<JsonArray>();
+    for (size_t slot = 0; slot < cat.size(); ++slot) {
+        const dash::CatalogEntry& e = cat[slot];
+        JsonObject o = values.add<JsonObject>();
+        o["key"] = e.source.key();
+        o["label"] = e.label;
+        o["unit"] = e.unit;
+        o["decimals"] = e.decimals;
+        o["available"] = e.available;
+        o["channel"] = e.source.kind == dash::ValueSource::Kind::Channel;
+    }
+    JsonArray channels = doc["channels"].to<JsonArray>();
+    for (size_t i = 0; i < dash::kChannelCount; ++i) {
+        const dash::ChannelInfo& c = dash::channelInfo(dash::Channel(i));
+        JsonObject o = channels.add<JsonObject>();
+        o["id"] = c.id;
+        o["label"] = c.label;
+        o["unit"] = c.unit;
+        o["decimals"] = c.decimals;
+        const int slot = cat.findChannel(c.channel);
+        o["mapped"] = slot >= 0 && cat[size_t(slot)].available;
+    }
+    return sendJson(req, doc);
+}
+
+// signals.json of the active profile, streamed as it is (the browser lists free signals).
+esp_err_t getSignals(httpd_req_t* req) {
+    const auto rt = app::runtime();
+    const std::string path = "/profiles/" + rt->profile.meta.id + "/signals.json";
+    File f = LittleFS.open(path.c_str(), "r");
+    if (!f || f.isDirectory()) return sendError(req, "404 Not Found", "The profile has no signal list.");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    char buf[1024];
+    for (;;) {
+        const size_t n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof buf);
+        if (n == 0) break;
+        if (httpd_resp_send_chunk(req, buf, n) != ESP_OK) {
+            f.close();
+            return ESP_FAIL;
+        }
+    }
+    f.close();
+    return httpd_resp_send_chunk(req, nullptr, 0);
+}
+
+esp_err_t getScreen(httpd_req_t* req) {
+    const auto rt = app::runtime();
+    JsonDocument cfg;
+    deserializeJson(cfg, dash::serializeScreenConfig(rt->screen));
+    JsonDocument doc;
+    doc["gen"] = app::runtimeGeneration();
+    doc["config"] = cfg;
+    JsonArray w = doc["warnings"].to<JsonArray>();
+    for (const std::string& s : rt->screenWarnings) w.add(s);
+    return sendJson(req, doc);
+}
+
+esp_err_t putScreen(httpd_req_t* req) {
+    std::string body;
+    if (!readBody(req, body, kMaxScreenJson)) return ESP_OK;
+    dash::ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    if (!dash::parseScreenConfig(body.data(), body.size(), cfg, warnings, err)) {
+        return sendError(req, "400 Bad Request", err);
+    }
+    std::vector<std::string> after;
+    if (!app::saveScreen(cfg, err, &after)) return sendError(req, "500 Internal Server Error", err);
+    warnings.insert(warnings.end(), after.begin(), after.end());
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["gen"] = app::runtimeGeneration();
+    JsonArray w = doc["warnings"].to<JsonArray>();
+    for (const std::string& s : warnings) w.add(s);
+    return sendJson(req, doc);
+}
+
+// POST /api/preview?page=N, body: a display.json (unsaved edits). Where each value would go.
+esp_err_t postPreview(httpd_req_t* req) {
+    std::string body;
+    if (!readBody(req, body, kMaxScreenJson)) return ESP_OK;
+    dash::ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    if (!dash::parseScreenConfig(body.data(), body.size(), cfg, warnings, err)) {
+        return sendError(req, "400 Bad Request", err);
+    }
+    std::string pageText;
+    size_t index = cfg.activePage;
+    if (queryValue(req, "page", pageText)) index = size_t(strtoul(pageText.c_str(), nullptr, 10));
+    if (index >= cfg.pages.size()) return sendError(req, "400 Bad Request", "No such page.");
+    const dash::PageConfig& page = cfg.pages[index];
+
+    const auto rt = app::runtime();
+    const dash::Viewport vp = screenViewport();
+    bool fallback = false;
+    const dash::Layout* layout = layoutFor(page.layout, vp, fallback);
+    JsonDocument doc;
+    putViewport(doc, vp);
+    doc["fallback"] = fallback;
+    if (layout == nullptr) return sendJson(req, doc);
+    const dash::LayoutMeta& meta = layout->meta();
+    doc["layout"] = meta.id;
+
+    const auto assigned = dash::assignValues(meta, page, cfg, rt->profile.catalog);
+    std::vector<bool> used(assigned.size());
+    for (size_t i = 0; i < assigned.size(); ++i) used[i] = assigned[i].slot >= 0;
+    const dash::LayoutPlacement p = layout->arrange(vp, page.settings, used);
+
+    JsonArray slots = doc["slots"].to<JsonArray>();
+    for (size_t i = 0; i < meta.slots.size(); ++i) {
+        JsonObject o = slots.add<JsonObject>();
+        o["name"] = meta.slots[i].name;
+        o["kind"] = kindName(meta.slots[i].kind);
+        if (i < p.slots.size() && !p.slots[i].empty()) putRect(o["rect"].to<JsonObject>(), p.slots[i]);
+        if (i < assigned.size() && assigned[i].slot >= 0) {
+            const dash::ValueDisplay d = dash::displayFor(assigned[i], cfg, rt->profile.catalog);
+            o["key"] = rt->profile.catalog[size_t(assigned[i].slot)].source.key();
+            o["label"] = d.label;
+            o["unit"] = d.unit;
+            o["available"] = rt->profile.catalog[size_t(assigned[i].slot)].available;
+        }
+    }
+    if (!p.status.empty()) putRect(doc["status"].to<JsonObject>(), p.status);
+    return sendJson(req, doc);
+}
+
+esp_err_t getLayouts(httpd_req_t* req) {
+    const dash::Viewport vp = screenViewport();
+    JsonDocument doc;
+    putViewport(doc, vp);
+    JsonArray list = doc["layouts"].to<JsonArray>();
+    for (const dash::Layout* l : dash::LayoutRegistry::all()) {
+        const dash::LayoutMeta& m = l->meta();
+        JsonObject o = list.add<JsonObject>();
+        o["id"] = m.id;
+        o["name"] = m.name;
+        o["description"] = m.description;
+        o["fits"] = l->supports(vp);
+        o["round"] = m.supportsRound;
+        o["rect"] = m.supportsRect;
+        JsonArray slots = o["slots"].to<JsonArray>();
+        for (const dash::LayoutSlotSpec& s : m.slots) {
+            JsonObject so = slots.add<JsonObject>();
+            so["name"] = s.name;
+            so["kind"] = kindName(s.kind);
+            JsonArray pref = so["preferred"].to<JsonArray>();
+            for (dash::Channel ch : s.preferred) pref.add(dash::channelInfo(ch).id);
+        }
+        JsonArray settings = o["settings"].to<JsonArray>();
+        for (const dash::SettingSpec& s : m.settings) {
+            JsonObject so = settings.add<JsonObject>();
+            so["key"] = s.key;
+            so["label"] = s.label;
+            so["type"] = settingTypeName(s.type);
+            so["default"] = s.defaultValue;
+            so["min"] = s.min;
+            so["max"] = s.max;
+        }
+        if (l->supports(vp)) {
+            // Preview with every slot in use.
+            const dash::LayoutPlacement p = l->arrange(vp, dash::LayoutSettings{}, std::vector<bool>(m.slots.size(), true));
+            JsonArray rects = o["preview"].to<JsonArray>();
+            for (const dash::Rect& r : p.slots) putRect(rects.add<JsonObject>(), r);
+        }
+    }
+    return sendJson(req, doc);
+}
+
+esp_err_t postPage(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body)) return ESP_OK;
+    if (!body["index"].is<int>()) return sendError(req, "400 Bad Request", "Give the page index.");
+    const int index = body["index"].as<int>();
+    if (index < 0 || index > 255 || !app::showPage(uint8_t(index))) {
+        return sendError(req, "400 Bad Request", "That page does not exist (or the screen is busy).");
+    }
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["page"] = index;
+    return sendJson(req, doc);
+}
+
+esp_err_t postNav(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body)) return ESP_OK;
+    dash::NavAction a;
+    if (!dash::navActionFromName(body["action"] | "", a)) {
+        return sendError(req, "400 Bad Request", "Use left, right, up, down or click.");
+    }
+    if (!input::post(a)) return sendError(req, "503 Service Unavailable", "The screen is busy.");
+    return sendOk(req);
+}
+
+void putDeviceJson(JsonDocument& doc) {
+    const DisplayConfig d = app::getConfig().display;
+    doc["brightness"] = d.brightness;
+    doc["rotation"] = d.rotation;
+    doc["width"] = d.width;
+    doc["height"] = d.height;
+    doc["round"] = d.round;
+    doc["panel"] = panelTypeName(d.panel);
+}
+
+esp_err_t getDevice(httpd_req_t* req) {
+    JsonDocument doc;
+    putDeviceJson(doc);
+    return sendJson(req, doc);
+}
+
+esp_err_t putDevice(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body)) return ESP_OK;
+    if (!body["brightness"].isNull()) {
+        const int b = body["brightness"] | -1;
+        if (b < 0 || b > 255) return sendError(req, "400 Bad Request", "Brightness is 0 to 255.");
+        uint8_t level = uint8_t(b);
+        app::requests.brightness.store(level);
+        // Slider moves arrive in quick steps: save once it has stopped.
+        app::updateConfigLater([](DeviceConfig& c, void* p) { c.display.brightness = *static_cast<uint8_t*>(p); },
+                               &level);
+    }
+    if (!body["rotation"].isNull()) {
+        const int r = body["rotation"] | -1;
+        if (r < 0 || r > 3) return sendError(req, "400 Bad Request", "Rotation is 0 to 3 quarter turns.");
+        uint8_t quarter = uint8_t(r);
+        if (!app::updateConfig([](DeviceConfig& c, void* p) { c.display.rotation = *static_cast<uint8_t*>(p); },
+                               &quarter)) {
+            return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
+        }
+        app::requests.rotation.store(int8_t(quarter));
+    }
+    JsonDocument doc;
+    doc["ok"] = true;
+    putDeviceJson(doc);
+    return sendJson(req, doc);
+}
+
+}  // namespace
+
+void registerScreenApi(httpd_handle_t s) {
+    route(s, "/api/catalog", HTTP_GET, getCatalog);
+    route(s, "/api/signals", HTTP_GET, getSignals);
+    route(s, "/api/screen", HTTP_GET, getScreen);
+    route(s, "/api/screen", HTTP_PUT, putScreen);
+    route(s, "/api/preview", HTTP_POST, postPreview);
+    route(s, "/api/layouts", HTTP_GET, getLayouts);
+    route(s, "/api/page", HTTP_POST, postPage);
+    route(s, "/api/nav", HTTP_POST, postNav);
+    route(s, "/api/device", HTTP_GET, getDevice);
+    route(s, "/api/device", HTTP_PUT, putDevice);
+}
+
+}  // namespace web

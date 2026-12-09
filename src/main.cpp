@@ -9,14 +9,17 @@
 #include <esp_partition.h>
 
 #include "app/app_state.h"
+#include "app/firmware_info.h"
 #include "app/runtime.h"
 #include "config/device_config.h"
+#include "input/nav_input.h"
+#include "ota/ota.h"
 #include "storage/profile_store.h"
 #include "tasks/tasks.h"
 
-#ifndef FW_VERSION
-#define FW_VERSION "0.0.0-unknown"
-#endif
+// A new firmware from an update confirms itself only once it runs normally (the web server
+// has been up for a while, see ota::confirmIfPending), not as soon as Arduino starts.
+extern "C" bool verifyRollbackLater() { return true; }
 
 namespace {
 
@@ -38,7 +41,7 @@ void printBootReport(const DeviceConfig& cfg, bool fsOk) {
     esp_chip_info(&chip);
     Serial.println();
     Serial.println("=== CAN dashboard ===");
-    Serial.printf("Firmware: %s (built %s %s)\n", FW_VERSION, __DATE__, __TIME__);
+    Serial.printf("Firmware: %s (built %s)\n", fwinfo::version(), fwinfo::buildDate());
     Serial.printf("Chip:     %s rev %u, %u cores, %lu MHz\n", ESP.getChipModel(),
                   unsigned(chip.revision), unsigned(chip.cores),
                   (unsigned long)ESP.getCpuFreqMHz());
@@ -78,13 +81,16 @@ void setup() {
     DeviceConfig cfg;
     config::load(cfg);
     app::init(cfg);
+    input::init();
     printBootReport(cfg, fsOk);
     loadProfile(fsOk);
+    ota::begin();
 
     tasks::startSerialLog();
     tasks::startCan();
     tasks::startDisplay();
     tasks::startConsole();
+    tasks::startNet();
     Serial.println("Type 'help' for commands.");
 }
 

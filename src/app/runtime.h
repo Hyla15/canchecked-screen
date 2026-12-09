@@ -20,6 +20,10 @@ struct Runtime {
     bool profileFromSeed = false;  // stored profile unusable, built-in copy in use
     std::string profileProblem;
     std::vector<std::string> screenWarnings;
+    // Changes only when the value slots get a new meaning (profile or value list reloaded).
+    // A screen change that keeps the slots (page, labels, colours) keeps this number, so
+    // the CAN task does not clear the values.
+    uint32_t profileGeneration = 0;
 };
 
 std::shared_ptr<const Runtime> runtime();
@@ -29,7 +33,16 @@ uint32_t runtimeGeneration();
 // reads, JSON): call it from the console/web side, never from the CAN or display task.
 bool reloadRuntime(std::string& err);
 
-// Saves the screen config to /config/display.json and reloads.
-bool saveScreen(const dash::ScreenConfig& cfg, std::string& err);
+// Saves the screen config to /config/display.json and publishes it. The profile is only
+// reloaded when the values to decode changed. Not from the CAN or display task.
+bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std::string>* warnings = nullptr);
+
+// Shows page `index` at once (any task). The choice is written to LittleFS a moment later
+// by flushPendingSaves(), so a knob that turns through the pages does not wear the flash.
+bool showPage(uint8_t index);
+
+// Writes changes that were kept back (page, device settings) once they have been quiet
+// for a moment. Call regularly from a background task.
+void flushPendingSaves(uint32_t nowMs);
 
 }  // namespace app

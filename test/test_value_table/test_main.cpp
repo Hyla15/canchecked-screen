@@ -4,8 +4,11 @@
 
 #include "dashcore/channels.h"
 #include "dashcore/frame_stats.h"
+#include "dashcore/value_smoother.h"
 #include "dashcore/value_table.h"
 
+using dash::ValueReading;
+using dash::ValueSmoother;
 using dash::ValueState;
 
 void setUp() {}
@@ -122,6 +125,73 @@ void test_channel_lookup() {
     }
 }
 
+ValueReading fresh(float v) {
+    ValueReading r;
+    r.state = ValueState::Fresh;
+    r.value = v;
+    return r;
+}
+
+ValueReading stale() {
+    ValueReading r;
+    r.state = ValueState::Stale;
+    return r;
+}
+
+void test_smoother_interval_zero_passes_everything() {
+    ValueSmoother s;
+    s.setInterval(0);
+    TEST_ASSERT_TRUE(s.feed(fresh(1), 0));
+    TEST_ASSERT_TRUE(s.feed(fresh(2), 1));
+    TEST_ASSERT_EQUAL_FLOAT(2, s.shown().value);
+}
+
+void test_smoother_averages_per_interval() {
+    ValueSmoother s;
+    s.setInterval(200);
+    // The first value shows at once.
+    TEST_ASSERT_TRUE(s.feed(fresh(14.0f), 1000));
+    TEST_ASSERT_EQUAL_FLOAT(14.0f, s.shown().value);
+    // Within the interval nothing new is shown.
+    TEST_ASSERT_FALSE(s.feed(fresh(15.0f), 1033));
+    TEST_ASSERT_FALSE(s.feed(fresh(13.0f), 1066));
+    TEST_ASSERT_FALSE(s.feed(fresh(16.0f), 1100));
+    TEST_ASSERT_EQUAL_FLOAT(14.0f, s.shown().value);
+    // After the interval: the average of the readings since the last one.
+    TEST_ASSERT_TRUE(s.feed(fresh(12.0f), 1200));
+    TEST_ASSERT_EQUAL_FLOAT((15.0f + 13.0f + 16.0f + 12.0f) / 4.0f, s.shown().value);
+    // And the next interval starts afresh.
+    TEST_ASSERT_FALSE(s.feed(fresh(10.0f), 1300));
+    TEST_ASSERT_TRUE(s.feed(fresh(10.0f), 1400));
+    TEST_ASSERT_EQUAL_FLOAT(10.0f, s.shown().value);
+}
+
+void test_smoother_shows_stale_and_return_at_once() {
+    ValueSmoother s;
+    s.setInterval(2000);
+    TEST_ASSERT_TRUE(s.feed(fresh(5), 0));
+    TEST_ASSERT_FALSE(s.feed(fresh(6), 10));
+    // Going stale shows at once, not after 2 s.
+    TEST_ASSERT_TRUE(s.feed(stale(), 20));
+    TEST_ASSERT_EQUAL(int(ValueState::Stale), int(s.shown().state));
+    TEST_ASSERT_FALSE(s.feed(stale(), 30));
+    // Coming back shows at once too, with the new value (not mixed with the old ones).
+    TEST_ASSERT_TRUE(s.feed(fresh(9), 40));
+    TEST_ASSERT_EQUAL(int(ValueState::Fresh), int(s.shown().state));
+    TEST_ASSERT_EQUAL_FLOAT(9, s.shown().value);
+}
+
+void test_smoother_missing_from_start_and_wraparound() {
+    ValueSmoother s;
+    s.setInterval(100);
+    TEST_ASSERT_TRUE(s.feed(ValueReading{}, 0xFFFFFF00u));  // first call: draw "--"
+    TEST_ASSERT_FALSE(s.feed(ValueReading{}, 0xFFFFFF10u));
+    TEST_ASSERT_TRUE(s.feed(fresh(1), 0xFFFFFFF0u));
+    TEST_ASSERT_FALSE(s.feed(fresh(3), 0x00000010u));  // 32 ms later across the wrap
+    TEST_ASSERT_TRUE(s.feed(fresh(5), 0x00000060u));   // 112 ms later
+    TEST_ASSERT_EQUAL_FLOAT(4, s.shown().value);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_missing_until_written);
@@ -133,5 +203,9 @@ int main(int, char**) {
     RUN_TEST(test_frame_stats_bounded_snapshot_keeps_lowest);
     RUN_TEST(test_frame_stats_capacity_limit);
     RUN_TEST(test_channel_lookup);
+    RUN_TEST(test_smoother_interval_zero_passes_everything);
+    RUN_TEST(test_smoother_averages_per_interval);
+    RUN_TEST(test_smoother_shows_stale_and_return_at_once);
+    RUN_TEST(test_smoother_missing_from_start_and_wraparound);
     return UNITY_END();
 }

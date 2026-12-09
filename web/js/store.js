@@ -1,0 +1,27 @@
+// Unsaved edits survive a reload or a lost connection (sessionStorage: per tab, gone when
+// the tab is closed).
+
+export function loadDraft(key) {
+  try {
+    const text = sessionStorage.getItem(`draft.${key}`);
+    return text ? JSON.parse(text) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function saveDraft(key, value) {
+  try {
+    sessionStorage.setItem(`draft.${key}`, JSON.stringify(value));
+  } catch (e) {
+    // storage full or blocked: the draft only lives in memory
+  }
+}
+
+export function clearDraft(key) {
+  try {
+    sessionStorage.removeItem(`draft.${key}`);
+  } catch (e) {
+    // ignore
+  }
+}

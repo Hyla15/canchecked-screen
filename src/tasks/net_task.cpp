@@ -1,0 +1,47 @@
+// Net task (core 0): Wi-Fi with the captive portal, the web server, live values for the
+// web page, delayed saves, confirming a new firmware and restarting after an update.
+
+#include <Arduino.h>
+
+#include "app/app_state.h"
+#include "app/runtime.h"
+#include "net/wifi_manager.h"
+#include "ota/ota.h"
+#include "tasks.h"
+#include "web/server.h"
+
+namespace tasks {
+namespace {
+
+constexpr uint32_t kLoopMs = 20;
+
+void netTask(void*) {
+    net::begin();
+    if (!web::start()) app::logf("[web] no web interface; the dashboard itself keeps running");
+
+    TickType_t last = xTaskGetTickCount();
+    for (;;) {
+        const uint32_t now = millis();
+        net::loop(now);
+        web::tick(now);
+        app::flushPendingSaves(now);
+        ota::confirmIfPending(now, web::startedMs());
+
+        const uint32_t restartAt = app::requests.restartAtMs.load();
+        if (restartAt != 0 && int32_t(now - restartAt) >= 0) {
+            app::flushConfig(now + 60000);  // write anything still waiting
+            app::logf("[system] restarting");
+            delay(200);  // let the serial log task print it
+            ESP.restart();
+        }
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(kLoopMs));
+    }
+}
+
+}  // namespace
+
+void startNet() {
+    xTaskCreatePinnedToCore(netTask, "net", 8192, nullptr, kNetPriority, nullptr, kNetCore);
+}
+
+}  // namespace tasks

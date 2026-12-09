@@ -1,0 +1,606 @@
+// Display: pages and their layouts, which value goes where, the value list (label, unit,
+// decimals, on/off), refresh speed and colours. Edits stay in a draft until Save; the
+// brightness and rotation apply at once.
+
+import { api } from '../api.js';
+import { clearDraft, loadDraft, saveDraft } from '../store.js';
+import {
+  ask, debounce, field, h, replace, segmented, svg, switchRow,
+} from '../ui.js';
+import {
+  DEFAULT_THEME, MAX_PAGES, REFRESH_MAX, addPage, addValue, addableValues, canonical, clampRefresh,
+  clone, movePage, moveItem, refreshText, removePage, removeValue, sameConfig, setAuto,
+  setSlot, setValueEnabled, setValueOverride, slotLabel, switchLayout, valueDisplay,
+} from '../model/screen.js';
+
+const DRAFT_KEY = 'display';
+const THEME_FIELDS = [
+  ['background', 'Background'], ['value', 'Numbers'], ['label', 'Labels'], ['unit', 'Units'], ['bar', 'Bars'],
+];
+
+let dirtyNow = () => false;
+
+export function isDirty() {
+  return dirtyNow();
+}
+
+export async function mount(view, ctx) {
+  const { live, catalog, toast } = ctx;
+  const st = {
+    gen: null,        // runtime generation of `base`
+    base: null,       // display.json as the dashboard has it
+    draft: null,      // edited copy
+    selected: 0,      // page being edited
+    layouts: null,    // GET /api/layouts
+    cat: null,        // GET /api/catalog
+    signals: null,    // GET /api/signals (loaded when adding a value)
+    preview: null,    // POST /api/preview of the selected page
+    device: null,     // GET /api/device
+    conflict: null,   // display.json changed elsewhere while there are edits
+    openValue: null,  // key of the value whose editor is open
+    saving: false,
+  };
+
+  const dirty = () => st.draft && st.base && !sameConfig(st.draft, st.base);
+  dirtyNow = dirty;
+
+  // Page structure
+  const conflictHost = h('div');
+  const pagesHost = h('section', { class: 'card' });
+  const editorHost = h('section', { class: 'card' });
+  const valuesHost = h('details', { class: 'card' });
+  const lookHost = h('details', { class: 'card' });
+  const screenHost = h('details', { class: 'card' });
+  const saveBar = h('div', { class: 'savebar', hidden: true });
+  replace(view, conflictHost, pagesHost, editorHost, valuesHost, lookHost, screenHost);
+  document.body.append(saveBar);
+
+  // ---- loading -----------------------------------------------------------------------
+
+  async function loadAll() {
+    const [screen, layouts, cat, device] = await Promise.all([
+      api('GET', '/api/screen'), api('GET', '/api/layouts'), catalog.get(), api('GET', '/api/device'),
+    ]);
+    st.layouts = layouts;
+    st.cat = cat;
+    st.device = device;
+    adoptServer(screen, true);
+  }
+
+  // Takes the dashboard's display.json. With a draft from before a reload, keeps the draft.
+  function adoptServer(screen, first) {
+    const stored = first ? loadDraft(DRAFT_KEY) : null;
+    const prevBase = st.base;
+    st.gen = screen.gen;
+    st.base = screen.config;
+    if (stored && stored.draft && !sameConfig(stored.draft, stored.base)) {
+      st.draft = stored.draft;
+      st.selected = stored.selected || 0;
+      if (!sameIgnoringPage(stored.base, screen.config)) st.conflict = 'changed';
+      else if (stored.draft.activePage === stored.base.activePage) st.draft.activePage = screen.config.activePage;
+    } else if (!st.draft || !dirtyAgainst(prevBase)) {
+      st.draft = clone(screen.config);
+    } else if (sameIgnoringPage(prevBase, screen.config)) {
+      // Only the shown page changed (knob, Live page): follow it unless the draft changed it.
+      if (st.draft.activePage === prevBase.activePage) st.draft.activePage = screen.config.activePage;
+    } else {
+      st.conflict = 'changed';
+    }
+    st.selected = Math.min(st.selected, st.draft.pages.length - 1);
+    if (screen.warnings && screen.warnings.length && first) {
+      toast(`The dashboard noted: ${screen.warnings.join(' ')}`, 'info', 6000);
+    }
+  }
+
+  function dirtyAgainst(base) {
+    return base && st.draft && !sameConfig(st.draft, base);
+  }
+
+  function sameIgnoringPage(a, b) {
+    if (!a || !b) return false;
+    return canonical({ ...a, activePage: 0 }) === canonical({ ...b, activePage: 0 });
+  }
+
+  async function loadSignals() {
+    if (st.signals) return st.signals;
+    try {
+      st.signals = await api('GET', '/api/signals');
+    } catch (e) {
+      st.signals = { messages: [] };
+    }
+    return st.signals;
+  }
+
+  // ---- edits -------------------------------------------------------------------------
+
+  // After every edit: keep the draft, update the save bar and redraw what changed.
+  function changed({ pages = true, editor = true, values = false, look = false } = {}) {
+    saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected });
+    if (pages) renderPages();
+    if (editor) renderEditor();
+    if (values) renderValues();
+    if (look) renderLook();
+    renderSaveBar();
+    schedulePreview();
+  }
+
+  const schedulePreview = debounce(async () => {
+    const index = st.selected;
+    try {
+      const p = await api('POST', `/api/preview?page=${index}`, JSON.stringify(st.draft));
+      if (index !== st.selected) return;
+      st.preview = p;
+    } catch (e) {
+      st.preview = { error: e.message };
+    }
+    renderEditor();
+  }, 250);
+
+  async function save(activePage) {
+    if (st.saving) return;
+    st.saving = true;
+    renderSaveBar();
+    const body = clone(st.draft);
+    if (activePage !== undefined) body.activePage = activePage;
+    try {
+      const res = await api('PUT', '/api/screen', JSON.stringify(body));
+      const screen = await api('GET', '/api/screen');
+      st.base = screen.config;
+      st.gen = screen.gen;
+      st.draft = clone(screen.config);
+      st.conflict = null;
+      clearDraft(DRAFT_KEY);
+      const notes = (res.warnings || []).filter(Boolean);
+      toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The screen shows it now.', 'ok', notes.length ? 7000 : 3000);
+    } catch (e) {
+      toast(`Not saved: ${e.message}`, 'bad', 6000);
+    } finally {
+      st.saving = false;
+      renderAll();
+      schedulePreview();
+    }
+  }
+
+  async function discard() {
+    const ok = await ask({ title: 'Discard your changes?', body: 'The screen keeps the settings it has now.', ok: 'Discard', danger: true });
+    if (!ok) return;
+    st.draft = clone(st.base);
+    st.conflict = null;
+    clearDraft(DRAFT_KEY);
+    st.selected = Math.min(st.selected, st.draft.pages.length - 1);
+    renderAll();
+    schedulePreview();
+  }
+
+  async function showOnScreen(index) {
+    if (!dirty()) {
+      try {
+        await api('POST', '/api/page', { index });
+      } catch (e) {
+        toast(e.message, 'bad');
+      }
+      return;
+    }
+    const ok = await ask({ title: 'Save and show this page?', body: 'You have unsaved changes. They are saved first, then the screen shows this page.', ok: 'Save and show' });
+    if (ok) await save(index);
+  }
+
+  // ---- rendering ---------------------------------------------------------------------
+
+  function layoutById(id) {
+    return st.layouts?.layouts.find((l) => l.id === id) || null;
+  }
+
+  function layoutName(id) {
+    return layoutById(id)?.name || id;
+  }
+
+  function renderAll() {
+    renderConflict();
+    renderPages();
+    renderEditor();
+    renderValues();
+    renderLook();
+    renderScreen();
+    renderSaveBar();
+  }
+
+  function renderConflict() {
+    if (!st.conflict) {
+      replace(conflictHost);
+      return;
+    }
+    replace(conflictHost, h('div', { class: 'banner banner-warn', style: { margin: '0 0 14px' } },
+      'The screen settings were changed somewhere else (another phone or the serial console) while you were editing.',
+      h('div', { class: 'row' },
+        h('button', { class: 'small', onclick: async () => {
+          const screen = await api('GET', '/api/screen');
+          st.base = screen.config;
+          st.gen = screen.gen;
+          st.draft = clone(screen.config);
+          st.conflict = null;
+          clearDraft(DRAFT_KEY);
+          renderAll();
+          schedulePreview();
+        } }, 'Use theirs'),
+        h('button', { class: 'small', onclick: async () => {
+          const screen = await api('GET', '/api/screen');
+          st.base = screen.config;  // saving now overwrites theirs with yours
+          st.gen = screen.gen;
+          st.conflict = null;
+          changed({ values: true, look: true });
+          renderConflict();
+        } }, 'Keep mine'))));
+  }
+
+  function renderPages() {
+    const d = st.draft;
+    const items = d.pages.map((p, i) => {
+      const lay = layoutById(p.layout);
+      const fits = !lay || lay.fits;
+      return h('div', { class: 'item', style: i === st.selected ? { background: 'var(--surface-2)' } : null },
+        h('div', { class: 'row' },
+          h('button', {
+            class: 'ghost grow', style: { textAlign: 'left', padding: '0' },
+            'aria-pressed': String(i === st.selected),
+            onclick: () => { st.selected = i; st.preview = null; changed({ pages: true, editor: true }); },
+          },
+          h('div', { class: 'title', style: { color: 'var(--text)' } }, `Page ${i + 1}`,
+            i === d.activePage ? h('span', { class: 'badge on' }, dirty() ? 'On screen after saving' : 'On screen') : null,
+            fits ? null : h('span', { class: 'badge warn' }, 'Does not fit')),
+          h('div', { class: 'sub' }, layoutName(p.layout), p.assign === 'auto' ? ' · values chosen automatically' : ' · values chosen by hand')),
+          h('button', { class: 'icon small', 'aria-label': `Move page ${i + 1} up`, disabled: i === 0, onclick: () => { movePage(d, i, -1); if (st.selected === i) st.selected--; else if (st.selected === i - 1) st.selected++; changed(); } }, '↑'),
+          h('button', { class: 'icon small', 'aria-label': `Move page ${i + 1} down`, disabled: i === d.pages.length - 1, onclick: () => { movePage(d, i, 1); if (st.selected === i) st.selected++; else if (st.selected === i + 1) st.selected--; changed(); } }, '↓')));
+    });
+    replace(pagesHost,
+      h('div', { class: 'row between' }, h('h2', null, 'Pages'),
+        h('span', { class: 'small muted' }, `${d.pages.length} of ${MAX_PAGES}`)),
+      h('p', { class: 'small muted' }, 'The screen shows one page at a time. Change the page on the Live tab, or later with the knob.'),
+      h('div', { class: 'list' }, items),
+      h('div', { class: 'row', style: { marginTop: '12px' } },
+        h('button', {
+          disabled: d.pages.length >= MAX_PAGES,
+          onclick: () => {
+            const first = st.layouts?.layouts.find((l) => l.fits);
+            addPage(d, first ? first.id : d.pages[0].layout);
+            st.selected = d.pages.length - 1;
+            st.preview = null;
+            changed();
+          },
+        }, '+ Add page')));
+  }
+
+  function renderEditor() {
+    const d = st.draft;
+    const i = st.selected;
+    const page = d.pages[i];
+    if (!page) {
+      replace(editorHost);
+      return;
+    }
+    const lay = layoutById(page.layout);
+    const pv = st.preview;
+    const slotCount = lay ? lay.slots.length : 0;
+    const currentKeys = (pv && pv.slots ? pv.slots.map((s) => s.key || '') : []);
+
+    const parts = [
+      h('div', { class: 'row between' },
+        h('h2', null, `Page ${i + 1}`),
+        h('div', { class: 'row' },
+          h('button', { class: 'small', disabled: i === d.activePage && !dirty(), onclick: () => showOnScreen(i) }, 'Show on screen'),
+          h('button', {
+            class: 'small danger', disabled: d.pages.length <= 1,
+            onclick: async () => {
+              if (!(await ask({ title: `Delete page ${i + 1}?`, body: 'Its layout and value choices are removed when you save.', ok: 'Delete', danger: true }))) return;
+              removePage(d, i);
+              st.selected = Math.min(i, d.pages.length - 1);
+              st.preview = null;
+              changed();
+            },
+          }, 'Delete'))),
+      h('div', { class: 'page-preview' }, previewSvg(pv, lay)),
+    ];
+    if (pv && pv.error) parts.push(h('p', { class: 'small muted' }, `Preview not available: ${pv.error}`));
+    if (pv && pv.fallback) {
+      parts.push(h('div', { class: 'banner banner-warn', style: { margin: '10px 0' } },
+        `This layout does not fit the screen; the dashboard shows ${layoutName(pv.layout)} instead.`));
+    }
+
+    // Layout choice
+    parts.push(h('h3', null, 'Layout'));
+    const fitting = (st.layouts?.layouts || []).filter((l) => l.fits || l.id === page.layout);
+    parts.push(h('div', { class: 'layouts' }, fitting.map((l) => h('button', {
+      class: `layout-card${l.id === page.layout ? ' on' : ''}`, 'aria-pressed': String(l.id === page.layout),
+      onclick: () => {
+        if (l.id === page.layout) return;
+        switchLayout(page, l.id);
+        st.preview = null;
+        changed();
+      },
+    }, layoutSvg(l), h('div', { class: 'name' }, l.name), h('div', { class: 'desc' }, l.description)))));
+    parts.push(h('p', { class: 'small muted' }, 'Each layout remembers its own value choices and settings on this page, so switching back brings them back.'));
+
+    // Value assignment
+    parts.push(h('h3', null, 'Values on this page'));
+    const auto = page.assign === 'auto';
+    parts.push(switchRow('Choose automatically', auto, (on) => {
+      setAuto(page, on, currentKeys.length ? currentKeys : new Array(slotCount).fill(''));
+      changed();
+    }, 'Fills the places in the order of the value list, each with the value it suits best.'));
+    if (lay) {
+      const options = d.values.filter((v) => v.enabled !== false).map((v) => ({ key: v.key, label: valueDisplay(v.key, d, st.cat).label }));
+      lay.slots.forEach((slot, s) => {
+        const key = auto ? (currentKeys[s] || '') : ((page.assign || [])[s] || '');
+        const sel = h('select', {
+          disabled: auto,
+          onchange: () => { setSlot(page, s, sel.value, slotCount, currentKeys); changed(); },
+        },
+        h('option', { value: '' }, '(empty)'),
+        options.map((o) => h('option', { value: o.key, selected: o.key === key }, o.label)),
+        key && !options.some((o) => o.key === key)
+          ? h('option', { value: key, selected: true }, `${valueDisplay(key, d, st.cat).label} (off in the value list)`) : null);
+        parts.push(field(slotLabel(slot.name, slot.kind), sel));
+      });
+    }
+
+    // Layout settings
+    if (lay && lay.settings.length) {
+      parts.push(h('h3', null, 'Layout settings'));
+      for (const s of lay.settings) {
+        const cur = page.settings && page.settings[s.key] !== undefined ? page.settings[s.key] : s.default;
+        if (s.type === 'bool') {
+          parts.push(switchRow(s.label, !!cur, (on) => { page.settings = { ...page.settings, [s.key]: on }; changed(); }));
+        } else {
+          const input = h('input', {
+            type: 'number', inputMode: s.type === 'int' ? 'numeric' : 'decimal', value: String(cur), min: s.min, max: s.max,
+            step: s.type === 'int' ? 1 : 0.1,
+            onchange: () => {
+              let v = Number(input.value);
+              if (!Number.isFinite(v)) v = s.default;
+              v = Math.max(s.min, Math.min(s.max, s.type === 'int' ? Math.round(v) : v));
+              page.settings = { ...page.settings, [s.key]: v };
+              changed();
+            },
+          });
+          parts.push(field(`${s.label} (${s.min} to ${s.max})`, input));
+        }
+      }
+    }
+    replace(editorHost, h('div', { class: 'stack' }, parts));
+  }
+
+  function screenShape(w, hgt, round) {
+    return round
+      ? svg('circle', { class: 'screen', cx: w / 2, cy: hgt / 2, r: Math.min(w, hgt) / 2 - 2 })
+      : svg('rect', { class: 'screen', x: 2, y: 2, width: w - 4, height: hgt - 4, rx: 12 });
+  }
+
+  function previewSvg(pv, lay) {
+    const sc = (pv && pv.screen) || st.layouts?.screen || { w: 466, h: 466, round: true };
+    const kids = [screenShape(sc.w, sc.h, sc.round)];
+    if (pv && pv.status) kids.push(svg('rect', { class: 'status', x: pv.status.x, y: pv.status.y, width: pv.status.w, height: pv.status.h }));
+    for (const s of (pv && pv.slots) || []) {
+      if (!s.rect) continue;
+      const r = s.rect;
+      const cls = `slot${s.kind === 'big' ? ' big' : ''}${s.key ? '' : ' empty'}${s.key && !s.available ? ' missing' : ''}`;
+      kids.push(svg('rect', { class: cls, x: r.x + 2, y: r.y + 2, width: Math.max(0, r.w - 4), height: Math.max(0, r.h - 4) }));
+      const size = Math.max(14, Math.min(s.kind === 'big' ? 44 : 26, r.h / 3, r.w / 7));
+      if (s.key) {
+        kids.push(svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 - (s.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, s.label));
+        if (s.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: r.y + r.h / 2 + size * 0.75, style: `font-size:${size * 0.75}px` }, s.unit));
+      }
+    }
+    if (!pv && lay) kids.push(svg('text', { x: sc.w / 2, y: sc.h / 2, class: 'unit' }, 'Loading preview…'));
+    return svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, role: 'img', 'aria-label': 'Preview of the page' }, kids);
+  }
+
+  function layoutSvg(l) {
+    const sc = st.layouts?.screen || { w: 466, h: 466, round: true };
+    const kids = [screenShape(sc.w, sc.h, sc.round)];
+    (l.preview || []).forEach((r, i) => {
+      if (!r || !r.w) return;
+      const big = l.slots[i] && l.slots[i].kind === 'big';
+      kids.push(svg('rect', { class: `slot${big ? ' big' : ''}`, x: r.x + 4, y: r.y + 4, width: Math.max(0, r.w - 8), height: Math.max(0, r.h - 8) }));
+    });
+    return svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, 'aria-hidden': 'true' }, kids);
+  }
+
+  function renderValues() {
+    const d = st.draft;
+    const open = valuesHost.open;
+    const rows = d.values.map((v, i) => {
+      const disp = valueDisplay(v.key, d, st.cat);
+      const on = v.enabled !== false;
+      const title = h('div', { class: 'title' }, disp.label, disp.available ? null : h('span', { class: 'badge warn' }, 'No data'));
+      const item = h('div', { class: `item${on ? '' : ' off'}` });
+      const toggle = h('input', {
+        type: 'checkbox', role: 'switch', checked: on, 'aria-label': `Show ${disp.label}`,
+        onchange: () => { setValueEnabled(d, i, toggle.checked); changed({ values: true }); },
+      });
+      const head = h('div', { class: 'row' },
+        h('button', {
+          class: 'ghost grow', style: { textAlign: 'left', padding: '0' }, 'aria-expanded': String(st.openValue === v.key),
+          onclick: () => { st.openValue = st.openValue === v.key ? null : v.key; renderValues(); },
+        }, title, h('div', { class: 'sub' }, `${v.key}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`)),
+        h('label', { class: 'switch' }, toggle));
+      item.append(head);
+      if (st.openValue === v.key) {
+        const base = valueDisplay(v.key, { values: [] }, st.cat);
+        const label = h('input', { type: 'text', value: v.label || '', placeholder: base.label, maxLength: 24,
+          oninput: () => { setValueOverride(d, i, 'label', label.value); title.firstChild.textContent = label.value || base.label; changed({ pages: false, editor: false }); } });
+        const unit = h('input', { type: 'text', value: v.unit || '', placeholder: base.unit || '(none)', maxLength: 12,
+          oninput: () => { setValueOverride(d, i, 'unit', unit.value); changed({ pages: false, editor: false }); } });
+        const dec = h('input', { type: 'number', inputMode: 'numeric', min: 0, max: 6, step: 1, value: Number.isFinite(v.decimals) ? String(v.decimals) : '', placeholder: String(base.decimals),
+          oninput: () => { setValueOverride(d, i, 'decimals', dec.value); changed({ pages: false, editor: false }); } });
+        item.append(h('div', { class: 'edit stack' },
+          field('Label', label, 'Empty: the name from the profile.'),
+          field('Unit', unit),
+          field('Decimals', dec),
+          h('div', { class: 'row' },
+            h('button', { class: 'small', disabled: i === 0, onclick: () => { moveItem(d.values, i, -1); changed({ values: true }); } }, '↑ Earlier'),
+            h('button', { class: 'small', disabled: i === d.values.length - 1, onclick: () => { moveItem(d.values, i, 1); changed({ values: true }); } }, '↓ Later'),
+            h('span', { class: 'grow' }),
+            h('button', { class: 'small danger', onclick: () => { removeValue(d, i); st.openValue = null; changed({ values: true }); } }, 'Remove'))));
+      }
+      return item;
+    });
+
+    const addSel = h('select', { 'aria-label': 'Value to add' }, h('option', { value: '' }, 'Add a value…'));
+    const fillAdd = () => {
+      const list = addableValues(d, st.cat, st.signals);
+      replace(addSel, h('option', { value: '' }, 'Add a value…'));
+      const groups = new Map();
+      for (const a of list) {
+        if (!groups.has(a.group)) groups.set(a.group, []);
+        groups.get(a.group).push(a);
+      }
+      for (const [g, items] of groups) {
+        addSel.append(h('optgroup', { label: g }, items.map((a) => h('option', { value: a.key }, a.label))));
+      }
+      if (!st.signals) addSel.append(h('option', { value: '__signals' }, 'Show all signals from the DBC…'));
+    };
+    fillAdd();
+    addSel.addEventListener('change', async () => {
+      const key = addSel.value;
+      if (!key) return;
+      if (key === '__signals') {
+        await loadSignals();
+        fillAdd();
+        addSel.focus();
+        return;
+      }
+      const i = addValue(d, key);
+      st.openValue = d.values[i].key;
+      changed({ values: true });
+    });
+
+    replace(valuesHost,
+      h('summary', null, `Values (${d.values.filter((v) => v.enabled !== false).length} on)`),
+      h('p', { class: 'small muted' }, 'The order counts: pages that choose automatically take values from the top. A value that is off is never shown. A value from the DBC starts to show after saving.'),
+      h('div', { class: 'list' }, rows),
+      h('div', { style: { marginTop: '12px' } }, addSel));
+    valuesHost.open = open;
+  }
+
+  function renderLook() {
+    const d = st.draft;
+    const open = lookHost.open;
+    const theme = { ...DEFAULT_THEME, ...(d.theme || {}) };
+    const refresh = clampRefresh(d.refresh ?? 5);
+    const refreshNote = h('div', { class: 'small muted' }, refreshText(refresh));
+    const refreshInput = h('input', {
+      type: 'range', min: 0, max: REFRESH_MAX, step: 1, value: String(refresh), 'aria-label': 'Refresh speed',
+      oninput: () => {
+        d.refresh = clampRefresh(refreshInput.value);
+        refreshLabel.textContent = `Refresh speed: ${d.refresh}`;
+        refreshNote.textContent = refreshText(d.refresh);
+        changed({ pages: false, editor: false });
+      },
+    });
+    const refreshLabel = h('span', null, `Refresh speed: ${refresh}`);
+    const colorInputs = THEME_FIELDS.map(([key, label]) => {
+      const input = h('input', {
+        type: 'color', value: theme[key].toLowerCase(), 'aria-label': label,
+        oninput: () => { d.theme = { ...theme, ...(d.theme || {}), [key]: input.value.toUpperCase() }; changed({ pages: false, editor: false }); },
+      });
+      return h('label', { class: 'row', style: { gap: '8px' } }, input, h('span', null, label));
+    });
+    replace(lookHost,
+      h('summary', null, 'Refresh and colours'),
+      h('div', { class: 'stack' },
+        h('label', { class: 'field' }, refreshLabel, refreshInput, refreshNote,
+          h('div', { class: 'small muted' }, '0 is calm (one new number every 2 seconds), 10 shows every change. Averaging keeps values like AFR readable. The big value always runs at full speed.')),
+        h('h3', null, 'Colours'),
+        h('div', { class: 'row', style: { gap: '14px' } }, colorInputs),
+        h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { d.theme = { ...DEFAULT_THEME }; changed({ pages: false, editor: false, look: true }); } }, 'Default colours')),
+        switchRow('Pixel shift', d.pixelShift !== false, (on) => { d.pixelShift = on; changed({ pages: false, editor: false }); },
+          'Moves the picture a few pixels now and then, so the AMOLED screen does not burn in.')));
+    lookHost.open = open;
+  }
+
+  const sendBrightness = debounce(async (v) => {
+    try {
+      await api('PUT', '/api/device', { brightness: v });
+    } catch (e) {
+      toast(e.message, 'bad');
+    }
+  }, 120);
+
+  function renderScreen() {
+    const open = screenHost.open;
+    const dev = st.device || { brightness: 200, rotation: 0 };
+    const pct = (v) => `${Math.round((v / 255) * 100)}%`;
+    const label = h('span', null, `Brightness: ${pct(dev.brightness)}`);
+    const bright = h('input', {
+      type: 'range', min: 8, max: 255, step: 1, value: String(dev.brightness), 'aria-label': 'Brightness',
+      oninput: () => {
+        dev.brightness = Number(bright.value);
+        label.textContent = `Brightness: ${pct(dev.brightness)}`;
+        sendBrightness(dev.brightness);
+      },
+    });
+    const rotation = segmented([0, 1, 2, 3].map((q) => ({ value: q, label: `${q * 90}°` })), dev.rotation, async (q) => {
+      try {
+        const res = await api('PUT', '/api/device', { rotation: q });
+        st.device = res;
+        st.layouts = await api('GET', '/api/layouts');
+        renderAll();
+        schedulePreview();
+      } catch (e) {
+        toast(e.message, 'bad');
+      }
+    });
+    replace(screenHost,
+      h('summary', null, 'Screen'),
+      h('div', { class: 'stack' },
+        h('label', { class: 'field' }, label, bright),
+        h('p', { class: 'small muted' }, 'Changes at once and is saved by itself.'),
+        field('Rotation', rotation, 'Turns the picture in quarter turns, for how the screen is mounted.')));
+    screenHost.open = open;
+  }
+
+  function renderSaveBar() {
+    const show = dirty();
+    saveBar.hidden = !show;
+    document.body.classList.toggle('has-savebar', show);
+    if (!show) return;
+    replace(saveBar,
+      h('div', { class: 'grow' }, 'Unsaved changes'),
+      h('button', { disabled: st.saving, onclick: discard }, 'Discard'),
+      h('button', { class: 'primary', disabled: st.saving, onclick: () => save() }, st.saving ? 'Saving…' : 'Save'));
+  }
+
+  // ---- start -------------------------------------------------------------------------
+
+  replace(pagesHost, h('p', { class: 'muted' }, 'Loading the screen settings…'));
+  await loadAll();
+  renderAll();
+  schedulePreview();
+
+  // Someone else changed the screen (knob, another phone, console): follow it.
+  let checking = false;
+  const off = live.on(async (msg) => {
+    if (msg.t !== 'live' || st.gen === null || msg.gen === st.gen || checking || st.saving) return;
+    checking = true;
+    try {
+      if (st.cat && msg.pg !== st.cat.pg) st.cat = await catalog.get(true);
+      const screen = await api('GET', '/api/screen');
+      const before = canonical(st.draft);
+      adoptServer(screen, false);
+      renderAll();
+      if (canonical(st.draft) !== before) schedulePreview();
+    } catch (e) {
+      // try again with the next message
+    } finally {
+      checking = false;
+    }
+  });
+
+  return () => {
+    off();
+    saveBar.remove();
+    document.body.classList.remove('has-savebar');
+    schedulePreview.flush = () => {};
+    dirtyNow = () => false;
+  };
+}

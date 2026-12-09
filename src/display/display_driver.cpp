@@ -109,11 +109,10 @@ bool DisplayDriver::begin(const DisplayConfig& cfg) {
     const bool co5300 = panel_ == PanelType::CO5300;
     offX_ = cfg.offsetX >= 0 ? cfg.offsetX : (co5300 ? 6 : 0);
     offY_ = cfg.offsetY >= 0 ? cfg.offsetY : 0;
-    rotation_ = uint8_t(cfg.rotation & 3);
     panelW_ = int16_t(cfg.width);
     panelH_ = int16_t(cfg.height);
-    const bool swap = rotation_ & 1;
-    viewport_ = Viewport(swap ? panelH_ : panelW_, swap ? panelW_ : panelH_, cfg.round);
+    round_ = cfg.round;
+    setRotation(cfg.rotation);
 
     done_ = xSemaphoreCreateBinary();
     bounceBytes_ = kBounceBytes;
@@ -203,6 +202,12 @@ void DisplayDriver::command(uint8_t cmd, const uint8_t* params, size_t n, uint32
     if (waitMs) delay(waitMs);
 }
 
+void DisplayDriver::setRotation(uint8_t rotation) {
+    rotation_ = uint8_t(rotation & 3);
+    const bool swap = rotation_ & 1;
+    viewport_ = Viewport(swap ? panelH_ : panelW_, swap ? panelW_ : panelH_, round_);
+}
+
 void DisplayDriver::setBrightness(uint8_t level) {
     if (ready_) commandByte(0x51, level);
 }
@@ -232,11 +237,17 @@ bool DisplayDriver::sendBand(int16_t x, int16_t y, int16_t w, int16_t h) {
 bool DisplayDriver::createSprite(lgfx::LGFX_Sprite& s, int16_t w, int16_t h, bool psram) {
     s.deleteSprite();
     s.setColorDepth(16);
-    s.setPsram(psram);
     const bool swap = rotation_ & 1;
-    if (s.createSprite(swap ? h : w, swap ? w : h) == nullptr) return false;
-    s.setRotation(rotation_);
-    return true;
+    // Sprites never go to the panel by DMA (push() copies them through the bounce buffer),
+    // so either memory works: if the preferred one is full, use the other.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        s.setPsram(attempt == 0 ? psram : !psram);
+        if (s.createSprite(swap ? h : w, swap ? w : h) != nullptr) {
+            s.setRotation(rotation_);
+            return true;
+        }
+    }
+    return false;
 }
 
 void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area) {

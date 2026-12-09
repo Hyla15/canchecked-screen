@@ -1,0 +1,123 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  REFRESH_MS, addPage, addValue, addableValues, canonical, clampRefresh, movePage, parseKey, refreshText,
+  removePage, removeValue, sameConfig, setAuto, setSlot, setValueEnabled, setValueOverride, signalKey,
+  slotLabel, switchLayout, valueDisplay,
+} from '../../web/js/model/screen.js';
+import { reconnectDelay } from '../../web/js/live.js';
+
+const config = () => ({
+  schema: 1,
+  values: [{ key: 'rpm' }, { key: 'clt' }, { key: 'afr' }],
+  pages: [{ layout: 'big1small4', assign: 'auto', settings: {} }],
+  activePage: 0,
+});
+
+test('refresh levels match the firmware table', () => {
+  // lib/dashcore/screen_config.cpp refreshIntervalMs()
+  assert.deepEqual(REFRESH_MS, [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0]);
+  assert.equal(clampRefresh(12), 10);
+  assert.equal(clampRefresh(-1), 0);
+  assert.equal(clampRefresh('x'), 5);
+  assert.match(refreshText(10), /Every frame/);
+  assert.match(refreshText(5), /^5 times per second/);
+  assert.match(refreshText(1), /^1 time per second/);
+  assert.match(refreshText(0), /Every 2 seconds/);
+});
+
+test('switching layout keeps each layout\'s own setup', () => {
+  const page = { layout: 'big1small4', assign: ['rpm', 'clt', '', '', ''], settings: { barMax: 8000 } };
+  switchLayout(page, 'grid6');
+  assert.equal(page.layout, 'grid6');
+  assert.equal(page.assign, 'auto');
+  assert.deepEqual(page.settings, {});
+  assert.deepEqual(page.saved.big1small4, { assign: ['rpm', 'clt', '', '', ''], settings: { barMax: 8000 } });
+  page.assign = ['afr', '', '', '', '', ''];
+  switchLayout(page, 'big1small4');
+  assert.deepEqual(page.assign, ['rpm', 'clt', '', '', '']);
+  assert.deepEqual(page.settings, { barMax: 8000 });
+  assert.deepEqual(Object.keys(page.saved), ['grid6']);  // the current layout is never in saved
+  assert.deepEqual(page.saved.grid6.assign, ['afr', '', '', '', '', '']);
+});
+
+test('pages: add, move and remove keep the shown page', () => {
+  const cfg = config();
+  for (let i = 0; i < 7; i++) assert.ok(addPage(cfg, 'grid6'));
+  assert.equal(addPage(cfg, 'grid6'), false, 'at most 8 pages');
+  cfg.activePage = 2;
+  movePage(cfg, 2, -1);
+  assert.equal(cfg.activePage, 1);
+  movePage(cfg, 0, 1);
+  assert.equal(cfg.activePage, 0);
+  assert.equal(movePage(cfg, 0, -1), false);
+  removePage(cfg, 3);
+  assert.equal(cfg.activePage, 0);
+  cfg.activePage = 6;
+  removePage(cfg, 6);
+  assert.equal(cfg.activePage, 5, 'the last page removed: show the one before');
+  const one = config();
+  assert.equal(removePage(one, 0), false, 'never zero pages');
+});
+
+test('values: add, switch off, overrides', () => {
+  const cfg = config();
+  assert.equal(addValue(cfg, 'batt'), 3);
+  setValueEnabled(cfg, 1, false);
+  assert.equal(cfg.values[1].enabled, false);
+  assert.equal(addValue(cfg, 'clt'), 1, 'adding a value that is there switches it on');
+  assert.equal(cfg.values[1].enabled, undefined);
+  setValueOverride(cfg, 0, 'label', '  Revs ');
+  setValueOverride(cfg, 0, 'decimals', '9');
+  assert.deepEqual(cfg.values[0], { key: 'rpm', label: 'Revs', decimals: 6 });
+  setValueOverride(cfg, 0, 'label', '');
+  setValueOverride(cfg, 0, 'decimals', '');
+  assert.deepEqual(cfg.values[0], { key: 'rpm' });
+  assert.ok(removeValue(cfg, 3));
+  assert.equal(cfg.values.length, 3);
+});
+
+test('manual assignment starts from what the screen shows', () => {
+  const page = { layout: 'big1small4', assign: 'auto', settings: {} };
+  setAuto(page, false, ['rpm', 'clt', 'afr']);
+  assert.deepEqual(page.assign, ['rpm', 'clt', 'afr']);
+  setSlot(page, 4, 'batt', 5, []);
+  assert.deepEqual(page.assign, ['rpm', 'clt', 'afr', '', 'batt']);
+  const fresh = { layout: 'grid6', assign: 'auto', settings: {} };
+  setSlot(fresh, 0, '', 3, ['rpm', 'clt', 'afr']);
+  assert.deepEqual(fresh.assign, ['', 'clt', 'afr']);
+  setAuto(fresh, true, []);
+  assert.equal(fresh.assign, 'auto');
+});
+
+test('value keys and display', () => {
+  assert.equal(signalKey(768, false, 'RPM'), '768:RPM');
+  assert.equal(signalKey(419360254, true, 'X'), 'x419360254:X');
+  assert.deepEqual(parseKey('x419360254:X'), { kind: 'signal', ext: true, msg: 419360254, name: 'X' });
+  assert.deepEqual(parseKey('rpm'), { kind: 'channel', id: 'rpm' });
+  const catalog = {
+    values: [{ key: 'clt', label: 'CLT', unit: '°C', decimals: 0, available: true }],
+    channels: [{ id: 'clt', label: 'CLT', unit: '°C', decimals: 0, mapped: true }, { id: 'egt1', label: 'EGT', unit: '°C', decimals: 0, mapped: false }],
+  };
+  const cfg = { values: [{ key: 'clt', label: 'Water', unit: '' }] };
+  assert.deepEqual(valueDisplay('clt', cfg, catalog), { label: 'Water', unit: '', decimals: 0, available: true });
+  assert.equal(valueDisplay('egt1', cfg, catalog).available, false);
+  assert.equal(valueDisplay('774:Knock', cfg, catalog).label, 'Knock');
+  const signals = { messages: [{ id: 774, ext: false, name: 'ME1_7', signals: [{ name: 'Knock' }] }] };
+  const add = addableValues(cfg, catalog, signals).map((a) => a.key);
+  assert.deepEqual(add, ['egt1', '774:Knock']);
+});
+
+test('config comparison ignores key order', () => {
+  assert.ok(sameConfig({ a: 1, b: [1, { c: 2, d: 3 }] }, { b: [1, { d: 3, c: 2 }], a: 1 }));
+  assert.ok(!sameConfig({ a: [1, 2] }, { a: [2, 1] }));
+  assert.equal(canonical({ b: 1, a: 2 }), '{"a":2,"b":1}');
+});
+
+test('slot labels and reconnect delays', () => {
+  assert.equal(slotLabel('big', 'big'), 'Main value');
+  assert.equal(slotLabel('small3', 'value'), 'Small 3');
+  assert.equal(slotLabel('cell12', 'value'), 'Cell 12');
+  assert.equal(slotLabel('gauge', 'value'), 'Gauge');
+  assert.deepEqual([0, 1, 2, 3, 10].map(reconnectDelay), [500, 1000, 2000, 4000, 4000]);
+});

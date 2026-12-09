@@ -1,0 +1,78 @@
+# Web API
+
+The web interface (`web/`) talks to the dashboard over this API. Everything is JSON; an
+error answers with an HTTP error status and `{"ok": false, "error": "<English message>"}`
+that the page shows as it is. `tools/mock_server.mjs` implements the same API with made-up
+data, for working on the web interface without the hardware.
+
+The server is ESP-IDF's `esp_http_server` (`src/web/`), at most 10 connections at once.
+Any request for another host gets a redirect to `http://192.168.4.1/` (captive portal), so
+a phone that joins the dashboard Wi-Fi opens the page by itself.
+
+## Live: WebSocket `/ws`
+
+The dashboard sends every 100 ms while a page is connected:
+
+```json
+{"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845,
+ "can": {"state": "running", "kbps": 500, "lo": false, "rx": 123456, "data": true},
+ "demo": false, "v": [3150, 88, 14.72, null]}
+```
+
+- `v`: one number per catalog slot (`/api/catalog` `values`, same order); `null` means
+  missing or stale (older than 500 ms).
+- `gen` changes whenever the running configuration changes (screen saved, page switched,
+  profile reloaded); `pg` only when the profile changes, so the value list must be fetched
+  again.
+
+The page may send `{"t": "nav", "a": "left|right|up|down|click"}`, the same as the knob.
+The page reconnects by itself: 0.5 s, 1 s, 2 s, then every 4 s, and at once when the phone
+screen turns on again. Three seconds without a message count as a lost connection.
+
+## Screen
+
+| Request | Body / answer |
+|---|---|
+| `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
+| `GET /api/signals` | `signals.json` of the active profile, as stored. |
+| `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). |
+| `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
+| `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`), `status` rect. |
+| `GET /api/layouts` | `screen` and every layout: `id`, `name`, `description`, `fits`, `slots` (`name`, `kind`, `preferred`), `settings` (`key`, `label`, `type`, `default`, `min`, `max`), `preview` rects with all slots used. |
+| `POST /api/page` | `{"index": 1}`: show that page. Saved after 2 s without further changes. |
+| `POST /api/nav` | `{"action": "right"}`: same as the knob. |
+| `GET /api/device` | `brightness`, `rotation` (quarter turns), `width`, `height`, `round`, `panel`. |
+| `PUT /api/device` | `{"brightness": 0-255}` (applied at once, saved after 2 s quiet) and/or `{"rotation": 0-3}`. |
+
+## System
+
+| Request | Body / answer |
+|---|---|
+| `GET /api/info` | `firmware` (`version`, `built`, `idf`, `arduino`), `device` (chip, uptime, memory, storage), `demo`, `wifi` status. |
+| `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `hostname`) and `status`. Passwords are never sent back. |
+| `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. |
+| `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
+| `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `pendingVerify`, `uploading`, `received`, `total`, and `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`). |
+| `POST /api/update` | Body: the raw `firmware.bin`. See below. |
+| `DELETE /api/update/last` | Forget the last result. |
+| `POST /api/demo` | `{"on": true}`: moving test values instead of CAN data. |
+| `POST /api/restart` | Restart in 1 s. |
+
+## Firmware update
+
+1. The page checks the file first (`web/js/model/firmware.js`), then asks twice: whether to
+   install, and to keep the ignition on.
+2. The dashboard checks while it receives (`lib/dashcore/firmware_check`):
+   - ESP image header;
+   - chip ESP32-S3;
+   - an app image, not a bootloader or full flash image;
+   - the marker `#CANDASH-FW#app=canchecked-screen;hw=esp32s3-16mb;ver=...;` that every
+     dashboard firmware carries.
+
+   A wrong file is refused before anything is switched. It writes to the other app slot,
+   lets ESP-IDF verify the image, switches the boot slot and restarts after 2 s.
+3. The new firmware starts in "pending verify". It confirms itself only after its web
+   server has run for 8 s. If it crashes or resets before that, the bootloader goes back to
+   the previous slot, and the Update tab shows that the update was rolled back.
+4. Settings and profiles on LittleFS are not touched. The new fields in `display.json` are
+   optional, so an older firmware can still read the file after a rollback.

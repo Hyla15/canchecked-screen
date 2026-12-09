@@ -1,0 +1,124 @@
+// Web interface of the CAN dashboard: tab bar, router, live connection and shared data.
+
+import { api } from './api.js';
+import { LiveConnection } from './live.js';
+import { h, icon, replace, toast } from './ui.js';
+import * as livePage from './pages/live.js';
+import * as displayPage from './pages/display.js';
+import * as networkPage from './pages/network.js';
+import * as updatePage from './pages/update.js';
+
+const PAGES = [
+  { id: 'live', title: 'Live', icon: 'live', mod: livePage },
+  { id: 'display', title: 'Display', icon: 'display', mod: displayPage },
+  { id: 'network', title: 'Network', icon: 'network', mod: networkPage },
+  { id: 'update', title: 'Update', icon: 'update', mod: updatePage },
+];
+
+const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+const live = new LiveConnection(wsUrl);
+
+// The value list of the active profile. Fetched again when the profile changes (pg).
+const catalog = {
+  data: null,
+  pg: null,
+  waiting: null,
+  async get(force = false) {
+    if (this.data && !force) return this.data;
+    if (!this.waiting) {
+      this.waiting = api('GET', '/api/catalog').then((d) => {
+        this.data = d;
+        this.pg = d.pg;
+        return d;
+      }).finally(() => { this.waiting = null; });
+    }
+    return this.waiting;
+  },
+};
+
+const ctx = { live, catalog, toast, navigate };
+
+let current = null; // { page, cleanup }
+const view = document.getElementById('view');
+const tabs = document.getElementById('tabs');
+
+function renderTabs(activeId) {
+  replace(tabs, ...PAGES.map((p) => h('a', {
+    href: `#/${p.id}`, class: p.id === activeId ? 'on' : '', 'aria-current': p.id === activeId ? 'page' : null,
+  }, icon(p.icon), p.title)));
+}
+
+function pageFromHash() {
+  const id = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
+  return PAGES.find((p) => p.id === id) || PAGES[0];
+}
+
+function navigate(id) {
+  location.hash = `#/${id}`;
+}
+
+async function show() {
+  const page = pageFromHash();
+  if (current && current.page === page) return;
+  if (current && current.page.mod.canLeave && !(await current.page.mod.canLeave())) {
+    location.hash = `#/${current.page.id}`;
+    return;
+  }
+  if (current && current.cleanup) current.cleanup();
+  current = { page, cleanup: null };
+  renderTabs(page.id);
+  document.title = `${page.title} - MX5 Dash`;
+  replace(view);
+  window.scrollTo(0, 0);
+  try {
+    const cleanup = await page.mod.mount(view, ctx);
+    if (current && current.page === page) current.cleanup = cleanup;
+    else if (cleanup) cleanup();
+  } catch (e) {
+    replace(view, h('div', { class: 'card' }, h('h2', null, 'This page could not load'),
+      h('p', { class: 'muted' }, e.message || String(e)),
+      h('button', { class: 'primary', onclick: () => { current = null; show(); } }, 'Try again')));
+  }
+}
+
+// Status pills in the top bar.
+const connPill = document.getElementById('conn-pill');
+const canPill = document.getElementById('can-pill');
+const offline = document.getElementById('offline');
+
+live.onState((state) => {
+  const open = state === 'open';
+  connPill.textContent = open ? 'Connected' : (state === 'connecting' ? 'Connecting…' : 'Reconnecting…');
+  connPill.className = `pill ${open ? 'ok' : 'warn'}`;
+  offline.hidden = open || state === 'connecting';
+  if (!open) canPill.hidden = true;
+});
+
+live.on((msg) => {
+  if (msg.t !== 'live') return;
+  const can = msg.can || {};
+  let text, cls;
+  if (msg.demo) { text = 'Demo values'; cls = 'info'; }
+  else if (can.data) { text = `CAN ${can.kbps} kbit/s`; cls = 'ok'; }
+  else if (can.state === 'bus-off' || can.state === 'errors') { text = 'CAN error'; cls = 'bad'; }
+  else if (can.state === 'detecting') { text = 'CAN: finding speed'; cls = 'warn'; }
+  else { text = 'No CAN data'; cls = 'warn'; }
+  canPill.textContent = text;
+  canPill.className = `pill ${cls}`;
+  canPill.hidden = false;
+  if (catalog.pg !== null && msg.pg !== catalog.pg) {
+    catalog.data = null;
+    catalog.pg = msg.pg;
+  }
+});
+
+window.addEventListener('hashchange', show);
+window.addEventListener('beforeunload', (e) => {
+  if (current && current.page.mod.isDirty && current.page.mod.isDirty()) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+live.start();
+show();

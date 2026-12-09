@@ -14,6 +14,9 @@ Requests requests;
 namespace {
 DeviceConfig sharedConfig;
 SemaphoreHandle_t configMutex = nullptr;
+std::atomic<bool> configDirty{false};
+std::atomic<uint32_t> configChangedMs{0};
+constexpr uint32_t kConfigQuietMs = 2000;
 QueueHandle_t logLineQueue = nullptr;
 constexpr UBaseType_t kRawLogQueueLength = 512;
 constexpr UBaseType_t kLogLineQueueLength = 32;
@@ -61,8 +64,23 @@ bool updateConfig(void (*fn)(DeviceConfig&, void*), void* ctx) {
     xSemaphoreTake(configMutex, portMAX_DELAY);
     fn(sharedConfig, ctx);
     DeviceConfig copy = sharedConfig;
+    configDirty.store(false);  // the copy includes earlier changes that waited
     xSemaphoreGive(configMutex);
     return config::save(copy);
+}
+
+void updateConfigLater(void (*fn)(DeviceConfig&, void*), void* ctx) {
+    xSemaphoreTake(configMutex, portMAX_DELAY);
+    fn(sharedConfig, ctx);
+    xSemaphoreGive(configMutex);
+    configChangedMs.store(millis());
+    configDirty.store(true);
+}
+
+void flushConfig(uint32_t nowMs) {
+    if (!configDirty.load() || nowMs - configChangedMs.load() < kConfigQuietMs) return;
+    configDirty.store(false);
+    if (!config::save(getConfig())) logf("[config] could not save device.json");
 }
 
 const char* canStateName(CanState s) {

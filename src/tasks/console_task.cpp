@@ -7,6 +7,9 @@
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "dashcore/layout.h"
+#include "dashcore/nav.h"
+#include "input/nav_input.h"
+#include "net/wifi_manager.h"
 #include "storage/profile_store.h"
 #include "tasks.h"
 
@@ -33,11 +36,14 @@ void printHelp() {
         "  layouts                      available layouts\n"
         "  layout <id>                  layout of the current page\n"
         "  page <n>                     show page n\n"
+        "  nav <left|right|up|down|click>  as the knob will: pages, brightness\n"
         "  shift <on|off>               pixel shift against burn-in\n"
         "  bright <0-255>               display brightness\n"
         "  rotate <0|90|180|270>        turn the picture clockwise (reboots)\n"
         "  panel <auto|co5300|sh8601>   display controller, auto = detect (reboots)\n"
         "  offset <x> <y> | auto        display RAM offset (reboots)\n"
+        "  wifi                         Wi-Fi status, with the access point password\n"
+        "  wifi reset                   default access point (MX5-Dash), home network off\n"
         "  reboot                       restart the dashboard");
 }
 
@@ -134,6 +140,20 @@ void printValues() {
                           int(e.decimals), double(r.value), e.unit.c_str(),
                           r.state == dash::ValueState::Stale ? "  (stale)" : "");
         }
+    }
+}
+
+void printWifi() {
+    const net::Status s = net::status();
+    const dash::WifiConfig c = net::config();
+    Serial.printf("Access point: %s, '%s', password '%s', %u connected\n", s.apOn ? "on" : "off",
+                  c.apSsid.c_str(), c.apPassword.c_str(), unsigned(s.apClients));
+    Serial.printf("Web page:     http://%s/  or  http://%s.local/\n", s.apIp.c_str(), s.hostname.c_str());
+    if (!s.staEnabled) {
+        Serial.println("Network:      not used");
+    } else {
+        Serial.printf("Network:      '%s' %s %s%s\n", s.staSsid.c_str(), net::staStateName(s.sta),
+                      s.staIp.c_str(), s.staProblem.empty() ? "" : (" - " + s.staProblem).c_str());
     }
 }
 
@@ -261,21 +281,24 @@ void handle(char* line) {
             return;
         }
         changeScreen([&](dash::ScreenConfig& c) {
-            c.page().layout = l->meta().id;
-            c.page().autoAssign = true;
-            c.page().assign.clear();
+            c.page().switchLayout(l->meta().id);  // keeps the old layout's setup for later
             return true;
         });
     } else if (strcasecmp(cmd, "page") == 0 && a1) {
         const long n = strtol(a1, nullptr, 10);
-        changeScreen([&](dash::ScreenConfig& c) {
-            if (n < 1 || size_t(n) > c.pages.size()) {
-                Serial.printf("Use 1..%u.\n", unsigned(c.pages.size()));
-                return false;
-            }
-            c.activePage = uint8_t(n - 1);
-            return true;
-        });
+        const size_t pages = app::runtime()->screen.pages.size();
+        if (n < 1 || size_t(n) > pages) {
+            Serial.printf("Use 1..%u.\n", unsigned(pages));
+            return;
+        }
+        Serial.println(app::showPage(uint8_t(n - 1)) ? "Shown (saved in a moment)." : "Busy, try again.");
+    } else if (strcasecmp(cmd, "nav") == 0 && a1) {
+        dash::NavAction action;
+        if (!dash::navActionFromName(a1, action)) {
+            Serial.println("Use: nav left|right|up|down|click");
+            return;
+        }
+        if (!input::post(action)) Serial.println("Input queue full.");
     } else if (strcasecmp(cmd, "shift") == 0) {
         bool on;
         if (!parseOnOff(a1, on)) { Serial.println("Use: shift on|off"); return; }
@@ -318,6 +341,13 @@ void handle(char* line) {
             },
             off));
         rebootSoon();
+    } else if (strcasecmp(cmd, "wifi") == 0) {
+        if (a1 && strcasecmp(a1, "reset") == 0) {
+            std::string err;
+            Serial.println(net::resetToDefaults(err) ? "Wi-Fi back to the default access point." : err.c_str());
+            return;
+        }
+        printWifi();
     } else if (strcasecmp(cmd, "reboot") == 0) {
         rebootSoon();
     } else {

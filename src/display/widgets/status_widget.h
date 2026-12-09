@@ -10,6 +10,7 @@ class StatusWidget {
 public:
     void setup(DisplayDriver* display, Rect area, const lgfx::IFont* font);
     bool allocate();
+    void setBackground(uint16_t rgb565) { background_ = rgb565; drawnOnce_ = false; }
     bool update(const char* text, uint16_t dotColor, uint16_t textColor, bool force = false);
 
 private:
@@ -21,6 +22,7 @@ private:
     char shown_[32] = {};
     uint16_t shownDot_ = 0;
     uint16_t shownText_ = 0;
+    uint16_t background_ = 0x0000;
     bool allocated_ = false;
     bool drawnOnce_ = false;
 };

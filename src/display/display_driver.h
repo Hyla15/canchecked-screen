@@ -35,6 +35,10 @@ public:
 
     void setBrightness(uint8_t level);
 
+    // Quarter turns clockwise. Changes the viewport: sprites made before must be made again.
+    void setRotation(uint8_t rotation);
+    uint8_t rotation() const { return rotation_; }
+
     // Sets `s` up for a w x h area of the logical screen (16-bit colour, panel orientation).
     bool createSprite(lgfx::LGFX_Sprite& s, int16_t w, int16_t h, bool psram);
 
@@ -66,6 +70,7 @@ private:
     int16_t panelH_ = 0;
     int16_t offX_ = 0;
     int16_t offY_ = 0;
+    bool round_ = false;
     bool ready_ = false;
     bool timeoutLogged_ = false;
 };

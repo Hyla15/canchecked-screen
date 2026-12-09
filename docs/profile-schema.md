@@ -15,6 +15,9 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 ```
 /config/device.json            hardware: pins, panel, CAN mode (src/config/device_config.h)
 /config/display.json           screen configuration (this document, below)
+/config/wifi.json              Wi-Fi: the dashboard's access point, optional home network
+/config/update.json            an installed update waiting to prove itself (firmware only)
+/config/update_last.json       result of the last update, shown on the Update tab
 /profiles/index.json           list of profiles and the active one
 /profiles/<id>/profile.json    meta data and CAN settings
 /profiles/<id>/source.dbc      layer 1: the uploaded DBC, byte for byte
@@ -204,9 +207,17 @@ engine. The source is `lib/dashcore/src/dashcore/channels.cpp`.
     { "layout": "grid6", "assign": ["rpm", "clt", "", "774:Knock_Evs_Cnt"], "settings": {} }
   ],
   "activePage": 0,
-  "pixelShift": true
+  "pixelShift": true,
+  "refresh": 5,
+  "theme": { "background": "#000000", "value": "#FFFFFF", "label": "#808080",
+             "unit": "#BDBDBD", "bar": "#9C9C9C" }
 }
 ```
+
+A page can also hold `"saved"`, the setup of layouts it used before. It has the same
+`assign` and `settings` per layout id, for example
+`"saved": { "grid6": { "assign": "auto", "settings": {} } }`. Switching back to that
+layout restores it.
 
 If the file is missing, the defaults apply.
 
@@ -225,6 +236,41 @@ If the file is missing, the defaults apply.
 - **`settings`:** numbers, with booleans as 0/1. Unknown keys are kept.
 - **`pixelShift`:** moves the picture in 2-pixel steps every 3 minutes, against AMOLED
   burn-in.
+- **`refresh`** (0–10, default 5): how often the small values change.
+  - From 0 to 9 the readings in each interval are averaged, so values like AFR stay
+    readable. The intervals are 2000, 1000, 700, 500, 300, 200, 150, 100, 70 and 50 ms.
+  - 10 shows every reading, as before phase 3.
+  - A value that goes missing, or comes back, is shown at once.
+  - The big value is never averaged.
+- **`theme`:** colours as `#RRGGBB` (shown as RGB565 on the screen).
+- **Pages:** at most 8; more are ignored with a warning.
+- **Compatibility:** `saved`, `refresh` and `theme` are optional and the schema stays 1.
+  Firmware from phase 2 reads the file and ignores them, so a rollback after an update
+  keeps working.
+
+## Wi-Fi: /config/wifi.json
+
+```json
+{
+  "schema": 1,
+  "ap": { "ssid": "MX5-Dash", "password": "mx5dashboard", "mode": "always", "minutes": 10 },
+  "sta": { "enabled": false, "ssid": "", "password": "" },
+  "hostname": "mx5dash"
+}
+```
+
+- **`ap`:** the dashboard's own network. The password must be 8–63 characters.
+  - `mode` `always`: the network is always on.
+  - `mode` `timeout`: it turns off `minutes` after start, but only while no phone is
+    connected.
+  - The serial command `wifi reset` restores the defaults.
+- **`sta`:** an optional home network or phone hotspot. The password may be empty (open
+  network) or 8–64 characters.
+  - The dashboard retries after 10, 30, 60 and then every 120 s.
+  - Its own network stays on.
+- **`hostname`:** the name for `http://<hostname>.local/` (a–z, 0–9, -).
+
+The file holds the passwords in plain text. The API never sends them back.
 
 ## Layouts
 

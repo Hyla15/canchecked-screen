@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <dashcore/layout.h>
+#include <dashcore/nav.h>
 #include <dashcore/screen_config.h>
 #include <dashcore/value_catalog.h>
 
@@ -334,6 +335,113 @@ void test_screen_config_tolerates_bad_input() {
     TEST_ASSERT_FALSE(parseScreenConfig(future.data(), future.size(), cfg, warnings, err));
 }
 
+void test_switch_layout_keeps_each_layouts_setup() {
+    PageConfig page;  // big1small4, auto
+    page.settings.set("barMax", 7200);
+    page.switchLayout("grid6");
+    TEST_ASSERT_EQUAL_STRING("grid6", page.layout.c_str());
+    TEST_ASSERT_TRUE(page.autoAssign);
+    TEST_ASSERT_FALSE(page.settings.has("barMax"));
+    page.autoAssign = false;
+    page.assign = {"clt", "rpm"};
+
+    page.switchLayout("big1small4");
+    TEST_ASSERT_EQUAL_DOUBLE(7200, page.settings.get("barMax", 0));
+    TEST_ASSERT_TRUE(page.autoAssign);
+    TEST_ASSERT_EQUAL(1, page.saved.size());
+
+    page.switchLayout("grid6");
+    TEST_ASSERT_FALSE(page.autoAssign);
+    TEST_ASSERT_EQUAL(2, page.assign.size());
+    TEST_ASSERT_EQUAL_STRING("clt", page.assign[0].c_str());
+    TEST_ASSERT_EQUAL(1, page.saved.size());  // only big1small4 is saved, never the current one
+    TEST_ASSERT_EQUAL_STRING("big1small4", page.saved[0].layout.c_str());
+
+    page.switchLayout("grid6");  // no-op
+    TEST_ASSERT_EQUAL(1, page.saved.size());
+}
+
+void test_screen_config_saved_theme_refresh_round_trip() {
+    ScreenConfig cfg = defaultScreenConfig();
+    cfg.pages[0].settings.set("barMax", 6800);
+    cfg.pages[0].switchLayout("grid6");
+    cfg.pages[0].autoAssign = false;
+    cfg.pages[0].assign = {"rpm", "190:Saved_Only"};
+    cfg.pages[0].switchLayout("big1small4");  // grid6 with its assignment is now saved
+    cfg.refresh = 3;
+    cfg.theme.value = 0x12AB34;
+    cfg.theme.background = 0x000010;
+
+    const std::string text = serializeScreenConfig(cfg);
+    ScreenConfig back;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(text.data(), text.size(), back, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(0, warnings.size());
+    TEST_ASSERT_EQUAL(3, back.refresh);
+    TEST_ASSERT_EQUAL_HEX32(0x12AB34, back.theme.value);
+    TEST_ASSERT_EQUAL_HEX32(0x000010, back.theme.background);
+    TEST_ASSERT_EQUAL_HEX32(0x808080, back.theme.label);
+    TEST_ASSERT_EQUAL_DOUBLE(6800, back.pages[0].settings.get("barMax", 0));
+    TEST_ASSERT_EQUAL(1, back.pages[0].saved.size());
+    back.pages[0].switchLayout("grid6");
+    TEST_ASSERT_FALSE(back.pages[0].autoAssign);
+    TEST_ASSERT_EQUAL_STRING("190:Saved_Only", back.pages[0].assign[1].c_str());
+
+    // A saved (inactive) layout's values are not decoded.
+    bool found = false;
+    for (const ValueSource& src : cfg.sources()) found = found || src.key() == "190:Saved_Only";
+    TEST_ASSERT_FALSE(found);
+}
+
+void test_screen_config_new_fields_tolerant() {
+    const std::string text =
+        R"({"refresh":42,"theme":{"value":"#FFF","label":"#00ff00","unit":7},
+            "pages":[{"layout":"grid6","saved":{"grid6":{"assign":["x"]},"big1small4":{"assign":"auto"}}},
+                     {},{},{},{},{},{},{},{"layout":"grid6"}]})";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(text.data(), text.size(), cfg, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(kRefreshMax, cfg.refresh);
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFF, cfg.theme.value);  // "#FFF" rejected, default kept
+    TEST_ASSERT_EQUAL_HEX32(0x00FF00, cfg.theme.label);
+    TEST_ASSERT_EQUAL(kMaxPages, cfg.pages.size());
+    TEST_ASSERT_EQUAL(1, cfg.pages[0].saved.size());  // the current layout is never "saved"
+    TEST_ASSERT_EQUAL_STRING("big1small4", cfg.pages[0].saved[0].layout.c_str());
+    TEST_ASSERT_EQUAL_STRING("big1small4", cfg.pages[1].layout.c_str());
+    TEST_ASSERT_EQUAL(3, warnings.size());  // two colours, too many pages
+}
+
+void test_refresh_levels_and_colors() {
+    TEST_ASSERT_EQUAL_UINT32(0, refreshIntervalMs(kRefreshMax));
+    TEST_ASSERT_EQUAL_UINT32(0, refreshIntervalMs(200));
+    for (uint8_t l = 1; l <= kRefreshMax; ++l) {
+        TEST_ASSERT_TRUE(refreshIntervalMs(l) < refreshIntervalMs(uint8_t(l - 1)));
+    }
+    TEST_ASSERT_EQUAL_HEX16(0xFFFF, toRgb565(0xFFFFFF));
+    TEST_ASSERT_EQUAL_HEX16(0x8410, toRgb565(0x808080));  // the phase-2 label grey
+    TEST_ASSERT_EQUAL_HEX16(0xBDF7, toRgb565(0xBDBDBD));
+    TEST_ASSERT_EQUAL_HEX16(0xF800, toRgb565(0xFF0000));
+    TEST_ASSERT_EQUAL_HEX16(0x07E0, toRgb565(0x00FF00));
+}
+
+void test_nav_actions_and_pages() {
+    NavAction a;
+    TEST_ASSERT_TRUE(navActionFromName("Left", a));
+    TEST_ASSERT_EQUAL(int(NavAction::Left), int(a));
+    TEST_ASSERT_TRUE(navActionFromName("click", a));
+    TEST_ASSERT_EQUAL_STRING("click", navActionName(a));
+    TEST_ASSERT_FALSE(navActionFromName("leftx", a));
+    TEST_ASSERT_FALSE(navActionFromName(nullptr, a));
+    TEST_ASSERT_EQUAL(1, pageAfter(NavAction::Right, 0, 3));
+    TEST_ASSERT_EQUAL(0, pageAfter(NavAction::Right, 2, 3));
+    TEST_ASSERT_EQUAL(2, pageAfter(NavAction::Left, 0, 3));
+    TEST_ASSERT_EQUAL(1, pageAfter(NavAction::Up, 1, 3));
+    TEST_ASSERT_EQUAL(0, pageAfter(NavAction::Right, 0, 1));
+    TEST_ASSERT_EQUAL(0, pageAfter(NavAction::Left, 5, 0));
+}
+
 // A sprite created with the panel's orientation (w/h swapped for odd rotations) and
 // drawn with the screen's rotation must land, pixel for pixel, where the rotated screen
 // expects it when pushed unrotated to rotateToPanel(rect).
@@ -391,5 +499,10 @@ int main(int, char**) {
     RUN_TEST(test_screen_config_round_trip);
     RUN_TEST(test_screen_config_tolerates_bad_input);
     RUN_TEST(test_rotate_to_panel_matches_sprite_rotation);
+    RUN_TEST(test_switch_layout_keeps_each_layouts_setup);
+    RUN_TEST(test_screen_config_saved_theme_refresh_round_trip);
+    RUN_TEST(test_screen_config_new_fields_tolerant);
+    RUN_TEST(test_refresh_levels_and_colors);
+    RUN_TEST(test_nav_actions_and_pages);
     return UNITY_END();
 }

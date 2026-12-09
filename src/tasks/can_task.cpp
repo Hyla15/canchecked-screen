@@ -213,13 +213,17 @@ void canTask(void*) {
     for (;;) {
         bool restart = app::requests.canRestart.exchange(false);
 
-        // A new profile or screen config: slots may mean something else now.
+        // A new snapshot. Only a reloaded profile or value list gives the slots another
+        // meaning; a page or colour change keeps the values.
         if (app::runtimeGeneration() != gen) {
             gen = app::runtimeGeneration();
-            rt = app::runtime();
-            app::values.clearAll();
-            const dash::ProfileMeta& m = rt->profile.meta;
-            if (m.bitrate != bc.bitrate || m.autoBitrate != bc.autoBitrate) restart = true;
+            RuntimePtr next = app::runtime();
+            if (next->profileGeneration != rt->profileGeneration) {
+                app::values.clearAll();
+                const dash::ProfileMeta& m = next->profile.meta;
+                if (m.bitrate != bc.bitrate || m.autoBitrate != bc.autoBitrate) restart = true;
+            }
+            rt = std::move(next);
         }
         if (restart) {
             bc = BusControl{};

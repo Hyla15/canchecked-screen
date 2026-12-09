@@ -28,7 +28,7 @@ bool StatusWidget::update(const char* text, uint16_t dotColor, uint16_t textColo
         return false;
     }
 
-    sprite_.fillSprite(0x0000);
+    sprite_.fillSprite(background_);
     sprite_.setFont(font_);
     sprite_.setTextSize(scale_);
     const int16_t textW = int16_t(sprite_.textWidth(text));

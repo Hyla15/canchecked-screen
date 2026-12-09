@@ -37,28 +37,71 @@ private:
     std::vector<std::pair<std::string, double>> items_;
 };
 
+// Assignment and settings of one layout on a page.
+struct LayoutState {
+    std::string layout;
+    bool autoAssign = true;
+    std::vector<std::string> assign;  // explicit: value key per layout slot ("" = empty)
+    LayoutSettings settings;
+};
+
 struct PageConfig {
     std::string layout = "big1small4";
     bool autoAssign = true;
     std::vector<std::string> assign;  // explicit: value key per layout slot ("" = empty)
     LayoutSettings settings;
+    // Layouts this page used before, with their assignment and settings, so switching back
+    // restores them (JSON "saved"). Never holds the current layout.
+    std::vector<LayoutState> saved;
+
+    // Makes `id` the page's layout. The current assignment and settings go to `saved`;
+    // those saved earlier for `id` come back, otherwise it starts with automatic assignment.
+    void switchLayout(const std::string& id);
 };
+
+// Screen colours as 0xRRGGBB (JSON "#RRGGBB"). The defaults are the phase-2 colours.
+struct Theme {
+    uint32_t background = 0x000000;
+    uint32_t value = 0xFFFFFF;
+    uint32_t label = 0x808080;
+    uint32_t unit = 0xBDBDBD;
+    uint32_t bar = 0x9C9C9C;
+};
+
+// 0xRRGGBB to the panel's RGB565.
+inline uint16_t toRgb565(uint32_t rgb) {
+    return uint16_t(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
+}
+
+// How often the values redraw, 0 (calm) .. 10 (as fast as the screen updates).
+constexpr uint8_t kRefreshMax = 10;
+constexpr uint8_t kRefreshDefault = 5;
+// Redraw interval of a value at a refresh level, in ms. 0 = every frame. Between redraws
+// the shown value is the average of the readings since the last one.
+uint32_t refreshIntervalMs(uint8_t level);
+
+constexpr size_t kMaxPages = 8;
 
 struct ScreenConfig {
     std::vector<ScreenValue> values;
     std::vector<PageConfig> pages;
     uint8_t activePage = 0;
     bool pixelShift = true;  // move the picture a few pixels now and then (AMOLED burn-in)
+    uint8_t refresh = kRefreshDefault;  // 0..kRefreshMax, see refreshIntervalMs()
+    Theme theme;
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }
-    // Value sources that are not plain mapped channels and must be decoded as well.
+    // Value sources that are not plain mapped channels and must be decoded as well: the
+    // value list and the explicit assignments of every page (not the saved layouts).
     std::vector<ValueSource> sources() const;
 };
 
 // Defaults: every channel in order of importance, pages "big1small4" and "grid6".
 ScreenConfig defaultScreenConfig();
 
+// Accepts files of older firmware (fields added later are optional, so the schema stays 1
+// and an older firmware after a rollback can still read what a newer one wrote).
 bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                        std::vector<std::string>& warnings, std::string& err);
 std::string serializeScreenConfig(const ScreenConfig& cfg);

@@ -1,0 +1,166 @@
+// Live: the values as the dashboard reads them, which page the screen shows, and buttons
+// that act like the knob.
+
+import { api } from '../api.js';
+import { fmtValue, h, replace, switchRow } from '../ui.js';
+
+const NAV = [
+  { a: 'up', label: '▲', title: 'Up: brighter' },
+  { a: 'left', label: '◀', title: 'Left: previous page' },
+  { a: 'click', label: '●', title: 'Click (no function yet)' },
+  { a: 'right', label: '▶', title: 'Right: next page' },
+  { a: 'down', label: '▼', title: 'Down: dimmer' },
+];
+
+export async function mount(view, ctx) {
+  const { live, catalog, toast } = ctx;
+  let cat = null;
+  let tiles = [];
+  let lastMsg = null;
+  let demoBusy = false;
+
+  const pageInfo = h('div', { class: 'grow' }, 'Page');
+  const pageDots = h('div', { class: 'row', style: { marginTop: '10px' } });
+  const prevBtn = h('button', { class: 'icon', 'aria-label': 'Previous page', onclick: () => step(-1) }, '◀');
+  const nextBtn = h('button', { class: 'icon', 'aria-label': 'Next page', onclick: () => step(1) }, '▶');
+  const valuesGrid = h('div', { class: 'values' });
+  const profileNote = h('p', { class: 'small muted' });
+  const canInfo = h('dl', { class: 'kv small' });
+  const demoHost = h('div');
+
+  replace(view,
+    h('section', { class: 'card' },
+      h('div', { class: 'row' }, prevBtn, pageInfo, nextBtn),
+      pageDots),
+    h('section', null,
+      h('div', { class: 'row between' }, h('h2', null, 'Values'), profileNote),
+      valuesGrid),
+    h('details', { class: 'card', style: { marginTop: '14px' } },
+      h('summary', null, 'Remote control'),
+      h('p', { class: 'small muted' }, 'These buttons do what the knob will do: left and right change the page, up and down change the brightness.'),
+      h('div', { class: 'remote' }, NAV.map((n) => h('button', {
+        class: n.a, title: n.title, 'aria-label': n.title, onclick: () => nav(n.a),
+      }, n.label)))),
+    h('details', { class: 'card' },
+      h('summary', null, 'CAN bus'),
+      canInfo,
+      demoHost));
+
+  async function step(dir) {
+    if (!lastMsg || !lastMsg.pages) return;
+    const n = lastMsg.pages;
+    await showPage((lastMsg.page + dir + n) % n);
+  }
+
+  async function showPage(index) {
+    try {
+      await api('POST', '/api/page', { index });
+    } catch (e) {
+      toast(e.message, 'bad');
+    }
+  }
+
+  async function nav(action) {
+    if (live.send({ t: 'nav', a: action })) return;
+    try {
+      await api('POST', '/api/nav', { action });
+    } catch (e) {
+      toast(e.message, 'bad');
+    }
+  }
+
+  async function setDemo(on) {
+    if (demoBusy) return;
+    demoBusy = true;
+    try {
+      await api('POST', '/api/demo', { on });
+      toast(on ? 'Demo values on: the screen shows moving test values.' : 'Demo values off.', 'ok');
+    } catch (e) {
+      toast(e.message, 'bad');
+    } finally {
+      demoBusy = false;
+    }
+  }
+
+  function buildTiles() {
+    tiles = [];
+    const values = cat ? cat.values : [];
+    replace(valuesGrid, ...values.map((v, slot) => {
+      const num = h('span', { class: 'num' }, '--');
+      const tile = h('div', { class: `value${v.available ? '' : ' missing'}` },
+        h('div', { class: 'label', title: v.label }, v.label),
+        h('div', null, num, v.unit ? h('span', { class: 'unit' }, v.unit) : null),
+        v.available ? null : h('div', { class: 'note' }, 'Not in the CAN data of this profile'));
+      tiles[slot] = { num, tile, decimals: v.decimals, shown: null };
+      return tile;
+    }));
+    if (!values.length) valuesGrid.append(h('p', { class: 'muted' }, 'The profile has no values.'));
+    profileNote.textContent = cat ? cat.profile.name : '';
+  }
+
+  function render(msg) {
+    lastMsg = msg;
+    const n = msg.pages || 1;
+    pageInfo.textContent = `Screen shows page ${msg.page + 1} of ${n}`;
+    prevBtn.disabled = nextBtn.disabled = n < 2;
+    if (pageDots.childElementCount !== n || pageDots.dataset.page !== String(msg.page)) {
+      pageDots.dataset.page = String(msg.page);
+      replace(pageDots, ...Array.from({ length: n }, (_, i) => h('button', {
+        class: `small ${i === msg.page ? 'primary' : ''}`, 'aria-pressed': String(i === msg.page),
+        onclick: () => showPage(i),
+      }, String(i + 1))));
+    }
+    const values = msg.v || [];
+    for (let i = 0; i < tiles.length; i++) {
+      const t = tiles[i];
+      if (!t) continue;
+      const v = values[i];
+      const text = fmtValue(v, t.decimals);
+      if (text !== t.shown) {
+        t.num.textContent = text;
+        t.shown = text;
+        t.tile.classList.toggle('stale', v === null || v === undefined);
+      }
+    }
+    const can = msg.can || {};
+    const rows = [
+      ['State', can.state || '?'],
+      ['Speed', can.kbps ? `${can.kbps} kbit/s` : 'not known yet'],
+      ['Mode', can.lo ? 'Listen only (never acknowledges)' : 'Normal (acknowledges, never sends)'],
+      ['Frames', String(can.rx ?? 0)],
+      ['Data', can.data ? 'Receiving' : 'Nothing in the last half second'],
+    ];
+    if (canInfo.dataset.text !== JSON.stringify(rows)) {
+      canInfo.dataset.text = JSON.stringify(rows);
+      replace(canInfo, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+    }
+    if (demoHost.dataset.on !== String(!!msg.demo)) {
+      demoHost.dataset.on = String(!!msg.demo);
+      replace(demoHost, switchRow('Demo values', !!msg.demo, setDemo,
+        'Moving test values instead of CAN data, to try the screen at home.'));
+    }
+  }
+
+  async function loadCatalog(force) {
+    try {
+      cat = await catalog.get(force);
+    } catch (e) {
+      cat = null;
+      replace(valuesGrid, h('p', { class: 'muted' }, e.message));
+      return;
+    }
+    buildTiles();
+    if (lastMsg) render(lastMsg);
+  }
+
+  await loadCatalog(false);
+  const off = live.on((msg) => {
+    if (msg.t !== 'live') return;
+    if (cat && msg.pg !== cat.pg) {
+      cat = { ...cat, pg: msg.pg };  // fetch once
+      loadCatalog(true);
+    }
+    render(msg);
+  });
+  return () => off();
+}

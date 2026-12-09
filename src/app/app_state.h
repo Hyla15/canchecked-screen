@@ -44,6 +44,8 @@ struct Requests {
     std::atomic<bool> demo{false};        // fake values instead of CAN data
     std::atomic<uint8_t> logMode{uint8_t(LogMode::Summary)};
     std::atomic<int16_t> brightness{-1};  // >=0: apply to the panel, then reset to -1
+    std::atomic<int8_t> rotation{-1};     // >=0: quarter turns to use now, then reset to -1
+    std::atomic<uint32_t> restartAtMs{0}; // !=0: restart at this millis() (after an update)
 };
 
 extern dash::ValueTable values;
@@ -58,6 +60,13 @@ void init(const DeviceConfig& initial);
 DeviceConfig getConfig();
 // Applies `fn` to the shared config under the mutex and saves it to LittleFS.
 bool updateConfig(void (*fn)(DeviceConfig&, void*), void* ctx);
+
+// Same, but saves a moment later (flushConfig), for settings that change in quick steps
+// such as brightness from a knob.
+void updateConfigLater(void (*fn)(DeviceConfig&, void*), void* ctx);
+
+// Saves the config if updateConfigLater() changed it and it has been quiet for a moment.
+void flushConfig(uint32_t nowMs);
 
 const char* canStateName(CanState s);
 

@@ -1,0 +1,212 @@
+// Editing the screen configuration (display.json) in the browser. Pure functions, tested
+// with node (test/js/screen_model.test.mjs). The rules mirror lib/dashcore/screen_config.
+//
+// A page in JSON: { layout, assign: "auto" | [key|""...], settings: {}, saved: { id: {assign, settings} } }
+
+export const REFRESH_MS = [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0];
+export const REFRESH_MAX = REFRESH_MS.length - 1;
+export const REFRESH_DEFAULT = 5;
+export const MAX_PAGES = 8;
+
+export const DEFAULT_THEME = {
+  background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C',
+};
+
+export function clone(v) {
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+}
+
+// Text that is the same for equal configs, whatever the key order.
+export function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v);
+}
+
+export function sameConfig(a, b) {
+  return canonical(a) === canonical(b);
+}
+
+export function clampRefresh(level) {
+  const n = Math.round(Number(level));
+  return Number.isFinite(n) ? Math.max(0, Math.min(REFRESH_MAX, n)) : REFRESH_DEFAULT;
+}
+
+export function refreshText(level) {
+  const ms = REFRESH_MS[clampRefresh(level)];
+  if (ms === 0) return 'Every frame (about 30 times per second), no averaging';
+  const perSecond = 1000 / ms;
+  if (perSecond >= 1) {
+    const n = perSecond >= 10 ? Math.round(perSecond) : Math.round(perSecond * 10) / 10;
+    return `${n} ${n === 1 ? 'time' : 'times'} per second, averaged`;
+  }
+  return `Every ${ms / 1000} seconds, averaged`;
+}
+
+// Makes `id` the page's layout; the old layout's assignment and settings are kept in `saved`
+// and come back when switching back (as PageConfig::switchLayout on the dashboard).
+export function switchLayout(page, id) {
+  if (page.layout === id) return page;
+  const saved = { ...(page.saved || {}) };
+  saved[page.layout] = { assign: page.assign ?? 'auto', settings: page.settings || {} };
+  const next = saved[id] || { assign: 'auto', settings: {} };
+  delete saved[id];
+  page.layout = id;
+  page.assign = next.assign ?? 'auto';
+  page.settings = next.settings || {};
+  page.saved = saved;
+  return page;
+}
+
+export function newPage(layoutId) {
+  return { layout: layoutId, assign: 'auto', settings: {} };
+}
+
+export function addPage(cfg, layoutId) {
+  if (cfg.pages.length >= MAX_PAGES) return false;
+  cfg.pages.push(newPage(layoutId));
+  return true;
+}
+
+export function removePage(cfg, index) {
+  if (cfg.pages.length <= 1 || index < 0 || index >= cfg.pages.length) return false;
+  cfg.pages.splice(index, 1);
+  const active = cfg.activePage ?? 0;
+  if (active > index) cfg.activePage = active - 1;
+  else if (active === index) cfg.activePage = Math.min(index, cfg.pages.length - 1);
+  return true;
+}
+
+// Moves page `index` one place up (dir -1) or down (+1); the shown page stays the same page.
+export function movePage(cfg, index, dir) {
+  const to = index + dir;
+  if (!moveItem(cfg.pages, index, dir)) return false;
+  const active = cfg.activePage ?? 0;
+  if (active === index) cfg.activePage = to;
+  else if (active === to) cfg.activePage = index;
+  return true;
+}
+
+export function moveItem(arr, index, dir) {
+  const to = index + dir;
+  if (index < 0 || index >= arr.length || to < 0 || to >= arr.length) return false;
+  [arr[index], arr[to]] = [arr[to], arr[index]];
+  return true;
+}
+
+export function indexOfValue(cfg, key) {
+  return cfg.values.findIndex((v) => v.key === key);
+}
+
+// Adds a value to the list (or switches it on if it is there already).
+export function addValue(cfg, key) {
+  const i = indexOfValue(cfg, key);
+  if (i >= 0) {
+    delete cfg.values[i].enabled;
+    return i;
+  }
+  cfg.values.push({ key });
+  return cfg.values.length - 1;
+}
+
+export function removeValue(cfg, index) {
+  if (index < 0 || index >= cfg.values.length) return false;
+  cfg.values.splice(index, 1);
+  return true;
+}
+
+export function setValueEnabled(cfg, index, on) {
+  const v = cfg.values[index];
+  if (!v) return;
+  if (on) delete v.enabled;
+  else v.enabled = false;
+}
+
+// Sets a value override; empty text or -1 decimals removes it (the default applies).
+export function setValueOverride(cfg, index, field, value) {
+  const v = cfg.values[index];
+  if (!v) return;
+  if (field === 'decimals') {
+    const d = Number(value);
+    if (value === '' || value === null || !Number.isFinite(d) || d < 0) delete v.decimals;
+    else v.decimals = Math.min(6, Math.round(d));
+  } else {
+    const text = String(value ?? '').trim();
+    if (text) v[field] = text;
+    else delete v[field];
+  }
+}
+
+// Automatic or manual assignment. Going manual starts from what the dashboard shows now
+// (`currentKeys`, one key or "" per slot), so the screen does not change by itself.
+export function setAuto(page, on, currentKeys) {
+  page.assign = on ? 'auto' : padKeys(currentKeys, currentKeys.length);
+}
+
+export function setSlot(page, slot, key, slotCount, currentKeys) {
+  const keys = Array.isArray(page.assign) ? padKeys(page.assign, slotCount) : padKeys(currentKeys, slotCount);
+  keys[slot] = key || '';
+  page.assign = keys;
+}
+
+function padKeys(keys, n) {
+  const out = (keys || []).slice(0, n).map((k) => k || '');
+  while (out.length < n) out.push('');
+  return out;
+}
+
+// Value keys: "rpm" (channel), "768:RPM" (standard frame), "x419360254:Name" (extended).
+export function signalKey(id, ext, name) {
+  return `${ext ? 'x' : ''}${id}:${name}`;
+}
+
+export function parseKey(key) {
+  const m = /^(x?)(\d+):(.+)$/.exec(key || '');
+  if (!m) return { kind: 'channel', id: key };
+  return { kind: 'signal', ext: m[1] === 'x', msg: Number(m[2]), name: m[3] };
+}
+
+// Label, unit and decimals of a value: the dashboard's defaults (catalog or channel list)
+// with the overrides from the value list.
+export function valueDisplay(key, cfg, catalog) {
+  const entry = catalog?.values?.find((v) => v.key === key);
+  const channel = catalog?.channels?.find((c) => c.id === key);
+  const parsed = parseKey(key);
+  const base = entry || channel || {
+    label: parsed.kind === 'signal' ? parsed.name : key, unit: '', decimals: 0,
+  };
+  const ov = cfg?.values?.find((v) => v.key === key) || {};
+  return {
+    label: ov.label || base.label || key,
+    unit: ov.unit !== undefined ? ov.unit : (base.unit || ''),
+    decimals: Number.isFinite(ov.decimals) ? ov.decimals : (base.decimals ?? 0),
+    available: entry ? entry.available : (channel ? !!channel.mapped : false),
+  };
+}
+
+// Values that can be added to the list: channels and signals not in it yet.
+export function addableValues(cfg, catalog, signals) {
+  const inList = new Set(cfg.values.map((v) => v.key));
+  const out = [];
+  for (const c of catalog?.channels || []) {
+    if (!inList.has(c.id)) out.push({ key: c.id, label: c.label, group: c.mapped ? 'Channels' : 'Channels (not in this profile)' });
+  }
+  for (const m of signals?.messages || []) {
+    for (const s of m.signals || []) {
+      const key = signalKey(m.id, m.ext, s.name);
+      if (!inList.has(key)) out.push({ key, label: `${s.name} (${m.name || `0x${m.id.toString(16)}`})`, group: 'Signals from the DBC' });
+    }
+  }
+  return out;
+}
+
+// Readable name of a layout slot: "big" → "Main value", "small2" → "Small 2".
+export function slotLabel(name, kind) {
+  if (kind === 'big' || name === 'big') return 'Main value';
+  const m = /^([a-zA-Z]+?)(\d+)$/.exec(name || '');
+  const word = m ? m[1] : (name || 'Place');
+  const text = word.charAt(0).toUpperCase() + word.slice(1);
+  return m ? `${text} ${m[2]}` : text;
+}

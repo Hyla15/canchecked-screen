@@ -33,6 +33,10 @@ bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
     return LittleFS.rename(tmp.c_str(), path);
 }
 
+bool removeFile(const char* path) {
+    return !LittleFS.exists(path) || LittleFS.remove(path);
+}
+
 bool makeDirs(const char* path) {
     std::string p(path);
     for (size_t i = 1; i <= p.size(); ++i) {

@@ -6,6 +6,7 @@
 
 #include "app/runtime.h"
 #include "dashcore/layout.h"
+#include "dashcore/value_smoother.h"
 #include "display_driver.h"
 #include "widgets/status_widget.h"
 #include "widgets/value_widget.h"
@@ -19,9 +20,13 @@ public:
     bool begin(DisplayDriver& display);
     void update(uint32_t nowMs);
 
+    // Builds everything again on the next update (after a rotation change).
+    void invalidate() { built_ = false; }
+
 private:
     struct Item {
         ValueWidget widget;
+        dash::ValueSmoother smoother;  // display.json "refresh"; the big value is never slowed
         size_t slot = 0;
         std::string label;
         std::string unit;
@@ -38,6 +43,7 @@ private:
     const dash::Layout* layout_ = nullptr;
     std::vector<std::unique_ptr<Item>> items_;
     StatusWidget status_;
+    uint16_t statusText_ = 0xBDF7;
     size_t shiftIndex_ = 0;
     uint32_t lastShiftMs_ = 0;
 };

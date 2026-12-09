@@ -8,7 +8,6 @@ namespace {
 constexpr const char* kDegree = "\xC2\xB0";  // UTF-8 degree sign; the GFX fonts lack it
 
 constexpr uint16_t kBarTrack = 0x2104;
-constexpr uint16_t kBarNormal = 0x9CF3;
 constexpr uint16_t kBarWarn = 0xFD20;
 constexpr uint16_t kBarHigh = 0xF800;
 
@@ -57,8 +56,9 @@ int16_t ValueWidget::barPixels(const dash::ValueReading& reading) const {
 
 bool ValueWidget::allocate() {
     if (display_ == nullptr || area_.empty()) return false;
-    // Small sprites in internal RAM, large ones in PSRAM (the driver copies them out in bands).
-    allocated_ = display_->createSprite(sprite_, area_.w, area_.h, size_t(area_.w) * area_.h * 2 > 32 * 1024);
+    // Internal RAM is kept for Wi-Fi and the web server: only tiny sprites go there. PSRAM is
+    // fast enough for drawing digits, and the driver copies sprites out in bands anyway.
+    allocated_ = display_->createSprite(sprite_, area_.w, area_.h, size_t(area_.w) * area_.h * 2 > 4 * 1024);
     if (allocated_) computeFontScale();
     return allocated_;
 }
@@ -163,7 +163,7 @@ void ValueWidget::render(const char* text, bool fresh, int16_t barPx) {
         sprite_.fillRoundRect(bx, by, inner, barH, r, kBarTrack);
         if (barPx > 0) {
             const float frac = float(barPx) / float(inner);
-            const uint16_t color = frac >= 0.9f ? kBarHigh : (frac >= 0.75f ? kBarWarn : kBarNormal);
+            const uint16_t color = frac >= 0.9f ? kBarHigh : (frac >= 0.75f ? kBarWarn : style_.barColor);
             sprite_.fillRoundRect(bx, by, barPx < barH ? barH : barPx, barH, r, color);
         }
     }

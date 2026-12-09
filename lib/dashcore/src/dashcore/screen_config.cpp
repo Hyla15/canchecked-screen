@@ -13,7 +13,104 @@ const char* const kDefaultValueKeys[] = {
     "tps",  "speed",   "gear",   "ign_adv",   "afr_target", "fuel_press", "egt1", "lambda",
 };
 
+// Redraw interval per refresh level (ms), see refreshIntervalMs().
+const uint16_t kRefreshMs[kRefreshMax + 1] = {2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0};
+
+bool parseColor(JsonVariantConst v, uint32_t& out) {
+    const char* s = v.as<const char*>();
+    if (s == nullptr || s[0] != '#') return false;
+    uint32_t rgb = 0;
+    int digits = 0;
+    for (const char* c = s + 1; *c; ++c, ++digits) {
+        int d;
+        if (*c >= '0' && *c <= '9') d = *c - '0';
+        else if (*c >= 'a' && *c <= 'f') d = *c - 'a' + 10;
+        else if (*c >= 'A' && *c <= 'F') d = *c - 'A' + 10;
+        else return false;
+        rgb = (rgb << 4) | uint32_t(d);
+    }
+    if (digits != 6) return false;
+    out = rgb;
+    return true;
+}
+
+std::string colorText(uint32_t rgb) {
+    static const char kHex[] = "0123456789ABCDEF";
+    std::string s = "#";
+    for (int shift = 20; shift >= 0; shift -= 4) s.push_back(kHex[(rgb >> shift) & 0xF]);
+    return s;
+}
+
+// "assign" and "settings" of a page or of a saved layout.
+void readLayoutState(JsonObjectConst o, bool& autoAssign, std::vector<std::string>& assign,
+                     LayoutSettings& settings) {
+    JsonVariantConst a = o["assign"];
+    autoAssign = true;
+    assign.clear();
+    if (a.is<JsonArrayConst>()) {
+        autoAssign = false;
+        for (JsonVariantConst k : a.as<JsonArrayConst>()) {
+            assign.push_back(k.is<const char*>() ? k.as<const char*>() : "");
+        }
+    }
+    for (JsonPairConst kv : o["settings"].as<JsonObjectConst>()) {
+        JsonVariantConst v = kv.value();
+        if (v.is<bool>()) {
+            settings.set(kv.key().c_str(), v.as<bool>() ? 1.0 : 0.0);
+        } else if (v.is<double>()) {
+            settings.set(kv.key().c_str(), jsonNumber(v, 0));
+        }
+    }
+}
+
+void writeLayoutState(JsonObject o, bool autoAssign, const std::vector<std::string>& assign,
+                      const LayoutSettings& settings) {
+    if (autoAssign) {
+        o["assign"] = "auto";
+    } else {
+        JsonArray a = o["assign"].to<JsonArray>();
+        for (const std::string& k : assign) a.add(k);
+    }
+    JsonObject s = o["settings"].to<JsonObject>();
+    for (const auto& kv : settings.items()) s[kv.first] = kv.second;
+}
+
 }  // namespace
+
+uint32_t refreshIntervalMs(uint8_t level) {
+    return kRefreshMs[level > kRefreshMax ? kRefreshMax : level];
+}
+
+void PageConfig::switchLayout(const std::string& id) {
+    if (id == layout) return;
+    LayoutState current;
+    current.layout = layout;
+    current.autoAssign = autoAssign;
+    current.assign = assign;
+    current.settings = settings;
+
+    LayoutState next;
+    next.layout = id;
+    for (auto it = saved.begin(); it != saved.end(); ++it) {
+        if (it->layout == id) {
+            next = *it;
+            saved.erase(it);
+            break;
+        }
+    }
+    for (auto it = saved.begin(); it != saved.end(); ++it) {
+        if (it->layout == current.layout) {
+            saved.erase(it);
+            break;
+        }
+    }
+    saved.push_back(current);
+
+    layout = next.layout;
+    autoAssign = next.autoAssign;
+    assign = next.assign;
+    settings = next.settings;
+}
 
 double LayoutSettings::get(const std::string& key, double fallback) const {
     for (const auto& kv : items_) {
@@ -113,22 +210,21 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     if (root["pages"].is<JsonArrayConst>() && root["pages"].size() > 0) {
         cfg.pages.clear();
         for (JsonObjectConst o : root["pages"].as<JsonArrayConst>()) {
+            if (cfg.pages.size() >= kMaxPages) {
+                warnings.push_back("display.json: more than " + std::to_string(kMaxPages) +
+                                   " pages, the rest is ignored");
+                break;
+            }
             PageConfig p;
             p.layout = o["layout"] | "big1small4";
-            JsonVariantConst assign = o["assign"];
-            if (assign.is<JsonArrayConst>()) {
-                p.autoAssign = false;
-                for (JsonVariantConst k : assign.as<JsonArrayConst>()) {
-                    p.assign.push_back(k.is<const char*>() ? k.as<const char*>() : "");
-                }
-            }
-            for (JsonPairConst kv : o["settings"].as<JsonObjectConst>()) {
-                JsonVariantConst v = kv.value();
-                if (v.is<bool>()) {
-                    p.settings.set(kv.key().c_str(), v.as<bool>() ? 1.0 : 0.0);
-                } else if (v.is<double>()) {
-                    p.settings.set(kv.key().c_str(), jsonNumber(v, 0));
-                }
+            if (p.layout.empty()) p.layout = "big1small4";
+            readLayoutState(o, p.autoAssign, p.assign, p.settings);
+            for (JsonPairConst kv : o["saved"].as<JsonObjectConst>()) {
+                if (kv.key() == p.layout.c_str() || !kv.value().is<JsonObjectConst>()) continue;
+                LayoutState st;
+                st.layout = kv.key().c_str();
+                readLayoutState(kv.value().as<JsonObjectConst>(), st.autoAssign, st.assign, st.settings);
+                p.saved.push_back(st);
             }
             cfg.pages.push_back(p);
         }
@@ -137,6 +233,23 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     int active = root["activePage"] | 0;
     cfg.activePage = uint8_t(active >= 0 && size_t(active) < cfg.pages.size() ? active : 0);
     cfg.pixelShift = root["pixelShift"] | true;
+    int refresh = root["refresh"] | int(kRefreshDefault);
+    cfg.refresh = uint8_t(refresh < 0 ? 0 : (refresh > kRefreshMax ? kRefreshMax : refresh));
+
+    JsonObjectConst theme = root["theme"];
+    struct {
+        const char* key;
+        uint32_t* dst;
+    } colors[] = {{"background", &cfg.theme.background}, {"value", &cfg.theme.value},
+                  {"label", &cfg.theme.label},           {"unit", &cfg.theme.unit},
+                  {"bar", &cfg.theme.bar}};
+    for (const auto& c : colors) {
+        JsonVariantConst v = theme[c.key];
+        if (v.isNull()) continue;
+        if (!parseColor(v, *c.dst)) {
+            warnings.push_back(std::string("display.json: theme.") + c.key + " is not #RRGGBB");
+        }
+    }
     out = cfg;
     return true;
 }
@@ -157,17 +270,25 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     for (const PageConfig& p : cfg.pages) {
         JsonObject o = pages.add<JsonObject>();
         o["layout"] = p.layout;
-        if (p.autoAssign) {
-            o["assign"] = "auto";
-        } else {
-            JsonArray a = o["assign"].to<JsonArray>();
-            for (const std::string& k : p.assign) a.add(k);
+        writeLayoutState(o, p.autoAssign, p.assign, p.settings);
+        if (!p.saved.empty()) {
+            JsonObject saved = o["saved"].to<JsonObject>();
+            for (const LayoutState& st : p.saved) {
+                if (st.layout.empty() || st.layout == p.layout) continue;
+                writeLayoutState(saved[st.layout].to<JsonObject>(), st.autoAssign, st.assign,
+                                 st.settings);
+            }
         }
-        JsonObject s = o["settings"].to<JsonObject>();
-        for (const auto& kv : p.settings.items()) s[kv.first] = kv.second;
     }
     doc["activePage"] = cfg.activePage;
     doc["pixelShift"] = cfg.pixelShift;
+    doc["refresh"] = cfg.refresh;
+    JsonObject theme = doc["theme"].to<JsonObject>();
+    theme["background"] = colorText(cfg.theme.background);
+    theme["value"] = colorText(cfg.theme.value);
+    theme["label"] = colorText(cfg.theme.label);
+    theme["unit"] = colorText(cfg.theme.unit);
+    theme["bar"] = colorText(cfg.theme.bar);
     std::string out;
     serializeJsonPretty(doc, out);
     out.push_back('\n');

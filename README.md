@@ -6,15 +6,40 @@ the dashboard maps the signals automatically (from phase 4).
 
 The firmware **never transmits application frames** and controls nothing in the car.
 
-Status: **phase 2** (profiles and layouts): the ME442 profile (built from `ME1_4.dbc`) is
-built in. Frames are decoded through its decode table into logical channels. The screen
-shows the active page in one of two layouts, "One big + four small" or "Grid", configured
-in `/config/display.json`. The web interface follows in phase 3.
+Status: **phase 3A** (web interface). The ME442 profile (built from `ME1_4.dbc`) is built
+in; frames are decoded through its decode table into logical channels. The screen shows
+one of up to 8 pages, each in a layout ("One big + four small" or "Grid"). A phone sets it
+all up over the dashboard's own Wi-Fi, and installs firmware updates the same way.
 
 See also:
 - [docs/spec.md](docs/spec.md): the full plan;
 - [docs/hardware.md](docs/hardware.md): wiring;
-- [docs/profile-schema.md](docs/profile-schema.md): the file formats.
+- [docs/profile-schema.md](docs/profile-schema.md): the file formats;
+- [docs/web-api.md](docs/web-api.md): the web interface's API and the update procedure;
+- [docs/roadmap.md](docs/roadmap.md): the phases as agreed.
+
+## Web interface
+
+1. Connect the phone to the Wi-Fi **MX5-Dash** (password `mx5dashboard`; change it on the
+   Network tab).
+2. The page opens by itself on most phones. Otherwise go to `http://192.168.4.1/` or
+   `http://mx5dash.local/`.
+
+Nothing needs internet: the page is built into the firmware.
+
+| Tab | What it does |
+|---|---|
+| **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob, CAN status, demo values. |
+| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). The value list (on/off, label, unit, decimals, order). Refresh speed 0–10, colours, pixel shift, brightness, rotation. Edits stay a draft until Save, also across a reload. |
+| **Network** | Optional home network or phone hotspot, for updates from the internet later (phase 3B). Settings of the dashboard's own Wi-Fi. |
+| **Update** | Install `firmware.bin` (from `.pio/build/dash/`). The file is checked first; a new firmware that does not start properly is rolled back by itself. |
+
+**Refresh speed** applies to the small values:
+- 0 shows a new number every 2 s;
+- 5 (default) averages over 200 ms;
+- 10 shows every change, as before phase 3.
+
+The big value always runs at full speed.
 
 ## Hardware
 
@@ -33,17 +58,20 @@ pio run -e dash -t upload       # flash over USB-C
 pio device monitor -e dash      # serial console (type "help")
 pio run -e disptest -t upload   # display bring-up test (see docs/hardware.md), then flash dash again
 pio test -e native              # unit tests of lib/dashcore on the host (needs gcc)
-npm test                        # JS tests: DBC parser, decoder, profile (Node 20+, no packages)
+npm test                        # JS tests: DBC parser, decoder, profile, web models (Node 20+, no packages)
+node tools/mock_server.mjs      # the web interface at http://localhost:8466/ without hardware
 node tools/make_profile.mjs     # regenerate profiles/me442 from the DBC
 ```
 
-The firmware build embeds `profiles/` via `tools/embed_assets.py` (generated into
-`src/generated/`, not in git). The C++ and JS decoders are both checked against the
+The firmware build embeds `profiles/` and the gzipped `web/` via `tools/embed_assets.py`
+(generated into `src/generated/`, not in git). The C++ and JS decoders are both checked against the
 hand-computed vectors in `test/fixtures/decode_vectors.json`.
 
 **Windows:** the ESP32 libraries contain paths longer than 260 characters. Either enable
 long paths in Windows, or point PlatformIO to a short folder, e.g. set the user environment
-variable `PLATFORMIO_CORE_DIR=C:\pio`.
+variable `PLATFORMIO_CORE_DIR=C:\pio`. When the upload output is redirected (scripts, CI),
+set `PYTHONIOENCODING=utf-8`: otherwise PlatformIO fails on esptool's output and the upload
+hangs.
 
 ## Serial console
 
@@ -58,15 +86,19 @@ variable `PLATFORMIO_CORE_DIR=C:\pio`.
 | `listen on\|off` | listen-only or normal mode (normal ACKs frames, never transmits) |
 | `pins <tx> <rx>` | transceiver pins |
 | `demo on\|off` | moving fake values for every channel, for bench tests |
-| `layouts`, `layout <id>`, `page <n>` | list layouts, set the layout of the current page, switch page |
+| `layouts`, `layout <id>`, `page <n>` | list layouts, set the layout of the current page (its previous setup is kept), switch page |
+| `nav left\|right\|up\|down\|click` | same as the knob: page back/forward, brighter/dimmer |
+| `wifi` | Wi-Fi status, with the dashboard Wi-Fi password |
+| `wifi reset` | dashboard Wi-Fi back to MX5-Dash / mx5dashboard, home network off |
 | `shift on\|off` | pixel shift against AMOLED burn-in |
 | `bright 0-255` | display brightness |
 | `rotate 0\|90\|180\|270` | turn the picture clockwise (reboots); 90 = USB-C at the bottom |
 | `panel auto\|co5300\|sh8601`, `offset <x> <y>\|auto` | display controller and RAM offset (reboots; auto = detect) |
 | `config`, `reboot` | show configuration, restart |
 
-Device settings are in `/config/device.json`, the screen setup in `/config/display.json`
-and profiles in `/profiles/` on LittleFS. They all survive firmware updates.
+Device settings are in `/config/device.json`, the screen setup in `/config/display.json`,
+Wi-Fi in `/config/wifi.json` and profiles in `/profiles/` on LittleFS. They all survive
+firmware updates.
 
 ## Layout
 
@@ -78,11 +110,15 @@ src/app/        shared state; runtime = active profile + screen config, swapped 
 src/can/        TWAI driver wrapper (ESP-IDF 5.5 node API), bitrate detection
 src/display/    LovyanGFX device from runtime config, layout engine, shared widgets
 src/storage/    profiles on LittleFS, seed profiles, file helpers
-src/tasks/      FreeRTOS tasks: CAN (high priority), display, serial log, console
+src/tasks/      FreeRTOS tasks: CAN (high priority), display, serial log, console, net
 src/config/     device configuration on LittleFS
-web/js/         browser code: DBC parser, decoder, profile builder (UI in phase 3)
+src/net/        Wi-Fi: access point with captive DNS, optional home network, mDNS
+src/web/        HTTP server, WebSocket live data, JSON API
+src/ota/        firmware upload with checks, rollback bookkeeping
+src/input/      navigation actions (web page now, knob and touch later)
+web/            the web interface: index.html, css/, js/ (pages/, model/, dbc/, profile/)
 profiles/       seed profiles built into the firmware (generated by tools/make_profile.mjs)
-tools/          profile generator, firmware asset embedding
+tools/          profile generator, firmware asset embedding, mock server for the web interface
 partitions/     16 MB layout: 2 × 3 MB OTA slots, ~9.9 MB LittleFS, coredump
 test/           native C++ tests, JS tests (test/js), DBC fixtures, shared decode vectors
 docs/           specification, hardware notes, profile schema

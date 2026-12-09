@@ -1,0 +1,147 @@
+// System API: device information, Wi-Fi settings and scan, update state, demo mode and
+// restart.
+
+#include <Arduino.h>
+#include <LittleFS.h>
+#include <esp_heap_caps.h>
+#include <esp_idf_version.h>
+
+#include "app/app_state.h"
+#include "app/firmware_info.h"
+#include "http.h"
+#include "net/wifi_manager.h"
+#include "ota/ota.h"
+#include "server.h"
+
+namespace web {
+namespace {
+
+void putWifiStatus(JsonObject o) {
+    const net::Status s = net::status();
+    JsonObject ap = o["ap"].to<JsonObject>();
+    ap["on"] = s.apOn;
+    ap["ssid"] = s.apSsid;
+    ap["ip"] = s.apIp;
+    ap["clients"] = s.apClients;
+    ap["offInS"] = s.apOffInS;
+    ap["defaultPassword"] = s.apDefaultPassword;
+    JsonObject sta = o["sta"].to<JsonObject>();
+    sta["enabled"] = s.staEnabled;
+    sta["state"] = net::staStateName(s.sta);
+    sta["ssid"] = s.staSsid;
+    sta["ip"] = s.staIp;
+    sta["rssi"] = s.staRssi;
+    sta["problem"] = s.staProblem;
+    sta["retryInS"] = s.staRetryInS;
+    o["channel"] = s.channel;
+    o["hostname"] = s.hostname;
+}
+
+esp_err_t getInfo(httpd_req_t* req) {
+    JsonDocument doc;
+    JsonObject fw = doc["firmware"].to<JsonObject>();
+    fw["version"] = fwinfo::version();
+    fw["built"] = fwinfo::buildDate();
+    fw["idf"] = esp_get_idf_version();
+    fw["arduino"] = ESP_ARDUINO_VERSION_STR;
+    JsonObject dev = doc["device"].to<JsonObject>();
+    dev["chip"] = ESP.getChipModel();
+    dev["uptimeS"] = millis() / 1000;
+    dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    dev["heapMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    dev["psramFree"] = ESP.getFreePsram();
+    dev["fsUsed"] = LittleFS.usedBytes();
+    dev["fsTotal"] = LittleFS.totalBytes();
+    doc["demo"] = app::requests.demo.load();
+    putWifiStatus(doc["wifi"].to<JsonObject>());
+    return sendJson(req, doc);
+}
+
+esp_err_t getWifi(httpd_req_t* req) {
+    const dash::WifiConfig c = net::config();
+    JsonDocument doc;
+    JsonObject set = doc["settings"].to<JsonObject>();
+    JsonObject ap = set["ap"].to<JsonObject>();
+    ap["ssid"] = c.apSsid;
+    ap["mode"] = dash::apModeName(c.apMode);
+    ap["minutes"] = c.apMinutes;
+    ap["defaultPassword"] = c.apPassword == dash::kDefaultApPassword;
+    JsonObject sta = set["sta"].to<JsonObject>();
+    sta["enabled"] = c.staEnabled;
+    sta["ssid"] = c.staSsid;
+    sta["hasPassword"] = !c.staPassword.empty();
+    set["hostname"] = c.hostname;
+    putWifiStatus(doc["status"].to<JsonObject>());
+    return sendJson(req, doc);
+}
+
+esp_err_t putWifi(httpd_req_t* req) {
+    std::string body;
+    if (!readBody(req, body, 2048)) return ESP_OK;
+    std::string err;
+    if (!net::change(body.data(), body.size(), err)) return sendError(req, "400 Bad Request", err);
+    return sendOk(req);
+}
+
+esp_err_t postScan(httpd_req_t* req) {
+    net::requestScan();
+    return sendOk(req);
+}
+
+esp_err_t getScan(httpd_req_t* req) {
+    bool running = false;
+    uint32_t ageMs = 0;
+    const auto list = net::scanResults(running, ageMs);
+    JsonDocument doc;
+    doc["running"] = running;
+    doc["ageS"] = ageMs / 1000;
+    JsonArray nets = doc["networks"].to<JsonArray>();
+    for (const net::ScanEntry& e : list) {
+        JsonObject o = nets.add<JsonObject>();
+        o["ssid"] = e.ssid;
+        o["rssi"] = e.rssi;
+        o["open"] = e.open;
+    }
+    return sendJson(req, doc);
+}
+
+esp_err_t getUpdate(httpd_req_t* req) {
+    JsonDocument doc;
+    ota::describe(doc.to<JsonObject>());
+    return sendJson(req, doc);
+}
+
+esp_err_t deleteUpdateLast(httpd_req_t* req) {
+    ota::clearLast();
+    return sendOk(req);
+}
+
+esp_err_t postDemo(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body)) return ESP_OK;
+    if (!body["on"].is<bool>()) return sendError(req, "400 Bad Request", "Give on: true or false.");
+    app::requests.demo.store(body["on"].as<bool>());
+    return sendOk(req);
+}
+
+esp_err_t postRestart(httpd_req_t* req) {
+    if (ota::uploading()) return sendError(req, "409 Conflict", "An update is being received.");
+    app::requests.restartAtMs.store(millis() + 1000);
+    return sendOk(req);
+}
+
+}  // namespace
+
+void registerSystemApi(httpd_handle_t s) {
+    route(s, "/api/info", HTTP_GET, getInfo);
+    route(s, "/api/wifi", HTTP_GET, getWifi);
+    route(s, "/api/wifi", HTTP_PUT, putWifi);
+    route(s, "/api/wifi/scan", HTTP_POST, postScan);
+    route(s, "/api/wifi/scan", HTTP_GET, getScan);
+    route(s, "/api/update", HTTP_GET, getUpdate);
+    route(s, "/api/update/last", HTTP_DELETE, deleteUpdateLast);
+    route(s, "/api/demo", HTTP_POST, postDemo);
+    route(s, "/api/restart", HTTP_POST, postRestart);
+}
+
+}  // namespace web
