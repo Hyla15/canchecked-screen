@@ -11,7 +11,7 @@
 // never sends on it, as a dashboard whose live messages do not arrive. No dependencies.
 
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +29,24 @@ import { bytesToHex, encodeSignal } from './can_encode.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const WEB = join(ROOT, 'web');
+
+// A fingerprint of the page, like the firmware's (tools/embed_assets.py): restart the mock
+// after changing web/ and an open page offers to reload.
+async function webBuild() {
+  const hash = createHash('sha256');
+  const walk = async (dir) => {
+    const entries = (await readdir(dir, { withFileTypes: true })).filter((e) => !e.name.startsWith('.'));
+    entries.sort((a, b) => (a.name < b.name ? -1 : 1));
+    for (const e of entries) {
+      const full = join(dir, e.name);
+      if (e.isDirectory()) await walk(full);
+      else hash.update(`${full.slice(WEB.length)}\n`).update(await readFile(full));
+    }
+  };
+  await walk(WEB);
+  return hash.digest('hex').slice(0, 12);
+}
+const WEB_BUILD = await webBuild();
 const args = process.argv.slice(2);
 const PORT = Number(args.find((a) => /^\d+$/.test(a))) || 8466;
 const option = (name, dflt) => (args.find((a) => a.startsWith(`--${name}=`)) || `=${dflt}`).split('=')[1];
@@ -346,7 +364,7 @@ function live() {
   state.rx += state.demo ? 0 : 0;
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
-    up: Math.floor((now - state.started) / 1000),
+    up: Math.floor((now - state.started) / 1000), web: WEB_BUILD,
     can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false }, demo: state.demo, v: liveValues(now),
     ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
   });

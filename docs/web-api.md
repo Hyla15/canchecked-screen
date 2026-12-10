@@ -14,13 +14,17 @@ a phone that joins the dashboard Wi-Fi opens the page by itself.
 The dashboard sends every 100 ms while a page is connected:
 
 ```json
-{"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845,
+{"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845, "web": "3f9c0a1b2d4e",
  "can": {"state": "running", "kbps": 500, "lo": false, "rx": 123456, "data": true},
  "demo": false, "upd": "0.4.0", "v": [3150, 88, 14.72, null]}
 ```
 
 - `upd`: only present when the dashboard found a newer release online (the page marks the
   Update tab).
+- `web`: a fingerprint of the web page the dashboard serves (`webassets::kBuild`, over all
+  files in `web/`). The page remembers the first one it gets; when it changes (new firmware,
+  over the air or over USB), it offers to reload, because the open page is still the old
+  version.
 
 - `v`: one number per catalog slot (`/api/catalog` `values`, same order); `null` means
   missing or stale (older than 500 ms).

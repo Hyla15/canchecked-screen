@@ -156,6 +156,7 @@ def render_web():
     rows = []
     total_raw = 0
     total_gz = 0
+    build = hashlib.sha256()
     for path, full, ctype in web_files():
         with open(full, "rb") as fh:
             raw = fh.read()
@@ -163,6 +164,7 @@ def render_web():
         total_raw += len(raw)
         total_gz += len(data)
         etag = QUOTE + hashlib.sha256(data).hexdigest()[:16] + QUOTE
+        build.update(("%s %s\n" % (path, etag)).encode("utf-8"))
         ident = "k_web_" + c_ident(path)
         out.append(byte_array(ident, data))
         rows.append("    {%s, %s, %s, %d, %s}," % (c_string(path), c_string(ctype), ident, len(data), c_string(etag)))
@@ -172,6 +174,8 @@ def render_web():
     out.append("constexpr size_t kAssetCount = %d;" % len(rows))
     out.append("constexpr size_t kRawBytes = %d;" % total_raw)
     out.append("constexpr size_t kGzipBytes = %d;" % total_gz)
+    out.append("// Changes when any file of the page changes; an open page compares it (live \"web\").")
+    out.append("constexpr const char* kBuild = \"%s\";" % build.hexdigest()[:12])
     out.append("")
     out.append("}  // namespace webassets")
     out.append("")

@@ -3,6 +3,7 @@
 import { api } from './api.js';
 import { LiveConnection } from './live.js';
 import { phoneClock } from './model/clock.js';
+import { pageBuildWatcher } from './model/page_build.js';
 import { h, icon, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
@@ -94,6 +95,12 @@ const connPill = document.getElementById('conn-pill');
 const canPill = document.getElementById('can-pill');
 const offline = document.getElementById('offline');
 
+// After new firmware the dashboard serves a new page; this one keeps running until reloaded.
+// Unsaved changes: the browser asks first (beforeunload below).
+const newPage = document.getElementById('newpage');
+const pageChanged = pageBuildWatcher();
+document.getElementById('newpage-reload').addEventListener('click', () => location.reload());
+
 // The dashboard has no clock of its own that survives a power-off (unless its RTC has a
 // battery): each time the page connects, it gets the phone's time and time zone.
 function sendPhoneTime() {
@@ -123,6 +130,7 @@ live.on((msg) => {
   canPill.textContent = text;
   canPill.className = `pill ${cls}`;
   canPill.hidden = false;
+  newPage.hidden = !pageChanged(msg.web);
   if ((msg.upd || '') !== updateReady) {
     updateReady = msg.upd || '';
     renderTabs(pageFromHash().id);
