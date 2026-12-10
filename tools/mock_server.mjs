@@ -1,13 +1,14 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
-//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...]
+//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent]
 //
 // (default port 8466) then open http://localhost:8466/. Serves web/ and answers the same API
 // with made-up but consistent data: moving values over the WebSocket, pages, layouts with
 // approximate positions, profiles (in memory: uploads are lost when it stops), Wi-Fi
 // settings and a firmware update that "restarts" for a few seconds. The "car" on the bus
 // sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
-// is active, so a profile that does not fit shows it. No dependencies.
+// is active, so a profile that does not fit shows it. --silent accepts the WebSocket but
+// never sends on it, as a dashboard whose live messages do not arrive. No dependencies.
 
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -93,6 +94,7 @@ const ECUS = {
 };
 const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
 const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
+const SILENT = args.includes('--silent');
 const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(ROOT, ECUS[ECU])))));
 const carMap = autoMap(car).channels;  // which signal of the car carries which channel
 const carChannelOf = new Map(Object.entries(carMap).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
@@ -808,6 +810,7 @@ setInterval(() => {
     sockets.clear();
     return;
   }
+  if (SILENT) return;
   const f = frame(live());
   for (const s of sockets) s.write(f);
 }, 100);

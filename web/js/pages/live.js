@@ -1,6 +1,8 @@
 // Live: the values as the dashboard reads them, which page the screen shows, and buttons
 // that act like the knob. A value that stays outside what its channel can plausibly be
 // (catalog min/max) is marked: usually the profile maps the wrong signal or unit.
+// The demo switch does not wait for the live messages: it reads /api/info when the page
+// opens, so it is there even when the WebSocket stays silent.
 
 import { api } from '../api.js';
 import { fmtValue, h, replace, switchRow } from '../ui.js';
@@ -21,6 +23,8 @@ export async function mount(view, ctx) {
   let tiles = [];
   let lastMsg = null;
   let demoBusy = false;
+  let demoOn = null;       // as the dashboard has it; null: not known yet
+  let demoFromLive = false;  // a live message told it (newer than /api/info)
 
   const pageInfo = h('div', { class: 'grow' }, 'Page');
   const pageDots = h('div', { class: 'row', style: { marginTop: '10px' } });
@@ -73,16 +77,39 @@ export async function mount(view, ctx) {
     }
   }
 
+  // The switch shows `on`. `force` draws it again even when that did not change (the
+  // checkbox may show a tap that did not go through).
+  function showDemo(on, force = false) {
+    if (on === demoOn && !force) return;
+    demoOn = on;
+    replace(demoHost, switchRow('Demo values', on, setDemo,
+      'Moving test values instead of CAN data, to try the screen at home.'));
+  }
+
   async function setDemo(on) {
-    if (demoBusy) return;
+    if (demoBusy) {
+      showDemo(demoOn, true);
+      return;
+    }
     demoBusy = true;
     try {
       await api('POST', '/api/demo', { on });
+      showDemo(on);
       toast(on ? 'Demo values on: the screen shows moving test values.' : 'Demo values off.', 'ok');
     } catch (e) {
+      showDemo(demoOn, true);
       toast(e.message, 'bad');
     } finally {
       demoBusy = false;
+    }
+  }
+
+  async function loadDemo() {
+    try {
+      const info = await api('GET', '/api/info');
+      if (!demoFromLive && !demoBusy) showDemo(!!info.demo);
+    } catch (e) {
+      if (demoOn === null) showDemo(false);  // still a switch to try
     }
   }
 
@@ -157,10 +184,9 @@ export async function mount(view, ctx) {
       canInfo.dataset.text = JSON.stringify(rows);
       replace(canInfo, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
     }
-    if (demoHost.dataset.on !== String(!!msg.demo)) {
-      demoHost.dataset.on = String(!!msg.demo);
-      replace(demoHost, switchRow('Demo values', !!msg.demo, setDemo,
-        'Moving test values instead of CAN data, to try the screen at home.'));
+    if (!demoBusy) {  // a message from before the switch was set would flip it back
+      demoFromLive = true;
+      showDemo(!!msg.demo);
     }
   }
 
@@ -176,6 +202,7 @@ export async function mount(view, ctx) {
     if (lastMsg) render(lastMsg);
   }
 
+  loadDemo();
   await loadCatalog(false);
   const off = live.on((msg) => {
     if (msg.t !== 'live') return;
