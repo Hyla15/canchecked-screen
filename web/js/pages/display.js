@@ -5,7 +5,7 @@
 
 import { api, download } from '../api.js';
 import { decodeAnimation, rgbFrom565 } from '../model/boot_anim.js';
-import { SECONDS_MAX, SECONDS_MIN, normalizeStartup } from '../model/startup.js';
+import { ANIMALS, SECONDS_MAX, SECONDS_MIN, normalizeStartup } from '../model/startup.js';
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
@@ -709,9 +709,9 @@ export async function mount(view, ctx) {
   }
 
   // The startup screen: which animation (or none) and for how long, with the animation the
-  // dashboard plays, fetched from it once.
-  let startupAnim = null;     // decoded, once loaded
-  let startupLoad = null;     // the request for it
+  // dashboard plays, fetched from it once per animal.
+  const startupAnims = new Map();  // animal -> decoded animation
+  const startupLoads = new Map();  // animal -> the request for it
   function renderStartup() {
     const d = st.draft;
     const open = startupHost.open;
@@ -721,17 +721,17 @@ export async function mount(view, ctx) {
       changed({ pages: false, editor: false, startup: true });
     };
     const on = cur.animation !== 'off';
+    const animal = ANIMALS.find((a) => a.value === cur.animation);
     const seconds = h('input', {
       type: 'range', min: SECONDS_MIN, max: SECONDS_MAX, step: 1, value: String(cur.seconds),
       'aria-label': 'How long, in seconds',
       onchange: () => set({ seconds: Number(seconds.value) }),
     });
     replace(startupHost,
-      h('summary', null, `Startup screen${on ? `: raccoon, ${cur.seconds} s` : ': off'}`),
+      h('summary', null, `Startup screen: ${on ? `${animal.label.toLowerCase()}, ${cur.seconds} s` : 'off'}`),
       h('div', { class: 'stack' },
-        segmented([{ value: 'raccoon', label: 'Raccoon' }, { value: 'off', label: 'Off' }], cur.animation,
-          (animation) => set({ animation })),
-        on ? startupPreview() : null,
+        segmented([...ANIMALS, { value: 'off', label: 'Off' }], cur.animation, (animation) => set({ animation })),
+        on ? startupPreview(cur.animation, animal.label) : null,
         on ? field(`At most ${cur.seconds} ${cur.seconds === 1 ? 'second' : 'seconds'}`, seconds) : null,
         h('p', { class: 'small muted' }, on
           ? 'Plays when the dashboard is switched on, while it connects to the ECU. A click on the knob (or a button on the Live tab) skips it. After a crash or a voltage dip it is left out, so the values come back at once.'
@@ -740,8 +740,8 @@ export async function mount(view, ctx) {
   }
 
   // A round black screen with the animation, at the size it has on the dashboard (scaled).
-  function startupPreview() {
-    const canvas = h('canvas', { class: 'startup-preview', width: 120, height: 120, 'aria-label': 'The startup animation' });
+  function startupPreview(name, label) {
+    const canvas = h('canvas', { class: 'startup-preview', width: 120, height: 120, 'aria-label': `The ${label.toLowerCase()} spinning` });
     const note = h('div', { class: 'small muted' });
     const box = h('div', { class: 'startup-box' }, h('div', { class: 'startup-screen' }, canvas), note);
     const show = (anim) => {
@@ -764,19 +764,19 @@ export async function mount(view, ctx) {
         i = (i + 1) % frames.length;
         setTimeout(tick, anim.frameMs);
       };
-      tick();
+      setTimeout(tick, 0);  // once the canvas is on the page
     };
-    if (startupAnim) {
-      show(startupAnim);
+    if (startupAnims.has(name)) {
+      show(startupAnims.get(name));
     } else {
       note.textContent = 'Loading the animation…';
-      startupLoad ||= download('/api/startup/raccoon').then(decodeAnimation);
-      startupLoad.then((anim) => {
-        startupAnim = anim;
+      if (!startupLoads.has(name)) startupLoads.set(name, download(`/api/startup/${name}`).then(decodeAnimation));
+      startupLoads.get(name).then((anim) => {
+        startupAnims.set(name, anim);
         note.textContent = '';
         show(anim);
       }, () => {
-        startupLoad = null;
+        startupLoads.delete(name);
         note.textContent = 'The animation could not be loaded from the dashboard.';
       });
     }

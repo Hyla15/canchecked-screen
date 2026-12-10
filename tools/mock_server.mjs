@@ -19,7 +19,7 @@ import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.j
 import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
-import { normalizeStartup } from '../web/js/model/startup.js';
+import { ANIMALS, normalizeStartup } from '../web/js/model/startup.js';
 import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
 import { CHANNELS } from '../web/js/profile/channels.js';
 import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js';
@@ -571,8 +571,8 @@ const routes = {
     if (!MOCK_FILES.has(name)) return [404, { ok: false, error: 'Not found.' }];
     return readFile(join(ROOT, 'test/fixtures', name)).then((raw) => ({ raw, type: 'application/octet-stream' }));
   },
-  'GET /api/startup/raccoon': () => readFile(join(ROOT, 'assets/boot/raccoon.anim'))
-    .then((raw) => ({ raw, type: 'application/octet-stream' })),
+  ...Object.fromEntries(ANIMALS.map(({ value }) => [`GET /api/startup/${value}`,
+    () => readFile(join(ROOT, `assets/boot/${value}.anim`)).then((raw) => ({ raw, type: 'application/octet-stream' }))])),
   'GET /api/screen': () => ({ gen: state.gen, config: state.screen, warnings: [] }),
   'PUT /api/screen': async (req) => {
     const cfg = await json(req);

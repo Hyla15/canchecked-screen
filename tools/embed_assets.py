@@ -5,7 +5,7 @@
 #    when the stored profile is unusable.
 #  - web_assets.h: every file under web/, gzipped, with its content type and an ETag, so
 #    one .bin always holds the complete web interface.
-#  - boot_anims.h: the startup animations from assets/boot/ (the raccoon), played by the
+#  - boot_anims.h: the startup animations from assets/boot/ (raccoon, cat, monkey), played by the
 #    display at start-up.
 #  - build_info.h: the build time, shown on the Update page.
 #
@@ -178,8 +178,8 @@ def render_web():
     return "\n".join(out)
 
 
-# Startup animations built into the firmware (made by tools/make_boot_raccoon.mjs).
-BOOT_ANIMS = [("raccoon", "assets/boot/raccoon.anim")]
+# Startup animations built into the firmware (made by tools/make_boot_animals.mjs).
+BOOT_ANIMS = [(name, "assets/boot/%s.anim" % name) for name in ("raccoon", "cat", "monkey")]
 
 
 def render_boot_anims():

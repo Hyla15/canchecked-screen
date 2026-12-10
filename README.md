@@ -32,7 +32,7 @@ Nothing needs internet: the page is built into the firmware.
 | Tab | What it does |
 |---|---|
 | **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob, CAN status, demo values. A value that stays outside what its channel can plausibly be is marked: usually a wrong signal or unit in the profile. |
-| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. The value list (on/off, label, unit, decimals, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC); number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen: a pixel-art raccoon spinning on a turntable for 1–5 s while the dashboard starts (or off; a knob click skips it). Refresh speed 0–10, colours, pixel shift, brightness, rotation. Edits stay a draft until Save, also across a reload. |
+| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. The value list (on/off, label, unit, decimals, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC); number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen: a pixel-art raccoon, cat or monkey spinning on a turntable for 1–5 s while the dashboard starts (or off; a knob click skips it). Refresh speed 0–10, colours, pixel shift, brightness, rotation. Edits stay a draft until Save, also across a reload. |
 | **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
 | **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
 | **Network** | Optional home network or phone hotspot, for updates from the internet. Settings of the dashboard's own Wi-Fi. |
@@ -69,7 +69,7 @@ npm test                        # JS tests: DBC parser, decoder, profile, web mo
 node tools/mock_server.mjs      # the web interface at http://localhost:8466/ without hardware
 node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the bus (also: haltech; --skip=<ids>)
 node tools/make_profile.mjs     # regenerate profiles/me442 from the DBC
-node tools/make_boot_raccoon.mjs   # regenerate the startup animation assets/boot/raccoon.anim
+node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/
 ```
 
 **Releases:** push a version tag, e.g. `git tag v0.4.0 && git push origin v0.4.0`. GitHub
@@ -77,7 +77,7 @@ Actions (`.github/workflows/release.yml`) runs the tests, builds the firmware wi
 version and publishes `firmware.bin` as a release; dashboards with internet offer it on the
 Update tab. Online updates need the repository to be public.
 
-The firmware build embeds `profiles/`, the gzipped `web/` and the startup animation in `assets/boot/` via `tools/embed_assets.py`
+The firmware build embeds `profiles/`, the gzipped `web/` and the startup animations in `assets/boot/` via `tools/embed_assets.py`
 (generated into `src/generated/`, not in git). The C++ and JS decoders are both checked against the
 hand-computed vectors in `test/fixtures/decode_vectors.json`.
 
@@ -133,7 +133,7 @@ src/ota/        firmware upload with checks, rollback bookkeeping
 src/input/      navigation actions (web page now, knob and touch later)
 web/            the web interface: index.html, css/, js/ (pages/, model/, dbc/, profile/)
 profiles/       seed profiles built into the firmware (generated by tools/make_profile.mjs)
-assets/boot/    the startup animation (generated by tools/make_boot_raccoon.mjs)
+assets/boot/    the startup animations (generated by tools/make_boot_animals.mjs)
 tools/          profile and animation generators, firmware asset embedding, mock server for the web interface
 partitions/     16 MB layout: 2 × 3 MB OTA slots, ~9.9 MB LittleFS, coredump
 test/           native C++ tests, JS tests (test/js), DBC fixtures, shared decode vectors

@@ -41,6 +41,12 @@ const uint8_t* animationData(dash::StartupAnimation a, size_t& size) {
         case dash::StartupAnimation::Raccoon:
             size = bootanims::k_raccoon_size;
             return bootanims::k_raccoon;
+        case dash::StartupAnimation::Cat:
+            size = bootanims::k_cat_size;
+            return bootanims::k_cat;
+        case dash::StartupAnimation::Monkey:
+            size = bootanims::k_monkey_size;
+            return bootanims::k_monkey;
         case dash::StartupAnimation::Off: break;
     }
     size = 0;

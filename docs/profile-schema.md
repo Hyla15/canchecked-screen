@@ -383,8 +383,9 @@ If the file is missing, the defaults apply.
     [Layouts](#your-own-layout)).
 - **`startup`:** the startup screen, shown once when the dashboard starts, before the
   first page.
-  - `animation` (default `"raccoon"`): `"raccoon"`, a pixel-art raccoon spinning on a
-    turntable, or `"off"`. An unknown name gives a warning and the raccoon.
+  - `animation` (default `"raccoon"`): `"raccoon"`, `"cat"` or `"monkey"`, a pixel-art
+    animal spinning on a turntable, or `"off"`. An unknown name gives a warning and the
+    raccoon.
   - `seconds` (1–5, default 3): how long at most. Outside that range it is clamped, with a
     warning.
   - It plays while the other tasks start CAN, Wi-Fi and the web server, so it costs little
@@ -392,9 +393,9 @@ If the file is missing, the defaults apply.
   - After a crash, a watchdog reset or a brownout (the voltage dip when the engine cranks)
     it is left out, so the values come back straight away. After power-on, an update, a
     rotation change or a restart from the console it plays.
-  - The animation is built into the firmware (`assets/boot/raccoon.anim`, made by
-    `tools/make_boot_raccoon.mjs`): 24 frames of 120 × 120 pixels with a palette and
-    run-length coding, about 50 KB, shown three times enlarged (360 × 360, centred).
+  - The animals are built into the firmware (`assets/boot/<animal>.anim`, made by
+    `tools/make_boot_animals.mjs`): 24 frames of 120 × 120 pixels with a palette and
+    run-length coding, about 50 KB each, shown three times enlarged (360 × 360, centred).
 - **`alerts`** (per value, at most 4):
   `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`,
   or for one bit of a bit mask such as `EPS_Ev_Msk`:

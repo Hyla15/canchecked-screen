@@ -1,5 +1,5 @@
 // Startup animation files, as the firmware plays them (lib/dashcore/boot_anim; tested with
-// node: test/js/boot_anim.test.mjs). The built-in raccoon is made by tools/make_boot_raccoon.mjs.
+// node: test/js/boot_anim.test.mjs). The built-in animals are made by tools/make_boot_animals.mjs.
 //
 // Format "DBA1", little-endian:
 //   0  "DBA1"

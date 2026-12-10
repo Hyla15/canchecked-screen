@@ -5,9 +5,9 @@
 #include <string>
 
 // The startup screen: an animation the display plays while the dashboard starts
-// (display.json "startup"), and the file format of the animation. The built-in raccoon is
-// made by tools/make_boot_raccoon.mjs; web/js/model/boot_anim.js reads and writes the same
-// format.
+// (display.json "startup"), and the file format of the animation. The built-in animals
+// (raccoon, cat, monkey) are made by tools/make_boot_animals.mjs; web/js/model/boot_anim.js
+// reads and writes the same format.
 //
 // Format "DBA1", little-endian:
 //   0  "DBA1"
@@ -20,7 +20,7 @@
 
 namespace dash {
 
-enum class StartupAnimation : uint8_t { Off, Raccoon };
+enum class StartupAnimation : uint8_t { Off, Raccoon, Cat, Monkey };
 
 const char* startupAnimationName(StartupAnimation a);
 bool startupAnimationFromName(const char* name, StartupAnimation& out);

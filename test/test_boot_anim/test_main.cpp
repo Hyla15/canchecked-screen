@@ -1,6 +1,6 @@
 // Native tests for the startup screen: the animation format (dashcore/boot_anim) with a file
 // made by the web page's encoder (web/js/model/boot_anim.js), broken files, the built-in
-// raccoon, and the "startup" setting in display.json. test/js/boot_anim.test.mjs checks the
+// animals, and the "startup" setting in display.json. test/js/boot_anim.test.mjs checks the
 // same file and setting from the JS side.
 
 #include <unity.h>
@@ -175,8 +175,8 @@ void test_refuses_broken_files() {
     TEST_ASSERT_FALSE(decodeBootAnimFrame(a, 0, collect, &runs));
 }
 
-void test_the_raccoon() {
-    const std::vector<uint8_t> data = readRepoFile("assets/boot/raccoon.anim");
+// A built-in animal: 24 frames of 120 x 120, every frame complete.
+void checkAnimal(const std::vector<uint8_t>& data) {
     BootAnim a;
     std::string err;
     TEST_ASSERT_TRUE_MESSAGE(parseBootAnim(data.data(), data.size(), a, err), err.c_str());
@@ -187,11 +187,27 @@ void test_the_raccoon() {
         bool ok = false;
         const std::vector<uint16_t> px = pixels(a, f, &ok);
         TEST_ASSERT_TRUE(ok);
-        TEST_ASSERT_EQUAL_UINT16(0x0000, px[0]);  // black around the raccoon, like the screen
+        TEST_ASSERT_EQUAL_UINT16(0x0000, px[0]);  // black around the animal, like the screen
         size_t drawn = 0;
         for (uint16_t c : px) drawn += c != 0;
-        TEST_ASSERT_TRUE(drawn > px.size() / 5);  // and a raccoon in the middle
+        TEST_ASSERT_TRUE(drawn > px.size() / 5);  // and an animal in the middle
     }
+}
+
+void test_the_animals() {
+    for (const char* name : {"raccoon", "cat", "monkey"}) {
+        StartupAnimation which = StartupAnimation::Off;
+        TEST_ASSERT_TRUE(startupAnimationFromName(name, which));
+        TEST_ASSERT_EQUAL_STRING(name, startupAnimationName(which));
+        const std::string path = std::string("assets/boot/") + name + ".anim";
+        const std::vector<uint8_t> data = readRepoFile(path.c_str());
+        checkAnimal(data);
+    }
+    StartupAnimation which = StartupAnimation::Raccoon;
+    TEST_ASSERT_TRUE(startupAnimationFromName("off", which));
+    TEST_ASSERT_TRUE(which == StartupAnimation::Off);
+    TEST_ASSERT_FALSE(startupAnimationFromName("dog", which));
+    TEST_ASSERT_FALSE(startupAnimationFromName(nullptr, which));
 }
 
 void test_display_json() {
@@ -201,6 +217,11 @@ void test_display_json() {
     const std::string old = R"({"schema":1,"pages":[{"layout":"grid6"}]})";
     TEST_ASSERT_TRUE(parseScreenConfig(old.data(), old.size(), cfg, warnings, err));
     TEST_ASSERT_TRUE(cfg.startup.animation == StartupAnimation::Raccoon);  // on unless turned off
+    TEST_ASSERT_EQUAL_UINT8(kStartupSecondsDefault, cfg.startup.seconds);
+
+    const std::string cat = R"({"schema":1,"startup":{"animation":"cat"}})";
+    TEST_ASSERT_TRUE(parseScreenConfig(cat.data(), cat.size(), cfg, warnings, err));
+    TEST_ASSERT_TRUE(cfg.startup.animation == StartupAnimation::Cat);
     TEST_ASSERT_EQUAL_UINT8(kStartupSecondsDefault, cfg.startup.seconds);
 
     const std::string off = R"({"schema":1,"startup":{"animation":"off","seconds":2}})";
@@ -232,7 +253,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_reads_the_web_encoder_file);
     RUN_TEST(test_refuses_broken_files);
-    RUN_TEST(test_the_raccoon);
+    RUN_TEST(test_the_animals);
     RUN_TEST(test_display_json);
     return UNITY_END();
 }

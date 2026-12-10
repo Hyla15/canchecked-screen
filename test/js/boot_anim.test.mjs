@@ -1,5 +1,5 @@
 // The startup screen: the animation format (web/js/model/boot_anim.js), the built-in
-// raccoon (tools/make_boot_raccoon.mjs, committed as assets/boot/raccoon.anim) and the
+// animals (tools/make_boot_animals.mjs, committed as assets/boot/<animal>.anim) and the
 // "startup" setting (web/js/model/startup.js). test/test_boot_anim checks the firmware's side.
 
 import assert from 'node:assert/strict';
@@ -7,8 +7,10 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { decodeAnimation, encodeAnimation, rgb565, rgbFrom565 } from '../../web/js/model/boot_anim.js';
-import { SECONDS_DEFAULT, SECONDS_MAX, SECONDS_MIN, normalizeStartup } from '../../web/js/model/startup.js';
-import { FRAMES, FRAME_MS, SIZE, makeRaccoon } from '../../tools/make_boot_raccoon.mjs';
+import {
+  ANIMALS, ANIMATIONS, SECONDS_DEFAULT, SECONDS_MAX, SECONDS_MIN, normalizeStartup,
+} from '../../web/js/model/startup.js';
+import { ANIMAL_NAMES, FRAMES, FRAME_MS, SIZE, makeAnimation } from '../../tools/make_boot_animals.mjs';
 
 const RED = 0xf800;
 const GREEN = 0x07e0;
@@ -56,24 +58,32 @@ test('broken files are refused', () => {
   assert.throws(() => encodeAnimation({ width: 2, height: 1, frameMs: 10, frames: [[RED]] }), /wrong number/);
 });
 
-test('the committed raccoon is what the generator makes', async () => {
-  const committed = await readFile(new URL('../../assets/boot/raccoon.anim', import.meta.url));
-  const made = makeRaccoon();
-  assert.ok(Buffer.from(made).equals(committed), 'run: node tools/make_boot_raccoon.mjs');
-  const a = decodeAnimation(committed);
-  assert.deepEqual([a.width, a.height, a.frameCount, a.frameMs], [SIZE, SIZE, FRAMES, FRAME_MS]);
-  assert.ok(committed.length < 64 * 1024, `${committed.length} bytes`);  // small next to the 3 MB app
-  for (let f = 0; f < a.frameCount; f++) {
-    const px = a.frame(f);
-    assert.equal(px[0], 0, 'black around the raccoon');
-    assert.ok(px.filter((c) => c !== 0).length > px.length / 5, 'a raccoon in the middle');
-  }
-  assert.notDeepEqual(a.frame(0), a.frame(FRAMES / 4), 'it turns');
+test('the web page offers the animals the generator makes', () => {
+  assert.deepEqual(ANIMALS.map((a) => a.value), ANIMAL_NAMES);
+  assert.deepEqual(ANIMATIONS, [...ANIMAL_NAMES, 'off']);
 });
+
+for (const name of ANIMAL_NAMES) {
+  test(`the committed ${name} is what the generator makes`, async () => {
+    const committed = await readFile(new URL(`../../assets/boot/${name}.anim`, import.meta.url));
+    const made = makeAnimation(name);
+    assert.ok(Buffer.from(made).equals(committed), 'run: node tools/make_boot_animals.mjs');
+    const a = decodeAnimation(committed);
+    assert.deepEqual([a.width, a.height, a.frameCount, a.frameMs], [SIZE, SIZE, FRAMES, FRAME_MS]);
+    assert.ok(committed.length < 64 * 1024, `${committed.length} bytes`);  // small next to the 3 MB app
+    for (let f = 0; f < a.frameCount; f++) {
+      const px = a.frame(f);
+      assert.equal(px[0], 0, 'black around the animal');
+      assert.ok(px.filter((c) => c !== 0).length > px.length / 5, 'an animal in the middle');
+    }
+    assert.notDeepEqual(a.frame(0), a.frame(FRAMES / 4), 'it turns');
+  });
+}
 
 test('the setting, as the firmware reads it', () => {
   assert.deepEqual(normalizeStartup(undefined), { animation: 'raccoon', seconds: SECONDS_DEFAULT });
   assert.deepEqual(normalizeStartup({ animation: 'off', seconds: 2 }), { animation: 'off', seconds: 2 });
+  assert.deepEqual(normalizeStartup({ animation: 'monkey', seconds: 3 }), { animation: 'monkey', seconds: 3 });
   assert.deepEqual(normalizeStartup({ animation: 'pedro', seconds: 60 }), { animation: 'raccoon', seconds: SECONDS_MAX });
   assert.deepEqual(normalizeStartup({ seconds: 0.2 }), { animation: 'raccoon', seconds: SECONDS_MIN });
   assert.deepEqual(normalizeStartup({ seconds: '4' }), { animation: 'raccoon', seconds: SECONDS_DEFAULT });

@@ -16,6 +16,8 @@ const char* startupAnimationName(StartupAnimation a) {
     switch (a) {
         case StartupAnimation::Off: return "off";
         case StartupAnimation::Raccoon: return "raccoon";
+        case StartupAnimation::Cat: return "cat";
+        case StartupAnimation::Monkey: return "monkey";
     }
     return "raccoon";
 }
@@ -26,9 +28,11 @@ bool startupAnimationFromName(const char* name, StartupAnimation& out) {
         out = StartupAnimation::Off;
         return true;
     }
-    if (std::strcmp(name, "raccoon") == 0) {
-        out = StartupAnimation::Raccoon;
-        return true;
+    for (StartupAnimation a : {StartupAnimation::Raccoon, StartupAnimation::Cat, StartupAnimation::Monkey}) {
+        if (std::strcmp(name, startupAnimationName(a)) == 0) {
+            out = a;
+            return true;
+        }
     }
     return false;
 }
