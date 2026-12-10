@@ -44,10 +44,37 @@ start-up. The time zone comes from the phone and is stored in `/config/device.js
   (its "oscillator stopped" flag is then set and the firmware ignores it). The clock shows
   `--:--` until the web page is opened on a phone (it sends its time each time it connects)
   or the dashboard gets internet time (SNTP, `pool.ntp.org`) through the Network tab.
-- **With a cell on the board's RTC battery header** the time survives power-off. Check the
-  cell type on the board or its schematic before fitting one; the Waveshare page does not
-  name it. `GET /api/time` reports `rtcKept: true` after a start with the time kept.
+- **With a cell on the board's RTC battery header** the time survives power-off (see
+  below). `GET /api/time` reports `rtcKept: true` after a start with the time kept.
 - Every time the phone or the internet sets the time, it is written to the RTC.
+
+### RTC backup battery
+
+**The cell: the official Raspberry Pi RTC Battery** (Panasonic ML-2020, 3 V rechargeable
+lithium-manganese, pre-wired 2-pin JST SH 1.0 mm plug, adhesive pad). It plugs into the
+board's SH1.0 RTC battery header; no soldering and no firmware change.
+
+The board **charges** the cell whenever it has power (schematic V1.2, RTC block): 3V3 →
+Schottky D3 → R32 4.7 kΩ → J2 pin 1, so it is trickle-charged to about 3 V at a fraction of
+a milliampere. With the power off the cell feeds the PCF85063 through D4; D1 keeps it from
+feeding the rest of the 3V3 rail. Waveshare's product page: "SH1.0 RTC battery header
+(supports charging)".
+
+- **Only ML-type cells** (ML1220, ML2020, ML2032): their charging voltage is 2.8–3.2 V.
+- **Never a CR2032 / CR1220** or another non-rechargeable cell, also not in a "RTC battery
+  holder": the board would charge it, and it can leak or swell, worse in a hot car.
+  Waveshare's own "RTC Battery" for the Pi 5: only version **B** (ML2032) is suitable;
+  A (LIR2025, Li-ion, full at 4.2 V) stays half charged, C is a CR2032.
+- **Polarity:** on the schematic J2 pin 1 is plus, pin 2 is ground. The plug is keyed, but
+  the battery is made for the Raspberry Pi 5, and the order of its wires on this board is
+  not checked. Before plugging it in: board powered, no cell, measure which header pin
+  has about 3 V. The red wire must end up there.
+- **Fitting:** power off, plug in the cell, power on and open the web page on a phone once
+  (this sets the time and writes it to the RTC). Power off and on again: the clock shows the
+  time without a phone, and `GET /api/time` reports `rtcKept: true`.
+- The cell is rated up to 60 °C; behind a windscreen in the sun it gets hotter, which
+  shortens its life. A worn cell shows as `--:--` (or `rtcKept: false`) after the car stood
+  still for a short while: unplug it and plug in a new one.
 
 ## CAN transceiver: SN65HVD230
 
