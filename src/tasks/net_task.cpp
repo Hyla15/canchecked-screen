@@ -7,6 +7,7 @@
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "clock/wallclock.h"
+#include "dashcore/ms_time.h"
 #include "net/wifi_manager.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
@@ -33,7 +34,7 @@ void netTask(void*) {
         wallclock::loop(now, net::status().sta == net::StaState::Connected);
 
         const uint32_t restartAt = app::requests.restartAtMs.load();
-        if (restartAt != 0 && int32_t(now - restartAt) >= 0) {
+        if (restartAt != 0 && dash::msReached(now, restartAt)) {
             app::flushConfig(now + 60000);  // write anything still waiting
             app::logf("[system] restarting");
             delay(200);  // let the serial log task print it

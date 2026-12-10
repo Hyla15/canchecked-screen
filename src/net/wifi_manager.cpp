@@ -11,6 +11,7 @@
 #include <atomic>
 
 #include "app/app_state.h"
+#include "dashcore/ms_time.h"
 #include "storage/fs_util.h"
 
 namespace net {
@@ -199,19 +200,19 @@ void handleSta(uint32_t now) {
             app::logf("[wifi] '%s': %s", applied.staSsid.c_str(), staProblem.c_str());
         }
     }
-    if (sta == StaState::Connecting && now - staTryStartMs > kConnectTimeoutMs) {
+    if (sta == StaState::Connecting && dash::msElapsed(now, staTryStartMs, kConnectTimeoutMs)) {
         WiFi.disconnect(false, false);
         ++staFailures;
         staProblem = reasonText(0);
         sta = StaState::Waiting;
         staNextTryMs = now + retryDelayMs(staFailures);
     }
-    if (sta == StaState::Waiting && int32_t(now - staNextTryMs) >= 0) startSta(now);
+    if (sta == StaState::Waiting && dash::msReached(now, staNextTryMs)) startSta(now);
 }
 
 void handleApTimeout(uint32_t now) {
     if (!apOn || applied.apMode != dash::ApMode::Timeout) return;
-    if (now - bootMs < uint32_t(applied.apMinutes) * 60000u) return;
+    if (!dash::msElapsed(now, bootMs, uint32_t(applied.apMinutes) * 60000u)) return;
     if (WiFi.softAPgetStationNum() > 0) return;  // someone is using it: keep it
     stopAp();
     setMode(false, applied.staEnabled);
@@ -268,7 +269,7 @@ void updateStatus(uint32_t now) {
     s.apClients = apOn ? WiFi.softAPgetStationNum() : 0;
     if (apOn && applied.apMode == dash::ApMode::Timeout) {
         const uint32_t end = uint32_t(applied.apMinutes) * 60000u;
-        const uint32_t up = now - bootMs;
+        const uint32_t up = dash::msAge(now, bootMs);
         s.apOffInS = up < end ? (end - up + 999) / 1000 : 1;
     }
     s.apDefaultPassword = applied.apPassword == dash::kDefaultApPassword;
@@ -282,7 +283,7 @@ void updateStatus(uint32_t now) {
     s.channel = uint8_t(WiFi.channel());
     s.staProblem = staProblem;
     if (sta == StaState::Waiting) {
-        const int32_t left = int32_t(staNextTryMs - now);
+        const int32_t left = dash::msUntil(now, staNextTryMs);
         s.staRetryInS = left > 0 ? uint32_t(left + 999) / 1000 : 0;
     }
     s.hostname = applied.hostname;
@@ -333,7 +334,7 @@ void loop(uint32_t now) {
     handleSta(now);
     handleApTimeout(now);
     handleScan(now);
-    if (now - lastStatusMs >= kStatusPeriodMs) {
+    if (dash::msElapsed(now, lastStatusMs, kStatusPeriodMs)) {
         lastStatusMs = now;
         updateStatus(now);
     }
@@ -398,7 +399,7 @@ std::vector<ScanEntry> scanResults(bool& running, uint32_t& ageMs) {
     }
     Lock l;
     running = scanRunning;
-    const uint32_t age = millis() - scanDoneMs;
+    const uint32_t age = dash::msAge(millis(), scanDoneMs);
     ageMs = scanDoneMs == 0 ? 0 : age;
     if (scanDoneMs != 0 && age > kScanKeepMs) return {};
     return scanList;

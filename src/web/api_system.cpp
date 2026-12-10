@@ -183,7 +183,7 @@ esp_err_t postTime(httpd_req_t* req) {
 
 esp_err_t postRestart(httpd_req_t* req) {
     if (ota::uploading()) return sendError(req, "409 Conflict", "An update is being received.");
-    app::requests.restartAtMs.store(millis() + 1000);
+    app::requests.restartAtMs.store((millis() + 1000) | 1u);  // 0 means none
     return sendOk(req);
 }
 

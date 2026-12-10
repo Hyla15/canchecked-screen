@@ -13,6 +13,7 @@
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "dashcore/nav.h"
+#include "dashcore/ms_time.h"
 #include "generated/web_assets.h"
 #include "http.h"
 #include "input/nav_input.h"
@@ -169,7 +170,7 @@ std::string buildLive(uint32_t now) {
 
     const auto state = app::CanState(app::status.canState.load());
     const bool data = app::status.anyFrame.load() &&
-                      now - app::status.lastFrameMs.load() <= app::kStaleAfterMs;
+                      dash::msSince(now, app::status.lastFrameMs.load()) <= int32_t(app::kStaleAfterMs);
     s += ",\"can\":{\"state\":\"";
     s += app::canStateName(state);
     s += "\",\"kbps\":";
@@ -274,7 +275,7 @@ uint32_t startedMs() { return started.load(); }
 
 void tick(uint32_t nowMs) {
     if (server == nullptr) return;
-    if (nowMs - lastLiveMs < kLivePeriodMs || liveQueued.load()) return;
+    if (!dash::msElapsed(nowMs, lastLiveMs, kLivePeriodMs) || liveQueued.load()) return;
     lastLiveMs = nowMs;
     // Without clients the server task only looks for new ones (no message to build): a page
     // that connects gets its first message within two periods.

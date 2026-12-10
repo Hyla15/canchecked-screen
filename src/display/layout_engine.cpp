@@ -5,6 +5,7 @@
 #include "dashcore/channels.h"
 #include "dashcore/clock_util.h"
 #include "dashcore/custom_layout.h"
+#include "dashcore/ms_time.h"
 
 namespace {
 
@@ -308,7 +309,7 @@ void LayoutEngine::update(uint32_t nowMs) {
         rebuild();
         force = true;
     }
-    if (rt_->screen.pixelShift && nowMs - lastShiftMs_ >= kShiftIntervalMs) {
+    if (rt_->screen.pixelShift && dash::msElapsed(nowMs, lastShiftMs_, kShiftIntervalMs)) {
         lastShiftMs_ = nowMs;
         shiftIndex_ = (shiftIndex_ + 1) % (sizeof kShifts / sizeof kShifts[0]);
         rebuild();
@@ -403,7 +404,7 @@ void LayoutEngine::updateStatus(uint32_t nowMs, bool force) {
     const auto state = app::CanState(app::status.canState.load());
     const unsigned kbps = unsigned(app::status.bitrate.load() / 1000);
     const bool frames = app::status.anyFrame.load() &&
-                        nowMs - app::status.lastFrameMs.load() <= app::kStaleAfterMs;
+                        dash::msSince(nowMs, app::status.lastFrameMs.load()) <= int32_t(app::kStaleAfterMs);
 
     if (app::requests.demo.load()) {
         strlcpy(text, "DEMO", sizeof text);

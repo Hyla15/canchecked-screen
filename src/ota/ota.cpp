@@ -256,7 +256,7 @@ esp_err_t handleUpload(httpd_req_t* req) {
     doc["from"] = fwinfo::version();
     doc["restartInMs"] = kRestartDelayMs;
     const esp_err_t sent = web::sendJson(req, doc);
-    app::requests.restartAtMs.store(millis() + kRestartDelayMs);
+    app::requests.restartAtMs.store((millis() + kRestartDelayMs) | 1u);  // 0 means none
     return sent;
 }
 

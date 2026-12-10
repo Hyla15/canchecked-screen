@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include "app/app_state.h"
+#include "dashcore/ms_time.h"
 #include "storage/fs_util.h"
 #include "storage/profile_store.h"
 
@@ -171,7 +172,7 @@ bool showPage(uint8_t index) {
 
 void flushPendingSaves(uint32_t nowMs) {
     flushConfig(nowMs);
-    if (!pagePending.load() || nowMs - pageChangedMs.load() < kQuietBeforeSaveMs) return;
+    if (!pagePending.load() || !dash::msElapsed(nowMs, pageChangedMs.load(), kQuietBeforeSaveMs)) return;
     if (xSemaphoreTake(reloadMutex(), 0) != pdTRUE) return;  // busy: next time
     if (pagePending.exchange(false)) {
         const std::shared_ptr<const Runtime> rt = runtime();

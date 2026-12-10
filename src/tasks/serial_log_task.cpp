@@ -4,6 +4,7 @@
 #include <Arduino.h>
 
 #include "app/app_state.h"
+#include "dashcore/ms_time.h"
 #include "tasks.h"
 
 namespace tasks {
@@ -33,9 +34,9 @@ void printSummary(uint32_t now) {
 
     static uint32_t lastIdleNotice = 0;
     const bool recent = app::status.anyFrame.load() &&
-                        now - app::status.lastFrameMs.load() < kSummaryPeriodMs * 2;
+                        dash::msSince(now, app::status.lastFrameMs.load()) < int32_t(kSummaryPeriodMs * 2);
     if (!recent) {
-        if (now - lastIdleNotice >= kIdleNoticeMs) {
+        if (dash::msElapsed(now, lastIdleNotice, kIdleNoticeMs)) {
             lastIdleNotice = now;
             Serial.printf("[can] no frames (state %s, %lu kbit/s%s)\n",
                           app::canStateName(app::CanState(app::status.canState.load())),
@@ -48,7 +49,7 @@ void printSummary(uint32_t now) {
     Serial.printf("--- %.1f s, %u IDs ---\n", now / 1000.0, unsigned(count));
     for (size_t i = 0; i < count; ++i) {
         const dash::FrameStatsEntry& e = entries[i];
-        if (now - e.lastMs > 5000) continue;  // gone quiet
+        if (dash::msSince(now, e.lastMs) > 5000) continue;  // gone quiet
         char line[96];
         int n = snprintf(line, sizeof line, "%s%08lX %6.1f Hz [%u]", e.extended ? "x" : " ",
                          (unsigned long)e.id, double(e.rateHz), unsigned(e.dlc));
@@ -74,7 +75,7 @@ void serialLogTask(void*) {
         } else {
             xQueueReset(app::rawLogQueue);
             const uint32_t now = millis();
-            if (mode == app::LogMode::Summary && now - lastSummary >= kSummaryPeriodMs) {
+            if (mode == app::LogMode::Summary && dash::msElapsed(now, lastSummary, kSummaryPeriodMs)) {
                 lastSummary = now;
                 printSummary(now);
             }

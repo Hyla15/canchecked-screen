@@ -8,6 +8,7 @@
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "dashcore/layout.h"
+#include "dashcore/ms_time.h"
 #include "dashcore/nav.h"
 #include "input/nav_input.h"
 #include "net/wifi_manager.h"
@@ -184,7 +185,7 @@ void scanWifi() {
     std::vector<net::ScanEntry> list;
     const uint32_t start = millis();
     delay(500);
-    while (millis() - start < 12000) {
+    while (!dash::msElapsed(millis(), start, 12000)) {
         list = net::scanResults(running, age);
         if (!running && age < 15000) break;
         delay(250);
