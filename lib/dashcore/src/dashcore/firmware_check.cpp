@@ -33,6 +33,11 @@ bool parseFirmwareId(const std::string& text, FirmwareId& out) {
     return true;
 }
 
+bool firmwareProven(uint32_t nowMs, uint32_t startedMs, uint32_t afterMs) {
+    if (startedMs == 0) return false;
+    return int32_t(nowMs - startedMs) >= int32_t(afterMs);
+}
+
 std::string chipName(uint16_t chipId) {
     switch (chipId) {
         case 0: return "ESP32";

@@ -34,6 +34,13 @@ bool parseFirmwareId(const std::string& text, FirmwareId& out);
 // Chip name for an image header chip id, e.g. "ESP32-S3".
 std::string chipName(uint16_t chipId);
 
+// A new firmware from an update confirms itself (so the bootloader no longer goes back to
+// the old one) once the web server has run for `afterMs`: true when that time has passed.
+// Times are millis(); `startedMs` 0 means the server has not started. The start time is kept
+// rounded up to an odd number (0 is taken), so it can lie 1 ms after `nowMs`: the difference
+// is counted signed, or it would wrap to 49 days and confirm at once.
+bool firmwareProven(uint32_t nowMs, uint32_t startedMs, uint32_t afterMs);
+
 class FirmwareChecker {
 public:
     // `prefix` starts the marker (pass it as a runtime string taken from the firmware's own
