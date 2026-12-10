@@ -3,7 +3,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <freertos/FreeRTOS.h>
-#include <unistd.h>
 
 #include <atomic>
 #include <cmath>
@@ -30,6 +29,8 @@ constexpr size_t kMaxWsMessage = 256;
 
 httpd_handle_t server = nullptr;
 std::atomic<uint32_t> started{0};
+// WebSocket clients that the last sendLive() found. Counted in the server task: ESP-IDF
+// 5.5 no longer calls the handler after the handshake, so there is no moment to count one in.
 std::atomic<int> wsClients{0};
 std::atomic<bool> liveQueued{false};
 uint32_t lastLiveMs = 0;
@@ -101,10 +102,8 @@ void handleWsMessage(const std::string& text) {
 }
 
 esp_err_t handleWs(httpd_req_t* req) {
-    if (req->method == HTTP_GET) {  // handshake done
-        wsClients.fetch_add(1);
-        return ESP_OK;
-    }
+    // Older ESP-IDF versions call this once with GET after the handshake; 5.5 does not.
+    if (req->method == HTTP_GET) return ESP_OK;
     httpd_ws_frame_t pkt = {};
     pkt.type = HTTPD_WS_TYPE_TEXT;
     esp_err_t err = httpd_ws_recv_frame(req, &pkt, 0);
@@ -119,14 +118,9 @@ esp_err_t handleWs(httpd_req_t* req) {
     return ESP_OK;
 }
 
-void onClose(httpd_handle_t hd, int fd) {
-    if (httpd_ws_get_fd_info(hd, fd) == HTTPD_WS_CLIENT_WEBSOCKET && wsClients.load() > 0) {
-        wsClients.fetch_sub(1);
-    }
-    close(fd);
-}
-
 // Runs in the server task (httpd_queue_work), so it never races with a request handler.
+// Sends `arg` (a live message, or null when no client was known) to every WebSocket
+// client and counts them for the next tick().
 void sendLive(void* arg) {
     std::unique_ptr<std::string> msg(static_cast<std::string*>(arg));
     liveQueued.store(false);
@@ -136,18 +130,20 @@ void sendLive(void* arg) {
     httpd_ws_frame_t f = {};
     f.type = HTTPD_WS_TYPE_TEXT;
     f.final = true;
-    f.payload = reinterpret_cast<uint8_t*>(&(*msg)[0]);
-    f.len = msg->size();
-    int sent = 0;
+    if (msg) {
+        f.payload = reinterpret_cast<uint8_t*>(&(*msg)[0]);
+        f.len = msg->size();
+    }
+    int clients = 0;
     for (size_t i = 0; i < count; ++i) {
         if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET) continue;
-        if (httpd_ws_send_frame_async(server, fds[i], &f) == ESP_OK) {
-            ++sent;
+        if (!msg || httpd_ws_send_frame_async(server, fds[i], &f) == ESP_OK) {
+            ++clients;
         } else {
             httpd_sess_trigger_close(server, fds[i]);
         }
     }
-    if (sent == 0) wsClients.store(0);  // the count drifted (a socket closed without notice)
+    wsClients.store(clients);
 }
 
 void appendNumber(std::string& s, uint32_t v) {
@@ -244,7 +240,6 @@ bool start() {
     cfg.send_wait_timeout = 3;    // a sleeping phone must not stall the server for long
     cfg.recv_wait_timeout = 5;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    cfg.close_fn = onClose;
     const esp_err_t err = httpd_start(&server, &cfg);
     if (err != ESP_OK) {
         app::logf("[web] server did not start: %s", esp_err_to_name(err));
@@ -278,10 +273,12 @@ const char* pageBuild() { return webassets::kBuild; }
 uint32_t startedMs() { return started.load(); }
 
 void tick(uint32_t nowMs) {
-    if (server == nullptr || wsClients.load() <= 0) return;
+    if (server == nullptr) return;
     if (nowMs - lastLiveMs < kLivePeriodMs || liveQueued.load()) return;
     lastLiveMs = nowMs;
-    auto* msg = new std::string(buildLive(nowMs));
+    // Without clients the server task only looks for new ones (no message to build): a page
+    // that connects gets its first message within two periods.
+    std::string* msg = wsClients.load() > 0 ? new std::string(buildLive(nowMs)) : nullptr;
     liveQueued.store(true);
     if (httpd_queue_work(server, sendLive, msg) != ESP_OK) {
         liveQueued.store(false);
