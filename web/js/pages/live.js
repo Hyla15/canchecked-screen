@@ -1,8 +1,11 @@
 // Live: the values as the dashboard reads them, which page the screen shows, and buttons
-// that act like the knob.
+// that act like the knob. A value that stays outside what its channel can plausibly be
+// (catalog min/max) is marked: usually the profile maps the wrong signal or unit.
 
 import { api } from '../api.js';
 import { fmtValue, h, replace, switchRow } from '../ui.js';
+
+const ODD_AFTER_MS = 1000;
 
 const NAV = [
   { a: 'up', label: '▲', title: 'Up: brighter' },
@@ -88,11 +91,18 @@ export async function mount(view, ctx) {
     const values = cat ? cat.values : [];
     replace(valuesGrid, ...values.map((v, slot) => {
       const num = h('span', { class: 'num' }, '--');
+      const ranged = Number.isFinite(v.min) && Number.isFinite(v.max);
+      const odd = ranged ? h('div', { class: 'note odd', hidden: true },
+        `Outside ${fmtValue(v.min, v.decimals)} to ${fmtValue(v.max, v.decimals)}${v.unit ? ` ${v.unit}` : ''}: check the profile`) : null;
       const tile = h('div', { class: `value${v.available ? '' : ' missing'}` },
         h('div', { class: 'label', title: v.label }, v.label),
         h('div', null, num, v.unit ? h('span', { class: 'unit' }, v.unit) : null),
-        v.available ? null : h('div', { class: 'note' }, 'Not in the CAN data of this profile'));
-      tiles[slot] = { num, tile, decimals: v.decimals, shown: null };
+        v.available ? null : h('div', { class: 'note' }, 'Not in the CAN data of this profile'),
+        odd);
+      tiles[slot] = {
+        num, tile, decimals: v.decimals, shown: null, odd, min: ranged ? v.min : null, max: ranged ? v.max : null,
+        outSince: 0, isOdd: false,
+      };
       return tile;
     }));
     if (!values.length) valuesGrid.append(h('p', { class: 'muted' }, 'The profile has no values.'));
@@ -121,6 +131,18 @@ export async function mount(view, ctx) {
         t.num.textContent = text;
         t.shown = text;
         t.tile.classList.toggle('stale', v === null || v === undefined);
+      }
+      if (t.odd) {
+        const now = performance.now();
+        const out = !msg.demo && Number.isFinite(v) && (v < t.min || v > t.max);
+        if (!out) t.outSince = 0;
+        else if (!t.outSince) t.outSince = now;
+        const isOdd = out && now - t.outSince >= ODD_AFTER_MS;
+        if (isOdd !== t.isOdd) {
+          t.isOdd = isOdd;
+          t.odd.hidden = !isOdd;
+          t.tile.classList.toggle('odd', isOdd);
+        }
       }
     }
     const can = msg.can || {};

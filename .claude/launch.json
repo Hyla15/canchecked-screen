@@ -6,6 +6,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["tools/mock_server.mjs", "8466"],
       "port": 8466
+    },
+    {
+      "name": "web-mock-emu",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/mock_server.mjs", "8467", "--ecu=emu", "--skip=1543"],
+      "port": 8467
     }
   ]
 }

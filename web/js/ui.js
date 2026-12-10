@@ -81,6 +81,46 @@ export function ask({ title, body, ok = 'OK', cancel = 'Cancel', danger = false 
   });
 }
 
+// A modal question with a text field. Resolves to the text, or null. `check(text)` returns
+// a message that keeps the dialog open, or ''.
+export function askText({ title, label, value = '', ok = 'OK', hint = '', check = () => '' }) {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'text', value, autocapitalize: 'off', spellcheck: false });
+    const msg = h('p', { class: 'small', style: { color: 'var(--danger)' }, hidden: true });
+    const done = (v) => {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey);
+      resolve(v);
+    };
+    const submit = () => {
+      const why = check(input.value);
+      if (why) {
+        msg.textContent = why;
+        msg.hidden = false;
+        input.focus();
+        return;
+      }
+      done(input.value.trim());
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') done(null);
+      else if (e.key === 'Enter' && document.activeElement === input) submit();
+    };
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(null); } },
+      h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' },
+        h('h2', null, title),
+        field(label, input, hint || null),
+        msg,
+        h('div', { class: 'row' },
+          h('button', { onclick: () => done(null) }, 'Cancel'),
+          h('button', { class: 'primary', onclick: submit }, ok))));
+    document.addEventListener('keydown', onKey);
+    document.body.append(overlay);
+    input.focus();
+    input.select();
+  });
+}
+
 export function switchRow(label, checked, onchange, hint) {
   const input = h('input', { type: 'checkbox', role: 'switch', checked, onchange: () => onchange(input.checked) });
   return h('label', { class: 'switch' },
@@ -157,6 +197,7 @@ const ICON_PATHS = {
   network: 'M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01',
   can: 'M4 6h16M4 12h16M4 18h16M8 4v4M14 10v4M10 16v4',
   update: 'M12 3v12M7 10l5 5 5-5M4 21h16',
+  profiles: 'M4 5h16v4H4zM4 11h16v4H4zM4 17h10v2H4z',
 };
 
 export function icon(name) {

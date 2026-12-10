@@ -116,6 +116,7 @@ float demoValue(dash::Channel ch, float t, float rpm) {
         case Channel::Afr: return 14.7f - 2.5f * load + 0.2f * sinf(t * 3.0f);
         case Channel::Lambda: return (14.7f - 2.5f * load) / 14.7f;
         case Channel::AfrTarget: return 14.7f - 2.5f * load;
+        case Channel::LambdaTarget: return (14.7f - 2.5f * load) / 14.7f;
         case Channel::Batt: return 13.9f + 0.2f * sinf(t * pi2 / 20.0f);
         case Channel::IgnAdv: return 10.0f + 25.0f * load;
         case Channel::OilPress: return 150.0f + 350.0f * load;

@@ -1,0 +1,208 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../../web/js/dbc/parser.js';
+import { autoMap } from '../../web/js/profile/automap.js';
+import {
+  buildMapping, updateMapping, effectiveSignal, setChannel, setOverrideField, overrideOf, checkManual,
+  putManual, removeManual, parseCanId, normalizeMapping, mappedChannels, followUnit,
+} from '../../web/js/profile/mapping.js';
+import { root } from '../../tools/make_profile.mjs';
+
+const me14Text = decodeDbcBytes(readFileSync(join(root, 'test/fixtures/ME1_4.dbc')));
+const layerOf = (text) => toSignalsLayer(parseDbc(text));
+const me14 = layerOf(me14Text);
+const autoMapping = (layer) => buildMapping(layer, autoMap(layer).channels, { auto: true });
+
+// Another version of the ME1_4 template: EGT_1 moved to another message (ME1_7), CLT with
+// another factor, Fuel_Press gone.
+function variant() {
+  let t = me14Text;
+  const egt = ' SG_ EGT_1 : 0|16@1+ (0.1,0) [0|0] "deg C" Vector__XXX';
+  assert.ok(t.includes(egt));
+  t = t.replace(`${egt}\n`, '').replace(`${egt}\r\n`, '');
+  t = t.replace(' SG_ Fuel_Press : 24|8@1+ (5,0) [0|0] "kPa" Vector__XXX', ' SG_ EGT_1 : 32|16@1+ (0.1,0) [0|0] "deg C" Vector__XXX');
+  t = t.replace(' SG_ CLT : 32|16@1- (0.1,0) [0|0] "deg C"', ' SG_ CLT : 32|16@1- (0.01,0) [0|0] "deg C"');
+  return layerOf(t);
+}
+
+test('re-upload of the same DBC changes nothing', () => {
+  const m = autoMapping(me14);
+  const { mapping, changes } = updateMapping(m, me14, { oldSignals: me14 });
+  assert.deepEqual(changes, []);
+  assert.deepEqual(mapping.channels, m.channels);
+  assert.deepEqual(mapping.snapshot, m.snapshot);
+});
+
+test('re-upload: moved, changed and missing signals are reported', () => {
+  const old = autoMapping(me14);
+  setChannel(old, me14, 'oil_press', { msg: 772, signal: 'Oil_P' });  // chosen by hand: auto false
+  setOverrideField(old, { msg: 772, signal: 'CLT' }, 'factor', 0.1);
+  setOverrideField(old, { msg: 774, signal: 'Fuel_Press' }, 'offset', -100);
+  const next = variant();
+  const { mapping, changes } = updateMapping(old, next, { oldSignals: me14, screenKeys: ['774:Fuel_Press', '768:RPM'] });
+  const kinds = changes.map((c) => `${c.kind}:${c.channel ?? ''}`);
+
+  // EGT_1 follows its name to ME1_7.
+  assert.deepEqual(mapping.channels.egt1, { msg: 774, ext: false, signal: 'EGT_1', auto: true, convert: null });
+  assert.equal(mapping.snapshot.egt1.start, 32);
+  assert.ok(kinds.includes('moved:egt1'));
+  // CLT is still there, with another factor: kept, reported, and the correction is flagged.
+  assert.equal(mapping.channels.clt.signal, 'CLT');
+  const clt = changes.find((c) => c.kind === 'changed' && c.channel === 'clt');
+  assert.match(clt.text, /factor 0\.1 → 0\.01/);
+  assert.equal(mapping.snapshot.clt.factor, 0.01);
+  assert.ok(changes.some((c) => c.kind === 'override-changed' && /CLT/.test(c.text)));
+  // Fuel_Press is gone: the automatic mapping is redone (nothing found), its correction stays.
+  assert.equal(mapping.channels.fuel_press, undefined);
+  assert.ok(kinds.includes('unmapped:fuel_press'));
+  assert.ok(changes.some((c) => c.kind === 'override-missing' && /Fuel_Press/.test(c.text)));
+  assert.ok(overrideOf(mapping, { msg: 774, signal: 'Fuel_Press' }));
+  assert.ok(changes.some((c) => c.kind === 'screen-missing' && /Fuel_Press/.test(c.text)));
+  assert.ok(!changes.some((c) => /RPM/.test(c.text)));
+  // Oil pressure was chosen by hand and is unchanged.
+  assert.equal(mapping.channels.oil_press.auto, false);
+});
+
+test('re-upload: a signal chosen by hand that is gone stays, and is reported', () => {
+  const old = autoMapping(me14);
+  setChannel(old, me14, 'fuel_press', { msg: 774, signal: 'Fuel_Press' }, { auto: false });
+  const { mapping, changes } = updateMapping(old, variant(), { oldSignals: me14 });
+  assert.equal(mapping.channels.fuel_press.signal, 'Fuel_Press');
+  assert.ok(changes.some((c) => c.kind === 'missing' && c.channel === 'fuel_press'));
+});
+
+test('re-upload: channels switched off stay off, free channels are mapped', () => {
+  const old = autoMapping(me14);
+  setChannel(old, me14, 'afr', null);
+  delete old.channels.gear;
+  const { mapping, changes } = updateMapping(old, me14);
+  assert.equal(mapping.channels.afr, null);
+  assert.equal(mapping.channels.gear.signal, 'Gear_Pos');
+  assert.ok(changes.some((c) => c.kind === 'new' && c.channel === 'gear'));
+  assert.ok(!mappedChannels(mapping).includes('afr'));
+});
+
+test('re-upload: a new unit changes the conversion of an automatic mapping', () => {
+  const old = autoMapping(me14);
+  const next = layerOf(me14Text.replace(' SG_ Oil_P : 16|16@1- (0.1,0) [0|0] "kPa"', ' SG_ Oil_P : 16|16@1- (0.001,0) [0|0] "bar"'));
+  const { mapping, changes } = updateMapping(old, next, { oldSignals: me14 });
+  assert.deepEqual(mapping.channels.oil_press.convert, { from: 'bar', to: 'kPa', scale: 100, offset: 0 });
+  assert.match(changes.find((c) => c.channel === 'oil_press').text, /converted from bar/);
+});
+
+test('corrections: fields, message move and reset', () => {
+  const m = autoMapping(me14);
+  const ref = { msg: 772, ext: false, signal: 'CLT' };
+  assert.equal(effectiveSignal(me14, m, ref).overridden, false);
+  setOverrideField(m, ref, 'factor', 0.2);
+  setOverrideField(m, ref, 'msg', 0x123);
+  setOverrideField(m, ref, 'ext', false);
+  let e = effectiveSignal(me14, m, ref);
+  assert.equal(e.sig.factor, 0.2);
+  assert.equal(e.msg, 0x123);
+  assert.equal(e.sig.start, 32);
+  assert.equal(e.overridden, true);
+  setOverrideField(m, ref, 'msg', undefined);  // also drops ext
+  assert.deepEqual(overrideOf(m, ref).set, { factor: 0.2 });
+  setOverrideField(m, ref, 'factor', undefined);
+  assert.equal(overrideOf(m, ref), null);
+  e = effectiveSignal(me14, m, ref);
+  assert.equal(e.sig.factor, 0.1);
+  assert.equal(e.msg, 772);
+  assert.throws(() => setOverrideField(m, ref, 'name', 'X'));
+});
+
+test('manual signals: check, add, rename, map and remove', () => {
+  const m = normalizeMapping(null);
+  const s = { msg: 0x5f0, ext: false, signal: 'Boost', dlc: 8, def: { start: 0, len: 16, order: 'intel', signed: false, type: 'int', factor: 0.1, offset: 0, unit: 'kPa' } };
+  assert.equal(checkManual(s, me14, m), '');
+  assert.match(checkManual({ ...s, msg: 0x800 }, me14, m), /0x7FF/);
+  assert.match(checkManual({ ...s, signal: 'bad name' }, me14, m), /name/);
+  assert.match(checkManual({ ...s, def: { ...s.def, len: 0 } }, me14, m), /length/);
+  assert.match(checkManual({ ...s, msg: 768, signal: 'RPM' }, me14, m), /already has a signal RPM in the DBC/);
+  putManual(m, s);
+  assert.match(checkManual(s, me14, m), /your own signals/);
+  assert.equal(checkManual(s, me14, m, s), '');  // editing itself
+  setChannel(m, me14, 'map', s);
+  assert.deepEqual(m.channels.map, { msg: 0x5f0, ext: false, signal: 'Boost', auto: false, convert: null });
+  assert.equal(m.snapshot.map, undefined);
+  const e = effectiveSignal(me14, m, s);
+  assert.equal(e.source, 'manual');
+  assert.equal(e.sig.factor, 0.1);
+
+  putManual(m, { ...s, signal: 'Boost2' }, s);
+  assert.equal(m.channels.map.signal, 'Boost2');
+  assert.equal(m.manual.length, 1);
+  removeManual(m, { ...s, signal: 'Boost2' });
+  assert.equal(m.channels.map, null);
+  assert.equal(m.manual.length, 0);
+});
+
+test('a manual signal is not touched by a new DBC', () => {
+  const m = autoMapping(me14);
+  putManual(m, { msg: 0x5f0, ext: false, signal: 'Boost', dlc: 8, def: { start: 0, len: 16, unit: 'kPa' } });
+  setChannel(m, me14, 'map', { msg: 0x5f0, signal: 'Boost' });
+  const { mapping, changes } = updateMapping(m, me14, { oldSignals: me14 });
+  assert.equal(mapping.channels.map.signal, 'Boost');
+  assert.deepEqual(changes, []);
+});
+
+test('CAN identifiers as typed', () => {
+  assert.equal(parseCanId('0x360'), 0x360);
+  assert.equal(parseCanId('360h'), 0x360);
+  assert.equal(parseCanId(' 864 '), 864);
+  assert.ok(Number.isNaN(parseCanId('0x')));
+  assert.ok(Number.isNaN(parseCanId('12g')));
+});
+
+test('effective layer: corrections, moves and own signals', async () => {
+  const { effectiveLayer } = await import('../../web/js/profile/mapping.js');
+  const m = autoMapping(me14);
+  setOverrideField(m, { msg: 772, signal: 'CLT' }, 'factor', 0.2);
+  setOverrideField(m, { msg: 772, signal: 'Oil_T' }, 'msg', 0x600);
+  putManual(m, { msg: 0x5f0, ext: false, signal: 'Boost', dlc: 2, def: { start: 0, len: 16, unit: 'kPa' } });
+  putManual(m, { msg: 768, ext: false, signal: 'Extra', dlc: 8, def: { start: 56, len: 8 } });
+  const layer = effectiveLayer(me14, m);
+  const msg = (id) => layer.messages.find((x) => x.id === id);
+  const clt = msg(772).signals.find((s) => s.name === 'CLT');
+  assert.equal(clt.factor, 0.2);
+  assert.equal(clt.corrected, true);
+  assert.ok(!msg(772).signals.some((s) => s.name === 'Oil_T'));
+  const oil = msg(0x600).signals[0];
+  assert.deepEqual(oil.ref, { msg: 772, ext: false, signal: 'Oil_T' });
+  assert.equal(msg(0x5f0).dlc, 2);
+  assert.equal(msg(0x5f0).signals[0].origin, 'manual');
+  assert.equal(msg(768).signals.at(-1).name, 'Extra');
+  assert.equal(msg(768).name, 'ME1_1');
+  assert.deepEqual(layer.messages.map((x) => x.id), [...layer.messages.map((x) => x.id)].sort((a, b) => a - b));
+  // Without a mapping it is the DBC as it is, plus refs.
+  const plain = effectiveLayer(me14, null);
+  assert.equal(plain.messages.length, me14.messages.length);
+  assert.equal(plain.messages[0].signals.length, me14.messages[0].signals.length);
+});
+
+test('a corrected unit changes the conversion of the channels that show the signal', () => {
+  const m = autoMapping(me14);
+  const ref = { msg: 772, ext: false, signal: 'CLT' };
+  setOverrideField(m, ref, 'unit', 'degF');
+  assert.deepEqual(followUnit(m, me14, ref), ['clt']);
+  assert.equal(m.channels.clt.convert.from, 'degF');
+  assert.ok(Math.abs(212 * m.channels.clt.convert.scale + m.channels.clt.convert.offset - 100) < 1e-6);
+  assert.deepEqual(followUnit(m, me14, ref), []);
+  setOverrideField(m, ref, 'unit', undefined);
+  assert.deepEqual(followUnit(m, me14, ref), ['clt']);
+  assert.equal(m.channels.clt.convert, null);
+});
+
+test('re-upload: a fitting signal in a message that is not on the bus is named', () => {
+  const old = autoMapping(me14);
+  const next = layerOf(me14Text.replace(' SG_ Fuel_Press : 24|8@1+', ' SG_ Fuel_Pressure : 24|8@1+'));
+  const frames = me14.messages.filter((m) => m.id !== 774).map((m) => ({ id: m.id, ext: false, dlc: m.dlc, data: '00'.repeat(m.dlc), n: 5 }));
+  const { mapping, changes } = updateMapping(old, next, { oldSignals: me14, frames });
+  assert.equal(mapping.channels.fuel_press, undefined);
+  assert.match(changes.find((c) => c.channel === 'fuel_press').text, /Fuel_Pressure in ME1_7 would fit, but that message is not on the bus/);
+  // Without CAN data it is mapped.
+  assert.equal(updateMapping(old, next, { oldSignals: me14 }).mapping.channels.fuel_press.signal, 'Fuel_Pressure');
+});

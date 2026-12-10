@@ -262,6 +262,7 @@ bool start() {
     registerScreenApi(server);
     registerSystemApi(server);
     registerCanApi(server);
+    registerProfilesApi(server);
     route(server, "/api/update", HTTP_POST, ota::handleUpload);
     route(server, "/*", HTTP_GET, handleStatic);  // last: everything else
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handleNotFound);

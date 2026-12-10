@@ -16,6 +16,7 @@ const ChannelInfo kChannels[kChannelCount] = {
     {Channel::Afr, "afr", "AFR", "", Quantity::Afr, 1, 6.0f, 25.0f},
     {Channel::Lambda, "lambda", "Lambda", "λ", Quantity::Lambda, 2, 0.4f, 1.7f},
     {Channel::AfrTarget, "afr_target", "AFR tgt", "", Quantity::Afr, 1, 6.0f, 25.0f},
+    {Channel::LambdaTarget, "lambda_target", "Lam tgt", "λ", Quantity::Lambda, 2, 0.4f, 1.7f},
     {Channel::Batt, "batt", "Batt", "V", Quantity::Voltage, 1, 6.0f, 18.0f},
     {Channel::IgnAdv, "ign_adv", "Ign", "°", Quantity::Angle, 1, -30.0f, 60.0f},
     {Channel::OilPress, "oil_press", "Oil P", "kPa", Quantity::Pressure, 0, 0.0f, 1200.0f},

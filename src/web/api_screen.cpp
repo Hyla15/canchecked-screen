@@ -84,6 +84,10 @@ esp_err_t getCatalog(httpd_req_t* req) {
         o["decimals"] = e.decimals;
         o["available"] = e.available;
         o["channel"] = e.source.kind == dash::ValueSource::Kind::Channel;
+        if (e.hasRange) {  // plausible range: the page warns about values outside it
+            o["min"] = e.rangeMin;
+            o["max"] = e.rangeMax;
+        }
         if (!e.signal.signal.empty()) {  // lets the page find bit names in signals.json
             o["msg"] = e.signal.msg;
             o["ext"] = e.signal.ext;

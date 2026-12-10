@@ -115,6 +115,14 @@ bool reloadRuntime(std::string& err) {
     return ok;
 }
 
+bool changeProfiles(const std::function<bool(std::string& err)>& change, bool reload, std::string& err) {
+    xSemaphoreTake(reloadMutex(), portMAX_DELAY);
+    bool ok = change(err);
+    if (ok && reload) ok = reloadLocked(err);
+    xSemaphoreGive(reloadMutex());
+    return ok;
+}
+
 bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std::string>* warnings) {
     xSemaphoreTake(reloadMutex(), portMAX_DELAY);
     bool ok = writeScreen(cfg);

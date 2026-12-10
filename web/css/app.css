@@ -162,6 +162,8 @@ button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
 .value.stale .num { color: var(--dim); }
 .value.missing { opacity: 0.55; }
 .value .note { font-size: 0.75rem; color: var(--dim); }
+.value.odd { border-color: rgba(245, 165, 36, 0.6); }
+.value .note.odd { color: #ffd58a; }
 
 /* Remote control */
 .remote { display: grid; grid-template-columns: repeat(3, 64px); grid-template-rows: repeat(3, 64px); gap: 8px; justify-content: center; }
@@ -277,3 +279,24 @@ body.has-savebar { padding-bottom: calc(var(--tabbar) + var(--safe-bottom) + 90p
 .dialog h2 { margin-bottom: 8px; }
 .dialog .row { margin-top: 16px; }
 .dialog .row button { flex: 1; }
+
+/* Profiles */
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.grid2 label.field > span { min-height: 1.3em; }
+.orig { font-size: 0.75rem; color: var(--dim); margin-top: 2px; min-height: 28px; }
+.orig button.small { min-height: 28px; padding: 0 6px; font-size: 0.8rem; }
+.switch.small { min-height: 36px; margin-top: 4px; }
+.switch.small input { width: 44px; height: 26px; }
+.switch.small input::after { width: 20px; height: 20px; }
+.switch.small input:checked::after { transform: translateX(18px); }
+input[aria-invalid="true"] { border-color: var(--danger); }
+.card h3 { margin: 18px 0 6px; font-size: 1rem; }
+.card .stack > h3 { margin-top: 22px; }
+.result { border-color: rgba(62, 207, 142, 0.45); }
+.result.warn { border-color: rgba(245, 165, 36, 0.55); }
+.result details { margin: 10px 0; }
+.result summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+ul.facts { margin: 8px 0; padding-left: 20px; }
+ul.facts li { margin: 4px 0; overflow-wrap: anywhere; }
+ul.facts .badge { margin-left: 4px; }
+.item .row > .mono { flex: none; color: var(--muted); }

@@ -1,10 +1,11 @@
 // CAN sniffer: the last frame of every CAN ID on the bus, with its rate, and the signals
-// of that message decoded with the profile's signals.json. Bytes that changed since the
+// of that message decoded with the profile (its DBC, corrections and own signals). Bytes that changed since the
 // previous look light up for a moment.
 
 import { api } from '../api.js';
 import { decodeSignal, hexToBytes } from '../dbc/decode.js';
 import { bitNames } from '../model/screen.js';
+import { loadSignals } from '../model/signals.js';
 import { h, replace, switchRow } from '../ui.js';
 
 const POLL_MS = 300;
@@ -61,11 +62,7 @@ export async function mount(view, ctx) {
   const list = h('section', { class: 'card' });
   replace(view, head, list);
 
-  try {
-    signals = await api('GET', '/api/signals');
-  } catch (e) {
-    signals = { messages: [] };
-  }
+  signals = await loadSignals(await ctx.catalog.get().catch(() => null));
   const messages = new Map((signals.messages || []).map((m) => [`${m.ext ? 'x' : ''}${m.id}`, m]));
 
   const pauseBtn = h('button', { class: 'small', onclick: () => { paused = !paused; pauseBtn.textContent = paused ? 'Resume' : 'Pause'; if (!paused) poll(); } }, 'Pause');
@@ -143,7 +140,7 @@ export async function mount(view, ctx) {
   }
 
   function signalsView(message, bytes, dlc) {
-    if (!message) return h('p', { class: 'small muted frame-signals' }, 'This ID is not in the DBC of the profile.');
+    if (!message) return h('p', { class: 'small muted frame-signals' }, 'The profile has no signals in this ID.');
     const rows = decodeFrame(message, bytes, dlc);
     if (!rows.length) return h('p', { class: 'small muted frame-signals' }, 'No signal fits in this frame.');
     return h('dl', { class: 'kv frame-signals' }, rows.flatMap((r) => [

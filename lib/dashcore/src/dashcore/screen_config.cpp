@@ -14,6 +14,7 @@ namespace {
 const char* const kDefaultValueKeys[] = {
     "rpm",  "clt",     "afr",    "batt",      "oil_temp", "oil_press",  "iat",  "map",
     "tps",  "speed",   "gear",   "ign_adv",   "afr_target", "fuel_press", "egt1", "lambda",
+    "lambda_target",
 };
 
 // Redraw interval per refresh level (ms), see refreshIntervalMs().

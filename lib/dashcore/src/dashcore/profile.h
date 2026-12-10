@@ -44,6 +44,13 @@ struct SignalDef {
     bool muxed = false;
     uint32_t muxValue = 0;
     SignalLayout muxLayout;
+    // An override can move the signal to another CAN message; `ref` stays its name.
+    bool moved = false;
+    uint32_t movedMsg = 0;
+    bool movedExt = false;
+
+    // Lookup key of the CAN message the signal is decoded from.
+    uint32_t frameKey() const { return moved ? messageKey(movedMsg, movedExt) : ref.key(); }
 };
 
 struct ChannelMapping {
@@ -63,11 +70,14 @@ struct SignalOverride {
         kFactor = 1 << 5,
         kOffset = 1 << 6,
         kUnit = 1 << 7,
+        kMessage = 1 << 8,  // msg + ext: decode the signal from another CAN message
     };
     SignalRef ref;
     uint16_t fields = 0;
     SignalLayout layout;  // only the fields in `fields` are used
     std::string unit;
+    uint32_t msg = 0;
+    bool ext = false;
 };
 
 struct ProfileMapping {
@@ -86,6 +96,27 @@ struct ProfileMeta {
 };
 
 bool parseProfileMeta(const char* json, size_t len, ProfileMeta& out, std::string& err);
+
+// What the profile list shows of a profile.json.
+struct ProfileSummary {
+    ProfileMeta meta;
+    std::string createdAt;
+    std::string updatedAt;
+    bool hasSource = false;  // made from a DBC (false: only manual signals)
+    std::string fileName;    // of the DBC
+    std::string version;     // VERSION line of the DBC
+    uint32_t size = 0;       // of the DBC, bytes
+};
+
+bool parseProfileSummary(const char* json, size_t len, ProfileSummary& out, std::string& err);
+
+// Profile ids: a-z, 0-9, "_" and "-", 1 to 32 characters (they name a directory).
+bool isValidProfileId(const std::string& id);
+
+// The files a profile directory holds; nothing else can be uploaded.
+bool isProfileFileName(const std::string& name);
+
+constexpr size_t kMaxProfileNameBytes = 64;
 
 // Returns profile.json with new CAN settings and updatedAt; other fields are kept.
 bool updateProfileCan(const std::string& profileJson, uint32_t bitrate, bool autoBitrate,

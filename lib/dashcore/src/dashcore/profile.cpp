@@ -123,6 +123,37 @@ bool parseProfileMeta(const char* json, size_t len, ProfileMeta& out, std::strin
     return true;
 }
 
+bool parseProfileSummary(const char* json, size_t len, ProfileSummary& out, std::string& err) {
+    out = ProfileSummary{};
+    if (!parseProfileMeta(json, len, out.meta, err)) return false;
+    JsonDocument doc;
+    deserializeJson(doc, json, len);  // parsed fine above
+    JsonObjectConst root = doc.as<JsonObjectConst>();
+    out.createdAt = root["createdAt"] | "";
+    out.updatedAt = root["updatedAt"] | "";
+    JsonObjectConst src = root["source"];
+    out.hasSource = !src.isNull();
+    if (out.hasSource) {
+        out.fileName = src["fileName"] | "";
+        out.version = src["version"] | "";
+        out.size = src["size"] | 0u;
+    }
+    return true;
+}
+
+bool isValidProfileId(const std::string& id) {
+    if (id.empty() || id.size() > 32) return false;
+    for (char c : id) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+    }
+    return true;
+}
+
+bool isProfileFileName(const std::string& name) {
+    return name == "profile.json" || name == "signals.json" || name == "mapping.json" ||
+           name == "source.dbc";
+}
+
 bool updateProfileCan(const std::string& profileJson, uint32_t bitrate, bool autoBitrate,
                       const char* updatedAtIso, std::string& out, std::string& err) {
     JsonDocument doc;
@@ -206,6 +237,18 @@ bool parseMapping(const char* json, size_t len, ProfileMapping& out,
             ov.unit = set["unit"].as<const char*>();
             ov.fields |= SignalOverride::kUnit;
         }
+        if (!set["msg"].isNull()) {
+            const bool ext = set["ext"] | false;
+            const uint32_t id = set["msg"].is<uint32_t>() ? set["msg"].as<uint32_t>() : 0xFFFFFFFFu;
+            if (id <= (ext ? 0x1FFFFFFFu : 0x7FFu)) {
+                ov.msg = id;
+                ov.ext = ext;
+                ov.fields |= SignalOverride::kMessage;
+            } else {
+                warnings.push_back("mapping.json: override of " + ov.ref.signal +
+                                   ": invalid message identifier ignored");
+            }
+        }
         out.overrides.push_back(ov);
     }
 
@@ -234,6 +277,11 @@ void applyOverride(SignalDef& def, const SignalOverride& ov) {
     if (ov.fields & SignalOverride::kFactor) l.factor = ov.layout.factor;
     if (ov.fields & SignalOverride::kOffset) l.offset = ov.layout.offset;
     if (ov.fields & SignalOverride::kUnit) def.unit = ov.unit;
+    if (ov.fields & SignalOverride::kMessage) {
+        def.moved = true;
+        def.movedMsg = ov.msg;
+        def.movedExt = ov.ext;
+    }
 }
 
 bool loadSignals(ByteSource& signalsJson, const std::vector<SignalRef>& wanted,

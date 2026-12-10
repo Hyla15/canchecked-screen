@@ -58,9 +58,27 @@ real internet connection.
 
 ## Phase 4: profiles and DBC upload
 
-- Profiles page (list, active, rename, delete, export/import), moved here from phase 3.
-- DBC upload with automatic mapping, plausibility check, keeping the mapping on re-upload,
-  advanced overrides.
+Built 2026-12-10; tested with the mock server (ME442, ECUMaster EMU Black and Haltech on
+the bus), not yet on the board. The Haltech DBC was written from the protocol description
+and is not checked against an ECU.
+
+- **Profiles tab:** list with DBC file, size, date and CAN speed; use, rename, export,
+  import, delete (not the active one). Every change is uploaded as staged files and
+  committed in one step, so a power loss or a broken upload leaves the old profile.
+- **DBC upload:** parsed in the browser; automatic mapping to the channels by name
+  (aliases for ME442, ECUMaster EMU and Haltech among others), unit (with conversion:
+  °F, K, bar, psi, mph, AFR/λ) and range; with CAN data the bus decides between
+  candidates, and channels whose message is not received are reported. A short summary,
+  and the channels go onto the screen's value list. A new profile becomes the active one.
+- **New version of a DBC:** mapping, corrections and own signals are kept; changed, moved
+  or missing signals are listed with what happened.
+- **Advanced:** signal per channel with live value and conversion; corrections per signal
+  (factor, offset, signed, byte order, start bit, length, CAN ID, unit) next to the DBC
+  value, with Reset; own signals, so an ECU without a DBC works; CAN speed; map all
+  channels again.
+- **Live tab:** a value that stays outside its channel's plausible range for more than a
+  second is marked.
+- New channel `lambda_target` (Haltech and EMU send a lambda target).
 
 ## Later
 

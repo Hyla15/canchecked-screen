@@ -3,6 +3,7 @@
 #include <FS.h>
 
 #include <string>
+#include <vector>
 
 #include "dashcore/json_scan.h"
 
@@ -23,6 +24,16 @@ bool removeFile(const char* path);
 
 // Creates a directory and its parents.
 bool makeDirs(const char* path);
+
+// Full paths of the entries of a directory (files and directories). Empty if it does not
+// exist.
+std::vector<std::string> listDir(const char* path);
+
+// Deletes a directory with everything in it. True if it is gone.
+bool removeDir(const char* path);
+
+// Bytes free on LittleFS.
+size_t freeBytes();
 
 // Buffered byte source over an open file, for streaming JSON.
 class FileSource : public dash::ByteSource {
