@@ -33,8 +33,10 @@ Status (2026-12-09):
 
 ## Phase 3B: alerts, sniffer, GitHub updates
 
-Built 2026-12-09/10 (firmware 0.4.0-dev); still to be seen on the real screen and over a
-real internet connection.
+Built 2026-12-09/10 (firmware 0.4.0-dev). The update from GitHub works over a real
+internet connection: on 2026-12-10 the board installed v0.5.0 from the release over the
+home network. Still to see on the real screen: alerts and sniffer. Still to test: pulling
+the power during and after an update (see [simulator.md](simulator.md), bench test list).
 
 - **Alerts** per value, with three strengths:
   1. the value's number changes colour;
@@ -80,9 +82,10 @@ and is not checked against an ECU.
   second is marked.
 - New channel `lambda_target` (Haltech and EMU send a lambda target).
 
-## Your own layout (branch `layout-editor`)
+## Your own layout (v0.5.0)
 
-Asked for on 2026-12-10; built and tested with the mock server, not yet on the board.
+Asked for on 2026-12-10; built and tested with the mock server. On the board since v0.5.0,
+not yet tested there.
 
 - A page can have the layout **Your own**: the user drags values from a list onto the
   screen, moves them, resizes them by a corner and drags them off the screen to remove
@@ -105,10 +108,17 @@ Asked for on 2026-12-10; built and tested with the mock server, not yet on the b
   green, two pairs of orange, then the red one in the middle; at the shift RPM all of them
   flash. Only the shift RPM is set (Display tab); the first pair comes on at 80 % of it.
 
+## Next: simulator
+
+Planned 2026-12-10, see [simulator.md](simulator.md). All five phases of the spec are
+built; most of it has only run against the mock server. A second ESP32 (classic ESP32
+"ESP32 Mini" with a Waveshare SN65HVD230) sends the frames of the ME442, ECUMaster EMU or
+Haltech DBC, with scenarios and faults, so everything that needs a real CAN bus is tested
+on the bench first and in the car after that.
+
 ## Later
 
 - Switching pages by touch (swipe/tap).
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6, 7 (and 16 when no
   buzzer is used). A rotary encoder with push needs 3 pins, a 5-way switch 5; an I2C
   version shares the touch bus (GPIO47/48) and needs no extra pins.
-- Simulation firmware for a second ESP32.

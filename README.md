@@ -17,7 +17,8 @@ See also:
 - [docs/hardware.md](docs/hardware.md): wiring;
 - [docs/profile-schema.md](docs/profile-schema.md): the file formats;
 - [docs/web-api.md](docs/web-api.md): the web interface's API and the update procedure;
-- [docs/roadmap.md](docs/roadmap.md): the phases as agreed.
+- [docs/roadmap.md](docs/roadmap.md): the phases as agreed;
+- [docs/simulator.md](docs/simulator.md): the plan for the bench simulator (a second ESP32 that sends ECU frames).
 
 ## Web interface
 
