@@ -15,6 +15,7 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
+import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
 import { CHANNELS } from '../web/js/profile/channels.js';
@@ -122,6 +123,8 @@ const screenInfo = () => ({ w: 466, h: 466, round: true });
 
 const state = {
   gen: 1, pg: 1, demo: true, rx: 0, started: Date.now(), downUntil: 0,
+  // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
+  clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
   device: { brightness: 200, rotation: 0, width: 466, height: 466, round: true, panel: 'co5300' },
   screen: {
     schema: 1,
@@ -187,8 +190,38 @@ function assign(layout, page) {
   return keys;
 }
 
+// A custom page as the firmware previews it: the items, clipped to the screen.
+function customPreview(cfg, page) {
+  const sc = screenInfo();
+  const c = normalizeCustom(page.custom, sc);
+  const cat = catalog();
+  const clip = (it) => {
+    const x0 = Math.max(2, it.x), y0 = Math.max(2, it.y);
+    const x1 = Math.min(sc.w - 2, it.x + it.w), y1 = Math.min(sc.h - 2, it.y + it.h);
+    return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+  };
+  const out = { screen: sc, fallback: false, layout: CUSTOM_ID, slots: [] };
+  c.items.forEach((it, i) => {
+    const r = clip(it);
+    if (it.type === 'status' || it.type === 'clock') {
+      if (r) out[it.type] = r;
+      return;
+    }
+    const entry = cat.find((e) => e.key === it.key);
+    const ov = cfg.values.find((v) => v.key === it.key) || {};
+    const o = { name: `item${i + 1}`, item: i, kind: it.big ? 'big' : 'value', key: it.key };
+    if (r) o.rect = r;
+    o.label = ov.label || (entry ? entry.label : it.key);
+    o.unit = ov.unit ?? (entry ? entry.unit : '');
+    o.available = !!(entry && entry.available);
+    out.slots.push(o);
+  });
+  return out;
+}
+
 function preview(cfg, index) {
   const page = cfg.pages[index];
+  if (page.layout === CUSTOM_ID) return customPreview(cfg, page);
   const layout = LAYOUTS.find((l) => l.id === page.layout) || LAYOUTS[0];
   const saved = state.screen;
   state.screen = cfg;  // assign() reads the value list of the config being previewed
@@ -210,7 +243,7 @@ function preview(cfg, index) {
       }
       return o;
     }),
-    status: { x: 213, y: 410, w: 40, h: 20 },
+    status: { x: 108, y: 394, w: 250, h: 30 },
   };
 }
 
@@ -532,6 +565,10 @@ const routes = {
     if (!Array.isArray(cfg.pages) || !cfg.pages.length) return [400, { ok: false, error: 'display.json needs at least one page' }];
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
     state.screen = { ...state.screen, ...cfg, schema: 1 };
+    // As the firmware: a custom page is stored normalized (unknown items dropped).
+    for (const page of state.screen.pages) {
+      if (page.custom) page.custom = normalizeCustom(page.custom, screenInfo());
+    }
     state.screen.activePage = Math.min(state.screen.activePage || 0, state.screen.pages.length - 1);
     const after = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
     if (before !== after) state.pg++;
@@ -639,7 +676,34 @@ const routes = {
   },
   'POST /api/demo': async (req) => { state.demo = !!(await json(req)).on; return { ok: true }; },
   'POST /api/restart': () => { state.downUntil = Date.now() + 1000 + 4000; return { ok: true }; },
+  'GET /api/time': () => timeStatus(),
+  'POST /api/time': async (req) => {
+    const b = await json(req);
+    if (!Number.isInteger(b.now) || b.now < Date.UTC(2025, 0, 1)) return [400, { ok: false, error: "The phone's clock is not set." }];
+    if (b.tz && !/^[A-Za-z0-9<>+\-:,./]{1,63}$/.test(b.tz)) return [400, { ok: false, error: 'Unknown time zone.' }];
+    const c = state.clock;
+    const off = b.now - Date.now();
+    if (c.offsetMs === null || Math.abs(off - c.offsetMs) > 1000) {
+      c.offsetMs = off;
+      c.source = 'phone';
+      c.setAt = Date.now();
+    }
+    if (b.tz) {
+      c.tz = b.tz;
+      c.zone = String(b.zone || '');
+    }
+    return timeStatus();
+  },
 };
+
+function timeStatus() {
+  const c = state.clock;
+  const valid = c.offsetMs !== null;
+  return {
+    valid, ...(valid ? { now: Date.now() + c.offsetMs } : {}), source: c.source,
+    setAgoS: valid ? Math.floor((Date.now() - c.setAt) / 1000) : 0, zone: c.zone, tz: c.tz, rtc: true, rtcKept: false,
+  };
+}
 
 function nav(a) {
   const n = state.screen.pages.length;

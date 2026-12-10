@@ -80,6 +80,27 @@ and is not checked against an ECU.
   second is marked.
 - New channel `lambda_target` (Haltech and EMU send a lambda target).
 
+## Your own layout (branch `layout-editor`)
+
+Asked for on 2026-12-10; built and tested with the mock server, not yet on the board.
+
+- A page can have the layout **Your own**: the user drags values from a list onto the
+  screen, moves them, resizes them by a corner and drags them off the screen to remove
+  them. This is drag-and-drop after all (the spec chose buttons), because placing things
+  freely needs it; adding a value also works with a tap.
+- **Easy mode:** a grid, no overlap, everything on the screen (inside the circle).
+- **Advanced mode:** free placement and overlap; the later item is drawn on top, with a
+  see-through background. Forward and Backward change the order; X/Y/W/H can be typed.
+- Per item: which value, big number, bar with its range. The CAN status line is an item
+  too. At most 12 items per page; undo.
+- **Clock** (asked for the same day): the time of day as an item, with or without seconds,
+  24- or 12-hour. The time comes from the phone each time the web page connects (with its
+  time zone, also for summer time), from the internet when there is one, and is kept in
+  the board's RTC chip. Without a cell on the RTC battery header the RTC forgets the time
+  when the power goes off; the clock then shows `--:--` until a phone connects.
+- The first time, the page starts as a copy of the layout it had.
+- The firmware draws items that overlap in one shared sprite, so they do not flicker.
+
 ## Later
 
 - Switching pages by touch (swipe/tap).

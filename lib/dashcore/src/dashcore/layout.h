@@ -104,6 +104,11 @@ struct AssignedValue {
 std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig& page,
                                         const ScreenConfig& screen, const ValueCatalog& catalog);
 
+// Values of a custom page, one per item; a status item, or a value the profile does not
+// know, gets slot -1.
+std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const ScreenConfig& screen,
+                                        const ValueCatalog& catalog);
+
 struct ValueDisplay {
     std::string label;
     std::string unit;

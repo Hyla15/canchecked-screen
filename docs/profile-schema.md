@@ -291,6 +291,52 @@ A page can also hold `"saved"`, the setup of layouts it used before. It has the 
 `"saved": { "grid6": { "assign": "auto", "settings": {} } }`. Switching back to that
 layout restores it.
 
+### Your own layout: `"layout": "custom"`
+
+A page with the layout `custom` places its items itself. The Display tab edits it by
+dragging; see [Layouts](#your-own-layout).
+
+```json
+{
+  "layout": "custom", "assign": "auto", "settings": {},
+  "custom": {
+    "mode": "easy", "w": 466, "h": 466,
+    "items": [
+      { "type": "value", "key": "rpm", "x": 78, "y": 70, "w": 310, "h": 160,
+        "big": true, "bar": true, "barMin": 0, "barMax": 7500 },
+      { "type": "value", "key": "clt", "x": 78, "y": 240, "w": 150, "h": 74,
+        "big": false, "bar": false, "barMin": 0, "barMax": 7500 },
+      { "type": "status", "x": 108, "y": 394, "w": 250, "h": 30 },
+      { "type": "clock", "x": 174, "y": 20, "w": 118, "h": 44, "seconds": false, "hour12": false }
+    ]
+  }
+}
+```
+
+- **`mode`:** `easy` (default) or `free`. Only the web editor uses it: in `easy` items snap
+  to a grid, do not overlap and stay on the screen; `free` allows anything. The screen
+  draws both the same way.
+- **`w`, `h`:** the size of the screen the items were placed on (1–2048). On a screen of
+  another size the items are scaled to fit. Missing or out of range: the items are in the
+  screen's own pixels.
+- **`items`** (at most 12), in drawing order: a later item is drawn on top of an earlier one.
+  - `x`, `y`, `w`, `h`: the item's rectangle. Parts outside the screen (with a 2-pixel
+    margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
+  - `type`: `value` (default), `status` (the CAN status line) or `clock` (the time of day).
+    At most one status line and one clock.
+  - `key`: the value key. A value that is off in `values`, or that the profile cannot
+    decode, shows `--`.
+  - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
+  - `bar`: a bar along the bottom from `barMin` to `barMax`.
+  - `seconds` (clock): `14:05:09` instead of `14:05`. `hour12` (clock): `2:05 PM` instead
+    of `14:05`. While the dashboard does not know the time, the clock shows `--:--`.
+- Unknown item types, values without a key, items that are too small and a second status
+  line or clock are ignored with one warning.
+- `custom` stays when the page switches to another layout, so switching back brings it back.
+- **Compatibility:** firmware before 0.5 does not know the layout `custom` and shows the
+  page with the first layout that fits instead. It keeps `custom` in the file only until it
+  saves the configuration itself.
+
 If the file is missing, the defaults apply.
 
 - **Defaults:** every channel in the order `rpm, clt, afr, batt, oil_temp, oil_press, iat,
@@ -393,6 +439,25 @@ Both layouts support round and rectangular screens of 200×160 pixels or more.
 The native tests (`test/test_layout`) check every combination of used slots on six screen
 types. Every rect must be even-aligned, inside the visible area (also after the 2-pixel
 shift) and free of overlap.
+
+### Your own layout
+
+The layout `custom` (format above) has no slots: each item has its own rectangle.
+
+- **Easy mode** (web editor): a grid of 24 × 24 cells. Items snap to the grid lines, keep
+  a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24), cannot overlap and stay inside
+  the visible area, on a round screen inside the circle. An item dropped where it does
+  not fit goes to the nearest place where it does.
+- **Advanced mode:** placement to the pixel (even numbers), minimum 32 × 24 pixels (status
+  line and clock 32 × 16), overlap allowed. The editor marks items that overlap or stick out.
+- Switching from Advanced to Easy moves only the items that do not fit, to the nearest
+  free place (smaller if needed), after asking.
+- **Drawing overlap:** items that overlap, directly or through others, share one sprite
+  (their bounding box). When one of them changes, the sprite is cleared to the background
+  and all of them are drawn in item order, then pushed at once, so nothing flickers.
+  Backgrounds are see-through, except an alert background. Items that overlap nothing
+  draw on their own, as in the other layouts. If PSRAM runs out for a shared sprite, its
+  items draw on their own.
 
 ## Numbers
 

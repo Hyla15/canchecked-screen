@@ -40,7 +40,7 @@ screen turns on again. Three seconds without a message count as a lost connectio
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
 | `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). |
 | `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
-| `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`), `status` rect. |
+| `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`), `status` rect. For a page with its own layout (`custom`): one slot per value item (`name` `item1`…, `item` its index, `kind` `big` or `value`, `rect` as drawn, without `rect` when it is off the screen), and the `status` and `clock` rects when it has them. |
 | `GET /api/layouts` | `screen` and every layout: `id`, `name`, `description`, `fits`, `slots` (`name`, `kind`, `preferred`), `settings` (`key`, `label`, `type`, `default`, `min`, `max`), `preview` rects with all slots used. |
 | `POST /api/page` | `{"index": 1}`: show that page. Saved after 2 s without further changes. |
 | `POST /api/nav` | `{"action": "right"}`: same as the knob. |
@@ -91,6 +91,8 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 | `DELETE /api/update/last` | Forget the last result. |
 | `POST /api/demo` | `{"on": true}`: moving test values instead of CAN data. |
 | `POST /api/restart` | Restart in 1 s. |
+| `GET /api/time` | The clock: `valid`, `now` (ms since 1970, UTC; only when valid), `source` (`none`, `rtc`, `phone`, `internet`), `setAgoS`, `zone` (e.g. `Europe/Amsterdam`), `tz` (POSIX), `rtc` (the RTC chip answers), `rtcKept` (it still had the time at start-up). |
+| `POST /api/time` | `{"now": 1796912733077, "tz": "CET-1CEST,M3.5.0,M10.5.0/3", "zone": "Europe/Amsterdam"}`: the phone's clock, sent by the page each time it connects. The time is taken unless the internet set it less than a day ago, and only when it differs by more than a second; the time zone is saved. Answers like `GET`. |
 
 ## Firmware update
 

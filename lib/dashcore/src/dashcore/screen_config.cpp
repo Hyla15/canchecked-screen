@@ -67,6 +67,102 @@ void readLayoutState(JsonObjectConst o, bool& autoAssign, std::vector<std::strin
     }
 }
 
+// "custom" of a page. Items that make no sense are dropped with a warning; positions are
+// not limited to the canvas (the firmware clips them to the screen).
+// true/false, or a number (0 is false), as the web UI reads it.
+bool jsonFlag(JsonVariantConst v, bool fallback) {
+    if (v.is<bool>()) return v.as<bool>();
+    if (v.is<double>()) return v.as<double>() != 0;
+    return fallback;
+}
+
+void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& where,
+                      std::vector<std::string>& warnings) {
+    out = CustomLayout{};
+    const char* mode = o["mode"] | "easy";
+    out.freeMode = std::strcmp(mode, "free") == 0;
+    const int w = o["w"] | 0;
+    const int h = o["h"] | 0;
+    if (w > 0 && h > 0 && w <= kCustomMaxCanvas && h <= kCustomMaxCanvas) {
+        out.width = int16_t(w);
+        out.height = int16_t(h);
+    }
+    bool status = false;
+    bool clock = false;
+    size_t dropped = 0;
+    for (JsonObjectConst it : o["items"].as<JsonArrayConst>()) {
+        CustomItem item;
+        const char* type = it["type"] | "value";
+        if (std::strcmp(type, "status") == 0) {
+            item.type = CustomItemType::Status;
+        } else if (std::strcmp(type, "clock") == 0) {
+            item.type = CustomItemType::Clock;
+            item.seconds = jsonFlag(it["seconds"], false);
+            item.hour12 = jsonFlag(it["hour12"], false);
+        } else if (std::strcmp(type, "value") == 0) {
+            item.key = it["key"] | "";
+        } else {
+            ++dropped;  // a kind of a newer firmware
+            continue;
+        }
+        const auto coord = [&](const char* k) {
+            const double v = jsonNumber(it[k], 0);
+            return int16_t(std::lround(std::fmax(-kCustomMaxCanvas, std::fmin(kCustomMaxCanvas, v))));
+        };
+        item.rect = Rect{coord("x"), coord("y"), coord("w"), coord("h")};
+        item.big = jsonFlag(it["big"], false);
+        item.bar = jsonFlag(it["bar"], false);
+        item.barMin = float(jsonNumber(it["barMin"], 0));
+        item.barMax = float(jsonNumber(it["barMax"], 7500));
+        const bool tooSmall = item.rect.w < kCustomMinSide || item.rect.h < kCustomMinSide;
+        const bool noValue = item.type == CustomItemType::Value && item.key.empty();
+        const bool second = (item.type == CustomItemType::Status && status) ||
+                            (item.type == CustomItemType::Clock && clock);
+        if (tooSmall || noValue || second) {
+            ++dropped;
+            continue;
+        }
+        if (out.items.size() >= kMaxCustomItems) {
+            warnings.push_back("display.json: " + where + " has more than " + std::to_string(kMaxCustomItems) +
+                               " items, the rest is ignored");
+            break;
+        }
+        status = status || item.type == CustomItemType::Status;
+        clock = clock || item.type == CustomItemType::Clock;
+        out.items.push_back(item);
+    }
+    if (dropped > 0) {
+        warnings.push_back("display.json: " + where + ": " + std::to_string(dropped) +
+                           " item(s) ignored (unknown, without a value, too small, or a second status line or clock)");
+    }
+}
+
+void writeCustomLayout(JsonObject o, const CustomLayout& c) {
+    o["mode"] = c.freeMode ? "free" : "easy";
+    o["w"] = c.width;
+    o["h"] = c.height;
+    JsonArray items = o["items"].to<JsonArray>();
+    for (const CustomItem& item : c.items) {
+        JsonObject it = items.add<JsonObject>();
+        it["type"] = item.type == CustomItemType::Status ? "status"
+                     : item.type == CustomItemType::Clock ? "clock" : "value";
+        if (item.type == CustomItemType::Value) it["key"] = item.key;
+        it["x"] = item.rect.x;
+        it["y"] = item.rect.y;
+        it["w"] = item.rect.w;
+        it["h"] = item.rect.h;
+        if (item.type == CustomItemType::Value) {
+            it["big"] = item.big;
+            it["bar"] = item.bar;
+            it["barMin"] = item.barMin;
+            it["barMax"] = item.barMax;
+        } else if (item.type == CustomItemType::Clock) {
+            it["seconds"] = item.seconds;
+            it["hour12"] = item.hour12;
+        }
+    }
+}
+
 void writeLayoutState(JsonObject o, bool autoAssign, const std::vector<std::string>& assign,
                       const LayoutSettings& settings) {
     if (autoAssign) {
@@ -152,7 +248,13 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     };
     for (const ScreenValue& v : values) addKey(v.key);
     for (const PageConfig& p : pages) {
-        for (const std::string& key : p.assign) addKey(key);  // explicit keys not in the list
+        if (p.isCustom()) {
+            for (const CustomItem& item : p.custom.items) {
+                if (item.type == CustomItemType::Value) addKey(item.key);
+            }
+        } else {
+            for (const std::string& key : p.assign) addKey(key);  // explicit keys not in the list
+        }
     }
     return out;
 }
@@ -265,6 +367,10 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 readLayoutState(kv.value().as<JsonObjectConst>(), st.autoAssign, st.assign, st.settings);
                 p.saved.push_back(st);
             }
+            if (o["custom"].is<JsonObjectConst>()) {
+                readCustomLayout(o["custom"].as<JsonObjectConst>(), p.custom,
+                                 "page " + std::to_string(cfg.pages.size() + 1), warnings);
+            }
             cfg.pages.push_back(p);
         }
     }
@@ -359,6 +465,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
                                  st.settings);
             }
         }
+        if (p.custom.isSet() || !p.custom.items.empty()) writeCustomLayout(o["custom"].to<JsonObject>(), p.custom);
     }
     doc["activePage"] = cfg.activePage;
     doc["pixelShift"] = cfg.pixelShift;

@@ -9,6 +9,7 @@ Source: <https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.43>
   production batch. The firmware reads the controller ID at start-up (`panel auto`, the
   default); `panel co5300|sh8601` forces one.
 - Capacitive touch FT3168 (I2C), IMU QMI8658, RTC PCF85063, TF card slot
+- Headers for a 3.7 V LiPo battery and for an RTC backup battery
 - USB-C on the native USB of the S3 (USB-CDC serial, no UART bridge)
 
 ### GPIO usage on the board
@@ -31,6 +32,22 @@ Source: <https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.43>
 
 Free on the 2×14 header: **1, 2, 3, 5, 6, 7, 16, 17, 18, 45, 46** (and 38–41 if the SD card
 is not used). GPIO 3, 45 and 46 are strapping pins: do not use them for the transceiver.
+
+## Clock (RTC)
+
+The clock on a custom page uses the PCF85063 RTC at I2C address 0x51 (GPIO47/48, 400 kHz).
+The firmware keeps it in UTC (registers 0x04–0x0A, BCD, 24-hour mode) and reads it at
+start-up. The time zone comes from the phone and is stored in `/config/device.json`
+(`"clock": {"tz": "CET-1CEST,M3.5.0,M10.5.0/3", "zone": "Europe/Amsterdam"}`).
+
+- **Without a backup battery** the RTC loses the time when the ignition is switched off
+  (its "oscillator stopped" flag is then set and the firmware ignores it). The clock shows
+  `--:--` until the web page is opened on a phone (it sends its time each time it connects)
+  or the dashboard gets internet time (SNTP, `pool.ntp.org`) through the Network tab.
+- **With a cell on the board's RTC battery header** the time survives power-off. Check the
+  cell type on the board or its schematic before fitting one; the Waveshare page does not
+  name it. `GET /api/time` reports `rtcKept: true` after a start with the time kept.
+- Every time the phone or the internet sets the time, it is written to the RTC.
 
 ## CAN transceiver: SN65HVD230
 

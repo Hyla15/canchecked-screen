@@ -161,6 +161,47 @@ esp_err_t putScreen(httpd_req_t* req) {
     return sendJson(req, doc);
 }
 
+// Preview of a custom page: its value items as slots (with "item", their index in
+// "custom.items"), the status line as "status".
+JsonDocument customPreview(const dash::PageConfig& page, const dash::ScreenConfig& cfg,
+                           const dash::Viewport& vp, const app::Runtime& rt) {
+    JsonDocument doc;
+    putViewport(doc, vp);
+    doc["fallback"] = false;
+    doc["layout"] = dash::kCustomLayoutId;
+    const std::vector<dash::Rect> rects = dash::arrangeCustom(page.custom, vp, 2);
+    const auto assigned = dash::assignCustom(page.custom, cfg, rt.profile.catalog);
+    JsonArray slots = doc["slots"].to<JsonArray>();
+    for (size_t i = 0; i < page.custom.items.size(); ++i) {
+        const dash::CustomItem& item = page.custom.items[i];
+        if (item.type == dash::CustomItemType::Status) {
+            if (!rects[i].empty()) putRect(doc["status"].to<JsonObject>(), rects[i]);
+            continue;
+        }
+        if (item.type == dash::CustomItemType::Clock) {
+            if (!rects[i].empty()) putRect(doc["clock"].to<JsonObject>(), rects[i]);
+            continue;
+        }
+        JsonObject o = slots.add<JsonObject>();
+        o["name"] = "item" + std::to_string(i + 1);
+        o["item"] = i;
+        o["kind"] = item.big ? "big" : "value";
+        if (!rects[i].empty()) putRect(o["rect"].to<JsonObject>(), rects[i]);
+        o["key"] = item.key;
+        if (assigned[i].slot >= 0) {
+            const dash::ValueDisplay d = dash::displayFor(assigned[i], cfg, rt.profile.catalog);
+            o["label"] = d.label;
+            o["unit"] = d.unit;
+            o["available"] = rt.profile.catalog[size_t(assigned[i].slot)].available;
+        } else {
+            o["label"] = item.key;
+            o["unit"] = "";
+            o["available"] = false;
+        }
+    }
+    return doc;
+}
+
 // POST /api/preview?page=N, body: a display.json (unsaved edits). Where each value would go.
 esp_err_t postPreview(httpd_req_t* req) {
     std::string body;
@@ -179,6 +220,7 @@ esp_err_t postPreview(httpd_req_t* req) {
 
     const auto rt = app::runtime();
     const dash::Viewport vp = screenViewport();
+    if (page.isCustom()) return sendJson(req, customPreview(page, cfg, vp, *rt));
     bool fallback = false;
     const dash::Layout* layout = layoutFor(page.layout, vp, fallback);
     JsonDocument doc;

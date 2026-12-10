@@ -105,6 +105,10 @@ bool load(DeviceConfig& cfg) {
     readField(d, "spiFreq", cfg.display.spiFreq);
     readField(d, "brightness", cfg.display.brightness);
 
+    JsonVariantConst clock = root["clock"];
+    cfg.clock.tz = clock["tz"] | "";
+    cfg.clock.zone = clock["zone"] | "";
+
     readPin(root, "buzzerPin", cfg.buzzerPin);
     return true;
 }
@@ -139,6 +143,12 @@ bool save(const DeviceConfig& cfg) {
     d["spiFreq"] = cfg.display.spiFreq;
     d["brightness"] = cfg.display.brightness;
 
+    if (!cfg.clock.tz.empty() || !cfg.clock.zone.empty()) {
+        JsonObject clock = doc["clock"].to<JsonObject>();
+        clock["tz"] = cfg.clock.tz;
+        clock["zone"] = cfg.clock.zone;
+    }
+
     doc["buzzerPin"] = cfg.buzzerPin;
 
     File f = LittleFS.open(kDeviceTmpPath, "w");
@@ -166,6 +176,7 @@ void print(const DeviceConfig& cfg, Print& out) {
     out.printf("         cs=%d sclk=%d io=%d,%d,%d,%d rst=%d en=%d\n", d.pinCs, d.pinSclk, d.pinIo0,
                d.pinIo1, d.pinIo2, d.pinIo3, d.pinRst, d.pinEnable);
     out.printf("Buzzer:  %d\n", cfg.buzzerPin);
+    out.printf("Clock:   time zone %s\n", cfg.clock.zone.empty() ? "not set (UTC)" : cfg.clock.zone.c_str());
 }
 
 }  // namespace config

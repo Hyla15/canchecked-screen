@@ -134,6 +134,23 @@ std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig
     return out;
 }
 
+std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const ScreenConfig& screen,
+                                        const ValueCatalog& catalog) {
+    std::vector<AssignedValue> out(layout.items.size());
+    for (size_t i = 0; i < layout.items.size(); ++i) {
+        const CustomItem& item = layout.items[i];
+        if (item.type != CustomItemType::Value) continue;
+        out[i].slot = catalog.findKey(item.key);
+        for (size_t v = 0; v < screen.values.size(); ++v) {
+            if (screen.values[v].key == item.key) {
+                out[i].screenValue = int(v);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 namespace {
 
 std::string makeSample(const CatalogEntry& e, uint8_t decimals) {
