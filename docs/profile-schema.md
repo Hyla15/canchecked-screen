@@ -282,7 +282,8 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "pixelShift": true,
   "refresh": 5,
   "theme": { "background": "#000000", "value": "#FFFFFF", "label": "#808080",
-             "unit": "#BDBDBD", "bar": "#9C9C9C" }
+             "unit": "#BDBDBD", "bar": "#9C9C9C" },
+  "shiftLight": { "enabled": true, "rpm": 6500 }
 }
 ```
 
@@ -361,6 +362,24 @@ If the file is missing, the defaults apply.
   - A value that goes missing, or comes back, is shown at once.
   - The big value is never averaged.
 - **`theme`:** colours as `#RRGGBB` (shown as RGB565 on the screen).
+- **`shiftLight`:** eleven dots along the top edge of the screen, on every page, driven by
+  the `rpm` channel.
+  - `enabled` (default `false`): `true`/`false`, or 1/0.
+  - `rpm` (1000–20000, default 6500): the shift RPM. Outside that range it is clamped,
+    with a warning.
+  - The dots come on in pairs from the outside in. The first pair (green) comes on at 80 %
+    of `rpm`, and each next step comes one sixth of the rest later: three green pairs,
+    two orange pairs, then the red dot in the middle. For 6500: green from 5200, orange
+    from 5850, red from 6283.
+  - From `rpm` on, all dots flash (0.1 s on, 0.1 s off).
+  - A step goes off only when the RPM is a quarter step below where it came on, so a
+    needle on the edge does not flicker.
+  - Missing or stale RPM, or a profile without `rpm`: all dots off.
+  - Round screen: on a circle along the edge, 8° apart, the red one at the top. Rectangular
+    screen: in a row along the top edge.
+  - A dot that is off draws nothing. A dot that overlaps a value, the status line or the
+    clock shares its sprite and is drawn on top of it (as overlapping items, see
+    [Layouts](#your-own-layout)).
 - **`alerts`** (per value, at most 4):
   `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`,
   or for one bit of a bit mask such as `EPS_Ev_Msk`:
@@ -383,7 +402,8 @@ If the file is missing, the defaults apply.
     alerts that are on. They stay visible as a coloured background until they end; an
     alert that comes back later flashes again.
 - **Pages:** at most 8; more are ignored with a warning.
-- **Compatibility:** `saved`, `refresh`, `theme` and `alerts` are optional and the schema stays 1.
+- **Compatibility:** `saved`, `refresh`, `theme`, `alerts` and `shiftLight` are optional and the schema stays 1.
+  Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file.
   Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
   it with a warning.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update

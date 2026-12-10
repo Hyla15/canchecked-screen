@@ -226,6 +226,12 @@ button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
 .preview .status { fill: #262b33; rx: 8; }
 .preview text { fill: var(--text); font: 600 26px system-ui, sans-serif; text-anchor: middle; dominant-baseline: middle; }
 .preview text.unit { fill: var(--muted); font-weight: 400; font-size: 20px; }
+.preview .shift-dot { stroke: #000; stroke-width: 2; pointer-events: none; }
+.preview.editor .shift-guide { opacity: 0.6; pointer-events: none; }
+.shift-legend { width: 100%; max-width: 280px; height: auto; display: block; }
+.shift-step.green { color: #3ddc5a; }
+.shift-step.orange { color: #ff9f2e; }
+.shift-step.red { color: #ff5c5c; }
 /* Layout editor (Display, "Your own") */
 .layout-editor .segmented { flex: 1; max-width: 300px; }
 .layout-editor .segmented button { white-space: nowrap; padding: 0 10px; }

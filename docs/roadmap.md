@@ -100,6 +100,10 @@ Asked for on 2026-12-10; built and tested with the mock server, not yet on the b
   when the power goes off; the clock then shows `--:--` until a phone connects.
 - The first time, the page starts as a copy of the layout it had.
 - The firmware draws items that overlap in one shared sprite, so they do not flicker.
+- **Shift lights** (asked for the same day): eleven dots along the top edge of the round
+  screen, on every page. As the RPM rises they come on from the outside in: three pairs of
+  green, two pairs of orange, then the red one in the middle; at the shift RPM all of them
+  flash. Only the shift RPM is set (Display tab); the first pair comes on at 80 % of it.
 
 ## Later
 

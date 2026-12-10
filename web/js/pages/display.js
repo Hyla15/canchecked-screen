@@ -1,5 +1,5 @@
 // Display: pages and their layouts, which value goes where, the value list (label, unit,
-// decimals, on/off), refresh speed and colours. Edits stay in a draft until Save; the
+// decimals, on/off), the shift lights, refresh speed and colours. Edits stay in a draft until Save; the
 // brightness and rotation apply at once. A page with the layout "Your own" is edited by
 // dragging (pages/layout_editor.js).
 
@@ -8,6 +8,9 @@ import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
 import { createLayoutEditor } from './layout_editor.js';
+import {
+  RPM_DEFAULT, RPM_MAX, RPM_MIN, dotColor, normalizeShiftLight, shiftLightDots, stepSummary,
+} from '../model/shift_light.js';
 import {
   ask, debounce, field, h, replace, segmented, svg, switchRow,
 } from '../ui.js';
@@ -61,10 +64,11 @@ export async function mount(view, ctx) {
   const pagesHost = h('section', { class: 'card' });
   const editorHost = h('section', { class: 'card' });
   const valuesHost = h('details', { class: 'card' });
+  const shiftHost = h('details', { class: 'card' });
   const lookHost = h('details', { class: 'card' });
   const screenHost = h('details', { class: 'card' });
   const saveBar = h('div', { class: 'savebar', hidden: true });
-  replace(view, conflictHost, pagesHost, editorHost, valuesHost, lookHost, screenHost);
+  replace(view, conflictHost, pagesHost, editorHost, valuesHost, shiftHost, lookHost, screenHost);
   document.body.append(saveBar);
 
   // ---- loading -----------------------------------------------------------------------
@@ -121,11 +125,12 @@ export async function mount(view, ctx) {
   // ---- edits -------------------------------------------------------------------------
 
   // After every edit: keep the draft, update the save bar and redraw what changed.
-  function changed({ pages = true, editor = true, values = false, look = false } = {}) {
+  function changed({ pages = true, editor = true, values = false, look = false, shift = false } = {}) {
     saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected });
     if (pages) renderPages();
     if (editor) renderEditor();
     if (values) renderValues();
+    if (shift) renderShift();
     if (look) renderLook();
     renderSaveBar();
     schedulePreview();
@@ -217,6 +222,7 @@ export async function mount(view, ctx) {
         values: () => st.draft.values.filter((v) => v.enabled !== false)
           .map((v) => ({ key: v.key, label: valueDisplay(v.key, st.draft, st.cat).label })),
         clockStatus: () => api('GET', '/api/time'),
+        shiftLights: () => (normalizeShiftLight(st.draft.shiftLight).enabled ? shiftLightDots(screenInfo()) : null),
       });
     }
     editor.setCustom(page.custom, editorFor !== page.custom);
@@ -262,6 +268,7 @@ export async function mount(view, ctx) {
     renderPages();
     renderEditor();
     renderValues();
+    renderShift();
     renderLook();
     renderScreen();
     renderSaveBar();
@@ -470,6 +477,7 @@ export async function mount(view, ctx) {
     const sc = (pv && pv.screen) || st.layouts?.screen || { w: 466, h: 466, round: true };
     const kids = [screenShape(sc.w, sc.h, sc.round)];
     if (pv && pv.status) kids.push(svg('rect', { class: 'status', x: pv.status.x, y: pv.status.y, width: pv.status.w, height: pv.status.h }));
+    const dots = (pv && pv.shiftLights) || [];
     for (const s of (pv && pv.slots) || []) {
       if (!s.rect) continue;
       const r = s.rect;
@@ -481,6 +489,7 @@ export async function mount(view, ctx) {
         if (s.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: r.y + r.h / 2 + size * 0.75, style: `font-size:${size * 0.75}px` }, s.unit));
       }
     }
+    for (const d of dots) kids.push(svg('circle', { class: 'shift-dot', cx: d.x, cy: d.y, r: d.r, fill: d.color }));
     if (!pv && lay) kids.push(svg('text', { x: sc.w / 2, y: sc.h / 2, class: 'unit' }, 'Loading preview…'));
     return svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, role: 'img', 'aria-label': 'Preview of the page' }, kids);
   }
@@ -660,6 +669,49 @@ export async function mount(view, ctx) {
     };
     draw();
     return box;
+  }
+
+  // The shift lights: on or off, and the RPM to shift at; the rest follows from that.
+  function renderShift() {
+    const d = st.draft;
+    const open = shiftHost.open;
+    const cur = normalizeShiftLight(d.shiftLight);
+    const set = (next) => {
+      d.shiftLight = { ...cur, ...next };
+      changed({ pages: false, editor: true, shift: true });
+    };
+    const rpmChannel = (st.cat?.channels || []).find((c) => c.id === 'rpm');
+    const noRpm = cur.enabled && rpmChannel && !rpmChannel.mapped;
+    const input = h('input', {
+      type: 'number', inputMode: 'numeric', min: RPM_MIN, max: RPM_MAX, step: 50, value: String(cur.rpm),
+      'aria-label': 'Shift at (RPM)',
+      onchange: () => {
+        let v = Math.round(Number(input.value));
+        if (!Number.isFinite(v) || input.value === '') v = RPM_DEFAULT;
+        set({ rpm: Math.max(RPM_MIN, Math.min(RPM_MAX, v)) });
+      },
+    });
+    replace(shiftHost,
+      h('summary', null, `Shift lights${cur.enabled ? `: shift at ${cur.rpm} rpm` : ''}`),
+      h('div', { class: 'stack' },
+        switchRow('Shift lights', cur.enabled, (on) => set({ enabled: on }),
+          'Eleven dots along the top edge of the screen, on every page. They come on from the outside in as the RPM rises, and all of them flash when it is time to shift.'),
+        cur.enabled ? field(`Shift at (${RPM_MIN} to ${RPM_MAX} rpm)`, input) : null,
+        cur.enabled ? shiftLegend(cur.rpm) : null,
+        noRpm ? h('div', { class: 'banner banner-warn' }, 'The active profile has no RPM, so the shift lights stay off.') : null,
+        cur.enabled ? h('p', { class: 'small muted' }, 'A light that is off shows nothing, so the dots only cover what is under them while they are on. Try them with Demo on the Live tab.') : null));
+    shiftHost.open = open;
+  }
+
+  // The dots in a row with the RPM where each colour comes on.
+  function shiftLegend(rpm) {
+    const steps = stepSummary(rpm);
+    const pic = svg('svg', { class: 'shift-legend', viewBox: '0 0 230 24', 'aria-hidden': 'true' },
+      Array.from({ length: 11 }, (_, i) => svg('circle', { cx: 15 + i * 20, cy: 12, r: 8, fill: dotColor(i) })));
+    const names = { green: 'Green', orange: 'Orange', red: 'Red', flash: 'All flash' };
+    return h('div', { class: 'stack' }, pic,
+      h('div', { class: 'small' }, steps.map((s, i) => h('span', { class: `shift-step ${s.color}` },
+        `${names[s.color]} ${s.color === 'flash' ? 'at' : 'from'} ${s.from}${i < steps.length - 1 ? ' · ' : ' rpm'}`))));
   }
 
   function renderLook() {

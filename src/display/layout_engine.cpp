@@ -2,6 +2,7 @@
 
 #include "app/app_state.h"
 #include "clock/wallclock.h"
+#include "dashcore/channels.h"
 #include "dashcore/clock_util.h"
 #include "dashcore/custom_layout.h"
 
@@ -67,18 +68,16 @@ LayoutEngine::Item* LayoutEngine::addItem(const dash::AssignedValue& a, const Re
     return items_.back().get();
 }
 
-// The items of a custom page, at their places shifted by (dx, dy). Returns false when
-// memory ran out for some of them.
-bool LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy) {
+// The items of a custom page, at their places shifted by (dx, dy): sets the widgets up and
+// adds what goes where to `rects` and `members` (see compose()).
+void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy, std::vector<Rect>& rects,
+                               std::vector<int>& members) {
     const dash::CustomLayout& custom = page.custom;
     // Two pixels of room on each side for the pixel shift.
     const std::vector<Rect> placed = dash::arrangeCustom(custom, display_->viewport(), 2);
     const std::vector<dash::AssignedValue> assigned = dash::assignCustom(custom, rt_->screen, rt_->profile.catalog);
 
     // What is drawn where; a value the profile cannot decode is left out.
-    constexpr int kNone = -3;
-    std::vector<Rect> rects(placed.size());
-    std::vector<int> widgetOf(placed.size(), kNone);  // index in items_, or a member constant
     bool status = false;
     for (size_t i = 0; i < placed.size(); ++i) {
         const dash::CustomItem& it = custom.items[i];
@@ -87,58 +86,102 @@ bool LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
         if (it.type == dash::CustomItemType::Status) {
             status_.setup(display_, r, &fonts::DejaVu24);
             status = true;
-            widgetOf[i] = kStatusMember;
+            members.push_back(kStatusMember);
         } else if (it.type == dash::CustomItemType::Clock) {
             clockSeconds_ = it.seconds;
             clockHour12_ = it.hour12;
             clock_.setup(display_, r, dash::clockSample(it.seconds, it.hour12));
-            widgetOf[i] = kClockMember;
+            members.push_back(kClockMember);
         } else {
             if (assigned[i].slot < 0) continue;
             addItem(assigned[i], r, it.big ? dash::WidgetKind::BigValue : dash::WidgetKind::Value, it.bar,
                     it.barMin, it.barMax);
-            widgetOf[i] = int(items_.size() - 1);
+            members.push_back(int(items_.size() - 1));
         }
-        rects[i] = r;
+        rects.push_back(r);
     }
     if (!status) status_.setup(display_, Rect{}, &fonts::DejaVu24);
+}
 
+// The shift-light dots, when they are on and the profile has an RPM, after the widgets (so
+// they are drawn on top of them).
+void LayoutEngine::addShiftLights(int16_t dx, int16_t dy, std::vector<Rect>& rects, std::vector<int>& members) {
+    dots_.clear();
+    const dash::ScreenConfig& screen = rt_->screen;
+    shiftLight_.configure(screen.shiftLight);
+    rpmSlot_ = screen.shiftLight.enabled ? rt_->profile.catalog.findChannel(dash::Channel::Rpm) : -1;
+    if (!screen.shiftLight.enabled) return;
+    if (rpmSlot_ < 0) {
+        app::logf("[display] shift lights: the profile has no RPM");
+        return;
+    }
+    const std::vector<dash::ShiftDot> placed = dash::shiftLightDots(display_->viewport());
+    for (size_t i = 0; i < placed.size(); ++i) {
+        const Rect base = dash::shiftDotRect(placed[i]);
+        Dot d;
+        d.area = dash::offsetRect(base, dx, dy);
+        d.cx = int16_t(placed[i].x - base.x);
+        d.cy = int16_t(placed[i].y - base.y);
+        d.r = placed[i].r;
+        d.color = dash::toRgb565(dash::shiftDotColor(int(i)));
+        dots_.push_back(d);
+        rects.push_back(d.area);
+        members.push_back(kFirstDotMember - int(i));
+    }
+}
+
+// Gives every widget its place to draw: what overlaps nothing draws on its own, what
+// overlaps shares a canvas (see Group). rects[i] is where members[i] goes: an index in
+// items_ or a member constant. Returns false when memory ran out for some of them.
+bool LayoutEngine::compose(const std::vector<Rect>& rects, const std::vector<int>& members) {
     bool memoryOk = true;
-    for (const std::vector<size_t>& members : dash::overlapGroups(rects)) {
+    bool loneDots = false;
+    for (const std::vector<size_t>& overlap : dash::overlapGroups(rects)) {
         std::unique_ptr<Group> g;
-        if (members.size() > 1) {
+        if (overlap.size() > 1) {
             g = std::make_unique<Group>();
-            for (size_t i : members) g->area = dash::unite(g->area, rects[i]);
+            for (size_t i : overlap) g->area = dash::unite(g->area, rects[i]);
             if (!display_->createSprite(g->canvas, g->area.w, g->area.h, true)) {
                 app::logf("[display] no memory for overlapping items; drawing them one by one");
                 g.reset();
             }
         }
-        for (size_t i : members) {
-            const int w = widgetOf[i];
+        for (size_t i : overlap) {
+            const int m = members[i];
             if (g) {
                 const int16_t ox = int16_t(rects[i].x - g->area.x);
                 const int16_t oy = int16_t(rects[i].y - g->area.y);
-                if (w == kStatusMember) {
+                if (m == kStatusMember) {
                     status_.attach(&g->canvas, ox, oy);
                     statusGroup_ = g.get();
-                } else if (w == kClockMember) {
+                } else if (m == kClockMember) {
                     clock_.attach(&g->canvas, ox, oy);
                     clockGroup_ = g.get();
+                } else if (isDot(m)) {
+                    dots_[dotIndex(m)].group = g.get();
                 } else {
-                    items_[size_t(w)]->widget.attach(&g->canvas, ox, oy);
-                    items_[size_t(w)]->group = g.get();
+                    items_[size_t(m)]->widget.attach(&g->canvas, ox, oy);
+                    items_[size_t(m)]->group = g.get();
                 }
-                g->members.push_back(w);
-            } else if (w == kStatusMember) {
+                g->members.push_back(m);
+            } else if (m == kStatusMember) {
                 memoryOk = status_.allocate() && memoryOk;
-            } else if (w == kClockMember) {
+            } else if (m == kClockMember) {
                 memoryOk = clock_.allocate() && memoryOk;
+            } else if (isDot(m)) {
+                loneDots = true;
             } else {
-                memoryOk = items_[size_t(w)]->widget.allocate() && memoryOk;
+                memoryOk = items_[size_t(m)]->widget.allocate() && memoryOk;
             }
         }
         if (g) groups_.push_back(std::move(g));
+    }
+    dotSpriteOk_ = false;
+    if (loneDots) {
+        dotSpriteOk_ = display_->createSprite(dotSprite_, dots_[0].area.w, dots_[0].area.h, false);
+        memoryOk = dotSpriteOk_ && memoryOk;
+    } else {
+        dotSprite_.deleteSprite();
     }
     return memoryOk;
 }
@@ -148,9 +191,18 @@ void LayoutEngine::drawGroups() {
         if (!g->dirty) continue;
         g->canvas.fillSprite(shownBg_);
         for (int m : g->members) {
-            if (m == kStatusMember) status_.draw(shownBg_);
-            else if (m == kClockMember) clock_.draw(shownBg_);
-            else items_[size_t(m)]->widget.draw(shownBg_);
+            if (m == kStatusMember) {
+                status_.draw(shownBg_);
+            } else if (m == kClockMember) {
+                clock_.draw(shownBg_);
+            } else if (isDot(m)) {
+                const Dot& d = dots_[dotIndex(m)];
+                if (d.lit) {
+                    g->canvas.fillCircle(d.area.x - g->area.x + d.cx, d.area.y - g->area.y + d.cy, d.r, d.color);
+                }
+            } else {
+                items_[size_t(m)]->widget.draw(shownBg_);
+            }
         }
         display_->push(g->canvas, g->area);
         g->dirty = false;
@@ -162,6 +214,7 @@ void LayoutEngine::rebuild() {
     const Viewport& vp = display_->viewport();
     items_.clear();  // pushes are synchronous, so no sprite is still being sent
     groups_.clear();
+    dots_.clear();
     statusGroup_ = nullptr;
     clockGroup_ = nullptr;
     clock_.setup(display_, Rect{}, "00:00");  // a custom page with a clock sets it up
@@ -188,11 +241,16 @@ void LayoutEngine::rebuild() {
     clock_.setBackground(background);
     clockColor_ = dash::toRgb565(screen.theme.value);
 
+    std::vector<Rect> rects;   // what goes where, for compose()
+    std::vector<int> members;
     if (page.isCustom()) {
         layout_ = nullptr;
-        if (!buildCustom(page, dx, dy)) app::logf("[display] not enough memory for all widgets");
-        app::logf("[display] page %u: custom layout, %u values%s", unsigned(screen.activePage + 1),
-                  unsigned(items_.size()), groups_.empty() ? "" : " (some overlap)");
+        buildCustom(page, dx, dy, rects, members);
+        addShiftLights(dx, dy, rects, members);
+        if (!compose(rects, members)) app::logf("[display] not enough memory for all widgets");
+        app::logf("[display] page %u: custom layout, %u values%s%s", unsigned(screen.activePage + 1),
+                  unsigned(items_.size()), groups_.empty() ? "" : " (some overlap)",
+                  dots_.empty() ? "" : ", shift lights");
         built_ = true;
         return;
     }
@@ -217,23 +275,26 @@ void LayoutEngine::rebuild() {
     for (size_t i = 0; i < assigned.size(); ++i) used[i] = assigned[i].slot >= 0;
     const dash::LayoutPlacement placement = layout_->arrange(vp, page.settings, used);
 
-    bool memoryOk = true;
     for (size_t i = 0; i < assigned.size() && i < placement.slots.size(); ++i) {
         if (!used[i] || placement.slots[i].empty()) continue;
         const Rect r = dash::offsetRect(placement.slots[i], dx, dy);
         const bool big = meta.slots[i].kind == dash::WidgetKind::BigValue;
-        Item* item = addItem(assigned[i], r, meta.slots[i].kind,
-                             big && layout_->setting(page.settings, "bigBar") != 0,
-                             float(layout_->setting(page.settings, "barMin")),
-                             float(layout_->setting(page.settings, "barMax")));
-        memoryOk = item->widget.allocate() && memoryOk;
+        addItem(assigned[i], r, meta.slots[i].kind, big && layout_->setting(page.settings, "bigBar") != 0,
+                float(layout_->setting(page.settings, "barMin")), float(layout_->setting(page.settings, "barMax")));
+        rects.push_back(r);
+        members.push_back(int(items_.size() - 1));
     }
-    status_.setup(gfx, dash::offsetRect(placement.status, dx, dy), &fonts::DejaVu24);
-    if (!placement.status.empty()) memoryOk = status_.allocate() && memoryOk;
-    if (!memoryOk) app::logf("[display] not enough memory for all widgets");
+    const Rect status = dash::offsetRect(placement.status, dx, dy);
+    status_.setup(gfx, status, &fonts::DejaVu24);
+    if (!placement.status.empty()) {
+        rects.push_back(status);
+        members.push_back(kStatusMember);
+    }
+    addShiftLights(dx, dy, rects, members);
+    if (!compose(rects, members)) app::logf("[display] not enough memory for all widgets");
 
-    app::logf("[display] page %u: layout '%s', %u values", unsigned(screen.activePage + 1),
-              meta.id, unsigned(items_.size()));
+    app::logf("[display] page %u: layout '%s', %u values%s", unsigned(screen.activePage + 1), meta.id,
+              unsigned(items_.size()), dots_.empty() ? "" : ", shift lights");
     built_ = true;
 }
 
@@ -295,7 +356,28 @@ void LayoutEngine::update(uint32_t nowMs) {
     }
     updateStatus(nowMs, force);
     updateClock(force);
+    updateShiftLights(nowMs, force);
     drawGroups();
+}
+
+void LayoutEngine::updateShiftLights(uint32_t nowMs, bool force) {
+    if (dots_.empty()) return;
+    shiftLight_.update(app::values.read(size_t(rpmSlot_), nowMs, app::kStaleAfterMs));
+    const int level = shiftLight_.level();
+    const bool flashOn = dash::shiftFlashOn(nowMs);
+    for (size_t i = 0; i < dots_.size(); ++i) {
+        Dot& d = dots_[i];
+        const bool lit = dash::shiftDotLit(int(i), level, flashOn);
+        if (lit == d.lit && !force) continue;
+        d.lit = lit;
+        if (d.group != nullptr) {
+            d.group->dirty = true;
+        } else if (dotSpriteOk_) {
+            dotSprite_.fillSprite(shownBg_);
+            if (lit) dotSprite_.fillCircle(d.cx, d.cy, d.r, d.color);
+            display_->push(dotSprite_, d.area);
+        }
+    }
 }
 
 void LayoutEngine::updateClock(bool force) {

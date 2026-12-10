@@ -8,6 +8,7 @@
 
 import { ask, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import { clockText } from '../model/clock.js';
+import { dotColor } from '../model/shift_light.js';
 import {
   MAX_ITEMS, clampFree, cell, defaultRect, fitsEasy, freeSpot, gridLines, hasClock, hasProblems, hasStatus,
   lower, minSize, moved, nearestFit, normalizeItem, problems, raise, resized, tidyForEasy,
@@ -18,7 +19,7 @@ const TAP_PX = 4;      // canvas pixels a pointer may move and still count as a 
 const UNDO_MAX = 30;
 
 // `clockStatus()`: a promise of GET /api/time, for the clock's panel.
-export function createLayoutEditor({ screen, toast, onChange, describe, values, clockStatus }) {
+export function createLayoutEditor({ screen, toast, onChange, describe, values, clockStatus, shiftLights = () => null }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
   // scales them to the screen it has.
   let W = screen.w;
@@ -374,6 +375,16 @@ export function createLayoutEditor({ screen, toast, onChange, describe, values, 
     }
     if (drag && drag.kind === 'new' && drag.rect) {
       kids.push(itemSvg(normalizeItem({ ...drag.item, ...drag.rect }), -1, drag.rect, `dragging${drag.valid ? '' : ' bad'}`));
+    }
+    // The shift lights (when on) are drawn over the items, as on the screen. In screen
+    // pixels; the canvas may be another size.
+    const dots = shiftLights();
+    if (dots && dots.length) {
+      const sx = W / screen.w;
+      const sy = H / screen.h;
+      kids.push(svg('g', { class: 'shift-guide' }, dots.map((d, i) => svg('circle', {
+        class: 'shift-dot', cx: d.x * sx, cy: d.y * sy, r: d.r * Math.min(sx, sy), fill: dotColor(i),
+      }))));
     }
     if (selected >= 0 && selected < custom.items.length && !(drag && drag.moved)) {
       kids.push(...handlesSvg(selected, custom.items[selected]));

@@ -13,6 +13,7 @@
 #include "dashcore/channels.h"
 #include "dashcore/layout.h"
 #include "dashcore/nav.h"
+#include "dashcore/shift_light.h"
 #include "http.h"
 #include "input/nav_input.h"
 #include "server.h"
@@ -45,6 +46,22 @@ void putViewport(JsonDocument& doc, const dash::Viewport& vp) {
     s["w"] = vp.width();
     s["h"] = vp.height();
     s["round"] = vp.round();
+}
+
+// The shift-light dots (when they are on), left to right: centre, radius and colour.
+void putShiftLights(JsonDocument& doc, const dash::ScreenConfig& cfg, const dash::Viewport& vp) {
+    if (!cfg.shiftLight.enabled) return;
+    JsonArray dots = doc["shiftLights"].to<JsonArray>();
+    const std::vector<dash::ShiftDot> placed = dash::shiftLightDots(vp);
+    for (size_t i = 0; i < placed.size(); ++i) {
+        JsonObject o = dots.add<JsonObject>();
+        o["x"] = placed[i].x;
+        o["y"] = placed[i].y;
+        o["r"] = placed[i].r;
+        char color[8];
+        snprintf(color, sizeof color, "#%06lX", static_cast<unsigned long>(dash::shiftDotColor(int(i))));
+        o["color"] = color;
+    }
 }
 
 // The layout used for a page: the configured one, or the first that fits (as the screen does).
@@ -169,6 +186,7 @@ JsonDocument customPreview(const dash::PageConfig& page, const dash::ScreenConfi
     putViewport(doc, vp);
     doc["fallback"] = false;
     doc["layout"] = dash::kCustomLayoutId;
+    putShiftLights(doc, cfg, vp);
     const std::vector<dash::Rect> rects = dash::arrangeCustom(page.custom, vp, 2);
     const auto assigned = dash::assignCustom(page.custom, cfg, rt.profile.catalog);
     JsonArray slots = doc["slots"].to<JsonArray>();
@@ -226,6 +244,7 @@ esp_err_t postPreview(httpd_req_t* req) {
     JsonDocument doc;
     putViewport(doc, vp);
     doc["fallback"] = fallback;
+    putShiftLights(doc, cfg, vp);
     if (layout == nullptr) return sendJson(req, doc);
     const dash::LayoutMeta& meta = layout->meta();
     doc["layout"] = meta.id;

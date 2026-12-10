@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "custom_layout.h"
+#include "shift_light.h"
 #include "value_catalog.h"
 
 // What the screen shows: /config/display.json (see docs/profile-schema.md).
@@ -133,6 +134,7 @@ struct ScreenConfig {
     bool pixelShift = true;  // move the picture a few pixels now and then (AMOLED burn-in)
     uint8_t refresh = kRefreshDefault;  // 0..kRefreshMax, see refreshIntervalMs()
     Theme theme;
+    ShiftLightConfig shiftLight;  // on every page, driven by the RPM channel
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }

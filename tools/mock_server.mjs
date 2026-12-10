@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
 import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
+import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
 import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
 import { CHANNELS } from '../web/js/profile/channels.js';
 import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js';
@@ -132,6 +133,7 @@ const state = {
     pages: [{ layout: 'big1small4', assign: 'auto', settings: {} }, { layout: 'grid6', assign: 'auto', settings: {} }],
     activePage: 0, pixelShift: true, refresh: 5,
     theme: { background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C' },
+    shiftLight: { enabled: false, rpm: 6500 },
   },
   wifi: {
     ap: { ssid: 'MX5-Dash', password: 'mx5dashboard', mode: 'always', minutes: 10 },
@@ -219,9 +221,15 @@ function customPreview(cfg, page) {
   return out;
 }
 
+// The shift-light dots, when they are on (as the firmware's preview).
+function shiftLights(cfg) {
+  if (!normalizeShiftLight(cfg.shiftLight).enabled) return undefined;
+  return shiftLightDots(screenInfo()).map((d, i) => ({ ...d, color: dotColor(i) }));
+}
+
 function preview(cfg, index) {
   const page = cfg.pages[index];
-  if (page.layout === CUSTOM_ID) return customPreview(cfg, page);
+  if (page.layout === CUSTOM_ID) return { ...customPreview(cfg, page), shiftLights: shiftLights(cfg) };
   const layout = LAYOUTS.find((l) => l.id === page.layout) || LAYOUTS[0];
   const saved = state.screen;
   state.screen = cfg;  // assign() reads the value list of the config being previewed
@@ -229,7 +237,7 @@ function preview(cfg, index) {
   state.screen = saved;
   const cat = catalog();
   return {
-    screen: screenInfo(), fallback: layout.id !== page.layout, layout: layout.id,
+    screen: screenInfo(), fallback: layout.id !== page.layout, layout: layout.id, shiftLights: shiftLights(cfg),
     slots: layout.slots.map(([name, kind], i) => {
       const o = { name, kind };
       if (keys[i]) {
@@ -565,6 +573,7 @@ const routes = {
     if (!Array.isArray(cfg.pages) || !cfg.pages.length) return [400, { ok: false, error: 'display.json needs at least one page' }];
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
     state.screen = { ...state.screen, ...cfg, schema: 1 };
+    state.screen.shiftLight = normalizeShiftLight(state.screen.shiftLight);
     // As the firmware: a custom page is stored normalized (unknown items dropped).
     for (const page of state.screen.pages) {
       if (page.custom) page.custom = normalizeCustom(page.custom, screenInfo());

@@ -7,6 +7,7 @@
 #include "app/runtime.h"
 #include "dashcore/alerts.h"
 #include "dashcore/layout.h"
+#include "dashcore/shift_light.h"
 #include "dashcore/value_smoother.h"
 #include "display_driver.h"
 #include "widgets/clock_widget.h"
@@ -21,6 +22,10 @@
 // A custom page (layout "custom") places its items itself, and may have a clock. Items that
 // overlap form a group with one canvas: when one of them changes, all of them are drawn into the canvas
 // in their order (later on top, backgrounds see-through) and the canvas is pushed.
+//
+// The shift lights (display.json "shiftLight") are dots along the top edge, on every page.
+// A dot that overlaps a widget joins its group and is drawn on top of it; a dot that is off
+// draws nothing, so it hides nothing.
 class LayoutEngine {
 public:
     bool begin(DisplayDriver& display);
@@ -49,20 +54,36 @@ private:
     struct Group {
         lgfx::LGFX_Sprite canvas;
         Rect area;
-        std::vector<int> members;  // in drawing order: index in items_, kStatusMember, kClockMember
+        std::vector<int> members;  // in drawing order: index in items_, or a member constant
         bool dirty = true;
+    };
+
+    struct Dot {
+        Rect area;                 // shiftDotRect, shifted with the picture
+        int16_t cx = 0, cy = 0;    // centre, relative to `area`
+        int16_t r = 0;
+        uint16_t color = 0;
+        bool lit = false;
+        Group* group = nullptr;
     };
 
     static constexpr int kStatusMember = -1;
     static constexpr int kClockMember = -2;
+    static constexpr int kFirstDotMember = -10;  // dot i is kFirstDotMember - i
+    static bool isDot(int member) { return member <= kFirstDotMember; }
+    static size_t dotIndex(int member) { return size_t(kFirstDotMember - member); }
 
     void rebuild();
-    bool buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy);
+    void buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy, std::vector<Rect>& rects,
+                     std::vector<int>& members);
+    void addShiftLights(int16_t dx, int16_t dy, std::vector<Rect>& rects, std::vector<int>& members);
+    bool compose(const std::vector<Rect>& rects, const std::vector<int>& members);
     Item* addItem(const dash::AssignedValue& a, const Rect& r, dash::WidgetKind kind, bool bar,
                   float barMin, float barMax);
     void drawGroups();
     void updateStatus(uint32_t nowMs, bool force);
     void updateClock(bool force);
+    void updateShiftLights(uint32_t nowMs, bool force);
 
     DisplayDriver* display_ = nullptr;
     std::shared_ptr<const app::Runtime> rt_;
@@ -78,6 +99,11 @@ private:
     bool clockSeconds_ = false;
     bool clockHour12_ = false;
     uint16_t clockColor_ = 0xFFFF;
+    dash::ShiftLight shiftLight_;
+    int rpmSlot_ = -1;             // catalog slot of the RPM channel, -1: no shift lights
+    std::vector<Dot> dots_;
+    lgfx::LGFX_Sprite dotSprite_;  // draws the dots that overlap nothing, one at a time
+    bool dotSpriteOk_ = false;
     dash::AlertEvaluator alerts_;
     std::vector<int> alertSlots_;  // per display.json value: catalog slot, -1 without rules
     uint16_t themeBg_ = 0;

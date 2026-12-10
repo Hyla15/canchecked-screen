@@ -381,6 +381,18 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     int refresh = root["refresh"] | int(kRefreshDefault);
     cfg.refresh = uint8_t(refresh < 0 ? 0 : (refresh > kRefreshMax ? kRefreshMax : refresh));
 
+    JsonObjectConst shift = root["shiftLight"];
+    if (!shift.isNull()) {
+        cfg.shiftLight.enabled = jsonFlag(shift["enabled"], false);
+        const double rpm = jsonNumber(shift["rpm"], kShiftRpmDefault);
+        const double clamped = std::fmax(kShiftRpmMin, std::fmin(kShiftRpmMax, rpm));
+        if (clamped != rpm) {
+            warnings.push_back("display.json: shiftLight.rpm must be " + std::to_string(kShiftRpmMin) + " to " +
+                               std::to_string(kShiftRpmMax));
+        }
+        cfg.shiftLight.rpm = int(std::lround(clamped));
+    }
+
     JsonObjectConst theme = root["theme"];
     struct {
         const char* key;
@@ -476,6 +488,9 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     theme["label"] = colorText(cfg.theme.label);
     theme["unit"] = colorText(cfg.theme.unit);
     theme["bar"] = colorText(cfg.theme.bar);
+    JsonObject shift = doc["shiftLight"].to<JsonObject>();
+    shift["enabled"] = cfg.shiftLight.enabled;
+    shift["rpm"] = cfg.shiftLight.rpm;
     std::string out;
     serializeJsonPretty(doc, out);
     out.push_back('\n');
