@@ -9,7 +9,7 @@
 // Current meaning:
 //   Left / Right  previous / next page (wraps around)
 //   Up / Down     brighter / darker
-//   Click         reserved (alerts and a menu will use it)
+//   Click         stop the flashing of active alerts (a menu may use it later)
 
 namespace dash {
 

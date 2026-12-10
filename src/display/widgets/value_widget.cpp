@@ -61,6 +61,14 @@ bool ValueWidget::setColors(uint16_t valueColor, uint16_t background) {
     return true;
 }
 
+bool ValueWidget::setAlertText(const char* text) {
+    const char* t = text ? text : "";
+    if (std::strncmp(t, alertText_, sizeof alertText_ - 1) == 0) return false;
+    std::strncpy(alertText_, t, sizeof alertText_ - 1);
+    alertText_[sizeof alertText_ - 1] = '\0';
+    return true;
+}
+
 bool ValueWidget::allocate() {
     if (display_ == nullptr || area_.empty()) return false;
     // Internal RAM is kept for Wi-Fi and the web server: only tiny sprites go there. PSRAM is
@@ -130,13 +138,22 @@ void ValueWidget::render(const char* text, bool fresh, int16_t barPx) {
     const int16_t labelH = int16_t(area_.h * style_.labelHeightFrac);
     const int16_t w = area_.w;
 
-    // Label row
-    if (label_[0]) {
+    // Label row; an alert's text takes its place, in the number's colour.
+    const bool alertText = alertText_[0] != '\0';
+    const char* label = alertText ? alertText_ : label_;
+    if (label[0]) {
         sprite_.setFont(style_.labelFont);
-        sprite_.setTextSize(labelScale_);
-        sprite_.setTextColor(style_.labelColor);
+        float scale = labelScale_;
+        sprite_.setTextSize(scale);
+        const int32_t tw = sprite_.textWidth(label);
+        const float room = w * 0.92f;
+        if (tw > room) {  // a long alert text: smaller rather than cut off
+            scale *= room / float(tw);
+            sprite_.setTextSize(scale);
+        }
+        sprite_.setTextColor(alertText ? style_.valueColor : style_.labelColor);
         sprite_.setTextDatum(lgfx::textdatum_t::middle_center);
-        sprite_.drawString(label_, w / 2, labelH / 2);
+        sprite_.drawString(label, w / 2, labelH / 2);
     }
 
     // Value + unit, centred together, sharing a baseline.

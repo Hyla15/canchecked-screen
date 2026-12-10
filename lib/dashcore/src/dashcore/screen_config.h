@@ -26,15 +26,32 @@ enum class AlertStyle : uint8_t {
 const char* alertStyleName(AlertStyle s);
 bool alertStyleFromName(const char* name, AlertStyle& out);
 
-// One alert rule of a value: active while the value is above (or below) the limit.
+enum class AlertWhen : uint8_t {
+    Above,  // value >= limit
+    Below,  // value <= limit
+    Bit,    // bit `bit` of the value is 1 (bit masks such as EPS_Ev_Msk)
+};
+
+const char* alertWhenName(AlertWhen w);
+
+// One alert rule of a value.
 struct AlertRule {
-    bool above = true;  // true: value >= limit; false: value <= limit
-    float limit = 0.0f;
+    AlertWhen when = AlertWhen::Above;
+    float limit = 0.0f;  // Above and Below
     AlertStyle style = AlertStyle::Number;
     uint32_t color = 0xFF0000;  // 0xRRGGBB
+    uint8_t bit = 0;            // Bit: 0..31
+    std::string text;           // optional: shown instead of the label while active
+
+    bool operator==(const AlertRule& o) const {
+        return when == o.when && limit == o.limit && style == o.style && color == o.color &&
+               bit == o.bit && text == o.text;
+    }
+    bool operator!=(const AlertRule& o) const { return !(*this == o); }
 };
 
 constexpr size_t kMaxAlertsPerValue = 4;
+constexpr size_t kMaxAlertText = 20;  // bytes (UTF-8)
 
 struct ScreenValue {
     std::string key;    // ValueSource key: "rpm", "768:RPM", "x419360254:Name"

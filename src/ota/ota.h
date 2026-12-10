@@ -2,8 +2,15 @@
 
 #include <ArduinoJson.h>
 #include <esp_http_server.h>
+#include <esp_ota_ops.h>
 
 #include <cstdint>
+#include <memory>
+#include <string>
+
+namespace dash {
+class FirmwareChecker;
+}
 
 // Firmware updates with rollback.
 //
@@ -33,5 +40,45 @@ void describe(JsonObject out);
 void clearLast();
 
 bool uploading();
+
+// One update at a time, uploaded or downloaded. claim() returns false while another runs.
+bool claim();
+void release();
+
+// Writes a firmware image into the free slot and checks it as it arrives. Used by the
+// upload and by the online update. Destroying an unfinished installer changes nothing.
+class Installer {
+public:
+    Installer();
+    ~Installer();
+
+    // Opens the free slot for an image of `size` bytes. False: see error() and status().
+    bool begin(size_t size);
+    // False: refused or a flash error; the slot is released, see error().
+    bool write(const uint8_t* data, size_t len);
+    // Final checks, then selects the new firmware for the next start and records it so the
+    // result is shown after the restart. False: nothing changed, see error().
+    bool finish();
+
+    const std::string& error() const { return error_; }
+    const char* status() const { return status_; }  // HTTP status for the error
+    const std::string& version() const { return version_; }
+    size_t written() const { return written_; }
+
+private:
+    bool fail(const char* status, const std::string& message);
+
+    std::unique_ptr<dash::FirmwareChecker> checker_;
+    const esp_partition_t* part_ = nullptr;
+    esp_ota_handle_t handle_ = 0;
+    bool open_ = false;
+    size_t written_ = 0;
+    std::string error_;
+    const char* status_ = "400 Bad Request";
+    std::string version_;
+};
+
+// Restart delay after a successful install, so the answer reaches the browser first.
+constexpr uint32_t kRestartDelayMs = 2000;
 
 }  // namespace ota

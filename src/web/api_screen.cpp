@@ -84,6 +84,11 @@ esp_err_t getCatalog(httpd_req_t* req) {
         o["decimals"] = e.decimals;
         o["available"] = e.available;
         o["channel"] = e.source.kind == dash::ValueSource::Kind::Channel;
+        if (!e.signal.signal.empty()) {  // lets the page find bit names in signals.json
+            o["msg"] = e.signal.msg;
+            o["ext"] = e.signal.ext;
+            o["signal"] = e.signal.signal;
+        }
     }
     JsonArray channels = doc["channels"].to<JsonArray>();
     for (size_t i = 0; i < dash::kChannelCount; ++i) {

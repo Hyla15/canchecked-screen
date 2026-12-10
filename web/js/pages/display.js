@@ -8,7 +8,8 @@ import {
   ask, debounce, field, h, replace, segmented, svg, switchRow,
 } from '../ui.js';
 import {
-  ALERT_STYLES, MAX_ALERTS, addAlert, alertSummary, removeAlert, setAlert,
+  ALERT_STYLES, MAX_ALERTS, MAX_ALERT_TEXT, addAlert, alertSummary, bitNames, findSignalDef, removeAlert,
+  setAlert,
 } from '../model/screen.js';
 import {
   DEFAULT_THEME, MAX_PAGES, REFRESH_MAX, addPage, addValue, addableValues, canonical, clampRefresh,
@@ -492,17 +493,60 @@ export async function mount(view, ctx) {
     const d = st.draft;
     const box = h('div', { class: 'stack' });
     const edited = () => changed({ pages: false, editor: false });
+    // Bit names from the DBC (signals.json), for bit masks such as EPS_Ev_Msk.
+    const entry = st.cat?.values?.find((c) => c.key === d.values[i]?.key);
+    let names = {};
+    if (entry && entry.signal) {
+      if (st.signals) names = bitNames(findSignalDef(st.signals, entry));
+      else loadSignals().then(() => { names = bitNames(findSignalDef(st.signals, entry)); draw(); });
+    }
     const draw = () => {
       const v = d.values[i];
       const list = (v && v.alerts) || [];
+      const hasNames = Object.keys(names).length > 0;
       replace(box,
         h('h3', null, 'Alerts'),
-        list.length ? null : h('p', { class: 'small muted' }, 'Colour the number, colour the background, or flash the whole screen when this value is too high or too low.'),
+        list.length ? null : h('p', { class: 'small muted' }, hasNames
+          ? 'Colour the number, colour the background, or flash the whole screen when one of these bits is on, or when the value is too high or too low.'
+          : 'Colour the number, colour the background, or flash the whole screen when this value is too high or too low.'),
         list.map((a, j) => {
-          const when = h('select', { 'aria-label': 'When', onchange: () => { setAlert(d, i, j, 'when', when.value); edited(); } },
-            h('option', { value: 'above', selected: a.when !== 'below' }, 'Above'),
-            h('option', { value: 'below', selected: a.when === 'below' }, 'Below'));
-          const limit = h('input', {
+          const when = h('select', {
+            'aria-label': 'When',
+            onchange: () => {
+              setAlert(d, i, j, 'when', when.value);
+              // A bit with a name from the DBC: that name is a good alert text.
+              if (when.value === 'bit' && !a.text && names[0]) setAlert(d, i, j, 'text', names[0]);
+              edited();
+              draw();
+            },
+          },
+          h('option', { value: 'above', selected: a.when === 'above' || !a.when }, 'Above'),
+          h('option', { value: 'below', selected: a.when === 'below' }, 'Below'),
+          h('option', { value: 'bit', selected: a.when === 'bit' }, 'Bit is on'));
+          const textInput = h('input', {
+            type: 'text', value: a.text || '', maxLength: MAX_ALERT_TEXT, placeholder: 'Text on the screen (optional)',
+            'aria-label': 'Text on the screen', autocapitalize: 'characters',
+            oninput: () => { setAlert(d, i, j, 'text', textInput.value); edited(); },
+          });
+          let target;
+          if (a.when === 'bit') {
+            target = hasNames
+              ? h('select', {
+                'aria-label': 'Bit',
+                onchange: () => {
+                  const old = names[a.bit];
+                  setAlert(d, i, j, 'bit', target.value);
+                  if (!a.text || a.text === old) { setAlert(d, i, j, 'text', names[a.bit] || ''); textInput.value = a.text || ''; }
+                  edited();
+                },
+              }, Array.from({ length: 32 }, (_, b) => b).filter((b) => names[b] || b === a.bit)
+                .map((b) => h('option', { value: String(b), selected: b === a.bit }, names[b] ? `${b}: ${names[b]}` : `Bit ${b}`)))
+              : h('input', {
+                type: 'number', min: 0, max: 31, step: 1, value: String(a.bit ?? 0), 'aria-label': 'Bit number (0 to 31)',
+                oninput: () => { const ok = setAlert(d, i, j, 'bit', target.value); target.style.outline = ok ? '' : '2px solid var(--danger)'; if (ok) edited(); },
+              });
+          }
+          const limit = a.when === 'bit' ? null : h('input', {
             type: 'number', step: 'any', value: String(a.limit), 'aria-label': 'Limit',
             oninput: () => {
               const ok = setAlert(d, i, j, 'limit', limit.value);
@@ -515,13 +559,16 @@ export async function mount(view, ctx) {
           const color = h('input', { type: 'color', value: (a.color || '#FF0000').toLowerCase(), 'aria-label': 'Alert colour',
             oninput: () => { setAlert(d, i, j, 'color', color.value); edited(); } });
           return h('div', { class: 'alert-rule' },
-            h('div', { class: 'row' }, when, limit, unit ? h('span', { class: 'muted' }, unit) : null),
+            a.when === 'bit'
+              ? [h('div', { class: 'row' }, when), h('div', { class: 'row' }, target)]  // bit names need the width
+              : h('div', { class: 'row' }, when, limit, unit ? h('span', { class: 'muted' }, unit) : null),
             h('div', { class: 'row' }, style),
+            h('div', { class: 'row' }, textInput),
             h('div', { class: 'row' }, color, h('span', { class: 'grow small muted' }, 'Colour'),
               h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
         }),
         list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
-        list.length ? h('p', { class: 'small muted' }, 'Works on every page, whichever page is shown. An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. When several alerts are on, the strongest wins: flash, then background, then number.') : null,
+        list.length ? h('p', { class: 'small muted' }, 'Works on every page, whichever page is shown. An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. When several alerts are on, the strongest wins: flash, then background, then number. A click on the knob (or the middle button on the Live tab) stops the flashing until the alert is over. The text replaces the label while the alert is on.') : null,
         v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
     };
     draw();

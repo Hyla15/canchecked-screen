@@ -244,7 +244,14 @@ If the file is missing, the defaults apply.
   - The big value is never averaged.
 - **`theme`:** colours as `#RRGGBB` (shown as RGB565 on the screen).
 - **`alerts`** (per value, at most 4):
-  `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`.
+  `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`,
+  or for one bit of a bit mask such as `EPS_Ev_Msk`:
+  `{"when": "bit", "bit": 1, "style": "flash", "color": "#FF0000", "text": "OIL PRESSURE"}`.
+  - `above` / `below`: on while the value is at or above (below) `limit`.
+  - `bit` (0–31): on while that bit of the value is 1. The Display tab names the bits from
+    the DBC (the signal's `bits` in `signals.json`, or a value table of powers of two).
+  - `text` (optional, at most 20 bytes): shown instead of the value's label while the alert
+    is on, in the alert colour.
   - `number`: the number turns that colour.
   - `background`: the background of that value turns that colour.
   - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page.
@@ -254,8 +261,13 @@ If the file is missing, the defaults apply.
   - An alert stays on for 1 s after the value is back, against flicker.
   - Missing data or a value that is switched off never alerts.
   - Alerts react to the raw readings, not to the averaged ones (see `refresh`).
+  - A click on the knob (or the middle button on the Live tab) stops the flashing of the
+    alerts that are on. They stay visible as a coloured background until they end; an
+    alert that comes back later flashes again.
 - **Pages:** at most 8; more are ignored with a warning.
 - **Compatibility:** `saved`, `refresh`, `theme` and `alerts` are optional and the schema stays 1.
+  Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
+  it with a warning.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update
   keeps working.
 

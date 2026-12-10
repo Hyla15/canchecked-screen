@@ -30,9 +30,13 @@ Nothing needs internet: the page is built into the firmware.
 | Tab | What it does |
 |---|---|
 | **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob, CAN status, demo values. |
-| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). The value list (on/off, label, unit, decimals, order) with alerts per value: number in colour, background in colour, or the whole screen flashing. Refresh speed 0–10, colours, pixel shift, brightness, rotation. Edits stay a draft until Save, also across a reload. |
-| **Network** | Optional home network or phone hotspot, for updates from the internet later (phase 3B). Settings of the dashboard's own Wi-Fi. |
-| **Update** | Install `firmware.bin` (from `.pio/build/dash/`). The file is checked first; a new firmware that does not start properly is rolled back by itself. |
+| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). The value list (on/off, label, unit, decimals, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC); number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Refresh speed 0–10, colours, pixel shift, brightness, rotation. Edits stay a draft until Save, also across a reload. |
+| **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
+| **Network** | Optional home network or phone hotspot, for updates from the internet. Settings of the dashboard's own Wi-Fi. |
+| **Update** | With internet: the dashboard finds new releases on GitHub by itself and installs one after two confirmations. Without: install `firmware.bin` from the phone. Both are checked first; a new firmware that does not start properly is rolled back by itself. |
+
+A click on the knob (or the middle button on the Live tab) stops a flashing alert; the value
+keeps its alert colour until the alert is over.
 
 **Refresh speed** applies to the small values:
 - 0 shows a new number every 2 s;
@@ -62,6 +66,11 @@ npm test                        # JS tests: DBC parser, decoder, profile, web mo
 node tools/mock_server.mjs      # the web interface at http://localhost:8466/ without hardware
 node tools/make_profile.mjs     # regenerate profiles/me442 from the DBC
 ```
+
+**Releases:** push a version tag, e.g. `git tag v0.4.0 && git push origin v0.4.0`. GitHub
+Actions (`.github/workflows/release.yml`) runs the tests, builds the firmware with that
+version and publishes `firmware.bin` as a release; dashboards with internet offer it on the
+Update tab. Online updates need the repository to be public.
 
 The firmware build embeds `profiles/` and the gzipped `web/` via `tools/embed_assets.py`
 (generated into `src/generated/`, not in git). The C++ and JS decoders are both checked against the

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <dashcore/firmware_check.h>
+#include <dashcore/release_info.h>
 
 using namespace dash;
 
@@ -125,6 +126,74 @@ void test_parse_firmware_id() {
     TEST_ASSERT_EQUAL_STRING("chip id 77", chipName(77).c_str());
 }
 
+void test_compare_versions() {
+    TEST_ASSERT_EQUAL(0, dash::compareVersions("0.3.0", "v0.3.0"));
+    TEST_ASSERT_EQUAL(1, dash::compareVersions("0.4.0", "0.3.9"));
+    TEST_ASSERT_EQUAL(1, dash::compareVersions("0.10.0", "0.9.0"));  // numbers, not text
+    TEST_ASSERT_EQUAL(-1, dash::compareVersions("0.3.0-dev", "0.3.0"));
+    TEST_ASSERT_EQUAL(1, dash::compareVersions("0.3.1", "0.3.0-dev"));
+    TEST_ASSERT_EQUAL(-1, dash::compareVersions("0.3.0-rc1", "0.3.0-rc2"));
+    TEST_ASSERT_EQUAL(0, dash::compareVersions("1.2", "1.2.0"));
+}
+
+// A shortened answer of GET /repos/{owner}/{repo}/releases/latest.
+static const char* kRelease = R"({
+  "url": "https://api.github.com/repos/o/r/releases/1", "tag_name": "v0.4.0", "name": "Sniffer and online updates",
+  "draft": false, "prerelease": false, "published_at": "2026-12-10T20:15:00Z",
+  "author": {"login": "someone", "id": 1},
+  "assets": [
+    {"name": "firmware.elf", "size": 9000000, "browser_download_url": "https://github.com/o/r/releases/download/v0.4.0/firmware.elf",
+     "uploader": {"login": "github-actions[bot]"}},
+    {"name": "firmware.bin", "size": 1572864, "digest": "sha256:00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF",
+     "browser_download_url": "https://github.com/o/r/releases/download/v0.4.0/firmware.bin", "uploader": {"login": "github-actions[bot]"}}
+  ],
+  "body": "## What is new\n- CAN sniffer\n- Updates from GitHub"
+})";
+
+void test_parse_release() {
+    dash::ReleaseInfo r;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(dash::parseRelease(kRelease, strlen(kRelease), r, err), err.c_str());
+    TEST_ASSERT_EQUAL_STRING("0.4.0", r.version.c_str());
+    TEST_ASSERT_EQUAL_STRING("Sniffer and online updates", r.name.c_str());
+    TEST_ASSERT_EQUAL_STRING("firmware.bin", r.assetName.c_str());
+    TEST_ASSERT_EQUAL_UINT32(1572864, r.assetSize);
+    TEST_ASSERT_EQUAL_STRING("https://github.com/o/r/releases/download/v0.4.0/firmware.bin", r.assetUrl.c_str());
+    TEST_ASSERT_TRUE(r.hasDigest);
+    TEST_ASSERT_EQUAL_HEX8(0x00, r.sha256[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x11, r.sha256[1]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, r.sha256[31]);
+    TEST_ASSERT_TRUE(r.notes.find("CAN sniffer") != std::string::npos);
+    TEST_ASSERT_EQUAL_STRING("2026-12-10T20:15:00Z", r.published.c_str());
+}
+
+void test_parse_release_problems() {
+    dash::ReleaseInfo r;
+    std::string err;
+    const char* noBin = R"({"tag_name":"v0.4.0","assets":[{"name":"notes.txt","size":3,"browser_download_url":"https://x/y"}]})";
+    TEST_ASSERT_FALSE(dash::parseRelease(noBin, strlen(noBin), r, err));
+    TEST_ASSERT_TRUE(err.find("no firmware.bin") != std::string::npos);
+    const char* twoBins = R"({"tag_name":"v0.4.0","assets":[{"name":"a.bin","size":3,"browser_download_url":"https://x/a"},{"name":"b.bin","size":3,"browser_download_url":"https://x/b"}]})";
+    TEST_ASSERT_FALSE(dash::parseRelease(twoBins, strlen(twoBins), r, err));
+    const char* oneBin = R"({"tag_name":"0.4.1","assets":[{"name":"canchecked-screen.bin","size":3,"browser_download_url":"https://x/a","digest":"sha1:abc"}]})";
+    TEST_ASSERT_TRUE(dash::parseRelease(oneBin, strlen(oneBin), r, err));
+    TEST_ASSERT_EQUAL_STRING("0.4.1", r.version.c_str());
+    TEST_ASSERT_FALSE(r.hasDigest);
+    const char* badTag = R"({"tag_name":"latest","assets":[]})";
+    TEST_ASSERT_FALSE(dash::parseRelease(badTag, strlen(badTag), r, err));
+    const char* quoteTag = R"({"tag_name":"v1.0"<b>","assets":[{"name":"firmware.bin","size":3,"browser_download_url":"https://x/a"}]})";
+    TEST_ASSERT_FALSE(dash::parseRelease(quoteTag, strlen(quoteTag), r, err));
+    const char* http = R"({"tag_name":"v1.0.0","assets":[{"name":"firmware.bin","size":3,"browser_download_url":"http://x/a"}]})";
+    TEST_ASSERT_FALSE(dash::parseRelease(http, strlen(http), r, err));  // https only
+    TEST_ASSERT_FALSE(dash::parseRelease("not json", 8, r, err));
+
+    std::string longBody(3000, 'x');
+    std::string json = std::string(R"({"tag_name":"v1.0.0","body":")") + longBody +
+                       R"(","assets":[{"name":"firmware.bin","size":3,"browser_download_url":"https://x/a"}]})";
+    TEST_ASSERT_TRUE(dash::parseRelease(json.data(), json.size(), r, err));
+    TEST_ASSERT_TRUE(r.notes.size() <= dash::kMaxReleaseNotes + 3);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_accepts_dashboard_firmware_in_any_chunk_size);
@@ -134,5 +203,8 @@ int main(int, char**) {
     RUN_TEST(test_rejects_other_hardware);
     RUN_TEST(test_skips_lone_prefix_and_partial_matches);
     RUN_TEST(test_parse_firmware_id);
+    RUN_TEST(test_compare_versions);
+    RUN_TEST(test_parse_release);
+    RUN_TEST(test_parse_release_problems);
     return UNITY_END();
 }

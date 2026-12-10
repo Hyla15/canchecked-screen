@@ -141,3 +141,34 @@ test('alerts per value', async () => {
   for (let i = 0; i < MAX_ALERTS; i++) assert.ok(removeAlert(cfg, 1, 0));
   assert.equal(cfg.values[1].alerts, undefined, 'no empty list left in display.json');
 });
+
+test('bit alerts, alert text and DBC bit names', async () => {
+  const { addAlert, setAlert, alertSummary, bitNames, findSignalDef, truncateUtf8 } = await import('../../web/js/model/screen.js');
+  const { readFileSync } = await import('node:fs');
+  const cfg = config();
+  addAlert(cfg, 0);
+  assert.ok(setAlert(cfg, 0, 0, 'when', 'bit'));
+  assert.deepEqual(cfg.values[0].alerts[0], { when: 'bit', bit: 0, style: 'number', color: '#FF0000' });
+  assert.ok(setAlert(cfg, 0, 0, 'bit', '6'));
+  assert.equal(setAlert(cfg, 0, 0, 'bit', '32'), false);
+  assert.ok(setAlert(cfg, 0, 0, 'text', '  Overboost  '));
+  assert.equal(alertSummary(cfg.values[0].alerts), 'Overboost (bit 6)');
+  assert.ok(setAlert(cfg, 0, 0, 'when', 'above'));
+  assert.equal(cfg.values[0].alerts[0].bit, undefined);
+  assert.equal(cfg.values[0].alerts[0].limit, 0);
+  assert.ok(setAlert(cfg, 0, 0, 'text', ''));
+  assert.equal(cfg.values[0].alerts[0].text, undefined);
+  assert.equal(truncateUtf8('Öltemperatur zu hoch!', 20), 'Öltemperatur zu hoc'); // Ö is 2 bytes
+  assert.equal(new TextEncoder().encode(truncateUtf8('ééééééééééé', 20)).length, 20);
+
+  // The ME442 profile: EPS_Ev_Msk lists its bits in the DBC comment (signals.json `bits`).
+  const signals = JSON.parse(readFileSync(new URL('../../profiles/me442/signals.json', import.meta.url), 'utf8'));
+  const def = findSignalDef(signals, { msg: 773, ext: false, signal: 'EPS_Ev_Msk' });
+  assert.ok(def, 'EPS_Ev_Msk is in the profile');
+  const names = bitNames(def);
+  assert.equal(names[0], 'Oil Temperature');
+  assert.equal(names[1], 'Oil Pressure');
+  assert.equal(names[6], 'Overboost');
+  assert.deepEqual(bitNames({ values: { 1: 'Fan', 4: 'Pump', 3: 'not a bit' }, bits: { 2: 'Pump 2', 40: 'too high' } }), { 0: 'Fan', 2: 'Pump 2' });
+  assert.equal(findSignalDef(signals, { msg: 1, ext: false, signal: 'x' }), null);
+});

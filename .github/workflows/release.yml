@@ -1,0 +1,72 @@
+# Builds the dashboard firmware for a version tag and publishes it as a GitHub release.
+# The dashboard's online update (Update tab) installs firmware.bin of the latest release.
+#
+#   git tag v0.4.0 && git push origin v0.4.0
+#
+# A tag with a suffix (v0.4.0-rc1) becomes a pre-release, which dashboards do not offer.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write  # create the release
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Version from the tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not a version such as v0.4.0"
+            exit 1
+          fi
+          echo "FW_VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Tests
+        run: |
+          npm test
+          pio test -e native
+
+      - name: Build
+        run: pio run -e dash
+
+      - name: Check the firmware says this version
+        run: |
+          grep -a -q "#CANDASH-FW#app=canchecked-screen;hw=esp32s3-16mb;ver=${FW_VERSION};" .pio/build/dash/firmware.bin
+          cp .pio/build/dash/firmware.bin firmware.bin
+          sha256sum firmware.bin
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          [[ "$FW_VERSION" == *-* ]] && pre="--prerelease"
+          gh release create "$GITHUB_REF_NAME" firmware.bin \
+            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $pre

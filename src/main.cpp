@@ -13,6 +13,7 @@
 #include "app/runtime.h"
 #include "config/device_config.h"
 #include "input/nav_input.h"
+#include "ota/online_update.h"
 #include "ota/ota.h"
 #include "storage/profile_store.h"
 #include "tasks/tasks.h"
@@ -85,6 +86,7 @@ void setup() {
     printBootReport(cfg, fsOk);
     loadProfile(fsOk);
     ota::begin();
+    online::begin();
 
     tasks::startSerialLog();
     tasks::startCan();

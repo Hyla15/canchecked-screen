@@ -214,13 +214,28 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 }
                 AlertRule r;
                 const char* when = a["when"] | "above";
-                r.above = std::strcmp(when, "below") != 0;
-                if (!a["limit"].is<float>() || !alertStyleFromName(a["style"] | "", r.style)) {
+                r.when = std::strcmp(when, "below") == 0 ? AlertWhen::Below
+                         : std::strcmp(when, "bit") == 0 ? AlertWhen::Bit
+                                                          : AlertWhen::Above;
+                const bool hasTarget = r.when == AlertWhen::Bit
+                                           ? (a["bit"].is<int>() && a["bit"].as<int>() >= 0 && a["bit"].as<int>() <= 31)
+                                           : a["limit"].is<float>();
+                if (!hasTarget || !alertStyleFromName(a["style"] | "", r.style)) {
                     warnings.push_back("display.json: an alert of " + v.key + " is incomplete and ignored");
                     continue;
                 }
-                r.limit = a["limit"].as<float>();
-                if (!std::isfinite(r.limit)) continue;
+                if (r.when == AlertWhen::Bit) {
+                    r.bit = uint8_t(a["bit"].as<int>());
+                } else {
+                    r.limit = a["limit"].as<float>();
+                    if (!std::isfinite(r.limit)) continue;
+                }
+                r.text = a["text"] | "";
+                if (r.text.size() > kMaxAlertText) {
+                    size_t cut = kMaxAlertText;
+                    while (cut > 0 && (static_cast<unsigned char>(r.text[cut]) & 0xC0) == 0x80) --cut;  // whole UTF-8 characters
+                    r.text.resize(cut);
+                }
                 if (!a["color"].isNull() && !parseColor(a["color"], r.color)) {
                     warnings.push_back("display.json: an alert colour of " + v.key + " is not #RRGGBB");
                 }
@@ -286,6 +301,15 @@ const char* alertStyleName(AlertStyle s) {
     return "number";
 }
 
+const char* alertWhenName(AlertWhen w) {
+    switch (w) {
+        case AlertWhen::Above: return "above";
+        case AlertWhen::Below: return "below";
+        case AlertWhen::Bit: return "bit";
+    }
+    return "above";
+}
+
 bool alertStyleFromName(const char* name, AlertStyle& out) {
     if (name == nullptr) return false;
     for (AlertStyle s : {AlertStyle::Number, AlertStyle::Background, AlertStyle::Flash}) {
@@ -312,10 +336,12 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
             JsonArray alerts = o["alerts"].to<JsonArray>();
             for (const AlertRule& r : v.alerts) {
                 JsonObject a = alerts.add<JsonObject>();
-                a["when"] = r.above ? "above" : "below";
-                a["limit"] = r.limit;
+                a["when"] = alertWhenName(r.when);
+                if (r.when == AlertWhen::Bit) a["bit"] = r.bit;
+                else a["limit"] = r.limit;
                 a["style"] = alertStyleName(r.style);
                 a["color"] = colorText(r.color);
+                if (!r.text.empty()) a["text"] = r.text;
             }
         }
     }

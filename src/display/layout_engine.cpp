@@ -168,7 +168,7 @@ void LayoutEngine::update(uint32_t nowMs) {
             }
         }
         if (value == bg) value = bg == item->baseValue ? uint16_t(~bg) : item->baseValue;  // stay readable
-        const bool recolor = item->widget.setColors(value, bg);
+        const bool recolor = item->widget.setColors(value, bg) | item->widget.setAlertText(a.active ? a.text : nullptr);
         const bool due = item->smoother.feed(app::values.read(item->slot, nowMs, app::kStaleAfterMs), nowMs);
         if (due || force || recolor) item->widget.update(item->smoother.shown(), force || recolor);
     }

@@ -1,0 +1,193 @@
+// CAN sniffer: the last frame of every CAN ID on the bus, with its rate, and the signals
+// of that message decoded with the profile's signals.json. Bytes that changed since the
+// previous look light up for a moment.
+
+import { api } from '../api.js';
+import { decodeSignal, hexToBytes } from '../dbc/decode.js';
+import { bitNames } from '../model/screen.js';
+import { h, replace, switchRow } from '../ui.js';
+
+const POLL_MS = 300;
+const STALE_MS = 2000;   // no frame for this long: shown dimmed
+const CHANGED_MS = 1000; // how long a changed byte stays lit
+
+// At most three decimals, without trailing zeros: 85.3, 14.65, 2000.
+export function numText(v) {
+  return Number.isFinite(v) ? String(Number(v.toFixed(3))) : '--';
+}
+
+export function idText(id, ext) {
+  return ext ? `0x${id.toString(16).toUpperCase().padStart(8, '0')}` : `0x${id.toString(16).toUpperCase().padStart(3, '0')}`;
+}
+
+// Decoded signals of one frame: [{ name, value, unit, text }]. `text` names the active
+// bits of a bit mask or the value-table entry, when the DBC has them.
+export function decodeFrame(message, bytes, dlc) {
+  if (!message) return [];
+  const out = [];
+  for (const sig of message.signals || []) {
+    if (sig.mux && sig.mux.switch !== undefined) {
+      const sw = message.signals.find((s) => s.name === sig.mux.switch);
+      if (!sw || decodeSignal(bytes, dlc, sw) !== sig.mux.value) continue;
+    }
+    const value = decodeSignal(bytes, dlc, sig);
+    if (value === null) continue;
+    // Value tables and bit names in a DBC refer to the raw value, before factor and offset.
+    const raw = sig.factor ? Math.round((value - sig.offset) / sig.factor) : value;
+    let text = '';
+    if (sig.values && sig.values[String(raw)] !== undefined) text = sig.values[String(raw)];
+    const names = bitNames(sig);
+    if (Object.keys(names).length && raw >= 0) {
+      const on = Object.keys(names).map(Number).filter((b) => Math.floor(raw / 2 ** b) % 2 === 1);
+      text = on.length ? on.map((b) => names[b]).join(', ') : 'none';
+    }
+    out.push({ name: sig.name, value, unit: sig.unit || '', text });
+  }
+  return out;
+}
+
+export async function mount(view, ctx) {
+  const { toast } = ctx;
+  let signals = null;
+  let paused = false;
+  let filter = '';
+  let unknownOnly = false;
+  let timer = null;
+  let last = null;
+  const open = new Set();        // ids with their signals shown
+  const prev = new Map();        // id -> { bytes, changedAt: [ms per byte] }
+
+  const head = h('section', { class: 'card' });
+  const list = h('section', { class: 'card' });
+  replace(view, head, list);
+
+  try {
+    signals = await api('GET', '/api/signals');
+  } catch (e) {
+    signals = { messages: [] };
+  }
+  const messages = new Map((signals.messages || []).map((m) => [`${m.ext ? 'x' : ''}${m.id}`, m]));
+
+  const pauseBtn = h('button', { class: 'small', onclick: () => { paused = !paused; pauseBtn.textContent = paused ? 'Resume' : 'Pause'; if (!paused) poll(); } }, 'Pause');
+  const resetBtn = h('button', {
+    class: 'small',
+    onclick: async () => {
+      try {
+        await api('POST', '/api/frames/reset');
+        prev.clear();
+        toast('Counters cleared.', 'ok');
+        poll();
+      } catch (e) {
+        toast(e.message, 'bad');
+      }
+    },
+  }, 'Clear counters');
+  const search = h('input', {
+    type: 'search', placeholder: 'Filter: ID or name (e.g. 300, ME1_5, CLT)', 'aria-label': 'Filter',
+    oninput: () => { filter = search.value.trim().toLowerCase(); draw(); },
+  });
+  const summary = h('div', { class: 'small muted' }, 'Waiting for the dashboard…');
+  replace(head,
+    h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'CAN sniffer'), pauseBtn, resetBtn),
+    h('p', { class: 'small muted' }, 'Every CAN ID on the bus with its latest frame. Tap a row for its signals, decoded with the profile. Changed bytes light up. The dashboard only listens: it never sends on the bus.'),
+    search,
+    switchRow('Only IDs that are not in the DBC', unknownOnly, (on) => { unknownOnly = on; draw(); }),
+    summary);
+
+  function matches(f, message) {
+    if (unknownOnly && message) return false;
+    if (!filter) return true;
+    const hex = f.id.toString(16).toLowerCase();
+    const f2 = filter.replace(/^0x/, '');
+    if (hex.includes(f2) || String(f.id) === filter) return true;
+    if (message && message.name.toLowerCase().includes(filter)) return true;
+    return !!message && message.signals.some((s) => s.name.toLowerCase().includes(filter));
+  }
+
+  function bytesView(f, bytes) {
+    const p = prev.get(`${f.ext ? 'x' : ''}${f.id}`);
+    const now = performance.now();
+    return h('span', { class: 'bytes mono' }, Array.from(bytes, (b, i) => h('span', {
+      class: p && now - p.changedAt[i] < CHANGED_MS ? 'byte changed' : 'byte',
+    }, b.toString(16).toUpperCase().padStart(2, '0'))));
+  }
+
+  function draw() {
+    if (!last) return;
+    const shown = [];
+    for (const f of last.frames) {
+      const key = `${f.ext ? 'x' : ''}${f.id}`;
+      const message = messages.get(key);
+      if (!matches(f, message)) continue;
+      const bytes = hexToBytes(f.data);
+      const isOpen = open.has(key);
+      const stale = f.age > STALE_MS;
+      shown.push(h('div', { class: `item frame${stale ? ' stale' : ''}` },
+        h('button', {
+          class: 'frame-row', 'aria-expanded': String(isOpen),
+          onclick: () => { if (open.has(key)) open.delete(key); else open.add(key); draw(); },
+        },
+        h('span', { class: 'fid mono' }, idText(f.id, f.ext)),
+        h('span', { class: 'fname' }, message ? message.name : h('span', { class: 'muted' }, 'unknown')),
+        h('span', { class: 'frate small muted' }, stale ? `${Math.round(f.age / 1000)} s ago` : `${Number(f.hz).toFixed(f.hz < 10 ? 1 : 0)}/s`)),
+        h('div', { class: 'frame-data' }, bytesView(f, bytes), h('span', { class: 'small muted' }, `${f.dlc} B · ${f.n}`)),
+        isOpen ? signalsView(message, bytes, f.dlc) : null));
+    }
+    replace(list,
+      shown.length ? h('div', { class: 'list' }, shown)
+        : h('p', { class: 'muted' }, last.frames.length ? 'No ID matches the filter.' : 'No CAN frames yet. Is the dashboard connected to the car, with the ignition on? The CAN pill at the top shows the bus state.'));
+    const known = last.frames.filter((f) => messages.has(`${f.ext ? 'x' : ''}${f.id}`)).length;
+    summary.textContent = `${last.ids} ID${last.ids === 1 ? '' : 's'} on the bus (${known} in the DBC)`
+      + (last.untracked ? ` · ${last.untracked} frames of IDs that did not fit` : '')
+      + (paused ? ' · paused' : '');
+  }
+
+  function signalsView(message, bytes, dlc) {
+    if (!message) return h('p', { class: 'small muted frame-signals' }, 'This ID is not in the DBC of the profile.');
+    const rows = decodeFrame(message, bytes, dlc);
+    if (!rows.length) return h('p', { class: 'small muted frame-signals' }, 'No signal fits in this frame.');
+    return h('dl', { class: 'kv frame-signals' }, rows.flatMap((r) => [
+      h('dt', null, r.name),
+      h('dd', null, h('span', { class: 'mono' }, `${numText(r.value)}${r.unit ? ` ${r.unit}` : ''}`),
+        r.text ? h('span', { class: 'small muted' }, ` ${r.text}`) : null),
+    ]));
+  }
+
+  function remember(frames) {
+    const now = performance.now();
+    for (const f of frames) {
+      const key = `${f.ext ? 'x' : ''}${f.id}`;
+      const bytes = hexToBytes(f.data);
+      const p = prev.get(key);
+      if (!p) {
+        prev.set(key, { bytes, changedAt: new Array(bytes.length).fill(-Infinity) });
+        continue;
+      }
+      for (let i = 0; i < bytes.length; i++) {
+        if (p.bytes[i] !== bytes[i]) p.changedAt[i] = now;
+      }
+      p.bytes = bytes;
+    }
+  }
+
+  async function poll() {
+    clearTimeout(timer);
+    if (paused) return;
+    if (document.hidden) {
+      timer = setTimeout(poll, 1000);
+      return;
+    }
+    try {
+      const data = await api('GET', '/api/frames');
+      remember(data.frames);
+      last = data;
+      draw();
+    } catch (e) {
+      summary.textContent = `No answer from the dashboard (${e.message}).`;
+    }
+    if (!paused) timer = setTimeout(poll, POLL_MS);
+  }
+
+  poll();
+  return () => { paused = true; clearTimeout(timer); };
+}

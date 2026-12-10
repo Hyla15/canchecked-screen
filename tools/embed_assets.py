@@ -13,6 +13,7 @@
 import gzip
 import hashlib
 import os
+import re
 import time
 
 Import("env")  # noqa: F821  (provided by PlatformIO)
@@ -185,7 +186,26 @@ def render_build_info():
     ])
 
 
+def version_from_environment():
+    # The release workflow builds with FW_VERSION=0.4.0 (from the tag v0.4.0); that version
+    # replaces the one in platformio.ini, so the firmware says what the release says.
+    version = os.environ.get("FW_VERSION", "").strip()
+    if not version:
+        return
+    if not re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,30}", version):
+        raise SystemExit("FW_VERSION %r is not a version such as 0.4.0" % version)
+    # build_flags are turned into defines after the pre scripts, so replace the flag itself.
+    flags = env.get("BUILD_FLAGS", [])  # noqa: F821
+    if isinstance(flags, str):
+        flags = flags.split()
+    flags = [f for f in flags if not f.startswith("-DFW_VERSION=")]
+    flags.append('-DFW_VERSION=\\"%s\\"' % version)
+    env.Replace(BUILD_FLAGS=flags)  # noqa: F821
+    print("Firmware version from FW_VERSION: %s" % version)
+
+
 def main():
+    version_from_environment()
     write_if_changed("seed_profiles.h", render_seeds())
     write_if_changed("web_assets.h", render_web())
     write_if_changed("build_info.h", render_build_info())

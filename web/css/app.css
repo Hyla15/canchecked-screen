@@ -103,7 +103,7 @@ details.card[open] > summary { margin-bottom: 12px; }
 
 label.field { display: block; }
 label.field > span { display: block; font-size: 0.875rem; color: var(--muted); margin-bottom: 6px; }
-input[type="text"], input[type="password"], input[type="number"], select {
+input[type="text"], input[type="password"], input[type="number"], input[type="search"], select {
   width: 100%; min-height: var(--tap);
   padding: 10px 12px;
   background: var(--bg); color: var(--text);
@@ -130,6 +130,7 @@ button, .btn {
   font: inherit; font-weight: 600;
   cursor: pointer; touch-action: manipulation;
 }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 button:active { transform: scale(0.98); }
 button:disabled { opacity: 0.45; cursor: default; transform: none; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
@@ -188,7 +189,25 @@ button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
 /* Alert rules */
 .alert-rule { border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: var(--bg); }
 .alert-rule .row + .row { margin-top: 8px; }
-.alert-rule select, .alert-rule input[type="number"] { width: auto; flex: 1 1 110px; min-width: 0; }
+.alert-rule select, .alert-rule input[type="number"], .alert-rule input[type="text"] { width: auto; flex: 1 1 110px; min-width: 0; }
+
+/* Release notes */
+.notes pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--muted); }
+.notes summary { cursor: pointer; color: var(--accent); }
+
+/* CAN sniffer */
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.frame { padding: 0; }
+.frame.stale { opacity: 0.5; }
+.frame-row { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 0; height: auto; padding: 10px 12px 2px; background: none; border: 0; border-radius: 0; text-align: left; color: var(--text); font-weight: 400; }
+.frame-row .fid { font-weight: 700; }
+.frame-row .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frame-data { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 12px 10px; }
+.bytes { display: flex; gap: 4px; flex-wrap: wrap; }
+.byte { padding: 1px 3px; border-radius: 4px; transition: background-color 0.6s, color 0.6s; }
+.byte.changed { background: rgba(245, 165, 36, 0.28); color: #ffd58a; transition: none; }
+.frame-signals { margin: 0; padding: 0 12px 12px; }
+.frame-signals dd { margin: 0; overflow-wrap: anywhere; }
 
 /* Layout cards with preview */
 .layouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -243,6 +262,8 @@ body.has-savebar { padding-bottom: calc(var(--tabbar) + var(--safe-bottom) + 90p
 }
 .tabbar a svg { width: 24px; height: 24px; }
 .tabbar a.on { color: var(--accent); }
+.tabbar a { position: relative; }
+.tabbar .dot { position: absolute; top: 8px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
 
 /* Toasts and dialogs */
 .toasts { position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 40; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }

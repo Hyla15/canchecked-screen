@@ -10,6 +10,7 @@
 #include "app/firmware_info.h"
 #include "http.h"
 #include "net/wifi_manager.h"
+#include "ota/online_update.h"
 #include "ota/ota.h"
 #include "server.h"
 
@@ -108,7 +109,28 @@ esp_err_t getScan(httpd_req_t* req) {
 esp_err_t getUpdate(httpd_req_t* req) {
     JsonDocument doc;
     ota::describe(doc.to<JsonObject>());
+    online::describe(doc["online"].to<JsonObject>());
     return sendJson(req, doc);
+}
+
+// POST /api/update/check: look for a new release on GitHub now.
+esp_err_t postUpdateCheck(httpd_req_t* req) {
+    std::string error;
+    if (!online::requestCheck(error)) return sendError(req, "409 Conflict", error);
+    return sendOk(req);
+}
+
+// POST /api/update/install {"version":"0.4.0"}: download and install the release that the
+// last check found. The user has agreed twice on the page before this is sent.
+esp_err_t postUpdateInstall(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body, 256)) return ESP_OK;
+    const std::string version = body["version"] | "";
+    std::string error;
+    if (version.empty() || !online::requestInstall(version, error)) {
+        return sendError(req, "409 Conflict", version.empty() ? "Which version?" : error);
+    }
+    return sendOk(req);
 }
 
 esp_err_t deleteUpdateLast(httpd_req_t* req) {
@@ -140,6 +162,8 @@ void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/wifi/scan", HTTP_GET, getScan);
     route(s, "/api/update", HTTP_GET, getUpdate);
     route(s, "/api/update/last", HTTP_DELETE, deleteUpdateLast);
+    route(s, "/api/update/check", HTTP_POST, postUpdateCheck);
+    route(s, "/api/update/install", HTTP_POST, postUpdateInstall);
     route(s, "/api/demo", HTTP_POST, postDemo);
     route(s, "/api/restart", HTTP_POST, postRestart);
 }

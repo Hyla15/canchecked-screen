@@ -16,8 +16,11 @@ The dashboard sends every 100 ms while a page is connected:
 ```json
 {"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845,
  "can": {"state": "running", "kbps": 500, "lo": false, "rx": 123456, "data": true},
- "demo": false, "v": [3150, 88, 14.72, null]}
+ "demo": false, "upd": "0.4.0", "v": [3150, 88, 14.72, null]}
 ```
+
+- `upd`: only present when the dashboard found a newer release online (the page marks the
+  Update tab).
 
 - `v`: one number per catalog slot (`/api/catalog` `values`, same order); `null` means
   missing or stale (older than 500 ms).
@@ -33,7 +36,7 @@ screen turns on again. Three seconds without a message count as a lost connectio
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
+| `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
 | `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). |
 | `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
@@ -44,6 +47,15 @@ screen turns on again. Three seconds without a message count as a lost connectio
 | `GET /api/device` | `brightness`, `rotation` (quarter turns), `width`, `height`, `round`, `panel`. |
 | `PUT /api/device` | `{"brightness": 0-255}` (applied at once, saved after 2 s quiet) and/or `{"rotation": 0-3}`. |
 
+## CAN
+
+| Request | Body / answer |
+|---|---|
+| `GET /api/frames` | The last frame of every CAN ID: `{now, ids, untracked, rx, frames: [{id, ext, dlc, data: "D007…", hz, n, age}]}`, sorted by ID. `age` in ms; `untracked` counts frames of IDs beyond the 128 that are tracked. The CAN tab decodes `data` itself with `/api/signals` (`web/js/dbc/decode.js`). |
+| `POST /api/frames/reset` | Clear the counters. |
+
+The dashboard only listens on the bus; nothing in the API sends CAN frames.
+
 ## System
 
 | Request | Body / answer |
@@ -52,8 +64,10 @@ screen turns on again. Three seconds without a message count as a lost connectio
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `hostname`) and `status`. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
-| `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `pendingVerify`, `uploading`, `received`, `total`, and `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`). |
+| `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`) and `online` (see below). |
 | `POST /api/update` | Body: the raw `firmware.bin`. See below. |
+| `POST /api/update/check` | Look for a new release on GitHub now (needs internet). |
+| `POST /api/update/install` | `{"version": "0.4.0"}`: download and install the release that the last check found. |
 | `DELETE /api/update/last` | Forget the last result. |
 | `POST /api/demo` | `{"on": true}`: moving test values instead of CAN data. |
 | `POST /api/restart` | Restart in 1 s. |
@@ -76,3 +90,26 @@ screen turns on again. Three seconds without a message count as a lost connectio
    the previous slot, and the Update tab shows that the update was rolled back.
 4. Settings and profiles on LittleFS are not touched. The new fields in `display.json` are
    optional, so an older firmware can still read the file after a rollback.
+
+## Updates from GitHub
+
+Only when the dashboard has internet through a home network or phone hotspot (Network tab).
+
+- The dashboard looks for the latest release of `RELEASE_REPO` (`platformio.ini`,
+  `Hyla15/canchecked-screen`) 10 s after it gets internet, then every 12 h (30 min after a
+  failed try), and when the user taps *Check*. It asks
+  `https://api.github.com/repos/<repo>/releases/latest`; pre-releases and drafts are skipped
+  by GitHub.
+- A release qualifies when its tag is a version (`v0.4.0`) and it has one `firmware.bin`
+  (`lib/dashcore/release_info`). It is offered when it is newer than the running firmware.
+- `online` in `GET /api/update`: `repo`, `internet`, `state` (`idle`, `checking`,
+  `upToDate`, `available`, `noRelease`, `downloading`, `installed`, `failed`),
+  `checkedAgoS`, `message`, `latest` (`version`, `name`, `notes`, `published`, `size`,
+  `sha256`, `newer`), and during the download `received` / `total`.
+- The install asks twice on the page, like a file. The dashboard then downloads over HTTPS
+  (certificates from ESP-IDF's bundle) in a task of its own, so the screen and the web page
+  keep working, and writes through the same checks as an upload. If GitHub lists a SHA-256
+  for the file (`digest`), the download must match it. Then the same restart and rollback.
+- `.github/workflows/release.yml` builds a release for every tag `v*`: tests, firmware with
+  the version from the tag (`FW_VERSION`, see `tools/embed_assets.py`), and `firmware.bin`
+  as the release asset. A tag with a suffix (`v0.4.0-rc1`) becomes a pre-release.

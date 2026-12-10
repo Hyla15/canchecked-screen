@@ -213,6 +213,7 @@ export function slotLabel(name, kind) {
 
 // Alerts per value (display.json values[].alerts), as lib/dashcore/screen_config.
 export const MAX_ALERTS = 4;
+export const MAX_ALERT_TEXT = 20; // bytes, as the firmware
 export const ALERT_STYLES = [
   { value: 'number', label: 'Number in colour' },
   { value: 'background', label: 'Background in colour' },
@@ -245,7 +246,23 @@ export function setAlert(cfg, index, rule, field, value) {
     if (String(value).trim() === '' || !Number.isFinite(n)) return false;
     a.limit = n;
   } else if (field === 'when') {
-    a.when = value === 'below' ? 'below' : 'above';
+    const when = ['above', 'below', 'bit'].includes(value) ? value : 'above';
+    if (when === 'bit' && a.when !== 'bit') {
+      a.bit = 0;
+      delete a.limit;
+    } else if (when !== 'bit' && a.when === 'bit') {
+      a.limit = 0;
+      delete a.bit;
+    }
+    a.when = when;
+  } else if (field === 'bit') {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 0 || n > 31) return false;
+    a.bit = n;
+  } else if (field === 'text') {
+    const text = truncateUtf8(String(value ?? '').trim(), MAX_ALERT_TEXT);
+    if (text) a.text = text;
+    else delete a.text;
   } else if (field === 'style') {
     if (!ALERT_STYLES.some((s) => s.value === value)) return false;
     a.style = value;
@@ -260,5 +277,44 @@ export function setAlert(cfg, index, rule, field, value) {
 
 // One line for the value list, e.g. "above 105 · below 10".
 export function alertSummary(alerts) {
-  return (alerts || []).map((a) => `${a.when === 'below' ? 'below' : 'above'} ${a.limit}`).join(', ');
+  return (alerts || []).map((a) => {
+    if (a.when === 'bit') return a.text ? `${a.text} (bit ${a.bit})` : `bit ${a.bit}`;
+    return `${a.when === 'below' ? 'below' : 'above'} ${a.limit}`;
+  }).join(', ');
+}
+
+// At most `max` bytes of UTF-8, never half a character.
+export function truncateUtf8(text, max) {
+  let out = '';
+  let bytes = 0;
+  for (const ch of text) {
+    const n = new TextEncoder().encode(ch).length;
+    if (bytes + n > max) break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
+}
+
+// Names of the bits of a bit mask signal: the `bits` that the profile took from the DBC
+// comment ("0 - Oil Temperature" per line), plus value-table entries that are powers of two.
+// Returns { bit: name } for bits 0..31.
+export function bitNames(signal) {
+  const names = {};
+  if (!signal) return names;
+  for (const [raw, text] of Object.entries(signal.values || {})) {
+    const n = Number(raw);
+    if (n > 0 && Number.isInteger(Math.log2(n)) && Math.log2(n) <= 31) names[Math.log2(n)] = String(text).trim();
+  }
+  for (const [bit, text] of Object.entries(signal.bits || {})) {
+    if (Number(bit) <= 31) names[Number(bit)] = String(text).trim();
+  }
+  return names;
+}
+
+// The signals.json entry of a catalog value ({ msg, ext, signal }), or null.
+export function findSignalDef(signals, ref) {
+  if (!signals || !ref || ref.signal === undefined) return null;
+  const msg = (signals.messages || []).find((m) => m.id === ref.msg && !!m.ext === !!ref.ext);
+  return msg ? (msg.signals || []).find((s) => s.name === ref.signal) || null : null;
 }
