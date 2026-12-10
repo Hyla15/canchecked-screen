@@ -1,34 +1,101 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
-//   node tools/mock_server.mjs [port]      (default 8466) then open http://localhost:8466/
+//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...]
 //
-// Serves web/ and answers the same API with made-up but consistent data: moving values over
-// the WebSocket, pages, layouts with approximate positions, Wi-Fi settings and a firmware
-// update that "restarts" for a few seconds. No dependencies.
+// (default port 8466) then open http://localhost:8466/. Serves web/ and answers the same API
+// with made-up but consistent data: moving values over the WebSocket, pages, layouts with
+// approximate positions, profiles (in memory: uploads are lost when it stops), Wi-Fi
+// settings and a firmware update that "restarts" for a few seconds. The "car" on the bus
+// sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
+// is active, so a profile that does not fit shows it. No dependencies.
 
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
+import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
+import { CHANNELS } from '../web/js/profile/channels.js';
+import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js';
+import { bytesToHex, encodeSignal } from './can_encode.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const WEB = join(ROOT, 'web');
-const PORT = Number(process.argv[2]) || 8466;
+const args = process.argv.slice(2);
+const PORT = Number(args.find((a) => /^\d+$/.test(a))) || 8466;
+const option = (name, dflt) => (args.find((a) => a.startsWith(`--${name}=`)) || `=${dflt}`).split('=')[1];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const FS_TOTAL = 10354688;
+const MAX_FILE = 4 * 1024 * 1024;
 
-const CHANNELS = [
-  ['rpm', 'RPM', '', 0], ['tps', 'TPS', '%', 0], ['map', 'MAP', 'kPa', 0], ['clt', 'CLT', '°C', 0],
-  ['iat', 'IAT', '°C', 0], ['afr', 'AFR', '', 1], ['lambda', 'Lambda', 'λ', 2], ['afr_target', 'AFR tgt', '', 1],
-  ['batt', 'Batt', 'V', 1], ['ign_adv', 'Ign', '°', 1], ['oil_press', 'Oil P', 'kPa', 0], ['oil_temp', 'Oil T', '°C', 0],
-  ['fuel_press', 'Fuel P', 'kPa', 0], ['egt1', 'EGT', '°C', 0], ['gear', 'Gear', '', 0], ['speed', 'Speed', 'km/h', 0],
-  ['protection_flags', 'Prot', '', 0],
-].map(([id, label, unit, decimals]) => ({ id, label, unit, decimals }));
+// ---- profiles (in memory) ------------------------------------------------------------------
 
-const mapping = JSON.parse(await readFile(join(ROOT, 'profiles/me442/mapping.json'), 'utf8'));
-const signalsText = await readFile(join(ROOT, 'profiles/me442/signals.json'), 'utf8');
-const mapped = new Set(Object.keys(mapping.channels || {}));
+const store = new Map();   // id -> Map(file name -> Buffer)
+const staged = new Map();  // "id/name" -> Buffer
+const index = { active: 'me442', order: [] };
+const PROFILE_FILES = ['profile.json', 'signals.json', 'mapping.json', 'source.dbc'];
+
+async function seed() {
+  const files = new Map();
+  for (const f of ['profile.json', 'signals.json', 'mapping.json']) files.set(f, await readFile(join(ROOT, 'profiles/me442', f)));
+  files.set('source.dbc', await readFile(join(ROOT, 'test/fixtures/ME1_4.dbc')));
+  store.set('me442', files);
+  index.order.push('me442');
+}
+await seed();
+
+const jsonOf = (buf) => JSON.parse(buf.toString('utf8'));
+let activeCache = null;
+
+// The active profile, parsed.
+function active() {
+  if (activeCache && activeCache.id === index.active) return activeCache;
+  const files = store.get(index.active);
+  const profile = jsonOf(files.get('profile.json'));
+  activeCache = {
+    id: index.active, profile, signals: jsonOf(files.get('signals.json')),
+    mapping: normalizeMapping(jsonOf(files.get('mapping.json'))),
+  };
+  return activeCache;
+}
+
+function profileChanged() {
+  activeCache = null;
+  state.pg++;
+  state.gen++;
+}
+
+const fsUsed = () => 61440 + [...store.values()].reduce((n, files) => n + [...files.values()].reduce((m, b) => m + b.length + 4096, 0), 0);
+
+function loadedInfo() {
+  return { id: index.active, fromSeed: false, problem: '', warnings: profileWarnings(active()) };
+}
+
+// Mapped channels whose signal is missing, as the firmware reports them.
+function profileWarnings(p) {
+  const out = [];
+  for (const [ch, m] of Object.entries(p.mapping.channels)) {
+    if (m && !effectiveSignal(p.signals, p.mapping, m)) out.push(`${ch}: signal ${m.signal} not found in message ${m.msg}`);
+  }
+  return out;
+}
+
+// ---- the "car" on the bus -------------------------------------------------------------
+
+const ECUS = {
+  me442: 'test/fixtures/ME1_4.dbc',
+  emu: 'test/fixtures/emu_black.dbc',
+  haltech: 'test/fixtures/Haltech_Broadcast_V2.dbc',
+};
+const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
+const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
+const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(ROOT, ECUS[ECU])))));
+const carMap = autoMap(car).channels;  // which signal of the car carries which channel
+const carChannelOf = new Map(Object.entries(carMap).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
+
+const MOCK_FILES = new Set(['ME1_4.dbc', 'emu_black.dbc', 'Haltech_Broadcast_V2.dbc']);
 
 // Positions on the 466 x 466 round screen (approximate; the dashboard computes the real ones).
 const LAYOUTS = [
@@ -58,7 +125,7 @@ const state = {
   device: { brightness: 200, rotation: 0, width: 466, height: 466, round: true, panel: 'co5300' },
   screen: {
     schema: 1,
-    values: CHANNELS.filter((c) => mapped.has(c.id)).map((c) => ({ key: c.id })),
+    values: CHANNELS.filter((c) => c.id !== 'protection_flags').map((c) => ({ key: c.id })),
     pages: [{ layout: 'big1small4', assign: 'auto', settings: {} }, { layout: 'grid6', assign: 'auto', settings: {} }],
     activePage: 0, pixelShift: true, refresh: 5,
     theme: { background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C' },
@@ -75,20 +142,26 @@ const state = {
 };
 
 function catalog() {
+  const p = active();
   const values = [];
   for (const c of CHANNELS) {
-    if (!mapped.has(c.id)) continue;
-    const m = mapping.channels[c.id];
-    values.push({ key: c.id, label: c.label, unit: c.unit, decimals: c.decimals, available: true, channel: true, msg: m.msg, ext: !!m.ext, signal: m.signal });
+    const m = p.mapping.channels[c.id];
+    if (!m) continue;
+    const e = effectiveSignal(p.signals, p.mapping, m);
+    values.push({
+      key: c.id, label: c.label, unit: c.unit, decimals: c.decimals, available: !!e, channel: true,
+      min: c.min, max: c.max, msg: m.msg, ext: !!m.ext, signal: m.signal,
+    });
   }
   for (const v of state.screen.values) {
-    if (v.key.includes(':') && !values.some((x) => x.key === v.key)) {
-      const [, id, name] = /^(x?\d+):(.+)$/.exec(v.key) || [];
-      values.push({
-        key: v.key, label: v.key.split(':')[1], unit: '', decimals: 0, available: true, channel: false,
-        msg: Number(String(id).replace('x', '')), ext: String(id).startsWith('x'), signal: name,
-      });
-    }
+    const k = /^(x?)(\d+):(.+)$/.exec(v.key);
+    if (!k || values.some((x) => x.key === v.key)) continue;
+    const ref = { msg: Number(k[2]), ext: k[1] === 'x', signal: k[3] };
+    const e = effectiveSignal(p.signals, p.mapping, ref);
+    values.push({
+      key: v.key, label: ref.signal, unit: e ? e.sig.unit || '' : '', decimals: e && Math.abs(e.sig.factor) < 1 ? 1 : 0,
+      available: !!e, channel: false, msg: ref.msg, ext: ref.ext, signal: ref.signal,
+    });
   }
   return values;
 }
@@ -146,62 +219,75 @@ function fakeValues(t) {
   return {
     rpm: 900 + 3000 * (1 + Math.sin(s / 2)), tps: 50 + 45 * Math.sin(s / 2), map: 30 + 60 * (1 + Math.sin(s / 2)) / 2,
     clt: 88 + 2 * Math.sin(s / 20), iat: 31 + Math.sin(s / 15), afr: 14.7 + 1.5 * Math.sin(s * 1.3), lambda: 1 + 0.1 * Math.sin(s * 1.3),
-    afr_target: 14.7, batt: 13.8 + 0.2 * Math.sin(s), ign_adv: 18 + 6 * Math.sin(s / 2), oil_press: 300 + 150 * Math.sin(s / 2),
-    oil_temp: 95 + 3 * Math.sin(s / 30), fuel_press: 300, egt1: 650 + 100 * Math.sin(s / 3), gear: 3, speed: 80 + 20 * Math.sin(s / 5), protection_flags: 0,
+    afr_target: 14.7, lambda_target: 1, batt: 13.8 + 0.2 * Math.sin(s), ign_adv: 18 + 6 * Math.sin(s / 2), oil_press: 300 + 150 * Math.sin(s / 2),
+    oil_temp: 95 + 3 * Math.sin(s / 30), fuel_press: 300, egt1: 650 + 100 * Math.sin(s / 3), gear: 3, speed: 80 + 20 * Math.sin(s / 5),
+    protection_flags: Math.floor(s / 4) % 3 === 2 ? 2 : 0,  // oil pressure now and then
   };
 }
 
+// What the dashboard shows: demo values, or the bus decoded with the active profile.
 function liveValues(t) {
   const s = t / 1000;
-  const fake = fakeValues(t);
-  return catalog().map((c) => {
-    if (!state.demo) return null;
-    const v = fake[c.key] ?? (Math.sin(s) * 100);
-    return Number(v.toFixed(Math.min(4, c.decimals + 1)));
+  const cat = catalog();
+  const round = (v, c) => (v === null ? null : Number(v.toFixed(Math.min(4, c.decimals + 1))));
+  if (state.demo) {
+    const fake = fakeValues(t);
+    return cat.map((c) => round(fake[c.key] ?? (Math.sin(s) * 100), c));
+  }
+  const p = active();
+  const bus = new Map(carFrames(t).map(({ m, bytes }) => [`${m.ext ? 'x' : ''}${m.id}`, { bytes, dlc: bytes.length }]));
+  return cat.map((c) => {
+    const ref = c.channel ? p.mapping.channels[c.key] : { msg: c.msg, ext: c.ext, signal: c.signal };
+    const e = ref && effectiveSignal(p.signals, p.mapping, ref);
+    const frame = e && bus.get(`${e.ext ? 'x' : ''}${e.msg}`);
+    if (!frame) return null;
+    let v = decodeFromFrame(e.message || { signals: [e.sig] }, e.sig, frame);
+    if (v === null) return null;
+    if (c.channel && ref.convert) v = v * ref.convert.scale + ref.convert.offset;
+    return round(v, c);
   });
 }
 
-// ---- CAN frames for the sniffer: the demo values encoded with signals.json ----------------
+// ---- the bus: the car's messages with the demo values ----------------------------------
 
-const signalsLayer = JSON.parse(signalsText);
-const channelOfSignal = new Map(Object.entries(mapping.channels || {}).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
-const frameState = new Map(); // id -> { n, firstMs }
+const frameState = new Map(); // id -> { firstMs }
 let framesResetAt = Date.now();
 
-function encodeIntel(bytes, sig, value) {
-  let raw = Math.round((value - sig.offset) / sig.factor);
-  const max = 2 ** sig.len;
-  if (sig.signed && raw < 0) raw += max;
-  raw = Math.max(0, Math.min(max - 1, raw));
-  for (let k = 0; k < sig.len; k++) {
-    const pos = sig.start + k;
-    if (Math.floor(raw / 2 ** k) % 2) bytes[pos >> 3] |= 1 << (pos & 7);
+// One frame per message of the car's DBC, with the demo values in the car's units.
+function carFrames(now) {
+  const fake = fakeValues(now);
+  const s = now / 1000;
+  const out = [];
+  for (const m of car.messages) {
+    if (SKIP.has(m.id)) continue;
+    const bytes = new Uint8Array(m.dlc);
+    for (const sig of m.signals) {
+      if (sig.mux && sig.mux.switch !== undefined && sig.mux.value !== 0) continue;  // page 0 only
+      const ch = carChannelOf.get(`${m.id}:${sig.name}`);
+      let v = ch !== undefined ? fake[ch] : null;
+      if (v !== null && v !== undefined && carMap[ch].convert) v = (v - carMap[ch].convert.offset) / carMap[ch].convert.scale;
+      if (sig.mux && sig.mux.role === 'multiplexor') v = 0;
+      if (v === null || v === undefined) v = (sig.min ?? 0) + Math.abs(Math.sin(s / 7 + sig.start)) * 10;
+      encodeSignal(bytes, sig, v);
+    }
+    out.push({ m, bytes });
   }
+  return out;
 }
 
 function mockFrames() {
   const now = Date.now();
-  const fake = fakeValues(now); // the mock "car" is always on the bus
-  const s = now / 1000;
-  const frames = [];
-  for (const m of signalsLayer.messages) {
+  const frames = carFrames(now).map(({ m, bytes }) => {
     const hz = m.id === 0x340 ? 10 : 50;
-    const bytes = new Array(m.dlc).fill(0);
-    for (const sig of m.signals) {
-      const ch = channelOfSignal.get(`${m.id}:${sig.name}`);
-      let v = ch !== undefined ? fake[ch] : null;
-      if (sig.name === 'EPS_Ev_Msk') v = Math.floor(s / 4) % 3 === 2 ? 2 : 0; // oil pressure now and then
-      if (v === null || v === undefined) v = (sig.min ?? 0) + Math.abs(Math.sin(s / 7 + sig.start)) * 10;
-      encodeIntel(bytes, sig, v);
-    }
-    const st = frameState.get(m.id) || { firstMs: Math.max(framesResetAt, state.started) };
-    frameState.set(m.id, st);
-    frames.push({
-      id: m.id, ext: !!m.ext, dlc: m.dlc,
-      data: bytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(''),
+    const key = `${m.ext ? 'x' : ''}${m.id}`;
+    const st = frameState.get(key) || { firstMs: Math.max(framesResetAt, state.started) };
+    frameState.set(key, st);
+    return {
+      id: m.id, ext: !!m.ext, dlc: m.dlc, data: bytesToHex(bytes),
       hz, n: Math.floor((now - st.firstMs) / 1000 * hz), age: Math.floor(Math.random() * 1000 / hz),
-    });
-  }
+    };
+  });
+  const s = now / 1000;
   frames.push({ id: 0x7E8, ext: false, dlc: 3, data: '0241' + (Math.floor(s) % 256).toString(16).toUpperCase().padStart(2, '0'), hz: 1, n: Math.floor((now - framesResetAt) / 1000), age: 400 });
   frames.sort((a, b) => (a.ext - b.ext) || (a.id - b.id));
   return { now: now - state.started, ids: frames.length, untracked: 0, rx: frames.reduce((t, f) => t + f.n, 0), frames };
@@ -307,13 +393,139 @@ async function json(req) {
   return JSON.parse((await body(req)).toString('utf8') || '{}');
 }
 
+// ---- profiles API ---------------------------------------------------------------------
+
+const VALID_ID = /^[a-z0-9_-]{1,32}$/;
+
+function fileParams(url) {
+  const id = url.searchParams.get('id') || '';
+  const name = url.searchParams.get('name') || '';
+  if (!VALID_ID.test(id)) return [400, { ok: false, error: 'A profile id uses a to z, 0 to 9, _ and -, at most 32 characters.' }];
+  if (!PROFILE_FILES.includes(name)) return [400, { ok: false, error: 'A profile has profile.json, signals.json, mapping.json and source.dbc.' }];
+  return { id, name };
+}
+
+function profileList() {
+  return index.order.map((id) => {
+    const files = store.get(id);
+    const p = jsonOf(files.get('profile.json'));
+    const can = { bitrate: 500000, bitrateMode: 'auto', ...(p.can || {}) };
+    return {
+      id, name: p.name || id, active: id === index.active, hasDbc: !!p.source, fileName: p.source?.fileName || '',
+      version: p.source?.version || '', size: p.source?.size || 0, createdAt: p.createdAt || '', updatedAt: p.updatedAt || '',
+      bitrate: can.bitrate, autoBitrate: can.bitrateMode !== 'fixed',
+    };
+  });
+}
+
+// As profiles::commit() on the dashboard: the profile as it will be must load.
+function commitProfile(id, names) {
+  for (const n of names) {
+    if (!PROFILE_FILES.includes(n)) throw new Error(`'${n}' is not a profile file`);
+    if (!staged.has(`${id}/${n}`)) throw new Error(`${n} was not uploaded (or the upload broke off); try again`);
+  }
+  const known = store.has(id);
+  if (!known && !names.length) throw new Error(`unknown profile '${id}'`);
+  const files = new Map(store.get(id) || []);
+  for (const n of names) files.set(n, staged.get(`${id}/${n}`));
+  const read = (n) => {
+    if (!files.has(n)) throw new Error(`the profile cannot be used: ${n} is missing`);
+    try {
+      return jsonOf(files.get(n));
+    } catch (e) {
+      throw new Error(`the profile cannot be used: ${n}: ${e.message}`);
+    }
+  };
+  const profile = read('profile.json');
+  const mapping = normalizeMapping(read('mapping.json'));
+  const signals = read('signals.json');
+  if (profile.schema !== 1 || mapping.schema !== 1) throw new Error('the profile cannot be used: unsupported schema');
+  if (profile.id !== id) throw new Error(`the profile cannot be used: profile.json belongs to profile '${profile.id}', not '${id}'`);
+  if (Buffer.byteLength(profile.name || '') > 64) throw new Error('the profile cannot be used: the profile name is longer than 64 bytes');
+  if (!Array.isArray(signals.messages)) throw new Error('the profile cannot be used: signals.json: no messages');
+  for (const n of [...staged.keys()].filter((k) => k.startsWith(`${id}/`))) staged.delete(n);
+  store.set(id, files);
+  if (!known) index.order.push(id);
+  return { created: !known, warnings: profileWarnings({ profile, mapping, signals }) };
+}
+
 const routes = {
-  'GET /api/catalog': () => ({
-    gen: state.gen, pg: state.pg,
-    profile: { id: 'me442', name: 'ME442', fromSeed: false, problem: '', bitrate: 500000, autoBitrate: true, warnings: [] },
-    values: catalog(),
-    channels: CHANNELS.map((c) => ({ ...c, mapped: mapped.has(c.id) })),
+  'GET /api/catalog': () => {
+    const p = active();
+    const can = { bitrate: 500000, bitrateMode: 'auto', ...(p.profile.can || {}) };
+    const values = catalog();
+    return {
+      gen: state.gen, pg: state.pg,
+      profile: {
+        id: p.id, name: p.profile.name, fromSeed: false, problem: '', bitrate: can.bitrate,
+        autoBitrate: can.bitrateMode !== 'fixed', warnings: profileWarnings(p),
+      },
+      values,
+      channels: CHANNELS.map((c) => ({
+        id: c.id, label: c.label, unit: c.unit, decimals: c.decimals,
+        mapped: values.some((v) => v.key === c.id && v.available),
+      })),
+    };
+  },
+  'GET /api/profiles': () => ({
+    active: index.active, profiles: profileList(), fsUsed: fsUsed(), fsTotal: FS_TOTAL, maxFile: MAX_FILE,
+    gen: state.gen, pg: state.pg, loaded: loadedInfo(),
   }),
+  'POST /api/profiles/active': async (req) => {
+    const { id } = await json(req);
+    if (!store.has(id)) return [400, { ok: false, error: `unknown profile '${id}'` }];
+    index.active = id;
+    profileChanged();
+    return { ok: true, gen: state.gen, pg: state.pg, loaded: loadedInfo() };
+  },
+  'PUT /api/profiles/file': async (req, url) => {
+    const f = fileParams(url);
+    if (Array.isArray(f)) return f;
+    let data;
+    try {
+      data = await body(req, MAX_FILE);
+    } catch (e) {
+      return [413, { ok: false, error: 'The file is larger than 4 MB, too large for the dashboard.' }];
+    }
+    if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
+    if (fsUsed() + data.length + 65536 > FS_TOTAL) return [507, { ok: false, error: 'Not enough room on the dashboard. Delete a profile you no longer use.' }];
+    staged.set(`${f.id}/${f.name}`, data);
+    return { ok: true, size: data.length };
+  },
+  'GET /api/profiles/file': (req, url) => {
+    const f = fileParams(url);
+    if (Array.isArray(f)) return f;
+    const data = store.get(f.id)?.get(f.name);
+    if (!data) return [404, { ok: false, error: `The profile has no ${f.name}.` }];
+    return { raw: data, type: f.name.endsWith('.json') ? 'application/json' : 'application/octet-stream' };
+  },
+  'POST /api/profiles/commit': async (req) => {
+    const { id, files = [], activate = false } = await json(req);
+    if (!VALID_ID.test(id || '')) return [400, { ok: false, error: `invalid profile id '${id}'` }];
+    let result;
+    try {
+      result = commitProfile(id, files);
+    } catch (e) {
+      return [400, { ok: false, error: e.message }];
+    }
+    if (activate) index.active = id;
+    if (activate || id === index.active) profileChanged();
+    return { ok: true, ...result, gen: state.gen, pg: state.pg, loaded: loadedInfo() };
+  },
+  'DELETE /api/profiles': (req, url) => {
+    const id = url.searchParams.get('id') || '';
+    if (!store.has(id)) return [400, { ok: false, error: `unknown profile '${id}'` }];
+    if (id === index.active) return [400, { ok: false, error: 'this is the active profile; switch to another profile first' }];
+    store.delete(id);
+    index.order = index.order.filter((x) => x !== id);
+    return { ok: true };
+  },
+  // Mock only: the DBC files of the test fixtures, to try uploads from the page.
+  'GET /__fixtures': (req, url) => {
+    const name = url.searchParams.get('name') || '';
+    if (!MOCK_FILES.has(name)) return [404, { ok: false, error: 'Not found.' }];
+    return readFile(join(ROOT, 'test/fixtures', name)).then((raw) => ({ raw, type: 'application/octet-stream' }));
+  },
   'GET /api/screen': () => ({ gen: state.gen, config: state.screen, warnings: [] }),
   'PUT /api/screen': async (req) => {
     const cfg = await json(req);
@@ -340,7 +552,7 @@ const routes = {
       settings: l.settings, preview: l.rects.map(rect),
     })),
   }),
-  'GET /api/signals': () => JSON.parse(signalsText),
+  'GET /api/signals': () => active().signals,
   'GET /api/frames': () => mockFrames(),
   'POST /api/frames/reset': () => { framesResetAt = Date.now(); frameState.clear(); return { ok: true }; },
   'POST /api/page': async (req) => {
@@ -363,7 +575,7 @@ const routes = {
   },
   'GET /api/info': () => ({
     firmware: { version: state.update.version, built: state.update.built, idf: 'v5.5.6', arduino: '3.3.13' },
-    device: { chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), heapFree: 214000, heapMin: 188000, psramFree: 8100000, fsUsed: 61440, fsTotal: 10354688 },
+    device: { chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), heapFree: 214000, heapMin: 188000, psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL },
     demo: state.demo, wifi: wifiStatus(),
   }),
   'GET /api/wifi': () => ({
@@ -449,7 +661,10 @@ const server = createServer(async (req, res) => {
     try {
       const out = await handler(req, url);
       if (Array.isArray(out)) send(res, out[0], out[1]);
-      else send(res, 200, out);
+      else if (out && out.raw) {
+        res.writeHead(200, { 'Content-Type': out.type, 'Cache-Control': 'no-store' });
+        res.end(out.raw);
+      } else send(res, 200, out);
     } catch (e) {
       fail(res, 400, `Bad request: ${e.message}`);
     }
@@ -524,4 +739,4 @@ setInterval(() => {
   for (const s of sockets) s.write(f);
 }, 100);
 
-server.listen(PORT, () => console.log(`Mock dashboard on http://localhost:${PORT}/`));
+server.listen(PORT, () => console.log(`Mock dashboard on http://localhost:${PORT}/ (the car on the bus: ${ECU}${SKIP.size ? `, without ${[...SKIP].join(', ')}` : ''})`));

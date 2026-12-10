@@ -1,0 +1,252 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../../web/js/dbc/parser.js';
+import { decodeSignal } from '../../web/js/dbc/decode.js';
+import { autoMap, looksLikeInput, isPlausible } from '../../web/js/profile/automap.js';
+import { CHANNELS, CHANNEL_IDS, channelById, normalizeName, aliasRank } from '../../web/js/profile/channels.js';
+import { unitConversion, conversionFor } from '../../web/js/profile/units.js';
+import { encodeSignal, bytesToHex } from '../../tools/can_encode.mjs';
+import { ME442 } from '../../tools/profiles/me442.mjs';
+import { root } from '../../tools/make_profile.mjs';
+
+function load(file) {
+  const dbc = parseDbc(decodeDbcBytes(readFileSync(join(root, 'test/fixtures', file))));
+  assert.deepEqual(dbc.warnings, [], `${file} parses without warnings`);
+  return toSignalsLayer(dbc);
+}
+const me14 = load('ME1_4.dbc');
+const emu = load('emu_black.dbc');
+const haltech = load('Haltech_Broadcast_V2.dbc');
+
+const table = (result) => Object.fromEntries(Object.entries(result.channels).map(([ch, r]) => [ch, `${r.msg}:${r.signal}`]));
+
+// One frame per message of a signals layer, with `values` ("Signal": physical value) and 0
+// for the other signals. `skip`: message ids that are not on the bus.
+function framesFor(layer, values = {}, skip = []) {
+  const out = [];
+  for (const m of layer.messages) {
+    if (skip.includes(m.id)) continue;
+    const bytes = new Uint8Array(m.dlc);
+    for (const s of m.signals) {
+      if (s.name in values) assert.ok(encodeSignal(bytes, s, values[s.name]), s.name);
+    }
+    out.push({ id: m.id, ext: !!m.ext, dlc: m.dlc, data: bytesToHex(bytes), n: 10 });
+  }
+  return out;
+}
+
+test('channels.js matches the channel table of the firmware', () => {
+  const cpp = readFileSync(join(root, 'lib/dashcore/src/dashcore/channels.cpp'), 'utf8');
+  const rows = [...cpp.matchAll(/\{Channel::\w+, "(\w+)", "([^"]*)", "([^"]*)", Quantity::(\w+), (\d+), (-?[\d.]+)f, (-?[\d.]+)f\}/g)];
+  const quantity = { Speed: 'speed', Percent: 'percent', Pressure: 'pressure', Temperature: 'temperature', Afr: 'afr',
+    Lambda: 'lambda', Voltage: 'voltage', Angle: 'angle', Count: 'count', VehicleSpeed: 'vehicleSpeed', Bitmask: 'bitmask' };
+  assert.equal(rows.length, CHANNELS.length);
+  rows.forEach((r, i) => {
+    const c = CHANNELS[i];
+    assert.equal(c.id, r[1], `channel ${i}`);
+    assert.equal(c.label, r[2], c.id);
+    assert.equal(c.unit, r[3], c.id);
+    assert.equal(c.quantity, quantity[r[4]], c.id);
+    assert.equal(c.decimals, Number(r[5]), c.id);
+    assert.equal(c.min, Number(r[6]), c.id);
+    assert.equal(c.max, Number(r[7]), c.id);
+  });
+  assert.equal(new Set(CHANNEL_IDS).size, CHANNEL_IDS.length);
+});
+
+test('aliases are normalized, unique per channel and never shared', () => {
+  const owner = new Map();
+  for (const c of CHANNELS) {
+    assert.ok(c.aliases.length > 0, c.id);
+    for (const a of c.aliases) {
+      assert.equal(normalizeName(a), a, `${c.id}: alias ${a} is not normalized`);
+      assert.ok(!owner.has(a), `alias ${a} of ${c.id} is also an alias of ${owner.get(a)}`);
+      owner.set(a, c.id);
+    }
+  }
+  assert.equal(normalizeName('Oil_Pressure'), 'oilpressure');
+  assert.equal(normalizeName(' Engine.Speed-1 '), 'enginespeed1');
+  assert.equal(aliasRank(channelById('rpm'), 'Engine_Speed') >= 0, true);
+  assert.equal(aliasRank(channelById('rpm'), 'RPM_Limit'), -1);  // exact names only
+});
+
+test('units: conversions to the channel unit', () => {
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6 * Math.max(1, Math.abs(b)), `${a} != ${b}`);
+  const conv = (unit, ch, v) => {
+    const c = conversionFor(unit, channelById(ch));
+    return c ? v * c.scale + c.offset : v;
+  };
+  near(conv('K', 'clt', 373.15), 100);
+  near(conv('degF', 'clt', 212), 100);
+  near(conv('°F', 'iat', 32), 0);
+  near(conv('psi', 'oil_press', 1), 6.894757293168);
+  near(conv('Bar', 'fuel_press', 3.5), 350);
+  near(conv('mph', 'speed', 100), 160.9344);
+  near(conv('deg C', 'clt', 90), 90);
+  assert.equal(conversionFor('deg C', channelById('clt')), null);
+  assert.equal(conversionFor('kPa', channelById('map')), null);
+  near(conv('lambda', 'afr', 1), 14.7);
+  near(conv('AFR', 'lambda', 14.7), 1);
+  assert.equal(unitConversion('kPa', 'temperature').ok, false);
+  assert.equal(unitConversion('', 'temperature').note, 'unitless');
+  assert.equal(unitConversion('furlongs', 'temperature').note, 'unknown');
+  assert.equal(unitConversion('L', 'lambda').ok, true);  // EMU: "L" is lambda here
+  assert.equal(unitConversion('ms', 'percent').ok, false);
+});
+
+test('ME1_4: automatic mapping equals the hand-made ME442 table', () => {
+  const r = autoMap(me14);
+  const expected = Object.fromEntries(Object.entries(ME442.channels).map(([ch, s]) => [ch, `${s.msg}:${s.signal}`]));
+  assert.deepEqual(table(r), expected);
+  for (const f of r.found) assert.equal(f.convert, null, f.channel);
+  // Vehicle_Speed is in ME1_6 (773) and in the input message ME1_In_1 (832): the output wins.
+  assert.equal(r.found.find((f) => f.channel === 'speed').alternatives, 1);
+  assert.deepEqual(r.rejected, []);
+  assert.equal(r.live, false);
+});
+
+test('ECUMaster EMU Black: mapping and unit conversion', () => {
+  const r = autoMap(emu);
+  assert.deepEqual(table(r), {
+    rpm: '1536:RPM', tps: '1536:TPS', map: '1536:MAP', clt: '1538:CLT', iat: '1536:IAT',
+    lambda: '1539:LAMBDA', lambda_target: '1543:LAMBDA_TARGET', batt: '1540:BATT', ign_adv: '1539:IGNANG',
+    oil_press: '1538:OILP', oil_temp: '1538:OILT', fuel_press: '1538:FUELP', egt1: '1539:EGT1',
+    gear: '1540:GEAR', speed: '1538:VSPD',
+  });
+  assert.deepEqual(r.channels.oil_press.convert, { from: 'Bar', to: 'kPa', scale: 100, offset: 0 });
+  assert.deepEqual(r.channels.fuel_press.convert, { from: 'Bar', to: 'kPa', scale: 100, offset: 0 });
+  assert.equal(r.channels.clt.convert, null);
+  assert.ok(!('afr' in r.channels) && !('protection_flags' in r.channels));
+});
+
+test('Haltech broadcast: mapping of a big-endian DBC', () => {
+  const r = autoMap(haltech);
+  assert.deepEqual(table(r), {
+    rpm: '864:RPM', tps: '864:Throttle_Position', map: '864:Manifold_Pressure', clt: '992:Coolant_Temperature',
+    iat: '992:Air_Temperature', lambda: '1136:Wideband_Overall', lambda_target: '1001:Target_Lambda',
+    batt: '882:Battery_Voltage', ign_adv: '866:Ignition_Angle', oil_press: '865:Oil_Pressure',
+    oil_temp: '992:Oil_Temperature', fuel_press: '865:Fuel_Pressure', egt1: '883:EGT_1', gear: '1136:Gear',
+    speed: '880:Vehicle_Speed',
+  });
+  for (const f of r.found) assert.equal(f.convert, null, f.channel);
+});
+
+test('live data decides between candidates and marks what is not received', () => {
+  // ME1_6 (773) is not on the bus: speed comes from ME1_In_1 (832); gear and the flags
+  // (only in 773) are not mapped but reported.
+  const frames = framesFor(me14, { RPM: 3000, Vehicle_Speed: 50, CLT: 85 }, [773]);
+  const r = autoMap(me14, { frames });
+  assert.equal(r.live, true);
+  assert.equal(table(r).speed, '832:Vehicle_Speed');
+  assert.equal(r.found.find((f) => f.channel === 'speed').value, 50);
+  assert.equal(r.found.find((f) => f.channel === 'rpm').plausible, true);
+  assert.ok(!('gear' in r.channels));
+  assert.deepEqual(r.notReceived.map((n) => n.channel).sort(), ['gear', 'protection_flags']);
+  assert.equal(r.notReceived.find((n) => n.channel === 'gear').msg, 773);
+
+  // Both on the bus, but 773 says 520 km/h and 832 says 60: the plausible one wins.
+  const both = framesFor(me14, { Vehicle_Speed: 60 });
+  const at773 = both.find((f) => f.id === 773);
+  const sig773 = me14.messages.find((m) => m.id === 773).signals.find((s) => s.name === 'Vehicle_Speed');
+  const bytes = Uint8Array.from(Buffer.from(at773.data, 'hex'));
+  encodeSignal(bytes, sig773, 520);
+  at773.data = bytesToHex(bytes);
+  assert.equal(decodeSignal(bytes, bytes.length, sig773), 520);
+  assert.equal(table(autoMap(me14, { frames: both })).speed, '832:Vehicle_Speed');
+  // Without that, the output message wins again.
+  assert.equal(table(autoMap(me14, { frames: framesFor(me14, { Vehicle_Speed: 60 }) })).speed, '773:Vehicle_Speed');
+});
+
+test('frames that were never counted do not count as live', () => {
+  const frames = framesFor(me14).map((f) => ({ ...f, n: 0 }));
+  const r = autoMap(me14, { frames });
+  assert.equal(r.live, false);
+  assert.equal(Object.keys(r.channels).length, 16);
+});
+
+test('only: maps just the given channels', () => {
+  const r = autoMap(haltech, { only: ['rpm', 'clt'] });
+  assert.deepEqual(Object.keys(r.channels).sort(), ['clt', 'rpm']);
+});
+
+test('rejections: units, single bits, ranges and bit masks', () => {
+  const layer = {
+    schema: 1,
+    messages: [{
+      id: 0x100, ext: false, name: 'Engine', dlc: 8,
+      signals: [
+        { name: 'Coolant_Temp', start: 0, len: 8, order: 'intel', signed: false, type: 'int', factor: 1, offset: 0, unit: 'kPa', min: 0, max: 255 },
+        { name: 'RPM', start: 8, len: 1, order: 'intel', signed: false, type: 'int', factor: 1, offset: 0, unit: '', min: 0, max: 1 },
+        { name: 'Oil_Temp', start: 16, len: 8, order: 'intel', signed: false, type: 'int', factor: 1, offset: 1000, unit: 'C', min: 1000, max: 1255 },
+        { name: 'IAT', start: 24, len: 8, order: 'intel', signed: false, type: 'int', factor: 1, offset: -40, unit: 'K', min: 233, max: 488 },
+        { name: 'Protection_Flags', start: 32, len: 8, order: 'intel', signed: false, type: 'int', factor: 2, offset: 0, unit: '', min: 0, max: 255 },
+      ],
+    }],
+  };
+  const r = autoMap(layer);
+  assert.deepEqual(table(r), { iat: '256:IAT' });
+  assert.deepEqual(r.channels.iat.convert, { from: 'K', to: '°C', scale: 1, offset: -273.15 });
+  const why = Object.fromEntries(r.rejected.map((x) => [x.channel, x.reason]));
+  assert.match(why.clt, /unit "kPa" is not a temperature/);
+  assert.match(why.rpm, /single bit/);
+  assert.match(why.oil_temp, /range/);
+  assert.match(why.protection_flags, /bit mask/);
+});
+
+test('input-like message names', () => {
+  for (const n of ['ME1_In_1', 'ECU_Input', 'DashRequest', 'VehicleCmd', 'Rx_Data']) assert.ok(looksLikeInput(n), n);
+  for (const n of ['ME1_6', 'Haltech_360', 'BaseID_2', 'Engine', 'Injection']) assert.ok(!looksLikeInput(n), n);
+});
+
+test('plausibility per channel', () => {
+  assert.ok(isPlausible(channelById('clt'), 90));
+  assert.ok(!isPlausible(channelById('clt'), 400));
+  assert.ok(!isPlausible(channelById('rpm'), -5));
+  assert.ok(isPlausible(channelById('protection_flags'), 12345));
+});
+
+test('the encoder is the exact reverse of the decoder', () => {
+  const sigs = [
+    { start: 0, len: 16, order: 'intel', signed: false, factor: 1, offset: 0 },
+    { start: 7, len: 16, order: 'motorola', signed: true, factor: 0.1, offset: -40 },
+    { start: 13, len: 11, order: 'intel', signed: true, factor: 0.5, offset: 0 },
+    { start: 39, len: 12, order: 'motorola', signed: false, factor: 1, offset: 0 },
+    { start: 32, len: 32, order: 'intel', signed: false, type: 'float32', factor: 1, offset: 0 },
+  ];
+  for (const s of sigs) {
+    for (const v of [0, 1, -3, 100.5, 999]) {
+      const bytes = new Uint8Array(8);
+      assert.ok(encodeSignal(bytes, s, v));
+      const lo = s.signed ? -(2 ** (s.len - 1)) : 0;
+      const hi = s.signed ? 2 ** (s.len - 1) - 1 : 2 ** s.len - 1;
+      const raw = Math.min(hi, Math.max(lo, Math.round((v - s.offset) / s.factor)));
+      const expect = s.type === 'float32' ? Math.fround(v) : raw * s.factor + s.offset;
+      assert.ok(Math.abs(decodeSignal(bytes, 8, s) - expect) < 1e-9, `${JSON.stringify(s)} ${v}`);
+    }
+  }
+  assert.equal(encodeSignal(new Uint8Array(2), sigs[3], 1), false);
+});
+
+test('summary line', async () => {
+  const { summarize } = await import('../../web/js/profile/automap.js');
+  assert.equal(summarize(autoMap(me14)).headline, '16 channels mapped');
+  const frames = framesFor(me14, { RPM: 3000, Vehicle_Speed: 50, CLT: 85, VBAT: 13.8 }, [773, 774]);
+  const s = summarize(autoMap(me14, { frames }));
+  assert.equal(s.headline, '13 channels mapped · 2 messages not received');
+  assert.deepEqual(s.notReceivedMessages.sort(), ['773', '774']);
+  const flat = summarize(autoMap(me14, { frames: framesFor(me14, { VBAT: 0 }) }));
+  assert.equal(flat.headline, '16 channels mapped · 1 with an unlikely value');
+  assert.deepEqual(flat.implausible, ['batt']);
+});
+
+test('CAN data of another ECU is not used to decide', () => {
+  const r = autoMap(me14, { frames: framesFor(emu) });
+  assert.equal(r.busMismatch, true);
+  assert.equal(r.live, false);
+  assert.equal(Object.keys(r.channels).length, 16);
+  assert.deepEqual(r.notReceived, []);
+  assert.equal(autoMap(me14, { frames: framesFor(me14) }).busMismatch, false);
+  assert.equal(autoMap(me14).busMismatch, false);
+});

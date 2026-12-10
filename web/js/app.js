@@ -5,6 +5,7 @@ import { LiveConnection } from './live.js';
 import { h, icon, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
+import * as profilesPage from './pages/profiles.js';
 import * as networkPage from './pages/network.js';
 import * as canPage from './pages/can.js';
 import * as updatePage from './pages/update.js';
@@ -12,6 +13,7 @@ import * as updatePage from './pages/update.js';
 const PAGES = [
   { id: 'live', title: 'Live', icon: 'live', mod: livePage },
   { id: 'display', title: 'Display', icon: 'display', mod: displayPage },
+  { id: 'profiles', title: 'Profiles', icon: 'profiles', mod: profilesPage },
   { id: 'can', title: 'CAN', icon: 'can', mod: canPage },
   { id: 'network', title: 'Network', icon: 'network', mod: networkPage },
   { id: 'update', title: 'Update', icon: 'update', mod: updatePage },

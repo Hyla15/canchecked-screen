@@ -16,6 +16,7 @@ enum class Channel : uint8_t {
     Afr,
     Lambda,
     AfrTarget,
+    LambdaTarget,
     Batt,
     IgnAdv,
     OilPress,

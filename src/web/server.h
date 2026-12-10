@@ -28,5 +28,6 @@ void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (
 void registerScreenApi(httpd_handle_t s);
 void registerSystemApi(httpd_handle_t s);
 void registerCanApi(httpd_handle_t s);
+void registerProfilesApi(httpd_handle_t s);
 
 }  // namespace web

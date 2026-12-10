@@ -186,7 +186,8 @@ export function valueDisplay(key, cfg, catalog) {
   };
 }
 
-// Values that can be added to the list: channels and signals not in it yet.
+// Values that can be added to the list: channels and signals not in it yet. `signals` is
+// signals.json or the effective layer (profile/mapping.js: own signals, `ref` per signal).
 export function addableValues(cfg, catalog, signals) {
   const inList = new Set(cfg.values.map((v) => v.key));
   const out = [];
@@ -195,8 +196,13 @@ export function addableValues(cfg, catalog, signals) {
   }
   for (const m of signals?.messages || []) {
     for (const s of m.signals || []) {
-      const key = signalKey(m.id, m.ext, s.name);
-      if (!inList.has(key)) out.push({ key, label: `${s.name} (${m.name || `0x${m.id.toString(16)}`})`, group: 'Signals from the DBC' });
+      const r = s.ref || { msg: m.id, ext: !!m.ext, signal: s.name };
+      const key = signalKey(r.msg, r.ext, r.signal);
+      if (inList.has(key)) continue;
+      out.push({
+        key, label: `${s.name} (${m.name || `0x${m.id.toString(16)}`})`,
+        group: s.origin === 'manual' ? 'Your own signals' : 'Signals from the DBC',
+      });
     }
   }
   return out;
@@ -315,6 +321,11 @@ export function bitNames(signal) {
 // The signals.json entry of a catalog value ({ msg, ext, signal }), or null.
 export function findSignalDef(signals, ref) {
   if (!signals || !ref || ref.signal === undefined) return null;
-  const msg = (signals.messages || []).find((m) => m.id === ref.msg && !!m.ext === !!ref.ext);
-  return msg ? (msg.signals || []).find((s) => s.name === ref.signal) || null : null;
+  for (const m of signals.messages || []) {
+    for (const s of m.signals || []) {
+      const r = s.ref || { msg: m.id, ext: !!m.ext, signal: s.name };
+      if (r.msg === ref.msg && !!r.ext === !!ref.ext && r.signal === ref.signal) return s;
+    }
+  }
+  return null;
 }

@@ -1,0 +1,465 @@
+// Profiles: the ECU profiles on the dashboard (switch, rename, export, delete), a new profile
+// from a DBC file (mapped automatically, then active at once), a new version of a DBC that
+// keeps the mapping and corrections, importing an exported profile, and the Advanced
+// settings of the active profile (pages/profile_advanced.js).
+
+import { api } from '../api.js';
+import { autoMap, idText, summarize } from '../profile/automap.js';
+import { channelById } from '../profile/channels.js';
+import {
+  activateProfile, deleteProfile, listProfiles, liveFrames, readBytesFile, readJsonFile, storeProfile,
+} from '../profile/device.js';
+import {
+  checkName, cleanVersion, emptySignals, exportFileName, makeExport, makeId, makeProfileJson, nameFromFile, nowIso, readDbc,
+  readExport, uniqueName,
+} from '../profile/files.js';
+import { buildMapping, emptyMapping, mappedChannels, updateMapping } from '../profile/mapping.js';
+import { ask, askText, fmtBytes, fmtValue, h, replace } from '../ui.js';
+import { createAdvanced } from './profile_advanced.js';
+
+const VALID_ID = /^[a-z0-9_-]{1,32}$/;
+
+let advancedNow = null;
+
+export function isDirty() {
+  return !!advancedNow && advancedNow.isDirty();
+}
+
+export async function canLeave() {
+  if (!isDirty()) return true;
+  return ask({
+    title: 'Leave without saving?', body: 'Your changes in Advanced are kept in this browser tab, but the dashboard does not use them until you save.',
+    ok: 'Leave', cancel: 'Stay',
+  });
+}
+
+export async function mount(view, ctx) {
+  const { catalog, toast } = ctx;
+  const st = {
+    list: null,       // GET /api/profiles
+    open: null,       // id of the profile whose actions are shown
+    busy: '',         // what is going on (an upload); buttons are off meanwhile
+    result: null,     // what the last action did: { title, kind, lines, lists, actions }
+  };
+
+  const busyHost = h('div');
+  const resultHost = h('div');
+  const listHost = h('section', { class: 'card' });
+  const addHost = h('section', { class: 'card' });
+  const advHost = h('details', { class: 'card' });
+  replace(view, busyHost, resultHost, listHost, addHost, advHost);
+
+  const advanced = createAdvanced(advHost, ctx, { onSaved: () => refreshList() });
+  advancedNow = advanced;
+
+  // ---- helpers -----------------------------------------------------------------------
+
+  async function refreshList() {
+    st.list = await listProfiles();
+    renderAll();
+    advanced.setProfile(st.list.profiles.find((p) => p.active) || null);
+  }
+
+  async function run(label, fn) {
+    if (st.busy) return;
+    st.busy = label;
+    renderAll();
+    try {
+      await fn((text) => { st.busy = text; renderBusy(); });
+    } catch (e) {
+      toast(e.message || String(e), 'bad', 8000);
+    } finally {
+      st.busy = '';
+      renderAll();
+    }
+  }
+
+  function pickFile(accept) {
+    return new Promise((resolve) => {
+      const input = h('input', { type: 'file', accept, style: { display: 'none' } });
+      const done = (f) => { input.remove(); resolve(f); };
+      input.addEventListener('change', () => done(input.files[0] || null));
+      input.addEventListener('cancel', () => done(null));
+      document.body.append(input);
+      input.click();
+    });
+  }
+
+  function saveFile(name, text) {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const a = h('a', { href: url, download: name, style: { display: 'none' } });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  const ids = () => st.list.profiles.map((p) => p.id);
+  const names = () => st.list.profiles.map((p) => p.name);
+
+  // Channels a new profile shows that the screen's value list lacks: added, so pages that
+  // fill themselves show them.
+  async function addToScreen(mapping) {
+    const screen = await api('GET', '/api/screen');
+    const cfg = screen.config;
+    const have = new Set(cfg.values.map((v) => v.key));
+    const add = mappedChannels(mapping).filter((ch) => ch !== 'protection_flags' && !have.has(ch));
+    if (!add.length) return [];
+    cfg.values.push(...add.map((key) => ({ key })));
+    await api('PUT', '/api/screen', JSON.stringify(cfg));
+    return add;
+  }
+
+  // What the dashboard said after loading the profile.
+  function loadedLines(res) {
+    const out = [];
+    const l = res && res.loaded;
+    if (l && (l.fromSeed || l.problem)) out.push(`The dashboard could not load the profile and uses its built-in one: ${l.problem}`);
+    for (const w of (res && res.warnings) || []) out.push(w);
+    return out;
+  }
+
+  // ---- actions -----------------------------------------------------------------------
+
+  async function newFromDbc() {
+    const file = await pickFile('.dbc,.DBC');
+    if (!file) return;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let parsed;
+    try {
+      parsed = readDbc(bytes);
+    } catch (e) {
+      toast(e.message, 'bad', 7000);
+      return;
+    }
+    const count = parsed.signals.messages.reduce((n, m) => n + m.signals.length, 0);
+    const name = await askText({
+      title: 'New profile', label: 'Name', value: uniqueName(nameFromFile(file.name), names()), ok: 'Make the profile',
+      hint: `${file.name}: ${count} signals in ${parsed.signals.messages.length} messages. The dashboard switches to the new profile.`,
+      check: checkName,
+    });
+    if (name === null) return;
+    await run('Looking at the CAN bus…', async (progress) => {
+      const frames = await liveFrames();
+      progress('Mapping the signals…');
+      const auto = autoMap(parsed.signals, { frames });
+      const mapping = buildMapping(parsed.signals, auto.channels, { auto: true });
+      const id = makeId(name, ids());
+      const profile = await makeProfileJson({
+        id, name, source: { fileName: file.name, bytes, version: parsed.dbc.version }, createdAt: nowIso(),
+      });
+      const res = await storeProfile(id, {
+        'source.dbc': bytes, 'signals.json': parsed.signals, 'mapping.json': mapping, 'profile.json': profile,
+      }, { activate: true, onProgress: progress });
+      let added = [];
+      try {
+        added = await addToScreen(mapping);
+      } catch (e) {
+        // the value list stays as it was
+      }
+      await catalog.get(true).catch(() => null);
+      st.result = newProfileResult(name, auto, res, parsed.warnings, added);
+      await refreshList();
+    });
+  }
+
+  function newProfileResult(name, auto, res, warnings, added) {
+    const sum = summarize(auto);
+    const lines = [sum.headline + '.'];
+    if (auto.busMismatch) {
+      lines.push('There is CAN data, but none of it is a message of this DBC. Is it the DBC of the ECU on this bus? The signals were chosen by their names only.');
+    } else if (!auto.live) {
+      lines.push('There was no CAN data, so the signals were chosen by their names only. Check the values on the Live tab with the ignition on.');
+    }
+    if (added.length) lines.push(`Added to the screen's value list: ${added.map((c) => channelById(c).label).join(', ')}.`);
+    lines.push(...loadedLines(res));
+    const mappedRows = auto.found.map((f) => {
+      const ch = channelById(f.channel);
+      return h('li', null,
+        h('b', null, ch.label), ` ← ${f.signal} `, h('span', { class: 'muted' }, `(${f.msgName}, ${idText(f.msg, f.ext)})`),
+        f.convert ? h('span', { class: 'badge' }, `from ${f.convert.from}`) : null,
+        f.value !== null ? h('span', { class: 'muted' }, ` now ${fmtValue(f.value, ch.decimals)}${ch.unit ? ` ${ch.unit}` : ''}`) : null,
+        f.plausible === false ? h('span', { class: 'badge warn' }, 'unlikely value') : null);
+    });
+    const lists = [{ title: 'Channels', items: mappedRows, open: true }];
+    if (auto.notReceived.length) {
+      lists.push({
+        title: 'Not on the bus now',
+        note: 'These have a signal in the DBC, but its message was not received. Turn it on in the ECU, then use "Map all channels again" under Advanced.',
+        items: auto.notReceived.map((n) => h('li', null, h('b', null, channelById(n.channel).label), ` ← ${n.signal} `,
+          h('span', { class: 'muted' }, `(${n.msgName}, ${idText(n.msg, n.ext)})`))),
+        open: true,
+      });
+    }
+    if (auto.rejected.length) {
+      lists.push({
+        title: `Skipped (${auto.rejected.length})`,
+        items: auto.rejected.map((r) => h('li', null, `${channelById(r.channel).label}: ${r.signal} (${r.msgName}): ${r.reason}`)),
+      });
+    }
+    if (warnings.length) lists.push({ title: `Notes on the DBC (${warnings.length})`, items: warnings.map((w) => h('li', null, w)) });
+    return {
+      title: `"${name}" is active`, kind: auto.found.length && !auto.busMismatch ? 'ok' : 'warn', lines, lists,
+      actions: [
+        { label: 'Live values', onclick: () => ctx.navigate('live') },
+        { label: 'Advanced', onclick: () => { advHost.open = true; advHost.scrollIntoView({ behavior: 'smooth' }); } },
+      ],
+    };
+  }
+
+  async function newVersion(p) {
+    if (p.active && isDirty() && !(await ask({
+      title: 'Discard your changes in Advanced?', body: 'A new DBC replaces the mapping you are editing.', ok: 'Discard', danger: true,
+    }))) return;
+    const file = await pickFile('.dbc,.DBC');
+    if (!file) return;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let parsed;
+    try {
+      parsed = readDbc(bytes);
+    } catch (e) {
+      toast(e.message, 'bad', 7000);
+      return;
+    }
+    await run(`Reading "${p.name}"…`, async (progress) => {
+      const [profile, oldMapping, oldSignals] = await Promise.all([
+        readJsonFile(p.id, 'profile.json'), readJsonFile(p.id, 'mapping.json'), readJsonFile(p.id, 'signals.json'),
+      ]);
+      let screenKeys = [];
+      let frames = [];
+      if (p.active) {
+        screenKeys = await api('GET', '/api/screen').then((s) => s.config.values.map((v) => v.key)).catch(() => []);
+        frames = await liveFrames();
+      }
+      const { mapping, changes } = updateMapping(oldMapping, parsed.signals, { oldSignals, frames, screenKeys });
+      const updated = await makeProfileJson({
+        id: p.id, name: profile.name, source: { fileName: file.name, bytes, version: parsed.dbc.version },
+        can: profile.can, createdAt: profile.createdAt || nowIso(), updatedAt: nowIso(),
+      });
+      const res = await storeProfile(p.id, {
+        'source.dbc': bytes, 'signals.json': parsed.signals, 'mapping.json': mapping, 'profile.json': updated,
+      }, { onProgress: progress });
+      if (p.active) {
+        advanced.reload();
+        await catalog.get(true).catch(() => null);
+      }
+      const serious = changes.filter((c) => c.kind !== 'new');
+      st.result = {
+        title: `"${profile.name}" has the new DBC`, kind: serious.length ? 'warn' : 'ok',
+        lines: [
+          changes.length ? `${changes.length} thing${changes.length === 1 ? '' : 's'} to know:` : 'Every signal the profile uses is the same as before. Your mapping and corrections are kept.',
+          ...loadedLines(res),
+        ],
+        lists: [
+          changes.length ? { items: changes.map((c) => h('li', null, c.text)), open: true } : null,
+          parsed.warnings.length ? { title: `Notes on the DBC (${parsed.warnings.length})`, items: parsed.warnings.map((w) => h('li', null, w)) } : null,
+        ].filter(Boolean),
+        actions: [],
+      };
+      await refreshList();
+    });
+  }
+
+  async function newWithoutDbc() {
+    const name = await askText({
+      title: 'Profile without a DBC', label: 'Name', value: uniqueName('My ECU', names()), ok: 'Make the profile',
+      hint: 'For an ECU without a DBC file: you add its signals yourself under Advanced. The dashboard switches to this profile.',
+      check: checkName,
+    });
+    if (name === null) return;
+    await run('Making the profile…', async (progress) => {
+      const id = makeId(name, ids());
+      const profile = await makeProfileJson({ id, name, createdAt: nowIso() });
+      const res = await storeProfile(id, {
+        'signals.json': emptySignals(), 'mapping.json': emptyMapping(), 'profile.json': profile,
+      }, { activate: true, onProgress: progress });
+      await catalog.get(true).catch(() => null);
+      st.result = {
+        title: `"${name}" is active`, kind: 'ok',
+        lines: ['It has no signals yet. Add them under Advanced (Your own signals), then choose them for the channels.', ...loadedLines(res)],
+        lists: [], actions: [],
+      };
+      await refreshList();
+      advHost.open = true;
+    });
+  }
+
+  async function importProfile() {
+    const file = await pickFile('.json,application/json');
+    if (!file) return;
+    let data;
+    try {
+      data = readExport(await file.text());
+    } catch (e) {
+      toast(e.message, 'bad', 7000);
+      return;
+    }
+    await run('Importing…', async (progress) => {
+      const p = data.profile;
+      const id = VALID_ID.test(p.id) && !ids().includes(p.id) ? p.id : makeId(p.name, ids());
+      let name = String(p.name).trim() || id;
+      if (checkName(name)) name = id;
+      name = uniqueName(name, names());
+      const profile = { ...p, id, name, updatedAt: nowIso() };
+      if (!data.dbcBytes) delete profile.source;
+      const files = { 'signals.json': data.signals, 'mapping.json': data.mapping, 'profile.json': profile };
+      if (data.dbcBytes) files['source.dbc'] = data.dbcBytes;
+      const res = await storeProfile(id, files, { onProgress: progress });
+      st.result = {
+        title: `Imported "${name}"`, kind: 'ok',
+        lines: [
+          name !== p.name ? `A profile named "${p.name}" was here already, so this one is called "${name}".` : 'The dashboard keeps using the profile it has now.',
+          ...((res && res.warnings) || []),
+        ],
+        lists: data.warnings.length ? [{ title: `Notes on the DBC (${data.warnings.length})`, items: data.warnings.map((w) => h('li', null, w)) }] : [],
+        actions: [{ label: 'Use this profile', primary: true, onclick: () => use({ id, name }) }],
+      };
+      await refreshList();
+    });
+  }
+
+  async function use(p) {
+    if (isDirty() && !(await ask({
+      title: 'Discard your changes in Advanced?', body: 'They belong to the profile that is active now.', ok: 'Discard', danger: true,
+    }))) return;
+    await run(`Switching to "${p.name}"…`, async () => {
+      const res = await activateProfile(p.id);
+      advanced.discard();
+      await catalog.get(true).catch(() => null);
+      st.result = null;
+      const notes = loadedLines(res);
+      toast(notes.length ? `The dashboard uses "${p.name}" now. ${notes.join(' ')}` : `The dashboard uses "${p.name}" now.`, notes.length ? 'info' : 'ok', notes.length ? 8000 : 3500);
+      await refreshList();
+    });
+  }
+
+  async function rename(p) {
+    const name = await askText({
+      title: 'Rename', label: 'Name', value: p.name, ok: 'Rename',
+      check: (t) => checkName(t) || (t.trim() !== p.name && names().includes(t.trim()) ? 'Another profile has this name.' : ''),
+    });
+    if (name === null || name === p.name) return;
+    await run('Renaming…', async (progress) => {
+      const profile = await readJsonFile(p.id, 'profile.json');
+      await storeProfile(p.id, { 'profile.json': { ...profile, name, updatedAt: nowIso() } }, { onProgress: progress });
+      if (p.active) await catalog.get(true).catch(() => null);
+      await refreshList();
+    });
+  }
+
+  async function exportProfile(p) {
+    await run('Fetching the profile…', async () => {
+      const [profile, mapping] = await Promise.all([readJsonFile(p.id, 'profile.json'), readJsonFile(p.id, 'mapping.json')]);
+      const dbcBytes = profile.source ? await readBytesFile(p.id, 'source.dbc') : null;
+      const doc = makeExport({ profile, mapping, dbcBytes, exportedAt: nowIso() });
+      saveFile(exportFileName(profile), `${JSON.stringify(doc, null, 2)}\n`);
+      toast('Saved as a file. Import it on this page to get the profile back, on this dashboard or another one.', 'ok', 5000);
+    });
+  }
+
+  async function remove(p) {
+    const ok = await ask({
+      title: `Delete "${p.name}"?`,
+      body: 'Its DBC, mapping and corrections are removed from the dashboard. This cannot be undone; export the profile first to keep a copy.',
+      ok: 'Delete', danger: true,
+    });
+    if (!ok) return;
+    await run('Deleting…', async () => {
+      await deleteProfile(p.id);
+      st.open = null;
+      toast(`"${p.name}" is deleted.`, 'ok');
+      await refreshList();
+    });
+  }
+
+  // ---- drawing -----------------------------------------------------------------------
+
+  function renderBusy() {
+    replace(busyHost, st.busy ? h('div', { class: 'banner banner-info', role: 'status' }, st.busy) : null);
+  }
+
+  function renderResult() {
+    const r = st.result;
+    if (!r) {
+      replace(resultHost);
+      return;
+    }
+    replace(resultHost, h('section', { class: `card result ${r.kind || ''}` },
+      h('h2', null, r.title),
+      r.lines.map((t) => h('p', null, t)),
+      r.lists.map((l) => (l.title
+        ? h('details', { open: !!l.open }, h('summary', null, l.title), l.note ? h('p', { class: 'small muted' }, l.note) : null, h('ul', { class: 'facts' }, l.items))
+        : h('ul', { class: 'facts' }, l.items))),
+      h('div', { class: 'row end' },
+        r.actions.map((a) => h('button', { class: a.primary ? 'primary' : '', disabled: !!st.busy, onclick: a.onclick }, a.label)),
+        h('button', { onclick: () => { st.result = null; renderResult(); } }, 'Close'))));
+  }
+
+  function profileSub(p) {
+    const parts = [];
+    if (p.problem) parts.push(`Cannot be read: ${p.problem}`);
+    else if (p.hasDbc) parts.push([p.fileName, cleanVersion(p.version) ? `version ${cleanVersion(p.version)}` : '', fmtBytes(p.size)].filter(Boolean).join(' · '));
+    else parts.push('No DBC: own signals only');
+    if (p.updatedAt) parts.push(`changed ${p.updatedAt.slice(0, 10)}`);
+    parts.push(p.autoBitrate ? 'CAN speed: auto' : `CAN ${p.bitrate / 1000} kbit/s`);
+    return parts.join(' · ');
+  }
+
+  function renderList() {
+    const l = st.list;
+    const off = !!st.busy;
+    const items = l.profiles.map((p) => {
+      const isOpen = st.open === p.id;
+      return h('div', { class: 'item' },
+        h('div', { class: 'row' },
+          h('button', {
+            class: 'ghost grow', style: { textAlign: 'left', padding: '4px 0' }, 'aria-expanded': String(isOpen),
+            onclick: () => { st.open = isOpen ? null : p.id; renderList(); },
+          },
+          h('div', { class: 'title' }, p.name,
+            p.active ? h('span', { class: 'badge on' }, 'active') : null,
+            p.problem ? h('span', { class: 'badge warn' }, 'damaged') : null),
+          h('div', { class: 'sub' }, profileSub(p)))),
+        isOpen ? h('div', { class: 'edit row' },
+          p.active ? null : h('button', { class: 'primary small', disabled: off, onclick: () => use(p) }, 'Use this profile'),
+          h('button', { class: 'small', disabled: off, onclick: () => newVersion(p) }, p.hasDbc ? 'New version of the DBC…' : 'Add a DBC…'),
+          h('button', { class: 'small', disabled: off, onclick: () => rename(p) }, 'Rename'),
+          h('button', { class: 'small', disabled: off, onclick: () => exportProfile(p) }, 'Export'),
+          p.active ? null : h('button', { class: 'danger small', disabled: off, onclick: () => remove(p) }, 'Delete')) : null);
+    });
+    replace(listHost,
+      h('h2', null, 'Profiles'),
+      h('p', { class: 'small muted' }, 'A profile tells the dashboard what the CAN messages of an ECU mean: its DBC file, which signal is RPM, coolant temperature and so on, and your corrections. Tap a profile for what you can do with it.'),
+      h('div', { class: 'list' }, items),
+      h('p', { class: 'small muted', style: { marginTop: '10px' } }, `Storage: ${fmtBytes(l.fsUsed)} of ${fmtBytes(l.fsTotal)} used.`));
+  }
+
+  function renderAdd() {
+    const off = !!st.busy;
+    replace(addHost,
+      h('h2', null, 'Add a profile'),
+      h('p', { class: 'small muted' }, 'Choose the DBC file of your ECU. The page finds the signals for RPM, temperatures, pressures and the like, and the dashboard switches to the new profile. With the ignition on, it also checks which messages are really on the bus.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', disabled: off, onclick: newFromDbc }, 'Upload a DBC file'),
+        h('button', { disabled: off, onclick: importProfile }, 'Import a profile file'),
+        h('button', { class: 'ghost', disabled: off, onclick: newWithoutDbc }, 'Start without a DBC')));
+  }
+
+  function renderAll() {
+    renderBusy();
+    renderResult();
+    if (st.list) renderList();
+    renderAdd();
+    advanced.setBusy(!!st.busy);
+  }
+
+  // ---- start -------------------------------------------------------------------------
+
+  replace(listHost, h('p', { class: 'muted' }, 'Loading the profiles…'));
+  await refreshList();
+
+  return () => {
+    advanced.destroy();
+    advancedNow = null;
+  };
+}

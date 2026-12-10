@@ -310,6 +310,51 @@ void test_overrides_and_conversion() {
     assertClose(853 * 0.2 * 1.8 + 32, values.read(0, 5, 500).value, "CLT");
 }
 
+void test_override_moves_signal_to_another_message() {
+    // CLT is decoded from message 0x500 (extended) instead of 772, keeping its name.
+    const std::string mapping = R"({"schema":1,
+      "channels":{"clt":{"msg":772,"ext":false,"signal":"CLT"}},
+      "overrides":[{"msg":772,"ext":false,"signal":"CLT","set":{"msg":1280,"ext":true,"start":0}}]})";
+    ProfileRuntime rt;
+    buildFrom(mapping, readRepoFile("profiles/me442/signals.json"), {}, rt);
+    TEST_ASSERT_EQUAL(0, rt.warnings.size());
+    TEST_ASSERT_NULL(rt.table.find(772));
+    TEST_ASSERT_NOT_NULL(rt.table.find(messageKey(1280, true)));
+    ValueTable values(4);
+    TEST_ASSERT_EQUAL(0, rt.table.decode(makeFrame(772, false, "00 00 00 00 55 03 00 00"), values, 5));
+    TEST_ASSERT_EQUAL(0, rt.table.decode(makeFrame(1280, false, "55 03"), values, 5));
+    TEST_ASSERT_EQUAL(1, rt.table.decode(makeFrame(1280, true, "55 03"), values, 5));
+    assertClose(85.3, values.read(0, 5, 500).value, "CLT");
+    // The catalog still names the signal as the DBC does.
+    TEST_ASSERT_EQUAL(772, rt.catalog[0].signal.msg);
+    TEST_ASSERT_EQUAL_STRING("CLT", rt.catalog[0].signal.signal.c_str());
+
+    // A standard identifier above 0x7FF is refused with a warning; the other fields apply.
+    const std::string bad = R"({"schema":1,"channels":{"clt":{"msg":772,"signal":"CLT"}},
+      "overrides":[{"msg":772,"signal":"CLT","set":{"msg":2048,"factor":1}}]})";
+    ProfileMapping m;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseMapping(bad.data(), bad.size(), m, warnings, err));
+    TEST_ASSERT_EQUAL(1, warnings.size());
+    TEST_ASSERT_EQUAL(1, m.overrides.size());
+    TEST_ASSERT_EQUAL(SignalOverride::kFactor, m.overrides[0].fields);
+}
+
+void test_lambda_target_channel() {
+    Channel ch;
+    TEST_ASSERT_TRUE(channelFromId("lambda_target", ch));
+    TEST_ASSERT_EQUAL(int(Channel::LambdaTarget), int(ch));
+    TEST_ASSERT_EQUAL(int(Quantity::Lambda), int(channelInfo(ch).quantity));
+    TEST_ASSERT_EQUAL(2, channelInfo(ch).decimals);
+    // Every channel id is unique and maps back to itself.
+    for (size_t i = 0; i < kChannelCount; ++i) {
+        Channel back;
+        TEST_ASSERT_TRUE(channelFromId(channelInfo(Channel(i)).id, back));
+        TEST_ASSERT_EQUAL(int(i), int(back));
+    }
+}
+
 void test_manual_signal() {
     const std::string mapping = R"({"schema":1,
       "channels":{"map":{"msg":900,"ext":false,"signal":"Boost"}},
@@ -453,6 +498,37 @@ void test_profile_meta() {
     TEST_ASSERT_NOT_EQUAL(std::string::npos, err.find("newer"));
 }
 
+void test_profile_summary_and_names() {
+    std::string text = readRepoFile("profiles/me442/profile.json");
+    ProfileSummary s;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseProfileSummary(text.data(), text.size(), s, err), err.c_str());
+    TEST_ASSERT_EQUAL_STRING("ME442 (MX-5 NB)", s.meta.name.c_str());
+    TEST_ASSERT_TRUE(s.hasSource);
+    TEST_ASSERT_EQUAL_STRING("ME1_4.dbc", s.fileName.c_str());
+    TEST_ASSERT_EQUAL(3285, s.size);
+    TEST_ASSERT_EQUAL_STRING("2026-12-07T22:15:15Z", s.updatedAt.c_str());
+
+    // A profile of own signals only has no source.
+    const std::string own = R"({"schema":1,"id":"bare","name":"Bare ECU","can":{"bitrate":1000000,"bitrateMode":"fixed"}})";
+    TEST_ASSERT_TRUE(parseProfileSummary(own.data(), own.size(), s, err));
+    TEST_ASSERT_FALSE(s.hasSource);
+    TEST_ASSERT_EQUAL(1000000, s.meta.bitrate);
+    TEST_ASSERT_FALSE(s.meta.autoBitrate);
+    const std::string bad = R"({"schema":1,"name":"no id"})";
+    TEST_ASSERT_FALSE(parseProfileSummary(bad.data(), bad.size(), s, err));
+
+    TEST_ASSERT_TRUE(isValidProfileId("emu_black-2"));
+    TEST_ASSERT_TRUE(isValidProfileId(std::string(32, 'a')));
+    TEST_ASSERT_FALSE(isValidProfileId(std::string(33, 'a')));
+    TEST_ASSERT_FALSE(isValidProfileId(""));
+    TEST_ASSERT_FALSE(isValidProfileId("EMU"));
+    TEST_ASSERT_FALSE(isValidProfileId("../x"));
+    TEST_ASSERT_FALSE(isValidProfileId("a b"));
+    for (const char* f : {"profile.json", "signals.json", "mapping.json", "source.dbc"}) TEST_ASSERT_TRUE(isProfileFileName(f));
+    for (const char* f : {"index.json", "commit.json", "source.dbc.new", "../mapping.json", ""}) TEST_ASSERT_FALSE(isProfileFileName(f));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_scanner_streams_array_elements);
@@ -462,6 +538,8 @@ int main(int, char**) {
     RUN_TEST(test_shared_me442_frame_vectors);
     RUN_TEST(test_multiplexed_signals);
     RUN_TEST(test_overrides_and_conversion);
+    RUN_TEST(test_override_moves_signal_to_another_message);
+    RUN_TEST(test_lambda_target_channel);
     RUN_TEST(test_manual_signal);
     RUN_TEST(test_missing_signal_and_unmapped_channel);
     RUN_TEST(test_capacity_limit);
@@ -470,5 +548,6 @@ int main(int, char**) {
     RUN_TEST(test_units);
     RUN_TEST(test_json_number_is_exact);
     RUN_TEST(test_profile_meta);
+    RUN_TEST(test_profile_summary_and_names);
     return UNITY_END();
 }

@@ -12,7 +12,7 @@ void DecodeTable::add(const SignalDef& def, const Conversion& convert, uint16_t 
     e.muxed = def.muxed;
     e.muxValue = def.muxValue;
     e.muxLayout = def.muxLayout;
-    pending_.push_back({def.ref.key(), e});
+    pending_.push_back({def.frameKey(), e});
 }
 
 void DecodeTable::finalize() {

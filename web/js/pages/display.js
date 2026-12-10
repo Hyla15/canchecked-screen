@@ -3,6 +3,7 @@
 // brightness and rotation apply at once.
 
 import { api } from '../api.js';
+import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import {
   ask, debounce, field, h, replace, segmented, svg, switchRow,
@@ -106,12 +107,7 @@ export async function mount(view, ctx) {
   }
 
   async function loadSignals() {
-    if (st.signals) return st.signals;
-    try {
-      st.signals = await api('GET', '/api/signals');
-    } catch (e) {
-      st.signals = { messages: [] };
-    }
+    if (!st.signals) st.signals = await loadProfileSignals(st.cat);
     return st.signals;
   }
 
@@ -463,7 +459,7 @@ export async function mount(view, ctx) {
       for (const [g, items] of groups) {
         addSel.append(h('optgroup', { label: g }, items.map((a) => h('option', { value: a.key }, a.label))));
       }
-      if (!st.signals) addSel.append(h('option', { value: '__signals' }, 'Show all signals from the DBC…'));
+      if (!st.signals) addSel.append(h('option', { value: '__signals' }, 'Show all signals of the profile…'));
     };
     fillAdd();
     addSel.addEventListener('change', async () => {

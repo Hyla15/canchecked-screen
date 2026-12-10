@@ -1,0 +1,232 @@
+// Profiles API: the list of profiles, switching, uploading the files of a profile (staged,
+// then committed all at once), downloading them, and deleting a profile. The browser parses
+// the DBC and builds signals.json and mapping.json itself (web/js/profile/), so the
+// dashboard only stores and checks files.
+
+#include <Arduino.h>
+#include <LittleFS.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "app/runtime.h"
+#include "dashcore/profile.h"
+#include "http.h"
+#include "server.h"
+#include "storage/fs_util.h"
+#include "storage/profile_store.h"
+
+namespace web {
+namespace {
+
+constexpr size_t kMaxFileBytes = 4 * 1024 * 1024;
+constexpr size_t kSpareBytes = 64 * 1024;  // kept free on LittleFS for settings and journals
+constexpr size_t kChunk = 4096;
+constexpr int kMaxRecvTimeouts = 6;  // x recv_wait_timeout (5 s)
+
+void putProfileResult(JsonDocument& doc) {
+    const auto rt = app::runtime();
+    doc["gen"] = app::runtimeGeneration();
+    doc["pg"] = rt ? rt->profileGeneration : 0;
+    JsonObject loaded = doc["loaded"].to<JsonObject>();
+    if (!rt) return;
+    loaded["id"] = rt->profile.meta.id;
+    loaded["fromSeed"] = rt->profileFromSeed;
+    loaded["problem"] = rt->profileProblem;
+    JsonArray w = loaded["warnings"].to<JsonArray>();
+    for (const std::string& s : rt->profile.warnings) w.add(s);
+}
+
+// GET /api/profiles
+esp_err_t getProfiles(httpd_req_t* req) {
+    profiles::Index idx;
+    std::vector<profiles::Summary> list;
+    std::string err;
+    if (!profiles::list(idx, list, err)) return sendError(req, "500 Internal Server Error", err);
+    JsonDocument doc;
+    doc["active"] = idx.active;
+    JsonArray arr = doc["profiles"].to<JsonArray>();
+    for (const profiles::Summary& s : list) {
+        JsonObject o = arr.add<JsonObject>();
+        o["id"] = s.id;
+        o["name"] = s.info.meta.name;
+        o["active"] = s.active;
+        o["hasDbc"] = s.info.hasSource;
+        o["fileName"] = s.info.fileName;
+        o["version"] = s.info.version;
+        o["size"] = s.info.size;
+        o["createdAt"] = s.info.createdAt;
+        o["updatedAt"] = s.info.updatedAt;
+        o["bitrate"] = s.info.meta.bitrate;
+        o["autoBitrate"] = s.info.meta.autoBitrate;
+        if (!s.problem.empty()) o["problem"] = s.problem;
+    }
+    doc["fsUsed"] = LittleFS.usedBytes();
+    doc["fsTotal"] = LittleFS.totalBytes();
+    doc["maxFile"] = kMaxFileBytes;
+    putProfileResult(doc);
+    return sendJson(req, doc);
+}
+
+// POST /api/profiles/active {"id": "emu_black"}
+esp_err_t postActive(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body, 256)) return ESP_OK;
+    const std::string id = body["id"] | "";
+    std::string err;
+    const bool ok = app::changeProfiles([&](std::string& e) { return profiles::setActive(id, e); }, true, err);
+    if (!ok) return sendError(req, "400 Bad Request", err);
+    JsonDocument doc;
+    doc["ok"] = true;
+    putProfileResult(doc);
+    return sendJson(req, doc);
+}
+
+bool fileParams(httpd_req_t* req, std::string& id, std::string& name) {
+    if (!queryValue(req, "id", id) || !queryValue(req, "name", name)) {
+        sendError(req, "400 Bad Request", "Give the profile id and the file name.");
+        return false;
+    }
+    if (!dash::isValidProfileId(id)) {
+        sendError(req, "400 Bad Request", "A profile id uses a to z, 0 to 9, _ and -, at most 32 characters.");
+        return false;
+    }
+    if (!dash::isProfileFileName(name)) {
+        sendError(req, "400 Bad Request", "A profile has profile.json, signals.json, mapping.json and source.dbc.");
+        return false;
+    }
+    return true;
+}
+
+// PUT /api/profiles/file?id=<id>&name=<file>, body: the file. Stored next to the current
+// file until POST /api/profiles/commit.
+esp_err_t putFile(httpd_req_t* req) {
+    std::string id;
+    std::string name;
+    if (!fileParams(req, id, name)) return ESP_OK;
+    const size_t len = req->content_len;
+    if (len == 0) return sendError(req, "400 Bad Request", "The file is empty.");
+    if (len > kMaxFileBytes) {
+        return sendError(req, "413 Payload Too Large", "The file is larger than 4 MB, too large for the dashboard.");
+    }
+    if (len + kSpareBytes > storage::freeBytes()) {
+        return sendError(req, "507 Insufficient Storage",
+                         "Not enough room on the dashboard (" + std::to_string(storage::freeBytes() / 1024) +
+                             " KB free). Delete a profile you no longer use.");
+    }
+    std::string err;
+    if (!profiles::prepareStaging(id, err)) return sendError(req, "500 Internal Server Error", err);
+    const std::string path = profiles::stagedPath(id, name);
+    std::unique_ptr<char[]> buf(new (std::nothrow) char[kChunk]);
+    if (!buf) return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
+    File f = LittleFS.open(path.c_str(), "w");
+    if (!f) return sendError(req, "500 Internal Server Error", "Cannot write " + path + ".");
+
+    size_t got = 0;
+    int timeouts = 0;
+    while (got < len) {
+        const size_t want = len - got < kChunk ? len - got : kChunk;
+        const int n = httpd_req_recv(req, buf.get(), want);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < kMaxRecvTimeouts) continue;
+        if (n <= 0) {
+            f.close();
+            LittleFS.remove(path.c_str());
+            return sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
+        }
+        timeouts = 0;
+        if (f.write(reinterpret_cast<const uint8_t*>(buf.get()), size_t(n)) != size_t(n)) {
+            f.close();
+            LittleFS.remove(path.c_str());
+            return sendError(req, "507 Insufficient Storage", "Writing failed: the dashboard's storage is full.");
+        }
+        got += size_t(n);
+    }
+    f.close();
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["size"] = got;
+    return sendJson(req, doc);
+}
+
+// GET /api/profiles/file?id=<id>&name=<file>: the stored file as it is.
+esp_err_t getFile(httpd_req_t* req) {
+    std::string id;
+    std::string name;
+    if (!fileParams(req, id, name)) return ESP_OK;
+    const std::string path = profiles::filePath(id, name);
+    File f = LittleFS.open(path.c_str(), "r");
+    if (!f || f.isDirectory()) return sendError(req, "404 Not Found", "The profile has no " + name + ".");
+    const bool json = name.size() > 5 && name.compare(name.size() - 5, 5, ".json") == 0;
+    httpd_resp_set_type(req, json ? "application/json" : "application/octet-stream");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    std::unique_ptr<char[]> buf(new (std::nothrow) char[kChunk]);
+    if (!buf) {
+        f.close();
+        return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
+    }
+    for (;;) {
+        const size_t n = f.read(reinterpret_cast<uint8_t*>(buf.get()), kChunk);
+        if (n == 0) break;
+        if (httpd_resp_send_chunk(req, buf.get(), n) != ESP_OK) {
+            f.close();
+            return ESP_FAIL;
+        }
+    }
+    f.close();
+    return httpd_resp_send_chunk(req, nullptr, 0);
+}
+
+// POST /api/profiles/commit {"id": "emu_black", "files": ["source.dbc", ...], "activate": true}
+esp_err_t postCommit(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body, 1024)) return ESP_OK;
+    const std::string id = body["id"] | "";
+    std::vector<std::string> files;
+    for (JsonVariantConst v : body["files"].as<JsonArrayConst>()) files.push_back(v | "");
+    const bool activate = body["activate"] | false;
+
+    profiles::Index idx;
+    std::string err;
+    const bool isActive = profiles::readIndex(idx, err) && idx.active == id;
+    profiles::CommitResult result;
+    const bool ok = app::changeProfiles(
+        [&](std::string& e) {
+            if (!profiles::commit(id, files, result, e)) return false;
+            return !activate || profiles::setActive(id, e);
+        },
+        activate || isActive, err);
+    if (!ok) return sendError(req, "400 Bad Request", err);
+
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["created"] = result.created;
+    JsonArray w = doc["warnings"].to<JsonArray>();
+    for (const std::string& s : result.warnings) w.add(s);
+    putProfileResult(doc);
+    return sendJson(req, doc);
+}
+
+// DELETE /api/profiles?id=<id>
+esp_err_t deleteProfile(httpd_req_t* req) {
+    std::string id;
+    if (!queryValue(req, "id", id)) return sendError(req, "400 Bad Request", "Which profile?");
+    std::string err;
+    if (!app::changeProfiles([&](std::string& e) { return profiles::remove(id, e); }, false, err)) {
+        return sendError(req, "400 Bad Request", err);
+    }
+    return sendOk(req);
+}
+
+}  // namespace
+
+void registerProfilesApi(httpd_handle_t s) {
+    route(s, "/api/profiles", HTTP_GET, getProfiles);
+    route(s, "/api/profiles", HTTP_DELETE, deleteProfile);
+    route(s, "/api/profiles/active", HTTP_POST, postActive);
+    route(s, "/api/profiles/file", HTTP_GET, getFile);
+    route(s, "/api/profiles/file", HTTP_PUT, putFile);
+    route(s, "/api/profiles/commit", HTTP_POST, postCommit);
+}
+
+}  // namespace web

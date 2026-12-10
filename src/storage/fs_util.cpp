@@ -37,6 +37,41 @@ bool removeFile(const char* path) {
     return !LittleFS.exists(path) || LittleFS.remove(path);
 }
 
+std::vector<std::string> listDir(const char* path) {
+    std::vector<std::string> out;
+    File dir = LittleFS.open(path, "r");
+    if (!dir || !dir.isDirectory()) return out;
+    for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+        std::string p = f.path();
+        if (p.empty() || p[0] != '/') p = std::string(path) + "/" + f.name();
+        out.push_back(p);
+        f.close();
+    }
+    dir.close();
+    return out;
+}
+
+bool removeDir(const char* path) {
+    if (!LittleFS.exists(path)) return true;
+    for (const std::string& p : listDir(path)) {
+        File f = LittleFS.open(p.c_str(), "r");
+        const bool isDir = f && f.isDirectory();
+        f.close();
+        if (isDir) {
+            if (!removeDir(p.c_str())) return false;
+        } else if (!LittleFS.remove(p.c_str())) {
+            return false;
+        }
+    }
+    return LittleFS.rmdir(path);
+}
+
+size_t freeBytes() {
+    const size_t total = LittleFS.totalBytes();
+    const size_t used = LittleFS.usedBytes();
+    return total > used ? total - used : 0;
+}
+
 bool makeDirs(const char* path) {
     std::string p(path);
     for (size_t i = 1; i <= p.size(); ++i) {

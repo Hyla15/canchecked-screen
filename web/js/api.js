@@ -38,10 +38,10 @@ export async function api(method, path, body, { timeout = 8000 } = {}) {
 }
 
 // Uploads a file as the raw request body, with progress (0..1). Resolves to the JSON answer.
-export function upload(path, file, onProgress) {
+export function upload(path, file, onProgress, { method = 'POST' } = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', path);
+    xhr.open(method, path);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
     xhr.onload = () => {
@@ -55,6 +55,28 @@ export function upload(path, file, onProgress) {
     xhr.timeout = 10 * 60 * 1000;
     xhr.send(file);
   });
+}
+
+// Fetches a file as bytes (or text). Throws ApiError like api().
+export async function download(path, { as = 'bytes', timeout = 20000 } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    let res;
+    try {
+      res = await fetch(path, { cache: 'no-store', signal: ctrl.signal });
+    } catch (e) {
+      throw new ApiError('The dashboard is not reachable. Check the Wi-Fi connection.', 0);
+    }
+    if (!res.ok) {
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      throw new ApiError((data && data.error) || `The dashboard answered ${res.status}.`, res.status);
+    }
+    return as === 'text' ? await res.text() : new Uint8Array(await res.arrayBuffer());
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Waits until the dashboard answers again (after a restart).

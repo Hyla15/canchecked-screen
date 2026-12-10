@@ -23,6 +23,8 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 /profiles/<id>/source.dbc      layer 1: the uploaded DBC, byte for byte
 /profiles/<id>/signals.json    layer 2: signal definitions read from the DBC
 /profiles/<id>/mapping.json    layer 3: logical channels, overrides, manual signals
+/profiles/<id>/<file>.new      an upload that is not committed yet
+/profiles/<id>/commit.json     journal of a commit in progress
 ```
 
 The firmware has the seed profiles from `profiles/` in the repository built in. They are
@@ -30,13 +32,34 @@ written on first start, when `/profiles/index.json` does not exist yet. If the s
 active profile cannot be read, the firmware uses its built-in copy and says so in the log
 and in `profile`.
 
+### Changing a profile: staged files and commit
+
+The Profiles tab never writes a profile file directly. It uploads each file as
+`<file>.new` (`PUT /api/profiles/file`), then asks for a commit
+(`POST /api/profiles/commit`, see [web-api.md](web-api.md)). The commit:
+
+1. builds the profile as it will be (the staged files plus the current ones) and refuses
+   it if it cannot load: `profile.json` must carry the same `id`, the name is at most 64
+   bytes, and `mapping.json` and `signals.json` must parse;
+2. writes `commit.json` with the list of files;
+3. renames each `.new` file over the current one;
+4. adds the profile to `index.json` or updates its name there, and removes the journal.
+
+At start, `ensureSeeded()` finishes a commit whose journal exists, deletes `.new` files
+without a journal, and deletes directories that are not in `index.json` (an upload that
+never got committed, or a delete that was cut off). So a power loss leaves either the old
+or the new version of a profile, never a mix. Deleting writes `index.json` first, then
+removes the directory.
+
 ### index.json
 
 ```json
 { "schema": 1, "active": "me442", "profiles": [ { "id": "me442", "name": "ME442 (MX-5 NB)" } ] }
 ```
 
-Profile ids use `a-z`, `0-9`, `_` and `-`, with at most 32 characters.
+Profile ids use `a-z`, `0-9`, `_` and `-`, with at most 32 characters. The page makes
+them from the name (`EMU Black` → `emu_black`, then `emu_black_2`, ...). The name in the
+index is a copy of the one in `profile.json`, for the list.
 
 ## Layer 1: source.dbc
 
@@ -124,20 +147,28 @@ signals that are mapped or shown, so its memory use does not grow with the DBC's
 
 - **A signal is always identified by `msg` + `ext` + `signal`.** Signal names repeat
   across messages; ME1_4 has `Vehicle_Speed` in both 773 and 832.
+- **A signal is always identified by `msg` + `ext` + `signal`.** That reference is also
+  its value key (below), and it does not change when an override moves the signal.
 - **`channels`:** maps a logical channel to a signal.
-  - `auto` says whether automatic mapping (phase 4) chose it.
+  - `auto: true` when the automatic mapping chose it, `false` when it was chosen (or its
+    conversion set) by hand. A new version of the DBC may re-map automatic channels, never
+    the ones chosen by hand.
+  - `null` means "switched off by hand": a new DBC does not map it again by itself.
   - `convert` is an affine conversion applied after decoding: `value × scale + offset`.
-    `from` and `to` are for display only. Every conversion needed (K→°C, °F→°C, psi→kPa,
-    λ→AFR) is affine.
+    `from` and `to` are for display only. Every conversion needed (K→°C, °F→°C, bar and
+    psi→kPa, mph→km/h, λ↔AFR with 14.7) is affine. The units the page knows are in
+    `web/js/profile/units.js`.
   - Unknown channel ids are ignored with a warning.
 - **`overrides`:** change single fields of a signal (`start`, `len`, `order`, `signed`,
-  `type`, `factor`, `offset`, `unit`). The original stays in `signals.json`, so an
-  override can always be reverted.
-- **`manual`:** signals that are not in the DBC. A manual signal with the same reference
-  as a DBC signal takes precedence.
-- **`snapshot`:** the definition of each mapped signal at the moment it was mapped. When a
-  new DBC is uploaded, comparing against the snapshot shows "defined differently" or "no
-  longer exists" (phase 4).
+  `type`, `factor`, `offset`, `unit`), or move it to another CAN message with `msg` and
+  `ext` (decoded from that frame, still named by its reference). The original stays in
+  `signals.json`, so an override can always be reverted, and a new version of the DBC
+  keeps it.
+- **`manual`:** signals that are not in the DBC (or all signals of an ECU without a DBC).
+  A manual signal with the same reference as a DBC signal takes precedence.
+- **`snapshot`:** the definition of each mapped DBC signal at the moment it was mapped.
+  When a new version of the DBC is uploaded, the page compares against it to report a
+  signal that is defined differently, moved to another message, or gone.
 
 ### profile.json
 
@@ -150,12 +181,30 @@ signals that are mapped or shown, so its memory use does not grow with the DBC's
 }
 ```
 
+`source` is missing for a profile without a DBC (own signals only); `signals.json` then
+has `"messages": []`. `version` is the DBC's `VERSION` line, left empty when it is the
+placeholder that CANdb++ writes.
+
 The CAN bitrate belongs to the ECU, so it is stored in the profile.
 
 - `bitrateMode: "auto"` probes 500k, 1M and 250k in listen-only mode at start. If that
   fails, it falls back to `bitrate`.
 - `"fixed"` always uses `bitrate`.
-- The console command `bitrate` changes the active profile.
+- The console command `bitrate` and the Profiles tab (Advanced, CAN speed) change it.
+
+### Export file
+
+The Profiles tab exports a whole profile as one JSON file, `<id>.profile.json`:
+
+```json
+{ "format": "canchecked-profile", "schema": 1, "exportedAt": "2026-12-10T20:15:00Z",
+  "profile": { … profile.json … }, "mapping": { … mapping.json … },
+  "dbc": { "fileName": "emu_black.dbc", "base64": "…" } }
+```
+
+`dbc` is `null` for a profile without a DBC. `signals.json` is not in the file: the page
+makes it again from the DBC on import, with the parser it has then. An import never
+replaces a profile: with the same id or name, it gets a new one.
 
 ## Value keys
 
@@ -179,6 +228,7 @@ The screen configuration and the value catalog use one text key per value:
 | `afr` | AFR | | 1 | 6 … 25 |
 | `lambda` | Lambda | λ | 2 | 0.4 … 1.7 |
 | `afr_target` | AFR tgt | | 1 | 6 … 25 |
+| `lambda_target` | Lam tgt | λ | 2 | 0.4 … 1.7 |
 | `batt` | Batt | V | 1 | 6 … 18 |
 | `ign_adv` | Ign | ° | 1 | −30 … 60 |
 | `oil_press` | Oil P | kPa | 0 | 0 … 1200 |
@@ -190,7 +240,29 @@ The screen configuration and the value catalog use one text key per value:
 | `protection_flags` | Prot | | 0 | bit mask |
 
 The plausible range catches a wrong DBC or wrong scaling. It is not meant to judge the
-engine. The source is `lib/dashcore/src/dashcore/channels.cpp`.
+engine: the automatic mapping uses it to drop signals whose DBC range cannot hold a
+plausible value, and the Live tab marks a value that stays outside it. The source is
+`lib/dashcore/src/dashcore/channels.cpp`; `web/js/profile/channels.js` has the same table
+plus the names each channel is recognised by (a test keeps the two equal).
+
+### Automatic mapping
+
+`web/js/profile/automap.js` runs in the browser when a DBC is uploaded. For each channel,
+every signal whose name is one of the channel's aliases (ignoring case, `_`, `.`, `-` and
+spaces; `Oil_Pressure`, `OILP`, `EngOilPres`, ...) is a candidate. A candidate is dropped
+when its unit measures something else, when it is a single bit, or when its DBC range
+cannot hold a plausible value. Of the rest, the best one wins:
+
+1. with CAN data on the bus (`GET /api/frames`): a message that is received beats one
+   that is not (a channel whose signal is not received is not mapped, and is listed), and
+   a plausible value beats an unlikely one;
+2. the earlier alias, i.e. the more specific name;
+3. a message whose name does not look like an input to the ECU (`ME1_In_1`);
+4. a known unit, then: not multiplexed, standard frame, lower ID.
+
+CAN data in which none of the DBC's messages appear (another ECU, or the wrong DBC) is
+ignored, with a warning. The tests check the result for ME1_4 (the same as the
+hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
 
 ## Screen configuration: /config/display.json
 
@@ -332,7 +404,12 @@ exactly. That covers DBC factors and offsets. Values in the value table are `flo
 ## Seed profile and tests
 
 - **`profiles/me442/`:** generated from `test/fixtures/ME1_4.dbc` by
-  `node tools/make_profile.mjs`. The channel table is in `tools/profiles/me442.mjs`.
+  `node tools/make_profile.mjs`. The channel table is in `tools/profiles/me442.mjs`; the
+  automatic mapping gives the same table (`test/js/automap.test.mjs`).
+- **`test/fixtures/emu_black.dbc`, `Haltech_Broadcast_V2.dbc`:** DBC files of other ECUs
+  for the automatic mapping tests and the mock server (`--ecu=emu|haltech`). The EMU file
+  comes from a user forum; the Haltech file was written from Haltech's published protocol
+  description and has not been checked against an ECU.
   `node tools/make_profile.mjs --check` and the JS tests fail when the committed files are
   out of date.
 - **`test/fixtures/decode_vectors.json`:** shared test vectors with expected values worked

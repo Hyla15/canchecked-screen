@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -32,6 +33,11 @@ uint32_t runtimeGeneration();
 // Loads profile and screen config from LittleFS and publishes them. Takes a while (file
 // reads, JSON): call it from the console/web side, never from the CAN or display task.
 bool reloadRuntime(std::string& err);
+
+// Runs `change` (a change to the profiles on LittleFS) while no reload reads them, then
+// reloads the profile and screen config when `reload` is true. Not from the CAN or display
+// task. Returns false with `err` when the change or the reload fails.
+bool changeProfiles(const std::function<bool(std::string& err)>& change, bool reload, std::string& err);
 
 // Saves the screen config to /config/display.json and publishes it. The profile is only
 // reloaded when the values to decode changed. Not from the CAN or display task.

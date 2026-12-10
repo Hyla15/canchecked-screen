@@ -36,7 +36,7 @@ screen turns on again. Three seconds without a message count as a lost connectio
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
+| `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, the plausible range `min`/`max` of a channel, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
 | `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). |
 | `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
@@ -55,6 +55,26 @@ screen turns on again. Three seconds without a message count as a lost connectio
 | `POST /api/frames/reset` | Clear the counters. |
 
 The dashboard only listens on the bus; nothing in the API sends CAN frames.
+
+## Profiles
+
+The Profiles tab does the DBC work in the browser (parser, automatic mapping, comparing
+versions) and sends the dashboard finished files. The format of the files and the commit
+are in [profile-schema.md](profile-schema.md).
+
+| Request | Body / answer |
+|---|---|
+| `GET /api/profiles` | `active`, `profiles` (`id`, `name`, `active`, `hasDbc`, `fileName`, `version`, `size`, `createdAt`, `updatedAt`, `bitrate`, `autoBitrate`, `problem` when its `profile.json` cannot be read), `fsUsed`, `fsTotal`, `maxFile`, and the loaded profile (below). |
+| `GET /api/profiles/file?id=…&name=…` | One file of a profile as stored (`profile.json`, `signals.json`, `mapping.json`, `source.dbc`). |
+| `PUT /api/profiles/file?id=…&name=…` | Body: the file. Stored as `<name>.new` next to the current one; nothing changes yet. At most 4 MB, and 64 KB of the storage stays free. Answer `{ok, size}`. A new id makes a new directory. |
+| `POST /api/profiles/commit` | `{"id": "emu_black", "files": ["source.dbc", "signals.json", "mapping.json", "profile.json"], "activate": true}`: checks the profile as it will be and puts the uploaded files in place, all or nothing. With `activate`, or when it is the active profile, the dashboard loads it at once. Answer `{ok, created, warnings}` and the loaded profile. |
+| `POST /api/profiles/active` | `{"id": "emu_black"}`: switch to that profile. |
+| `DELETE /api/profiles?id=…` | Delete a profile. The active one cannot be deleted. |
+
+Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSeed`,
+`problem`, `warnings`): what the dashboard runs now. When the profile could not be loaded,
+`fromSeed` is true and the dashboard runs its built-in copy. The page then fetches
+`/api/catalog` again.
 
 ## System
 

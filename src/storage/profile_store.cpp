@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "dashcore/profile.h"
@@ -15,17 +16,32 @@ namespace {
 constexpr int kIndexSchema = 1;
 constexpr const char* kRoot = "/profiles";
 constexpr const char* kIndexPath = "/profiles/index.json";
+constexpr const char* kJournal = "commit.json";
+constexpr const char* kStagedSuffix = ".new";
+constexpr size_t kCheckCapacity = 64;  // value slots when checking a profile (as app::kSlotCount)
 
 std::string pathOf(const std::string& id, const char* file) {
     return std::string(kRoot) + "/" + id + "/" + file;
 }
 
-bool validId(const std::string& id) {
-    if (id.empty() || id.size() > 32) return false;
-    for (char c : id) {
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
-    }
-    return true;
+std::string dirOf(const std::string& id) { return std::string(kRoot) + "/" + id; }
+
+bool validId(const std::string& id) { return dash::isValidProfileId(id); }
+
+bool exists(const std::string& path) { return LittleFS.exists(path.c_str()); }
+
+bool endsWith(const std::string& s, const char* suffix) {
+    const size_t n = std::strlen(suffix);
+    return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
+}
+
+std::string baseName(const std::string& path) {
+    const size_t slash = path.find_last_of('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+bool contains(const std::vector<std::string>& list, const std::string& s) {
+    return std::find(list.begin(), list.end(), s) != list.end();
 }
 
 const seed::Profile* findSeed(const std::string& id) {
@@ -118,6 +134,163 @@ bool build(const char* profileJson, size_t profileLen, const char* mappingJson, 
     return true;
 }
 
+// The version of `file` a commit of `files` would leave behind.
+std::string effectivePath(const std::string& id, const std::string& file,
+                          const std::vector<std::string>& files) {
+    return contains(files, file) ? pathOf(id, file.c_str()) + kStagedSuffix : pathOf(id, file.c_str());
+}
+
+// Builds the profile as it will be after the commit, to refuse one that cannot load.
+bool checkProfile(const std::string& id, const std::vector<std::string>& files,
+                  dash::ProfileMeta& meta, std::vector<std::string>& warnings, std::string& err) {
+    std::string profileJson;
+    std::string mappingJson;
+    if (!storage::readFile(effectivePath(id, "profile.json", files).c_str(), profileJson)) {
+        err = "profile.json is missing";
+        return false;
+    }
+    if (!storage::readFile(effectivePath(id, "mapping.json", files).c_str(), mappingJson)) {
+        err = "mapping.json is missing";
+        return false;
+    }
+    if (!dash::parseProfileMeta(profileJson.data(), profileJson.size(), meta, err)) return false;
+    if (meta.id != id) {
+        err = "profile.json belongs to profile '" + meta.id + "', not '" + id + "'";
+        return false;
+    }
+    if (meta.name.size() > dash::kMaxProfileNameBytes) {
+        err = "the profile name is longer than 64 bytes";
+        return false;
+    }
+    const std::string signalsPath = effectivePath(id, "signals.json", files);
+    File signals = LittleFS.open(signalsPath.c_str(), "r");
+    if (!signals || signals.isDirectory()) {
+        err = "signals.json is missing";
+        return false;
+    }
+    storage::FileSource src(signals);
+    dash::ProfileRuntime rt;
+    const bool ok = build(profileJson.data(), profileJson.size(), mappingJson.data(), mappingJson.size(),
+                          src, {}, kCheckCapacity, rt, err);
+    signals.close();
+    if (ok) warnings = rt.warnings;
+    return ok;
+}
+
+// Renames the staged versions of `files` over the current ones. A file without a staged
+// version was renamed already (an interrupted commit being finished).
+bool applyStaged(const std::string& id, const std::vector<std::string>& files, std::string& err) {
+    for (const std::string& f : files) {
+        const std::string final = pathOf(id, f.c_str());
+        const std::string staged = final + kStagedSuffix;
+        if (!exists(staged)) continue;
+        if (exists(final) && !LittleFS.remove(final.c_str())) {
+            err = "cannot replace " + final;
+            return false;
+        }
+        if (!LittleFS.rename(staged.c_str(), final.c_str())) {
+            err = "cannot rename " + staged;
+            return false;
+        }
+    }
+    return true;
+}
+
+// Removes staged and temporary files of a profile, except the staged versions of `keep`.
+void discardStaged(const std::string& id, const std::vector<std::string>& keep) {
+    for (const std::string& path : storage::listDir(dirOf(id).c_str())) {
+        const std::string name = baseName(path);
+        const bool staged = endsWith(name, kStagedSuffix);
+        if (!staged && !endsWith(name, ".tmp")) continue;
+        if (staged && contains(keep, name.substr(0, name.size() - std::strlen(kStagedSuffix)))) continue;
+        LittleFS.remove(path.c_str());
+    }
+}
+
+bool writeJournal(const std::string& id, const std::vector<std::string>& files) {
+    JsonDocument doc;
+    JsonArray list = doc["files"].to<JsonArray>();
+    for (const std::string& f : files) list.add(f);
+    std::string text;
+    serializeJson(doc, text);
+    return storage::writeFileAtomic(pathOf(id, kJournal).c_str(), text);
+}
+
+bool readJournal(const std::string& id, std::vector<std::string>& files) {
+    std::string text;
+    if (!storage::readFile(pathOf(id, kJournal).c_str(), text)) return false;
+    JsonDocument doc;
+    if (deserializeJson(doc, text)) return false;
+    files.clear();
+    for (JsonVariantConst v : doc["files"].as<JsonArrayConst>()) {
+        const std::string f = v | "";
+        if (dash::isProfileFileName(f)) files.push_back(f);
+    }
+    return true;
+}
+
+// Adds the profile to the index, or updates its name. Leaves `active` alone.
+void upsertIndex(Index& idx, const std::string& id, const std::string& name) {
+    for (IndexEntry& e : idx.profiles) {
+        if (e.id == id) {
+            e.name = name;
+            return;
+        }
+    }
+    idx.profiles.push_back({id, name});
+}
+
+// After a power loss: finishes a commit that wrote its journal, and removes uploads that
+// were never committed and profiles that were half deleted.
+void recover(Index& idx, std::string& log) {
+    bool indexChanged = false;
+    std::vector<std::string> journals;  // removed once the index is written
+    for (const std::string& dir : storage::listDir(kRoot)) {
+        File d = LittleFS.open(dir.c_str(), "r");
+        const bool isDir = d && d.isDirectory();
+        d.close();
+        if (!isDir) continue;
+        const std::string id = baseName(dir);
+        bool known = false;
+        for (const IndexEntry& e : idx.profiles) known = known || e.id == id;
+
+        std::vector<std::string> files;
+        if (validId(id) && readJournal(id, files)) {
+            std::string err;
+            if (applyStaged(id, files, err)) {
+                // The commit may have stopped before the index got the profile or its new name.
+                dash::ProfileMeta meta;
+                std::string text;
+                if (storage::readFile(pathOf(id, "profile.json").c_str(), text) &&
+                    dash::parseProfileMeta(text.data(), text.size(), meta, err) && meta.id == id) {
+                    bool listed = false;
+                    for (const IndexEntry& e : idx.profiles) listed = listed || (e.id == id && e.name == meta.name);
+                    if (!listed) {
+                        upsertIndex(idx, id, meta.name);
+                        indexChanged = true;
+                    }
+                    known = true;
+                }
+                journals.push_back(pathOf(id, kJournal));
+                log += "; finished the interrupted update of profile '" + id + "'";
+            } else {
+                log += "; profile '" + id + "': " + err;
+            }
+        }
+        if (!known) {
+            storage::removeDir(dir.c_str());
+            log += "; removed '" + id + "' (upload or delete that did not finish)";
+            continue;
+        }
+        discardStaged(id, {});
+    }
+    if (indexChanged && !storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+        log += "; cannot write index.json";
+        return;  // the journals stay: the next start tries again
+    }
+    for (const std::string& j : journals) LittleFS.remove(j.c_str());
+}
+
 }  // namespace
 
 bool ensureSeeded(std::string& log) {
@@ -160,6 +333,7 @@ bool ensureSeeded(std::string& log) {
     }
     // Migrations from older schema versions go here (none yet: schema 1 is the first).
     log = "active profile: " + idx.active;
+    recover(idx, log);
     return true;
 }
 
@@ -240,6 +414,120 @@ bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
     return build(reinterpret_cast<const char*>(pf->data), pf->size,
                  reinterpret_cast<const char*>(mf->data), mf->size, src, extra, capacity, out,
                  err);
+}
+
+bool list(Index& index, std::vector<Summary>& out, std::string& err) {
+    out.clear();
+    if (!readIndex(index, err)) return false;
+    for (const IndexEntry& e : index.profiles) {
+        Summary s;
+        s.id = e.id;
+        s.active = e.id == index.active;
+        std::string text;
+        std::string why;
+        if (!storage::readFile(pathOf(e.id, "profile.json").c_str(), text)) {
+            s.problem = "profile.json is missing";
+        } else if (!dash::parseProfileSummary(text.data(), text.size(), s.info, why)) {
+            s.problem = why;
+        }
+        if (s.info.meta.name.empty()) s.info.meta.name = e.name.empty() ? e.id : e.name;
+        out.push_back(s);
+    }
+    return true;
+}
+
+std::string filePath(const std::string& id, const std::string& file) { return pathOf(id, file.c_str()); }
+
+std::string stagedPath(const std::string& id, const std::string& file) {
+    return pathOf(id, file.c_str()) + kStagedSuffix;
+}
+
+bool prepareStaging(const std::string& id, std::string& err) {
+    if (!validId(id)) {
+        err = "invalid profile id '" + id + "'";
+        return false;
+    }
+    if (!storage::makeDirs(dirOf(id).c_str())) {
+        err = "cannot create " + dirOf(id);
+        return false;
+    }
+    return true;
+}
+
+bool commit(const std::string& id, const std::vector<std::string>& files, CommitResult& result,
+            std::string& err) {
+    result = CommitResult{};
+    if (!validId(id)) {
+        err = "invalid profile id '" + id + "'";
+        return false;
+    }
+    for (const std::string& f : files) {
+        if (!dash::isProfileFileName(f)) {
+            err = "'" + f + "' is not a profile file";
+            return false;
+        }
+        if (!exists(stagedPath(id, f))) {
+            err = f + " was not uploaded (or the upload broke off); try again";
+            return false;
+        }
+    }
+    Index idx;
+    if (!readIndex(idx, err)) return false;
+    bool known = false;
+    for (const IndexEntry& e : idx.profiles) known = known || e.id == id;
+    if (!known && files.empty()) {
+        err = "unknown profile '" + id + "'";
+        return false;
+    }
+
+    dash::ProfileMeta meta;
+    if (!checkProfile(id, files, meta, result.warnings, err)) {
+        err = "the profile cannot be used: " + err;
+        return false;
+    }
+
+    discardStaged(id, files);
+    if (!files.empty()) {
+        if (!writeJournal(id, files)) {
+            err = "cannot write the commit journal";
+            return false;
+        }
+        if (!applyStaged(id, files, err)) return false;  // the journal finishes it at the next start
+    }
+    upsertIndex(idx, id, meta.name);
+    if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+        err = "cannot write index.json";
+        return false;
+    }
+    LittleFS.remove(pathOf(id, kJournal).c_str());
+    result.created = !known;
+    return true;
+}
+
+bool remove(const std::string& id, std::string& err) {
+    Index idx;
+    if (!readIndex(idx, err)) return false;
+    auto it = std::find_if(idx.profiles.begin(), idx.profiles.end(),
+                           [&](const IndexEntry& e) { return e.id == id; });
+    if (it == idx.profiles.end()) {
+        err = "unknown profile '" + id + "'";
+        return false;
+    }
+    if (idx.active == id) {
+        err = "this is the active profile; switch to another profile first";
+        return false;
+    }
+    idx.profiles.erase(it);
+    // Index first: a directory that is not in the index is removed at the next start.
+    if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+        err = "cannot write index.json";
+        return false;
+    }
+    if (!storage::removeDir(dirOf(id).c_str())) {
+        err = "cannot remove all files of '" + id + "'; they go at the next start";
+        return false;
+    }
+    return true;
 }
 
 bool setCanSettings(uint32_t bitrate, bool autoBitrate, std::string& err) {
