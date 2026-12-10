@@ -174,7 +174,7 @@ def render_web():
     out.append("constexpr size_t kAssetCount = %d;" % len(rows))
     out.append("constexpr size_t kRawBytes = %d;" % total_raw)
     out.append("constexpr size_t kGzipBytes = %d;" % total_gz)
-    out.append("// Changes when any file of the page changes; an open page compares it (live \"web\").")
+    out.append("// Changes when any file of the page changes; an open page compares it (/api/info).")
     out.append("constexpr const char* kBuild = \"%s\";" % build.hexdigest()[:12])
     out.append("")
     out.append("}  // namespace webassets")

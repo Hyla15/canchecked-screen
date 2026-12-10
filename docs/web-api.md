@@ -14,17 +14,13 @@ a phone that joins the dashboard Wi-Fi opens the page by itself.
 The dashboard sends every 100 ms while a page is connected:
 
 ```json
-{"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845, "web": "3f9c0a1b2d4e",
+{"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845,
  "can": {"state": "running", "kbps": 500, "lo": false, "rx": 123456, "data": true},
  "demo": false, "upd": "0.4.0", "v": [3150, 88, 14.72, null]}
 ```
 
 - `upd`: only present when the dashboard found a newer release online (the page marks the
   Update tab).
-- `web`: a fingerprint of the web page the dashboard serves (`webassets::kBuild`, over all
-  files in `web/`). The page remembers the first one it gets; when it changes (new firmware,
-  over the air or over USB), it offers to reload, because the open page is still the old
-  version.
 
 - `v`: one number per catalog slot (`/api/catalog` `values`, same order); `null` means
   missing or stale (older than 500 ms).
@@ -87,7 +83,7 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `idf`, `arduino`), `device` (chip, uptime, memory, storage), `demo`, `wifi` status. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `hostname`) and `status`. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |

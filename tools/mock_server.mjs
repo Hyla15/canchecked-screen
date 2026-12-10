@@ -364,7 +364,7 @@ function live() {
   state.rx += state.demo ? 0 : 0;
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
-    up: Math.floor((now - state.started) / 1000), web: WEB_BUILD,
+    up: Math.floor((now - state.started) / 1000),
     can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false }, demo: state.demo, v: liveValues(now),
     ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
   });
@@ -676,7 +676,7 @@ const routes = {
     return { ok: true, ...state.device };
   },
   'GET /api/info': () => ({
-    firmware: { version: state.update.version, built: state.update.built, idf: 'v5.5.6', arduino: '3.3.13' },
+    firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
     device: { chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), heapFree: 214000, heapMin: 188000, psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL },
     demo: state.demo, wifi: wifiStatus(),
   }),

@@ -170,9 +170,6 @@ std::string buildLive(uint32_t now) {
     appendNumber(s, rt ? uint32_t(rt->screen.pages.size()) : 0);
     s += ",\"up\":";
     appendNumber(s, now / 1000);
-    s += ",\"web\":\"";
-    s += webassets::kBuild;  // hex digits only
-    s += '"';
 
     const auto state = app::CanState(app::status.canState.load());
     const bool data = app::status.anyFrame.load() &&
@@ -277,6 +274,7 @@ bool start() {
 }
 
 bool running() { return server != nullptr; }
+const char* pageBuild() { return webassets::kBuild; }
 uint32_t startedMs() { return started.load(); }
 
 void tick(uint32_t nowMs) {

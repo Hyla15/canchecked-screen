@@ -17,6 +17,9 @@ bool start();
 bool running();
 uint32_t startedMs();  // millis() when the server started, 0 if not running
 
+// A fingerprint of the web page in this firmware: changes when any file of it changes.
+const char* pageBuild();
+
 // Net task: pushes live values to WebSocket clients every 100 ms.
 void tick(uint32_t nowMs);
 
