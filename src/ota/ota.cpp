@@ -108,7 +108,7 @@ void begin() {
 }
 
 void confirmIfPending(uint32_t nowMs, uint32_t webStartedMs) {
-    if (!pendingVerify.load() || webStartedMs == 0 || nowMs - webStartedMs < kConfirmAfterMs) return;
+    if (!pendingVerify.load() || !dash::firmwareProven(nowMs, webStartedMs, kConfirmAfterMs)) return;
     const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
     if (err != ESP_OK) {
         app::logf("[update] could not confirm this firmware: %s", esp_err_to_name(err));

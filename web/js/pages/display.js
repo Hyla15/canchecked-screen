@@ -196,13 +196,37 @@ export async function mount(view, ctx) {
     if (!dirty()) {
       try {
         await api('POST', '/api/page', { index });
+        toast(`Page ${index + 1} is on the screen now.`, 'ok');
       } catch (e) {
         toast(e.message, 'bad');
       }
+      await followServer();
       return;
     }
     const ok = await ask({ title: 'Save and show this page?', body: 'You have unsaved changes. They are saved first, then the screen shows this page.', ok: 'Save and show' });
     if (ok) await save(index);
+  }
+
+  // Reads the screen settings again and follows them: a page shown from here, the knob,
+  // another phone. Live messages say when something changed; the page also asks after its
+  // own page switch and when it comes back into view, so it stays right without them.
+  let checking = false;
+  async function followServer(pg) {
+    if (st.gen === null || checking || st.saving) return;
+    checking = true;
+    try {
+      if (st.cat && pg !== undefined && pg !== st.cat.pg) st.cat = await catalog.get(true);
+      const screen = await api('GET', '/api/screen');
+      if (screen.gen === st.gen) return;
+      const before = canonical(st.draft);
+      adoptServer(screen, false);
+      renderAll();
+      if (canonical(st.draft) !== before) schedulePreview();
+    } catch (e) {
+      // try again next time
+    } finally {
+      checking = false;
+    }
   }
 
   // ---- rendering ---------------------------------------------------------------------
@@ -335,7 +359,7 @@ export async function mount(view, ctx) {
     replace(pagesHost,
       h('div', { class: 'row between' }, h('h2', null, 'Pages'),
         h('span', { class: 'small muted' }, `${d.pages.length} of ${MAX_PAGES}`)),
-      h('p', { class: 'small muted' }, 'The screen shows one page at a time. Change the page on the Live tab, or later with the knob.'),
+      h('p', { class: 'small muted' }, 'The screen shows one page at a time: the one marked On screen. Tap a page to edit it; Show on screen puts it on the screen. The Live tab and the knob change the page too.'),
       h('div', { class: 'list' }, items),
       h('div', { class: 'row', style: { marginTop: '12px' } },
         h('button', {
@@ -438,7 +462,9 @@ export async function mount(view, ctx) {
     return h('div', { class: 'row between' },
       h('h2', null, `Page ${i + 1}`),
       h('div', { class: 'row' },
-        h('button', { class: 'small', disabled: i === d.activePage && !dirty(), onclick: () => showOnScreen(i) }, 'Show on screen'),
+        i === d.activePage && !dirty()
+          ? h('button', { class: 'small', disabled: true, title: 'The screen shows this page now' }, 'On screen now')
+          : h('button', { class: 'small', onclick: () => showOnScreen(i) }, 'Show on screen'),
         h('button', {
           class: 'small danger', disabled: d.pages.length <= 1,
           onclick: async () => {
@@ -1070,26 +1096,15 @@ export async function mount(view, ctx) {
   schedulePreview();
 
   // Someone else changed the screen (knob, another phone, console): follow it.
-  let checking = false;
-  const off = live.on(async (msg) => {
-    if (msg.t !== 'live' || st.gen === null || msg.gen === st.gen || checking || st.saving) return;
-    checking = true;
-    try {
-      if (st.cat && msg.pg !== st.cat.pg) st.cat = await catalog.get(true);
-      const screen = await api('GET', '/api/screen');
-      const before = canonical(st.draft);
-      adoptServer(screen, false);
-      renderAll();
-      if (canonical(st.draft) !== before) schedulePreview();
-    } catch (e) {
-      // try again with the next message
-    } finally {
-      checking = false;
-    }
+  const off = live.on((msg) => {
+    if (msg.t === 'live' && msg.gen !== st.gen) followServer(msg.pg);
   });
+  const onVisible = () => { if (document.visibilityState === 'visible') followServer(); };
+  document.addEventListener('visibilitychange', onVisible);
 
   return () => {
     off();
+    document.removeEventListener('visibilitychange', onVisible);
     saveBar.remove();
     document.body.classList.remove('has-savebar');
     schedulePreview.flush = () => {};

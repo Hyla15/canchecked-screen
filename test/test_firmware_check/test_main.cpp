@@ -194,6 +194,19 @@ void test_parse_release_problems() {
     TEST_ASSERT_TRUE(r.notes.size() <= dash::kMaxReleaseNotes + 3);
 }
 
+void test_firmware_proven_only_after_the_wait() {
+    const uint32_t wait = 8000;
+    TEST_ASSERT_FALSE(firmwareProven(5000, 0, wait));          // web server not started
+    TEST_ASSERT_FALSE(firmwareProven(1160, 1161, wait));       // start rounded up past now (the bug)
+    TEST_ASSERT_FALSE(firmwareProven(1161, 1161, wait));
+    TEST_ASSERT_FALSE(firmwareProven(1161 + 7999, 1161, wait));
+    TEST_ASSERT_TRUE(firmwareProven(1161 + 8000, 1161, wait));
+    TEST_ASSERT_TRUE(firmwareProven(1161 + 600000, 1161, wait));
+    // millis() wraps after 49 days
+    TEST_ASSERT_FALSE(firmwareProven(0xFFFFFF01u + 7999u, 0xFFFFFF01u, wait));
+    TEST_ASSERT_TRUE(firmwareProven(0xFFFFFF01u + 8000u, 0xFFFFFF01u, wait));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_accepts_dashboard_firmware_in_any_chunk_size);
@@ -206,5 +219,6 @@ int main(int, char**) {
     RUN_TEST(test_compare_versions);
     RUN_TEST(test_parse_release);
     RUN_TEST(test_parse_release_problems);
+    RUN_TEST(test_firmware_proven_only_after_the_wait);
     return UNITY_END();
 }
