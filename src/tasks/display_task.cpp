@@ -1,11 +1,13 @@
-// Display task: owns the panel. The layout engine redraws only widgets whose content
-// changed, at ~30 fps. Navigation actions (web interface now, a knob later) arrive through
-// the input queue and are handled here.
+// Display task: owns the panel. It plays the startup animation first (display/boot_screen),
+// then the layout engine redraws only widgets whose content changed, at ~30 fps.
+// Navigation actions (web interface now, a knob later) arrive through the input queue and
+// are handled here.
 
 #include <Arduino.h>
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "display/boot_screen.h"
 #include "display/display_driver.h"
 #include "display/layout_engine.h"
 #include "input/nav_input.h"
@@ -62,6 +64,11 @@ void displayTask(void*) {
               panelTypeName(display.panel()), display.chipId(),
               cfg.panel == PanelType::Auto ? ", detected" : ", set in config", cfg.width, cfg.height,
               cfg.round ? " round" : "", cfg.rotation * 90u, display.offsetX(), display.offsetY());
+
+    {
+        const auto rt = app::runtime();
+        bootscreen::play(display, rt ? rt->screen.startup : dash::StartupConfig{});
+    }
 
     static LayoutEngine screen;
     screen.begin(display);

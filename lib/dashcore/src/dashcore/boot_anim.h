@@ -1,0 +1,66 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+// The startup screen: an animation the display plays while the dashboard starts
+// (display.json "startup"), and the file format of the animation. The built-in raccoon is
+// made by tools/make_boot_raccoon.mjs; web/js/model/boot_anim.js reads and writes the same
+// format.
+//
+// Format "DBA1", little-endian:
+//   0  "DBA1"
+//   4  u16 width, u16 height, u16 frame count, u16 ms per frame, u16 palette size (1..256), u16 0
+//   16 the palette: palette size x u16 RGB565
+//   then frame count + 1 x u32: where each frame starts (from the start of the file); the
+//   last one is the end of the last frame
+//   then every frame: runs of (count 1..255, palette index), row after row; a run may go
+//   on into the next row.
+
+namespace dash {
+
+enum class StartupAnimation : uint8_t { Off, Raccoon };
+
+const char* startupAnimationName(StartupAnimation a);
+bool startupAnimationFromName(const char* name, StartupAnimation& out);
+
+constexpr uint8_t kStartupSecondsMin = 1;
+constexpr uint8_t kStartupSecondsMax = 5;
+constexpr uint8_t kStartupSecondsDefault = 3;
+
+struct StartupConfig {
+    StartupAnimation animation = StartupAnimation::Raccoon;
+    uint8_t seconds = kStartupSecondsDefault;  // kStartupSecondsMin..kStartupSecondsMax
+
+    bool operator==(const StartupConfig& o) const { return animation == o.animation && seconds == o.seconds; }
+    bool operator!=(const StartupConfig& o) const { return !(*this == o); }
+};
+
+constexpr size_t kBootAnimHeaderBytes = 16;
+constexpr uint16_t kBootAnimMaxSide = 1024;
+constexpr uint16_t kBootAnimMaxFrames = 255;
+constexpr uint16_t kBootAnimMaxPalette = 256;
+
+struct BootAnim {
+    const uint8_t* data = nullptr;  // the whole file; must outlive this
+    size_t size = 0;
+    uint16_t width = 0;
+    uint16_t height = 0;
+    uint16_t frameCount = 0;
+    uint16_t frameMs = 0;
+    uint16_t paletteCount = 0;
+    uint16_t palette[kBootAnimMaxPalette] = {};
+};
+
+// Checks the header, the palette and the frame table. False with `err` for a broken file.
+bool parseBootAnim(const uint8_t* data, size_t size, BootAnim& out, std::string& err);
+
+// One horizontal run of one colour within a row of the animation.
+using BootAnimRun = void (*)(uint16_t x, uint16_t y, uint16_t len, uint16_t rgb565, void* ctx);
+
+// Decodes frame `index` row after row, splitting runs at the end of a row. False when the
+// frame data is broken; the runs before the fault have been delivered by then.
+bool decodeBootAnimFrame(const BootAnim& anim, uint16_t index, BootAnimRun run, void* ctx);
+
+}  // namespace dash

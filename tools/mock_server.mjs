@@ -19,6 +19,7 @@ import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.j
 import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
+import { normalizeStartup } from '../web/js/model/startup.js';
 import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
 import { CHANNELS } from '../web/js/profile/channels.js';
 import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js';
@@ -136,6 +137,7 @@ const state = {
     activePage: 0, pixelShift: true, refresh: 5,
     theme: { background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C' },
     shiftLight: { enabled: false, rpm: 6500 },
+    startup: { animation: 'raccoon', seconds: 3 },
   },
   wifi: {
     ap: { ssid: 'MX5-Dash', password: 'mx5dashboard', mode: 'always', minutes: 10 },
@@ -569,6 +571,8 @@ const routes = {
     if (!MOCK_FILES.has(name)) return [404, { ok: false, error: 'Not found.' }];
     return readFile(join(ROOT, 'test/fixtures', name)).then((raw) => ({ raw, type: 'application/octet-stream' }));
   },
+  'GET /api/startup/raccoon': () => readFile(join(ROOT, 'assets/boot/raccoon.anim'))
+    .then((raw) => ({ raw, type: 'application/octet-stream' })),
   'GET /api/screen': () => ({ gen: state.gen, config: state.screen, warnings: [] }),
   'PUT /api/screen': async (req) => {
     const cfg = await json(req);
@@ -576,6 +580,7 @@ const routes = {
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
     state.screen = { ...state.screen, ...cfg, schema: 1 };
     state.screen.shiftLight = normalizeShiftLight(state.screen.shiftLight);
+    state.screen.startup = normalizeStartup(state.screen.startup);
     // As the firmware: a custom page is stored normalized (unknown items dropped).
     for (const page of state.screen.pages) {
       if (page.custom) page.custom = normalizeCustom(page.custom, screenInfo());

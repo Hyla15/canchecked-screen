@@ -14,6 +14,7 @@
 #include "dashcore/layout.h"
 #include "dashcore/nav.h"
 #include "dashcore/shift_light.h"
+#include "display/boot_screen.h"
 #include "http.h"
 #include "input/nav_input.h"
 #include "server.h"
@@ -349,6 +350,17 @@ void putDeviceJson(JsonDocument& doc) {
     doc["panel"] = panelTypeName(d.panel);
 }
 
+// The built-in startup animation as the display plays it ("DBA1", see dashcore/boot_anim.h),
+// so the Display tab can show it.
+esp_err_t getStartupRaccoon(httpd_req_t* req) {
+    size_t size = 0;
+    const uint8_t* data = bootscreen::animationData(dash::StartupAnimation::Raccoon, size);
+    if (data == nullptr) return sendError(req, "404 Not Found", "No such animation.");
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, reinterpret_cast<const char*>(data), ssize_t(size));
+}
+
 esp_err_t getDevice(httpd_req_t* req) {
     JsonDocument doc;
     putDeviceJson(doc);
@@ -394,6 +406,7 @@ void registerScreenApi(httpd_handle_t s) {
     route(s, "/api/layouts", HTTP_GET, getLayouts);
     route(s, "/api/page", HTTP_POST, postPage);
     route(s, "/api/nav", HTTP_POST, postNav);
+    route(s, "/api/startup/raccoon", HTTP_GET, getStartupRaccoon);
     route(s, "/api/device", HTTP_GET, getDevice);
     route(s, "/api/device", HTTP_PUT, putDevice);
 }

@@ -3,7 +3,9 @@
 // brightness and rotation apply at once. A page with the layout "Your own" is edited by
 // dragging (pages/layout_editor.js).
 
-import { api } from '../api.js';
+import { api, download } from '../api.js';
+import { decodeAnimation, rgbFrom565 } from '../model/boot_anim.js';
+import { SECONDS_MAX, SECONDS_MIN, normalizeStartup } from '../model/startup.js';
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
@@ -65,10 +67,11 @@ export async function mount(view, ctx) {
   const editorHost = h('section', { class: 'card' });
   const valuesHost = h('details', { class: 'card' });
   const shiftHost = h('details', { class: 'card' });
+  const startupHost = h('details', { class: 'card' });
   const lookHost = h('details', { class: 'card' });
   const screenHost = h('details', { class: 'card' });
   const saveBar = h('div', { class: 'savebar', hidden: true });
-  replace(view, conflictHost, pagesHost, editorHost, valuesHost, shiftHost, lookHost, screenHost);
+  replace(view, conflictHost, pagesHost, editorHost, valuesHost, shiftHost, startupHost, lookHost, screenHost);
   document.body.append(saveBar);
 
   // ---- loading -----------------------------------------------------------------------
@@ -125,12 +128,13 @@ export async function mount(view, ctx) {
   // ---- edits -------------------------------------------------------------------------
 
   // After every edit: keep the draft, update the save bar and redraw what changed.
-  function changed({ pages = true, editor = true, values = false, look = false, shift = false } = {}) {
+  function changed({ pages = true, editor = true, values = false, look = false, shift = false, startup = false } = {}) {
     saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected });
     if (pages) renderPages();
     if (editor) renderEditor();
     if (values) renderValues();
     if (shift) renderShift();
+    if (startup) renderStartup();
     if (look) renderLook();
     renderSaveBar();
     schedulePreview();
@@ -269,6 +273,7 @@ export async function mount(view, ctx) {
     renderEditor();
     renderValues();
     renderShift();
+    renderStartup();
     renderLook();
     renderScreen();
     renderSaveBar();
@@ -701,6 +706,81 @@ export async function mount(view, ctx) {
         noRpm ? h('div', { class: 'banner banner-warn' }, 'The active profile has no RPM, so the shift lights stay off.') : null,
         cur.enabled ? h('p', { class: 'small muted' }, 'A light that is off shows nothing, so the dots only cover what is under them while they are on. Try them with Demo on the Live tab.') : null));
     shiftHost.open = open;
+  }
+
+  // The startup screen: which animation (or none) and for how long, with the animation the
+  // dashboard plays, fetched from it once.
+  let startupAnim = null;     // decoded, once loaded
+  let startupLoad = null;     // the request for it
+  function renderStartup() {
+    const d = st.draft;
+    const open = startupHost.open;
+    const cur = normalizeStartup(d.startup);
+    const set = (next) => {
+      d.startup = { ...cur, ...next };
+      changed({ pages: false, editor: false, startup: true });
+    };
+    const on = cur.animation !== 'off';
+    const seconds = h('input', {
+      type: 'range', min: SECONDS_MIN, max: SECONDS_MAX, step: 1, value: String(cur.seconds),
+      'aria-label': 'How long, in seconds',
+      onchange: () => set({ seconds: Number(seconds.value) }),
+    });
+    replace(startupHost,
+      h('summary', null, `Startup screen${on ? `: raccoon, ${cur.seconds} s` : ': off'}`),
+      h('div', { class: 'stack' },
+        segmented([{ value: 'raccoon', label: 'Raccoon' }, { value: 'off', label: 'Off' }], cur.animation,
+          (animation) => set({ animation })),
+        on ? startupPreview() : null,
+        on ? field(`At most ${cur.seconds} ${cur.seconds === 1 ? 'second' : 'seconds'}`, seconds) : null,
+        h('p', { class: 'small muted' }, on
+          ? 'Plays when the dashboard is switched on, while it connects to the ECU. A click on the knob (or a button on the Live tab) skips it. After a crash or a voltage dip it is left out, so the values come back at once.'
+          : 'The dashboard shows its first page as soon as it is switched on.')));
+    startupHost.open = open;
+  }
+
+  // A round black screen with the animation, at the size it has on the dashboard (scaled).
+  function startupPreview() {
+    const canvas = h('canvas', { class: 'startup-preview', width: 120, height: 120, 'aria-label': 'The startup animation' });
+    const note = h('div', { class: 'small muted' });
+    const box = h('div', { class: 'startup-box' }, h('div', { class: 'startup-screen' }, canvas), note);
+    const show = (anim) => {
+      const ctx = canvas.getContext('2d');
+      canvas.width = anim.width;
+      canvas.height = anim.height;
+      const frames = Array.from({ length: anim.frameCount }, (_, i) => {
+        const px = anim.frame(i);
+        const img = ctx.createImageData(anim.width, anim.height);
+        px.forEach((c, k) => {
+          const [r, g, b] = rgbFrom565(c);
+          img.data.set([r, g, b, 255], k * 4);
+        });
+        return img;
+      });
+      let i = 0;
+      const tick = () => {
+        if (!canvas.isConnected) return;  // the card was drawn again
+        ctx.putImageData(frames[i], 0, 0);
+        i = (i + 1) % frames.length;
+        setTimeout(tick, anim.frameMs);
+      };
+      tick();
+    };
+    if (startupAnim) {
+      show(startupAnim);
+    } else {
+      note.textContent = 'Loading the animation…';
+      startupLoad ||= download('/api/startup/raccoon').then(decodeAnimation);
+      startupLoad.then((anim) => {
+        startupAnim = anim;
+        note.textContent = '';
+        show(anim);
+      }, () => {
+        startupLoad = null;
+        note.textContent = 'The animation could not be loaded from the dashboard.';
+      });
+    }
+    return box;
   }
 
   // The dots in a row with the RPM where each colour comes on.

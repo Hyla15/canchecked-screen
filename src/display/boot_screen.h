@@ -1,0 +1,28 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "dashcore/boot_anim.h"
+#include "display_driver.h"
+
+// The startup screen (display.json "startup"): the display task plays it once, before the
+// first page, while the other tasks start CAN, Wi-Fi and the web server. It never holds the
+// dashboard back for long:
+//  - at most StartupConfig::seconds (1..5 s);
+//  - any knob action (or a button on the Live tab) ends it at once;
+//  - after a crash, a watchdog or a brownout (the starter motor pulls the voltage down) it is
+//    left out, so the dashboard comes back straight away. It plays after power-on and after
+//    a deliberate restart (an update, a rotation change, the reboot command).
+namespace bootscreen {
+
+// The built-in animation `a` (nullptr for Off), for the display and for the web page.
+const uint8_t* animationData(dash::StartupAnimation a, size_t& size);
+
+// Whether the last reset allows the animation (see above).
+bool resetAllowsAnimation();
+
+// Plays the animation of `cfg` if there is one. Returns when it is over or skipped.
+void play(DisplayDriver& display, const dash::StartupConfig& cfg);
+
+}  // namespace bootscreen

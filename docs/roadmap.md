@@ -107,6 +107,10 @@ not yet tested there.
   screen, on every page. As the RPM rises they come on from the outside in: three pairs of
   green, two pairs of orange, then the red one in the middle; at the shift RPM all of them
   flash. Only the shift RPM is set (Display tab); the first pair comes on at 80 % of it.
+- **Startup screen** (asked 2026-12-10): a pixel-art raccoon of our own spinning on a
+  turntable while the dashboard starts, 1–5 s, or off (Display tab). A knob click skips it;
+  after a crash or brownout it is left out. Built in (about 50 KB of flash), so every
+  update brings it along. Later perhaps: your own animation or logo, uploaded.
 
 ## Next: simulator
 
