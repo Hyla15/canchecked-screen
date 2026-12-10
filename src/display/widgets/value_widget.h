@@ -8,6 +8,10 @@
 // Shared building block: a value with label and unit, drawn into its own sprite and
 // pushed only when the visible text changes (dirty check per widget). Missing or stale
 // values show "--" in a dimmed colour; layouts do not have to handle that themselves.
+//
+// Widgets that overlap (custom pages) share one canvas instead (attach()): the layout
+// engine asks each one whether it changed (refresh()), then draws all of them into the
+// canvas in order (draw()) and pushes that. Their background is then see-through.
 class ValueWidget {
 public:
     struct Style {
@@ -30,7 +34,10 @@ public:
     // Optional bar along the bottom (e.g. an RPM bar), from `min` to `max`.
     void setBar(bool enabled, float min, float max);
 
+    // Own sprite (alone on its area).
     bool allocate();
+    // Shared canvas: the widget's area starts at (ox, oy) in `canvas`. No own sprite.
+    bool attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy);
     // Alert colours for the number and the background (the label and unit keep theirs).
     // Returns true if they changed; then call update() with force.
     bool setColors(uint16_t valueColor, uint16_t background);
@@ -43,17 +50,27 @@ public:
     // Returns true if the sprite was pushed to the panel.
     bool update(const dash::ValueReading& reading, bool force = false);
 
+    // For a shared canvas: takes the reading and returns true when the widget must be
+    // drawn again (same rule as update()); draws nothing.
+    bool refresh(const dash::ValueReading& reading, bool force = false);
+    // Draws what refresh() took into the canvas (own sprite: also pushes it). The
+    // background is filled only where it differs from `canvasBackground`.
+    void draw(uint16_t canvasBackground);
+
     const Rect& area() const { return area_; }
 
 private:
     void computeFontScale();
-    void render(const char* text, bool fresh, int16_t barPx);
     int16_t barHeight() const;
     int16_t barPixels(const dash::ValueReading& reading) const;
     int16_t drawUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly);
 
     DisplayDriver* display_ = nullptr;
     lgfx::LGFX_Sprite sprite_;
+    lgfx::LGFX_Sprite* target_ = nullptr;  // &sprite_, or a shared canvas
+    int16_t ox_ = 0;                        // area_ in target_
+    int16_t oy_ = 0;
+    bool shared_ = false;
     Rect area_;
     const char* label_ = "";
     const char* unit_ = "";

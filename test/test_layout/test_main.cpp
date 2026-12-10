@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <dashcore/alerts.h>
+#include <dashcore/custom_layout.h>
 #include <dashcore/layout.h>
 #include <dashcore/nav.h>
 #include <dashcore/screen_config.h>
@@ -415,6 +416,173 @@ void test_screen_config_new_fields_tolerant() {
     TEST_ASSERT_EQUAL(3, warnings.size());  // two colours, too many pages
 }
 
+// --- Custom pages ---------------------------------------------------------------------
+
+const char* const kCustomScreen = R"({
+  "values": [{"key":"rpm"},{"key":"clt","label":"Water"}],
+  "pages": [
+    {"layout":"custom","assign":"auto","settings":{},
+     "custom":{"mode":"free","w":466,"h":466,"items":[
+       {"type":"value","key":"rpm","x":60,"y":80,"w":346,"h":150,"big":true,"bar":true,"barMin":0,"barMax":7000},
+       {"type":"value","key":"772:CLT","x":100,"y":200,"w":120,"h":80},
+       {"type":"status","x":180,"y":400,"w":106,"h":24},
+       {"type":"clock","x":150,"y":20,"w":166,"h":56,"seconds":true,"hour12":false}]}},
+    {"layout":"grid6","custom":{"mode":"easy","w":466,"h":466,"items":[{"type":"value","key":"773:Speed","x":0,"y":0,"w":80,"h":80}]}}
+  ]})";
+
+void test_custom_page_round_trip() {
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(kCustomScreen, std::strlen(kCustomScreen), cfg, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(0, warnings.size());
+    const PageConfig& p = cfg.pages[0];
+    TEST_ASSERT_TRUE(p.isCustom());
+    TEST_ASSERT_TRUE(p.custom.freeMode);
+    TEST_ASSERT_EQUAL(466, p.custom.width);
+    TEST_ASSERT_EQUAL(4, p.custom.items.size());
+    TEST_ASSERT_TRUE(p.custom.items[0].big);
+    TEST_ASSERT_TRUE(p.custom.items[0].bar);
+    TEST_ASSERT_EQUAL_FLOAT(7000.0f, p.custom.items[0].barMax);
+    TEST_ASSERT_EQUAL(346, p.custom.items[0].rect.w);
+    TEST_ASSERT_TRUE(p.custom.items[2].type == CustomItemType::Status);
+    TEST_ASSERT_TRUE(p.custom.items[3].type == CustomItemType::Clock);
+    TEST_ASSERT_TRUE(p.custom.items[3].seconds);
+    TEST_ASSERT_FALSE(p.custom.items[3].hour12);
+    TEST_ASSERT_FALSE(cfg.pages[1].custom.freeMode);  // kept while grid6 is used
+
+    // Written and read again: the same.
+    const std::string text = serializeScreenConfig(cfg);
+    ScreenConfig again;
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), again, warnings, err));
+    TEST_ASSERT_EQUAL(2, again.pages.size());
+    for (size_t pg = 0; pg < 2; ++pg) {
+        TEST_ASSERT_EQUAL(cfg.pages[pg].custom.items.size(), again.pages[pg].custom.items.size());
+        for (size_t i = 0; i < cfg.pages[pg].custom.items.size(); ++i) {
+            TEST_ASSERT_TRUE(cfg.pages[pg].custom.items[i] == again.pages[pg].custom.items[i]);
+        }
+        TEST_ASSERT_EQUAL(cfg.pages[pg].custom.freeMode, again.pages[pg].custom.freeMode);
+    }
+    TEST_ASSERT_EQUAL_STRING(text.c_str(), serializeScreenConfig(again).c_str());
+
+    // Values of the custom page are decoded; those of a custom layout not in use are not.
+    bool clt = false, speed = false;
+    for (const ValueSource& s : cfg.sources()) {
+        clt = clt || s.key() == "772:CLT";
+        speed = speed || s.key() == "773:Speed";
+    }
+    TEST_ASSERT_TRUE(clt);
+    TEST_ASSERT_FALSE(speed);
+
+    // Switching away and back keeps the items.
+    cfg.pages[0].switchLayout("grid6");
+    cfg.pages[0].switchLayout(kCustomLayoutId);
+    TEST_ASSERT_EQUAL(4, cfg.pages[0].custom.items.size());
+
+    // A page without "custom" writes none.
+    ScreenConfig def = defaultScreenConfig();
+    TEST_ASSERT_EQUAL(std::string::npos, serializeScreenConfig(def).find("\"custom\""));
+}
+
+void test_custom_page_tolerant() {
+    std::string items;
+    for (int i = 0; i < 14; ++i) {
+        items += std::string(i ? "," : "") + R"({"type":"value","key":"rpm","x":0,"y":0,"w":40,"h":40,"big":1,"bar":0})";
+    }
+    const std::string text = std::string(R"({"pages":[{"layout":"custom","custom":{"mode":"weird","w":-3,"items":[)") +
+        R"({"type":"gauge","x":0,"y":0,"w":40,"h":40},)" +
+        R"({"type":"value","x":0,"y":0,"w":40,"h":40},)" +
+        R"({"type":"value","key":"rpm","x":0,"y":0,"w":10,"h":40},)" +
+        R"({"type":"status","x":0,"y":0,"w":40,"h":20},)" +
+        R"({"type":"status","x":0,"y":0,"w":40,"h":20},)" +
+        R"({"type":"clock","x":0,"y":0,"w":40,"h":20,"hour12":1},)" +
+        R"({"type":"clock","x":0,"y":0,"w":40,"h":20},)" + items + "]}}]}";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(text.data(), text.size(), cfg, warnings, err), err.c_str());
+    const CustomLayout& c = cfg.pages[0].custom;
+    TEST_ASSERT_FALSE(c.freeMode);
+    TEST_ASSERT_FALSE(c.isSet());
+    TEST_ASSERT_EQUAL(kMaxCustomItems, c.items.size());
+    TEST_ASSERT_TRUE(c.items[0].type == CustomItemType::Status);
+    TEST_ASSERT_TRUE(c.items[1].type == CustomItemType::Clock);  // the second clock is ignored
+    TEST_ASSERT_TRUE(c.items[1].hour12);
+    TEST_ASSERT_TRUE(c.items[2].big);  // 1 and 0 as true and false
+    TEST_ASSERT_FALSE(c.items[2].bar);
+    TEST_ASSERT_EQUAL(2, warnings.size());  // too many items; 5 ignored
+}
+
+void test_custom_arrange_and_groups() {
+    CustomLayout c;
+    c.width = 466;
+    c.height = 466;
+    auto add = [&](int16_t x, int16_t y, int16_t w, int16_t h) {
+        CustomItem it;
+        it.key = "rpm";
+        it.rect = Rect{x, y, w, h};
+        c.items.push_back(it);
+    };
+    add(0, 0, 101, 51);       // clipped by the margin, even-aligned
+    add(61, 81, 100, 50);     // odd position: aligned inward
+    add(500, 500, 40, 40);    // outside the screen
+    add(440, 200, 40, 40);    // partly outside: clipped
+    std::vector<Rect> r = arrangeCustom(c, Viewport(466, 466, true), 2);
+    TEST_ASSERT_EQUAL(4, r.size());
+    TEST_ASSERT_EQUAL(2, r[0].x);
+    TEST_ASSERT_EQUAL(2, r[0].y);
+    TEST_ASSERT_EQUAL(98, r[0].w);
+    TEST_ASSERT_EQUAL(48, r[0].h);
+    TEST_ASSERT_EQUAL(62, r[1].x);
+    TEST_ASSERT_EQUAL(82, r[1].y);
+    TEST_ASSERT_EQUAL(98, r[1].w);
+    TEST_ASSERT_TRUE(r[2].empty());
+    TEST_ASSERT_EQUAL(464, r[3].right());
+    for (const Rect& x : r) {
+        if (x.empty()) continue;
+        TEST_ASSERT_EQUAL(0, x.x & 1);
+        TEST_ASSERT_EQUAL(0, x.y & 1);
+        TEST_ASSERT_EQUAL(0, x.w & 1);
+        TEST_ASSERT_EQUAL(0, x.h & 1);
+    }
+
+    // Scaled to another screen.
+    std::vector<Rect> half = arrangeCustom(c, Viewport(233, 233, true), 0);
+    TEST_ASSERT_EQUAL(32, half[1].x);  // 61 / 2 = 30.5 -> 31, aligned inward
+    TEST_ASSERT_EQUAL(42, half[1].y);  // 81 / 2 = 40.5 -> 41, aligned inward
+
+    // Overlap groups: a chain A-B-D-C is one group; E alone; touching edges do not overlap.
+    const std::vector<Rect> rects = {
+        {0, 0, 10, 10}, {5, 5, 10, 10}, {20, 20, 6, 6}, {14, 14, 8, 8}, {100, 100, 10, 10}, {110, 100, 10, 10}, {},
+    };
+    const auto groups = overlapGroups(rects);
+    TEST_ASSERT_EQUAL(3, groups.size());
+    TEST_ASSERT_EQUAL(4, groups[0].size());
+    TEST_ASSERT_EQUAL(0, groups[0][0]);
+    TEST_ASSERT_EQUAL(3, groups[0][3]);
+    TEST_ASSERT_EQUAL(1, groups[1].size());
+    TEST_ASSERT_EQUAL(4, groups[1][0]);
+    TEST_ASSERT_EQUAL(5, groups[2][0]);
+    const Rect u = unite(rects[0], rects[2]);
+    TEST_ASSERT_EQUAL(26, u.w);
+}
+
+void test_custom_assign() {
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(kCustomScreen, std::strlen(kCustomScreen), cfg, warnings, err));
+    ValueCatalog catalog = catalogWith({Channel::Rpm, Channel::Clt});
+    const auto a = assignCustom(cfg.pages[0].custom, cfg, catalog);
+    TEST_ASSERT_EQUAL(4, a.size());
+    TEST_ASSERT_EQUAL(catalog.findKey("rpm"), a[0].slot);
+    TEST_ASSERT_EQUAL(0, a[0].screenValue);
+    TEST_ASSERT_EQUAL(-1, a[1].slot);         // not in this catalog
+    TEST_ASSERT_EQUAL(-1, a[1].screenValue);  // not in the value list
+    TEST_ASSERT_EQUAL(-1, a[2].slot);         // status line
+    TEST_ASSERT_EQUAL(-1, a[3].slot);         // clock
+}
+
 void test_refresh_levels_and_colors() {
     TEST_ASSERT_EQUAL_UINT32(0, refreshIntervalMs(kRefreshMax));
     TEST_ASSERT_EQUAL_UINT32(0, refreshIntervalMs(200));
@@ -675,6 +843,10 @@ int main(int, char**) {
     RUN_TEST(test_switch_layout_keeps_each_layouts_setup);
     RUN_TEST(test_screen_config_saved_theme_refresh_round_trip);
     RUN_TEST(test_screen_config_new_fields_tolerant);
+    RUN_TEST(test_custom_page_round_trip);
+    RUN_TEST(test_custom_page_tolerant);
+    RUN_TEST(test_custom_arrange_and_groups);
+    RUN_TEST(test_custom_assign);
     RUN_TEST(test_refresh_levels_and_colors);
     RUN_TEST(test_nav_actions_and_pages);
     RUN_TEST(test_alert_rules_round_trip_and_tolerance);

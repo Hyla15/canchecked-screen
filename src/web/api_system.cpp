@@ -1,5 +1,5 @@
-// System API: device information, Wi-Fi settings and scan, update state, demo mode and
-// restart.
+// System API: device information, Wi-Fi settings and scan, update state, demo mode,
+// restart and the clock.
 
 #include <Arduino.h>
 #include <LittleFS.h>
@@ -8,6 +8,7 @@
 
 #include "app/app_state.h"
 #include "app/firmware_info.h"
+#include "clock/wallclock.h"
 #include "http.h"
 #include "net/wifi_manager.h"
 #include "ota/online_update.h"
@@ -146,6 +147,39 @@ esp_err_t postDemo(httpd_req_t* req) {
     return sendOk(req);
 }
 
+void putTime(JsonDocument& doc) {
+    const wallclock::Status s = wallclock::status();
+    doc["valid"] = s.valid;
+    if (s.valid) doc["now"] = s.epochMs;
+    doc["source"] = wallclock::sourceName(s.source);
+    doc["setAgoS"] = s.setAgoS;
+    doc["zone"] = s.zone;
+    doc["tz"] = s.tz;
+    doc["rtc"] = s.rtcFound;
+    doc["rtcKept"] = s.rtcKept;
+}
+
+esp_err_t getTime(httpd_req_t* req) {
+    JsonDocument doc;
+    putTime(doc);
+    return sendJson(req, doc);
+}
+
+// POST /api/time {"now": <ms since 1970, UTC>, "tz": "CET-1CEST,M3.5.0,M10.5.0/3",
+// "zone": "Europe/Amsterdam"}: the phone's clock. Answers like GET.
+esp_err_t postTime(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body, 512)) return ESP_OK;
+    if (!body["now"].is<int64_t>()) return sendError(req, "400 Bad Request", "Give now: milliseconds since 1970.");
+    std::string error;
+    if (!wallclock::setFromPhone(body["now"].as<int64_t>(), body["tz"] | "", body["zone"] | "", error)) {
+        return sendError(req, "400 Bad Request", error);
+    }
+    JsonDocument doc;
+    putTime(doc);
+    return sendJson(req, doc);
+}
+
 esp_err_t postRestart(httpd_req_t* req) {
     if (ota::uploading()) return sendError(req, "409 Conflict", "An update is being received.");
     app::requests.restartAtMs.store(millis() + 1000);
@@ -166,6 +200,8 @@ void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/update/install", HTTP_POST, postUpdateInstall);
     route(s, "/api/demo", HTTP_POST, postDemo);
     route(s, "/api/restart", HTTP_POST, postRestart);
+    route(s, "/api/time", HTTP_GET, getTime);
+    route(s, "/api/time", HTTP_POST, postTime);
 }
 
 }  // namespace web

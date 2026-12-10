@@ -12,6 +12,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["tools/mock_server.mjs", "8467", "--ecu=emu", "--skip=1543"],
       "port": 8467
+    },
+    {
+      "name": "web-mock-silent",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/mock_server.mjs", "8468", "--silent"],
+      "port": 8468
     }
   ]
 }

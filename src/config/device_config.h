@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+#include <string>
+
 // Device-level settings (hardware, CAN mode). Stored as /config/device.json on LittleFS.
 // What the screen shows is in /config/display.json (dash::ScreenConfig).
 // Missing fields fall back to the defaults below, so older files keep working; the
@@ -50,11 +52,19 @@ struct DisplayConfig {
     uint8_t brightness = 200;  // 0..255, panel command (no PWM backlight on AMOLED)
 };
 
+// The time zone of the clock, as the phone last sent it (see clock/wallclock.h). The time
+// itself is kept by the RTC chip, in UTC.
+struct ClockConfig {
+    std::string tz;    // POSIX TZ, e.g. "CET-1CEST,M3.5.0,M10.5.0/3"; "" = UTC
+    std::string zone;  // its name on the phone, e.g. "Europe/Amsterdam", for the web page
+};
+
 struct DeviceConfig {
     static constexpr uint16_t kSchema = 2;
     uint16_t schema = kSchema;
     CanConfig can;
     DisplayConfig display;
+    ClockConfig clock;
     int8_t buzzerPin = 16;  // -1 = no buzzer
 };
 

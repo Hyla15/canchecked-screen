@@ -11,6 +11,7 @@
 #include "app/app_state.h"
 #include "app/firmware_info.h"
 #include "app/runtime.h"
+#include "clock/wallclock.h"
 #include "config/device_config.h"
 #include "input/nav_input.h"
 #include "ota/online_update.h"
@@ -84,6 +85,7 @@ void setup() {
     app::init(cfg);
     input::init();
     printBootReport(cfg, fsOk);
+    wallclock::begin(cfg);
     loadProfile(fsOk);
     ota::begin();
     online::begin();

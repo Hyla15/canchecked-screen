@@ -1,10 +1,12 @@
 // Net task (core 0): Wi-Fi with the captive portal, the web server, live values for the
-// web page, delayed saves, confirming a new firmware and restarting after an update.
+// web page, delayed saves, confirming a new firmware, restarting after an update, and the
+// clock's internet time and RTC.
 
 #include <Arduino.h>
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "clock/wallclock.h"
 #include "net/wifi_manager.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
@@ -28,6 +30,7 @@ void netTask(void*) {
         app::flushPendingSaves(now);
         ota::confirmIfPending(now, web::startedMs());
         online::loop(now);
+        wallclock::loop(now, net::status().sta == net::StaState::Connected);
 
         const uint32_t restartAt = app::requests.restartAtMs.load();
         if (restartAt != 0 && int32_t(now - restartAt) >= 0) {

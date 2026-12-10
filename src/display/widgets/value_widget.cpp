@@ -27,6 +27,9 @@ void ValueWidget::setup(DisplayDriver* display, Rect area, const char* label, co
     shown_[0] = '\0';
     drawnOnce_ = false;
     shownBarPx_ = -1;
+    allocated_ = false;
+    shared_ = false;
+    target_ = nullptr;
 }
 
 void ValueWidget::setBar(bool enabled, float min, float max) {
@@ -74,25 +77,42 @@ bool ValueWidget::allocate() {
     // Internal RAM is kept for Wi-Fi and the web server: only tiny sprites go there. PSRAM is
     // fast enough for drawing digits, and the driver copies sprites out in bands anyway.
     allocated_ = display_->createSprite(sprite_, area_.w, area_.h, size_t(area_.w) * area_.h * 2 > 4 * 1024);
+    shared_ = false;
+    target_ = &sprite_;
+    ox_ = 0;
+    oy_ = 0;
     if (allocated_) computeFontScale();
     return allocated_;
 }
 
+bool ValueWidget::attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy) {
+    if (canvas == nullptr || area_.empty()) return false;
+    sprite_.deleteSprite();
+    shared_ = true;
+    target_ = canvas;
+    ox_ = ox;
+    oy_ = oy;
+    allocated_ = true;
+    computeFontScale();
+    return true;
+}
+
 void ValueWidget::computeFontScale() {
+    lgfx::LGFX_Sprite& s = *target_;
     const int16_t labelH = int16_t(area_.h * style_.labelHeightFrac);
     const int16_t valueH = int16_t(area_.h - labelH - barHeight());
 
-    sprite_.setFont(style_.labelFont);
-    sprite_.setTextSize(1.0f);
-    const float labelFontH = float(sprite_.fontHeight());
+    s.setFont(style_.labelFont);
+    s.setTextSize(1.0f);
+    const float labelFontH = float(s.fontHeight());
     labelScale_ = labelFontH > 0 ? float(labelH) * 0.9f / labelFontH : 1.0f;
 
-    sprite_.setFont(style_.valueFont);
-    sprite_.setTextSize(1.0f);
-    const float fontH = float(sprite_.fontHeight());
-    const float sampleW = float(sprite_.textWidth(sample_));
-    sprite_.setTextSize(labelScale_);
-    sprite_.setFont(style_.labelFont);
+    s.setFont(style_.valueFont);
+    s.setTextSize(1.0f);
+    const float fontH = float(s.fontHeight());
+    const float sampleW = float(s.textWidth(sample_));
+    s.setTextSize(labelScale_);
+    s.setFont(style_.labelFont);
     const float unitW = float(drawUnit(0, 0, 0, /*measureOnly=*/true));
     const float avail = float(area_.w) * 0.96f - unitW;
 
@@ -106,96 +126,106 @@ void ValueWidget::computeFontScale() {
 // font. A leading degree sign is drawn as a small ring. Returns the width in pixels.
 int16_t ValueWidget::drawUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly) {
     if (unit_[0] == '\0') return 0;
-    sprite_.setFont(style_.labelFont);
-    sprite_.setTextSize(labelScale_);
+    lgfx::LGFX_Sprite& s = *target_;
+    s.setFont(style_.labelFont);
+    s.setTextSize(labelScale_);
     const char* rest = unit_;
     int16_t width = 0;
-    const int16_t fh = int16_t(sprite_.fontHeight());
+    const int16_t fh = int16_t(s.fontHeight());
     if (startsWithDegree(unit_)) {
         const int16_t r = int16_t(fh * 0.14f) < 2 ? 2 : int16_t(fh * 0.14f);
         if (!measureOnly) {
             const int16_t cy = int16_t(baseline - fh * 0.62f);
-            sprite_.drawCircle(x + r, cy, r, color);
-            sprite_.drawCircle(x + r, cy, r - 1, color);
+            s.drawCircle(x + r, cy, r, color);
+            s.drawCircle(x + r, cy, r - 1, color);
         }
         width = int16_t(2 * r + r / 2 + 1);
         rest += 2;
     }
     if (*rest) {
         if (!measureOnly) {
-            sprite_.setTextColor(color);
-            sprite_.setTextDatum(lgfx::textdatum_t::baseline_left);
-            sprite_.drawString(rest, x + width, baseline);
+            s.setTextColor(color);
+            s.setTextDatum(lgfx::textdatum_t::baseline_left);
+            s.drawString(rest, x + width, baseline);
         }
-        width = int16_t(width + sprite_.textWidth(rest));
+        width = int16_t(width + s.textWidth(rest));
     }
     return width;
 }
 
-void ValueWidget::render(const char* text, bool fresh, int16_t barPx) {
-    sprite_.fillSprite(style_.background);
+void ValueWidget::draw(uint16_t canvasBackground) {
+    if (!allocated_ || target_ == nullptr) return;
+    lgfx::LGFX_Sprite& s = *target_;
+    const char* text = shown_;
+    const bool fresh = shownFresh_;
+    const int16_t barPx = shownBarPx_;
+    const int16_t w = area_.w;
+    if (!shared_) {
+        s.fillSprite(style_.background);
+    } else if (style_.background != canvasBackground) {
+        s.fillRect(ox_, oy_, w, area_.h, style_.background);  // an alert's background
+    }
 
     const int16_t labelH = int16_t(area_.h * style_.labelHeightFrac);
-    const int16_t w = area_.w;
 
     // Label row; an alert's text takes its place, in the number's colour.
     const bool alertText = alertText_[0] != '\0';
     const char* label = alertText ? alertText_ : label_;
     if (label[0]) {
-        sprite_.setFont(style_.labelFont);
+        s.setFont(style_.labelFont);
         float scale = labelScale_;
-        sprite_.setTextSize(scale);
-        const int32_t tw = sprite_.textWidth(label);
+        s.setTextSize(scale);
+        const int32_t tw = s.textWidth(label);
         const float room = w * 0.92f;
         if (tw > room) {  // a long alert text: smaller rather than cut off
             scale *= room / float(tw);
-            sprite_.setTextSize(scale);
+            s.setTextSize(scale);
         }
-        sprite_.setTextColor(alertText ? style_.valueColor : style_.labelColor);
-        sprite_.setTextDatum(lgfx::textdatum_t::middle_center);
-        sprite_.drawString(label, w / 2, labelH / 2);
+        s.setTextColor(alertText ? style_.valueColor : style_.labelColor);
+        s.setTextDatum(lgfx::textdatum_t::middle_center);
+        s.drawString(label, ox_ + w / 2, oy_ + labelH / 2);
     }
 
     // Value + unit, centred together, sharing a baseline.
-    sprite_.setFont(style_.valueFont);
-    sprite_.setTextSize(valueScale_);
-    const int16_t valueW = int16_t(sprite_.textWidth(text));
-    const int16_t valueFontH = int16_t(sprite_.fontHeight());
+    s.setFont(style_.valueFont);
+    s.setTextSize(valueScale_);
+    const int16_t valueW = int16_t(s.textWidth(text));
+    const int16_t valueFontH = int16_t(s.fontHeight());
     const int16_t gap = unit_[0] ? int16_t(valueFontH * 0.08f) : 0;
     const int16_t unitW = drawUnit(0, 0, 0, /*measureOnly=*/true);
     const int16_t totalW = int16_t(valueW + gap + unitW);
-    const int16_t x0 = int16_t((w - totalW) / 2);
+    const int16_t x0 = int16_t(ox_ + (w - totalW) / 2);
     const int16_t valueTop = labelH;
     const int16_t barH = barHeight();
     const int16_t valueRowH = int16_t(area_.h - labelH - barH);
-    const int16_t baseline = int16_t(valueTop + (valueRowH + valueFontH * 0.72f) / 2);
+    const int16_t baseline = int16_t(oy_ + valueTop + (valueRowH + valueFontH * 0.72f) / 2);
 
-    sprite_.setFont(style_.valueFont);
-    sprite_.setTextSize(valueScale_);
-    sprite_.setTextColor(fresh ? style_.valueColor : style_.staleColor);
-    sprite_.setTextDatum(lgfx::textdatum_t::baseline_left);
-    sprite_.drawString(text, x0, baseline);
+    s.setFont(style_.valueFont);
+    s.setTextSize(valueScale_);
+    s.setTextColor(fresh ? style_.valueColor : style_.staleColor);
+    s.setTextDatum(lgfx::textdatum_t::baseline_left);
+    s.drawString(text, x0, baseline);
 
     drawUnit(int16_t(x0 + valueW + gap), baseline, fresh ? style_.unitColor : style_.staleColor,
              /*measureOnly=*/false);
 
     if (barH > 0) {
         const int16_t inner = int16_t(w * 0.88f);
-        const int16_t bx = int16_t((w - inner) / 2);
-        const int16_t by = int16_t(area_.h - barH);
+        const int16_t bx = int16_t(ox_ + (w - inner) / 2);
+        const int16_t by = int16_t(oy_ + area_.h - barH);
         const int16_t r = int16_t(barH / 2);
-        sprite_.fillRoundRect(bx, by, inner, barH, r, kBarTrack);
+        s.fillRoundRect(bx, by, inner, barH, r, kBarTrack);
         if (barPx > 0) {
             const float frac = float(barPx) / float(inner);
             const uint16_t color = frac >= 0.9f ? kBarHigh : (frac >= 0.75f ? kBarWarn : style_.barColor);
-            sprite_.fillRoundRect(bx, by, barPx < barH ? barH : barPx, barH, r, color);
+            s.fillRoundRect(bx, by, barPx < barH ? barH : barPx, barH, r, color);
         }
     }
 
-    display_->push(sprite_, area_);
+    if (!shared_) display_->push(sprite_, area_);
 }
 
-bool ValueWidget::update(const dash::ValueReading& reading, bool force) {
+bool ValueWidget::refresh(const dash::ValueReading& reading, bool force) {
     if (!allocated_) return false;
 
     char text[sizeof shown_];
@@ -215,10 +245,15 @@ bool ValueWidget::update(const dash::ValueReading& reading, bool force) {
         std::strcmp(text, shown_) == 0) {
         return false;
     }
-    render(text, fresh, barPx);
     strlcpy(shown_, text, sizeof shown_);
     shownFresh_ = fresh;
     shownBarPx_ = barPx;
     drawnOnce_ = true;
+    return true;
+}
+
+bool ValueWidget::update(const dash::ValueReading& reading, bool force) {
+    if (!refresh(reading, force)) return false;
+    draw(style_.background);
     return true;
 }

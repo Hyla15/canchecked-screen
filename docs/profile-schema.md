@@ -282,7 +282,8 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "pixelShift": true,
   "refresh": 5,
   "theme": { "background": "#000000", "value": "#FFFFFF", "label": "#808080",
-             "unit": "#BDBDBD", "bar": "#9C9C9C" }
+             "unit": "#BDBDBD", "bar": "#9C9C9C" },
+  "shiftLight": { "enabled": true, "rpm": 6500 }
 }
 ```
 
@@ -290,6 +291,52 @@ A page can also hold `"saved"`, the setup of layouts it used before. It has the 
 `assign` and `settings` per layout id, for example
 `"saved": { "grid6": { "assign": "auto", "settings": {} } }`. Switching back to that
 layout restores it.
+
+### Your own layout: `"layout": "custom"`
+
+A page with the layout `custom` places its items itself. The Display tab edits it by
+dragging; see [Layouts](#your-own-layout).
+
+```json
+{
+  "layout": "custom", "assign": "auto", "settings": {},
+  "custom": {
+    "mode": "easy", "w": 466, "h": 466,
+    "items": [
+      { "type": "value", "key": "rpm", "x": 78, "y": 70, "w": 310, "h": 160,
+        "big": true, "bar": true, "barMin": 0, "barMax": 7500 },
+      { "type": "value", "key": "clt", "x": 78, "y": 240, "w": 150, "h": 74,
+        "big": false, "bar": false, "barMin": 0, "barMax": 7500 },
+      { "type": "status", "x": 108, "y": 394, "w": 250, "h": 30 },
+      { "type": "clock", "x": 174, "y": 20, "w": 118, "h": 44, "seconds": false, "hour12": false }
+    ]
+  }
+}
+```
+
+- **`mode`:** `easy` (default) or `free`. Only the web editor uses it: in `easy` items snap
+  to a grid, do not overlap and stay on the screen; `free` allows anything. The screen
+  draws both the same way.
+- **`w`, `h`:** the size of the screen the items were placed on (1–2048). On a screen of
+  another size the items are scaled to fit. Missing or out of range: the items are in the
+  screen's own pixels.
+- **`items`** (at most 12), in drawing order: a later item is drawn on top of an earlier one.
+  - `x`, `y`, `w`, `h`: the item's rectangle. Parts outside the screen (with a 2-pixel
+    margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
+  - `type`: `value` (default), `status` (the CAN status line) or `clock` (the time of day).
+    At most one status line and one clock.
+  - `key`: the value key. A value that is off in `values`, or that the profile cannot
+    decode, shows `--`.
+  - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
+  - `bar`: a bar along the bottom from `barMin` to `barMax`.
+  - `seconds` (clock): `14:05:09` instead of `14:05`. `hour12` (clock): `2:05 PM` instead
+    of `14:05`. While the dashboard does not know the time, the clock shows `--:--`.
+- Unknown item types, values without a key, items that are too small and a second status
+  line or clock are ignored with one warning.
+- `custom` stays when the page switches to another layout, so switching back brings it back.
+- **Compatibility:** firmware before 0.5 does not know the layout `custom` and shows the
+  page with the first layout that fits instead. It keeps `custom` in the file only until it
+  saves the configuration itself.
 
 If the file is missing, the defaults apply.
 
@@ -315,6 +362,24 @@ If the file is missing, the defaults apply.
   - A value that goes missing, or comes back, is shown at once.
   - The big value is never averaged.
 - **`theme`:** colours as `#RRGGBB` (shown as RGB565 on the screen).
+- **`shiftLight`:** eleven dots along the top edge of the screen, on every page, driven by
+  the `rpm` channel.
+  - `enabled` (default `false`): `true`/`false`, or 1/0.
+  - `rpm` (1000–20000, default 6500): the shift RPM. Outside that range it is clamped,
+    with a warning.
+  - The dots come on in pairs from the outside in. The first pair (green) comes on at 80 %
+    of `rpm`, and each next step comes one sixth of the rest later: three green pairs,
+    two orange pairs, then the red dot in the middle. For 6500: green from 5200, orange
+    from 5850, red from 6283.
+  - From `rpm` on, all dots flash (0.1 s on, 0.1 s off).
+  - A step goes off only when the RPM is a quarter step below where it came on, so a
+    needle on the edge does not flicker.
+  - Missing or stale RPM, or a profile without `rpm`: all dots off.
+  - Round screen: on a circle along the edge, 8° apart, the red one at the top. Rectangular
+    screen: in a row along the top edge.
+  - A dot that is off draws nothing. A dot that overlaps a value, the status line or the
+    clock shares its sprite and is drawn on top of it (as overlapping items, see
+    [Layouts](#your-own-layout)).
 - **`alerts`** (per value, at most 4):
   `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`,
   or for one bit of a bit mask such as `EPS_Ev_Msk`:
@@ -337,7 +402,8 @@ If the file is missing, the defaults apply.
     alerts that are on. They stay visible as a coloured background until they end; an
     alert that comes back later flashes again.
 - **Pages:** at most 8; more are ignored with a warning.
-- **Compatibility:** `saved`, `refresh`, `theme` and `alerts` are optional and the schema stays 1.
+- **Compatibility:** `saved`, `refresh`, `theme`, `alerts` and `shiftLight` are optional and the schema stays 1.
+  Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file.
   Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
   it with a warning.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update
@@ -393,6 +459,25 @@ Both layouts support round and rectangular screens of 200×160 pixels or more.
 The native tests (`test/test_layout`) check every combination of used slots on six screen
 types. Every rect must be even-aligned, inside the visible area (also after the 2-pixel
 shift) and free of overlap.
+
+### Your own layout
+
+The layout `custom` (format above) has no slots: each item has its own rectangle.
+
+- **Easy mode** (web editor): a grid of 24 × 24 cells. Items snap to the grid lines, keep
+  a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24), cannot overlap and stay inside
+  the visible area, on a round screen inside the circle. An item dropped where it does
+  not fit goes to the nearest place where it does.
+- **Advanced mode:** placement to the pixel (even numbers), minimum 32 × 24 pixels (status
+  line and clock 32 × 16), overlap allowed. The editor marks items that overlap or stick out.
+- Switching from Advanced to Easy moves only the items that do not fit, to the nearest
+  free place (smaller if needed), after asking.
+- **Drawing overlap:** items that overlap, directly or through others, share one sprite
+  (their bounding box). When one of them changes, the sprite is cleared to the background
+  and all of them are drawn in item order, then pushed at once, so nothing flickers.
+  Backgrounds are see-through, except an alert background. Items that overlap nothing
+  draw on their own, as in the other layouts. If PSRAM runs out for a shared sprite, its
+  items draw on their own.
 
 ## Numbers
 

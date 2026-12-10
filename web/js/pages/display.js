@@ -1,10 +1,16 @@
 // Display: pages and their layouts, which value goes where, the value list (label, unit,
-// decimals, on/off), refresh speed and colours. Edits stay in a draft until Save; the
-// brightness and rotation apply at once.
+// decimals, on/off), the shift lights, refresh speed and colours. Edits stay in a draft until Save; the
+// brightness and rotation apply at once. A page with the layout "Your own" is edited by
+// dragging (pages/layout_editor.js).
 
 import { api } from '../api.js';
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
+import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
+import { createLayoutEditor } from './layout_editor.js';
+import {
+  RPM_DEFAULT, RPM_MAX, RPM_MIN, dotColor, normalizeShiftLight, shiftLightDots, stepSummary,
+} from '../model/shift_light.js';
 import {
   ask, debounce, field, h, replace, segmented, svg, switchRow,
 } from '../ui.js';
@@ -49,15 +55,20 @@ export async function mount(view, ctx) {
   const dirty = () => st.draft && st.base && !sameConfig(st.draft, st.base);
   dirtyNow = dirty;
 
+  // The editor of a custom page; kept while it is shown, so selection and undo survive.
+  let editor = null;
+  let editorFor = null;  // the "custom" object it edits
+
   // Page structure
   const conflictHost = h('div');
   const pagesHost = h('section', { class: 'card' });
   const editorHost = h('section', { class: 'card' });
   const valuesHost = h('details', { class: 'card' });
+  const shiftHost = h('details', { class: 'card' });
   const lookHost = h('details', { class: 'card' });
   const screenHost = h('details', { class: 'card' });
   const saveBar = h('div', { class: 'savebar', hidden: true });
-  replace(view, conflictHost, pagesHost, editorHost, valuesHost, lookHost, screenHost);
+  replace(view, conflictHost, pagesHost, editorHost, valuesHost, shiftHost, lookHost, screenHost);
   document.body.append(saveBar);
 
   // ---- loading -----------------------------------------------------------------------
@@ -114,11 +125,12 @@ export async function mount(view, ctx) {
   // ---- edits -------------------------------------------------------------------------
 
   // After every edit: keep the draft, update the save bar and redraw what changed.
-  function changed({ pages = true, editor = true, values = false, look = false } = {}) {
+  function changed({ pages = true, editor = true, values = false, look = false, shift = false } = {}) {
     saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected });
     if (pages) renderPages();
     if (editor) renderEditor();
     if (values) renderValues();
+    if (shift) renderShift();
     if (look) renderLook();
     renderSaveBar();
     schedulePreview();
@@ -192,7 +204,63 @@ export async function mount(view, ctx) {
   }
 
   function layoutName(id) {
+    if (id === CUSTOM_ID) return 'Your own';
     return layoutById(id)?.name || id;
+  }
+
+  function screenInfo() {
+    return st.layouts?.screen || { w: 466, h: 466, round: true };
+  }
+
+  function customEditor(page) {
+    if (!editor) {
+      editor = createLayoutEditor({
+        screen: screenInfo(),
+        toast,
+        onChange: () => changed({ pages: true, editor: false }),
+        describe: (key) => valueDisplay(key, st.draft, st.cat),
+        values: () => st.draft.values.filter((v) => v.enabled !== false)
+          .map((v) => ({ key: v.key, label: valueDisplay(v.key, st.draft, st.cat).label })),
+        clockStatus: () => api('GET', '/api/time'),
+        shiftLights: () => (normalizeShiftLight(st.draft.shiftLight).enabled ? shiftLightDots(screenInfo()) : null),
+      });
+    }
+    editor.setCustom(page.custom, editorFor !== page.custom);
+    editorFor = page.custom;
+    return editor.el;
+  }
+
+  // Switches a page to its own layout. The first time, it starts as a copy of the layout
+  // the page has now.
+  async function useCustom(page, index) {
+    if (!page.custom || !Array.isArray(page.custom.items)) {
+      let pv = null;
+      try {
+        pv = await api('POST', `/api/preview?page=${index}`, JSON.stringify(st.draft));
+      } catch {
+        // starts empty
+      }
+      page.custom = pv && pv.slots ? fromPreview(pv, page, screenInfo()) : emptyCustom(screenInfo());
+    }
+    switchLayout(page, CUSTOM_ID);
+    st.preview = null;
+    changed();
+  }
+
+  function customCard(page, index) {
+    const sc = screenInfo();
+    const on = page.layout === CUSTOM_ID;
+    const pic = svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, 'aria-hidden': 'true' },
+      sc.round ? svg('circle', { class: 'screen', cx: sc.w / 2, cy: sc.h / 2, r: Math.min(sc.w, sc.h) / 2 - 2 })
+        : svg('rect', { class: 'screen', x: 2, y: 2, width: sc.w - 4, height: sc.h - 4, rx: 12 }),
+      svg('rect', { class: 'slot big', x: sc.w * 0.2, y: sc.h * 0.17, width: sc.w * 0.46, height: sc.h * 0.3 }),
+      svg('rect', { class: 'slot', x: sc.w * 0.54, y: sc.h * 0.38, width: sc.w * 0.26, height: sc.h * 0.18 }),
+      svg('rect', { class: 'slot', x: sc.w * 0.22, y: sc.h * 0.6, width: sc.w * 0.3, height: sc.h * 0.16 }),
+      svg('path', { class: 'drag-arrow', d: `M${sc.w * 0.62} ${sc.h * 0.7} l${sc.w * 0.12} ${sc.h * 0.06} m0 0 l-${sc.w * 0.05} 0 m${sc.w * 0.05} 0 l-${sc.w * 0.02} -${sc.h * 0.045}` }));
+    return h('button', {
+      class: `layout-card${on ? ' on' : ''}`, 'aria-pressed': String(on),
+      onclick: () => { if (!on) useCustom(page, index); },
+    }, pic, h('div', { class: 'name' }, 'Your own'), h('div', { class: 'desc' }, 'Drag values in and out and make them bigger or smaller.'));
   }
 
   function renderAll() {
@@ -200,6 +268,7 @@ export async function mount(view, ctx) {
     renderPages();
     renderEditor();
     renderValues();
+    renderShift();
     renderLook();
     renderScreen();
     renderSaveBar();
@@ -248,7 +317,9 @@ export async function mount(view, ctx) {
           h('div', { class: 'title', style: { color: 'var(--text)' } }, `Page ${i + 1}`,
             i === d.activePage ? h('span', { class: 'badge on' }, dirty() ? 'On screen after saving' : 'On screen') : null,
             fits ? null : h('span', { class: 'badge warn' }, 'Does not fit')),
-          h('div', { class: 'sub' }, layoutName(p.layout), p.assign === 'auto' ? ' · values chosen automatically' : ' · values chosen by hand')),
+          h('div', { class: 'sub' }, layoutName(p.layout),
+            p.layout === CUSTOM_ID ? ` · ${itemSummary(p.custom || { items: [] })}`
+              : (p.assign === 'auto' ? ' · values chosen automatically' : ' · values chosen by hand'))),
           h('button', { class: 'icon small', 'aria-label': `Move page ${i + 1} up`, disabled: i === 0, onclick: () => { movePage(d, i, -1); if (st.selected === i) st.selected--; else if (st.selected === i - 1) st.selected++; changed(); } }, '↑'),
           h('button', { class: 'icon small', 'aria-label': `Move page ${i + 1} down`, disabled: i === d.pages.length - 1, onclick: () => { movePage(d, i, 1); if (st.selected === i) st.selected++; else if (st.selected === i + 1) st.selected--; changed(); } }, '↓')));
     });
@@ -271,11 +342,20 @@ export async function mount(view, ctx) {
   }
 
   function renderEditor() {
+    // Not in the middle of a drag: that would take the screen away from under the finger.
+    if (editor && editor.dragging()) {
+      editor.whenIdle(renderEditor);
+      return;
+    }
     const d = st.draft;
     const i = st.selected;
     const page = d.pages[i];
     if (!page) {
       replace(editorHost);
+      return;
+    }
+    if (page.layout === CUSTOM_ID) {
+      renderCustomEditor(page, i);
       return;
     }
     const lay = layoutById(page.layout);
@@ -284,20 +364,7 @@ export async function mount(view, ctx) {
     const currentKeys = (pv && pv.slots ? pv.slots.map((s) => s.key || '') : []);
 
     const parts = [
-      h('div', { class: 'row between' },
-        h('h2', null, `Page ${i + 1}`),
-        h('div', { class: 'row' },
-          h('button', { class: 'small', disabled: i === d.activePage && !dirty(), onclick: () => showOnScreen(i) }, 'Show on screen'),
-          h('button', {
-            class: 'small danger', disabled: d.pages.length <= 1,
-            onclick: async () => {
-              if (!(await ask({ title: `Delete page ${i + 1}?`, body: 'Its layout and value choices are removed when you save.', ok: 'Delete', danger: true }))) return;
-              removePage(d, i);
-              st.selected = Math.min(i, d.pages.length - 1);
-              st.preview = null;
-              changed();
-            },
-          }, 'Delete'))),
+      pageHeader(page, i),
       h('div', { class: 'page-preview' }, previewSvg(pv, lay)),
     ];
     if (pv && pv.error) parts.push(h('p', { class: 'small muted' }, `Preview not available: ${pv.error}`));
@@ -306,19 +373,7 @@ export async function mount(view, ctx) {
         `This layout does not fit the screen; the dashboard shows ${layoutName(pv.layout)} instead.`));
     }
 
-    // Layout choice
-    parts.push(h('h3', null, 'Layout'));
-    const fitting = (st.layouts?.layouts || []).filter((l) => l.fits || l.id === page.layout);
-    parts.push(h('div', { class: 'layouts' }, fitting.map((l) => h('button', {
-      class: `layout-card${l.id === page.layout ? ' on' : ''}`, 'aria-pressed': String(l.id === page.layout),
-      onclick: () => {
-        if (l.id === page.layout) return;
-        switchLayout(page, l.id);
-        st.preview = null;
-        changed();
-      },
-    }, layoutSvg(l), h('div', { class: 'name' }, l.name), h('div', { class: 'desc' }, l.description)))));
-    parts.push(h('p', { class: 'small muted' }, 'Each layout remembers its own value choices and settings on this page, so switching back brings them back.'));
+    parts.push(...layoutChoice(page, i));
 
     // Value assignment
     parts.push(h('h3', null, 'Values on this page'));
@@ -369,6 +424,49 @@ export async function mount(view, ctx) {
     replace(editorHost, h('div', { class: 'stack' }, parts));
   }
 
+  function pageHeader(page, i) {
+    const d = st.draft;
+    return h('div', { class: 'row between' },
+      h('h2', null, `Page ${i + 1}`),
+      h('div', { class: 'row' },
+        h('button', { class: 'small', disabled: i === d.activePage && !dirty(), onclick: () => showOnScreen(i) }, 'Show on screen'),
+        h('button', {
+          class: 'small danger', disabled: d.pages.length <= 1,
+          onclick: async () => {
+            if (!(await ask({ title: `Delete page ${i + 1}?`, body: 'Its layout and value choices are removed when you save.', ok: 'Delete', danger: true }))) return;
+            removePage(d, i);
+            st.selected = Math.min(i, d.pages.length - 1);
+            st.preview = null;
+            changed();
+          },
+        }, 'Delete')));
+  }
+
+  function layoutChoice(page, i) {
+    const fitting = (st.layouts?.layouts || []).filter((l) => l.fits || l.id === page.layout);
+    return [
+      h('h3', null, 'Layout'),
+      h('div', { class: 'layouts' }, fitting.map((l) => h('button', {
+        class: `layout-card${l.id === page.layout ? ' on' : ''}`, 'aria-pressed': String(l.id === page.layout),
+        onclick: () => {
+          if (l.id === page.layout) return;
+          switchLayout(page, l.id);
+          st.preview = null;
+          changed();
+        },
+      }, layoutSvg(l), h('div', { class: 'name' }, l.name), h('div', { class: 'desc' }, l.description))),
+      customCard(page, i)),
+      h('p', { class: 'small muted' }, 'Each layout remembers its own value choices and settings on this page, so switching back brings them back.'),
+    ];
+  }
+
+  function renderCustomEditor(page, i) {
+    replace(editorHost, h('div', { class: 'stack' },
+      pageHeader(page, i),
+      customEditor(page),
+      ...layoutChoice(page, i)));
+  }
+
   function screenShape(w, hgt, round) {
     return round
       ? svg('circle', { class: 'screen', cx: w / 2, cy: hgt / 2, r: Math.min(w, hgt) / 2 - 2 })
@@ -379,6 +477,7 @@ export async function mount(view, ctx) {
     const sc = (pv && pv.screen) || st.layouts?.screen || { w: 466, h: 466, round: true };
     const kids = [screenShape(sc.w, sc.h, sc.round)];
     if (pv && pv.status) kids.push(svg('rect', { class: 'status', x: pv.status.x, y: pv.status.y, width: pv.status.w, height: pv.status.h }));
+    const dots = (pv && pv.shiftLights) || [];
     for (const s of (pv && pv.slots) || []) {
       if (!s.rect) continue;
       const r = s.rect;
@@ -390,6 +489,7 @@ export async function mount(view, ctx) {
         if (s.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: r.y + r.h / 2 + size * 0.75, style: `font-size:${size * 0.75}px` }, s.unit));
       }
     }
+    for (const d of dots) kids.push(svg('circle', { class: 'shift-dot', cx: d.x, cy: d.y, r: d.r, fill: d.color }));
     if (!pv && lay) kids.push(svg('text', { x: sc.w / 2, y: sc.h / 2, class: 'unit' }, 'Loading preview…'));
     return svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, role: 'img', 'aria-label': 'Preview of the page' }, kids);
   }
@@ -569,6 +669,49 @@ export async function mount(view, ctx) {
     };
     draw();
     return box;
+  }
+
+  // The shift lights: on or off, and the RPM to shift at; the rest follows from that.
+  function renderShift() {
+    const d = st.draft;
+    const open = shiftHost.open;
+    const cur = normalizeShiftLight(d.shiftLight);
+    const set = (next) => {
+      d.shiftLight = { ...cur, ...next };
+      changed({ pages: false, editor: true, shift: true });
+    };
+    const rpmChannel = (st.cat?.channels || []).find((c) => c.id === 'rpm');
+    const noRpm = cur.enabled && rpmChannel && !rpmChannel.mapped;
+    const input = h('input', {
+      type: 'number', inputMode: 'numeric', min: RPM_MIN, max: RPM_MAX, step: 50, value: String(cur.rpm),
+      'aria-label': 'Shift at (RPM)',
+      onchange: () => {
+        let v = Math.round(Number(input.value));
+        if (!Number.isFinite(v) || input.value === '') v = RPM_DEFAULT;
+        set({ rpm: Math.max(RPM_MIN, Math.min(RPM_MAX, v)) });
+      },
+    });
+    replace(shiftHost,
+      h('summary', null, `Shift lights${cur.enabled ? `: shift at ${cur.rpm} rpm` : ''}`),
+      h('div', { class: 'stack' },
+        switchRow('Shift lights', cur.enabled, (on) => set({ enabled: on }),
+          'Eleven dots along the top edge of the screen, on every page. They come on from the outside in as the RPM rises, and all of them flash when it is time to shift.'),
+        cur.enabled ? field(`Shift at (${RPM_MIN} to ${RPM_MAX} rpm)`, input) : null,
+        cur.enabled ? shiftLegend(cur.rpm) : null,
+        noRpm ? h('div', { class: 'banner banner-warn' }, 'The active profile has no RPM, so the shift lights stay off.') : null,
+        cur.enabled ? h('p', { class: 'small muted' }, 'A light that is off shows nothing, so the dots only cover what is under them while they are on. Try them with Demo on the Live tab.') : null));
+    shiftHost.open = open;
+  }
+
+  // The dots in a row with the RPM where each colour comes on.
+  function shiftLegend(rpm) {
+    const steps = stepSummary(rpm);
+    const pic = svg('svg', { class: 'shift-legend', viewBox: '0 0 230 24', 'aria-hidden': 'true' },
+      Array.from({ length: 11 }, (_, i) => svg('circle', { cx: 15 + i * 20, cy: 12, r: 8, fill: dotColor(i) })));
+    const names = { green: 'Green', orange: 'Orange', red: 'Red', flash: 'All flash' };
+    return h('div', { class: 'stack' }, pic,
+      h('div', { class: 'small' }, steps.map((s, i) => h('span', { class: `shift-step ${s.color}` },
+        `${names[s.color]} ${s.color === 'flash' ? 'at' : 'from'} ${s.from}${i < steps.length - 1 ? ' · ' : ' rpm'}`))));
   }
 
   function renderLook() {

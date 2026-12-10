@@ -2,6 +2,7 @@
 
 import { api } from './api.js';
 import { LiveConnection } from './live.js';
+import { phoneClock } from './model/clock.js';
 import { h, icon, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
@@ -93,8 +94,17 @@ const connPill = document.getElementById('conn-pill');
 const canPill = document.getElementById('can-pill');
 const offline = document.getElementById('offline');
 
+// The dashboard has no clock of its own that survives a power-off (unless its RTC has a
+// battery): each time the page connects, it gets the phone's time and time zone.
+function sendPhoneTime() {
+  api('POST', '/api/time', JSON.stringify(phoneClock())).catch(() => {
+    // an older firmware without a clock, or the connection dropped again: not important
+  });
+}
+
 live.onState((state) => {
   const open = state === 'open';
+  if (open) sendPhoneTime();
   connPill.textContent = open ? 'Connected' : (state === 'connecting' ? 'Connecting…' : 'Reconnecting…');
   connPill.className = `pill ${open ? 'ok' : 'warn'}`;
   offline.hidden = open || state === 'connecting';

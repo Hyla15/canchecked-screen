@@ -5,6 +5,8 @@
 #include <utility>
 #include <vector>
 
+#include "custom_layout.h"
+#include "shift_light.h"
 #include "value_catalog.h"
 
 // What the screen shows: /config/display.json (see docs/profile-schema.md).
@@ -91,6 +93,11 @@ struct PageConfig {
     // Layouts this page used before, with their assignment and settings, so switching back
     // restores them (JSON "saved"). Never holds the current layout.
     std::vector<LayoutState> saved;
+    // The page's own layout (layout "custom"). Kept while another layout is used, so
+    // switching back brings it back.
+    CustomLayout custom;
+
+    bool isCustom() const { return layout == kCustomLayoutId; }
 
     // Makes `id` the page's layout. The current assignment and settings go to `saved`;
     // those saved earlier for `id` come back, otherwise it starts with automatic assignment.
@@ -127,11 +134,13 @@ struct ScreenConfig {
     bool pixelShift = true;  // move the picture a few pixels now and then (AMOLED burn-in)
     uint8_t refresh = kRefreshDefault;  // 0..kRefreshMax, see refreshIntervalMs()
     Theme theme;
+    ShiftLightConfig shiftLight;  // on every page, driven by the RPM channel
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }
     // Value sources that are not plain mapped channels and must be decoded as well: the
-    // value list and the explicit assignments of every page (not the saved layouts).
+    // value list, the explicit assignments of every page and the values of custom pages
+    // (not the saved layouts).
     std::vector<ValueSource> sources() const;
 };
 
