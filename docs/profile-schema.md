@@ -384,8 +384,8 @@ If the file is missing, the defaults apply.
 - **`startup`:** the startup screen, shown once when the dashboard starts, before the
   first page.
   - `animation` (default `"raccoon"`): `"raccoon"`, `"cat"` or `"monkey"`, a pixel-art
-    animal spinning on a turntable, or `"off"`. An unknown name gives a warning and the
-    raccoon.
+    animal spinning on a turntable; `"custom"`, your own picture or GIF (uploaded, see
+    below); or `"off"`. An unknown name gives a warning and the raccoon.
   - `seconds` (1–5, default 3): how long at most. Outside that range it is clamped, with a
     warning.
   - It plays while the other tasks start CAN, Wi-Fi and the web server, so it costs little
@@ -396,6 +396,15 @@ If the file is missing, the defaults apply.
   - The animals are built into the firmware (`assets/boot/<animal>.anim`, made by
     `tools/make_boot_animals.mjs`): 24 frames of 120 × 120 pixels with a palette and
     run-length coding, about 50 KB each, shown three times enlarged (360 × 360, centred).
+  - Your own (`"custom"`): the Display tab reads a picture (JPG, PNG, WebP: one frame) or a
+    GIF (all its frames, at most the first 5 s) on the phone and converts it in the browser
+    (`web/js/model/startup_upload.js`, `gif.js`): placed on the screen (whole picture inside
+    the circle, larger, or filling the screen; the rest black), at most 256 colours, every
+    frame equally long (the usual delay of the GIF). It tries one screen pixel per pixel
+    first and, when the file would be over 1 MB, 2, 3 or 4. The result is uploaded with
+    `PUT /api/startup/custom` and kept in `/config/startup.anim` (through updates). The
+    dashboard checks every frame and that it fits the screen before it stores it. Without a
+    stored picture `"custom"` starts without an animation. A still picture is drawn once.
 - **`alerts`** (per value, at most 4):
   `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`,
   or for one bit of a bit mask such as `EPS_Ev_Msk`:

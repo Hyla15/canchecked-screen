@@ -44,6 +44,7 @@ esp_err_t getInfo(httpd_req_t* req) {
     JsonObject fw = doc["firmware"].to<JsonObject>();
     fw["version"] = fwinfo::version();
     fw["built"] = fwinfo::buildDate();
+    fw["web"] = pageBuild();
     fw["idf"] = esp_get_idf_version();
     fw["arduino"] = ESP_ARDUINO_VERSION_STR;
     JsonObject dev = doc["device"].to<JsonObject>();

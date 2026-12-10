@@ -60,7 +60,7 @@ test('broken files are refused', () => {
 
 test('the web page offers the animals the generator makes', () => {
   assert.deepEqual(ANIMALS.map((a) => a.value), ANIMAL_NAMES);
-  assert.deepEqual(ANIMATIONS, [...ANIMAL_NAMES, 'off']);
+  assert.deepEqual(ANIMATIONS, [...ANIMAL_NAMES, 'custom', 'off']);
 });
 
 for (const name of ANIMAL_NAMES) {
@@ -84,6 +84,7 @@ test('the setting, as the firmware reads it', () => {
   assert.deepEqual(normalizeStartup(undefined), { animation: 'raccoon', seconds: SECONDS_DEFAULT });
   assert.deepEqual(normalizeStartup({ animation: 'off', seconds: 2 }), { animation: 'off', seconds: 2 });
   assert.deepEqual(normalizeStartup({ animation: 'monkey', seconds: 3 }), { animation: 'monkey', seconds: 3 });
+  assert.deepEqual(normalizeStartup({ animation: 'custom' }), { animation: 'custom', seconds: SECONDS_DEFAULT });
   assert.deepEqual(normalizeStartup({ animation: 'pedro', seconds: 60 }), { animation: 'raccoon', seconds: SECONDS_MAX });
   assert.deepEqual(normalizeStartup({ seconds: 0.2 }), { animation: 'raccoon', seconds: SECONDS_MIN });
   assert.deepEqual(normalizeStartup({ seconds: '4' }), { animation: 'raccoon', seconds: SECONDS_DEFAULT });

@@ -1,0 +1,207 @@
+// Your own startup screen: a picture or GIF from the phone, turned into the animation format
+// the dashboard plays (web/js/model/boot_anim.js) before it is uploaded. All the work is done
+// here, in the browser; the dashboard only checks the file and stores it. Tested with node:
+// test/js/startup_upload.test.mjs.
+
+import { encodeAnimation, rgb565, rgbFrom565 } from './boot_anim.js';
+import { SECONDS_MAX } from './startup.js';
+
+export const MAX_UPLOAD_BYTES = 1024 * 1024;  // as the firmware (src/display/boot_screen.h)
+export const SCALES = [1, 2, 3, 4];           // tried in this order until the file fits
+export const MIN_FRAME_MS = 20;
+export const MAX_FRAME_MS = 1000;
+
+// How the picture goes on the screen. On a round screen "whole" keeps all of it inside the
+// circle; "larger" fits it in the square, so the corners of a square picture fall off;
+// "fill" covers the whole screen and cuts off what sticks out.
+export const FITS = [
+  { value: 'whole', label: 'Whole picture' },
+  { value: 'larger', label: 'Larger' },
+  { value: 'fill', label: 'Fill the screen' },
+];
+
+// The screen the animation is made for, from GET /api/device (width and height are those of
+// the panel; a quarter turn swaps them).
+export function screenOf(device) {
+  const w = device && device.width > 0 ? device.width : 466;
+  const h = device && device.height > 0 ? device.height : 466;
+  const turned = device && device.rotation & 1;
+  return { w: turned ? h : w, h: turned ? w : h, round: !device || device.round !== false };
+}
+
+// GIF frames have their own delays; the dashboard shows every frame equally long. Picks the
+// source frame for each step of frameMs (the usual delay), for at most `maxMs`; a GIF that is
+// shorter loops, as it does in a browser.
+export function retime(delays, maxMs = SECONDS_MAX * 1000) {
+  if (delays.length <= 1) return { frameMs: MAX_FRAME_MS, picks: [0] };
+  const sorted = [...delays].sort((a, b) => a - b);
+  const frameMs = Math.round(Math.max(MIN_FRAME_MS, Math.min(MAX_FRAME_MS, sorted[Math.floor(sorted.length / 2)])));
+  const total = delays.reduce((a, b) => a + b, 0);
+  const count = Math.max(1, Math.min(255, Math.round(Math.min(total, maxMs) / frameMs)));
+  const picks = [];
+  let frame = 0;
+  let ends = delays[0];
+  for (let k = 0; k < count; k++) {
+    const t = k * frameMs;
+    while (t >= ends && frame < delays.length - 1) ends += delays[++frame];
+    picks.push(frame);
+  }
+  return { frameMs, picks };
+}
+
+// Where a picture of sw x sh goes on a w x h canvas: { x, y, w, h, scale }.
+export function placement(sw, sh, w, h, fit, round) {
+  let scale;
+  if (fit === 'fill') scale = Math.max(w / sw, h / sh);
+  else if (fit === 'whole' && round) scale = Math.min(w, h) / Math.hypot(sw, sh);
+  else scale = Math.min(w / sw, h / sh);
+  return { x: (w - sw * scale) / 2, y: (h - sh * scale) / 2, w: sw * scale, h: sh * scale, scale };
+}
+
+// For each target pixel along one axis: the source pixels [from, to) it shows, or null
+// outside the picture. Smaller: the average of what it covers; larger: the nearest pixel,
+// so pixel art stays sharp.
+function spans(n, offset, scale, size) {
+  const out = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    const centre = (i + 0.5 - offset) / scale;
+    if (centre < 0 || centre >= size) continue;
+    if (scale >= 1) {
+      const s = Math.floor(centre);
+      out[i] = [s, s + 1];
+    } else {
+      const from = Math.max(0, Math.floor((i - offset) / scale));
+      const to = Math.min(size, Math.max(from + 1, Math.floor((i + 1 - offset) / scale)));
+      out[i] = [from, to];
+    }
+  }
+  return out;
+}
+
+// One frame (RGBA, sw x sh) on a black w x h canvas as RGB565; see-through parts are black,
+// like the screen around it.
+export function fitFrame(rgba, sw, sh, w, h, place) {
+  const out = new Uint16Array(w * h);
+  const cols = spans(w, place.x, place.scale, sw);
+  const rows = spans(h, place.y, place.scale, sh);
+  for (let y = 0; y < h; y++) {
+    const ry = rows[y];
+    if (!ry) continue;
+    for (let x = 0; x < w; x++) {
+      const rx = cols[x];
+      if (!rx) continue;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let n = 0;
+      for (let sy = ry[0]; sy < ry[1]; sy++) {
+        for (let sx = rx[0]; sx < rx[1]; sx++) {
+          const o = (sy * sw + sx) * 4;
+          const a = rgba[o + 3];
+          r += rgba[o] * a;
+          g += rgba[o + 1] * a;
+          b += rgba[o + 2] * a;
+          n++;
+        }
+      }
+      const k = n * 255;
+      out[y * w + x] = rgb565(Math.round(r / k), Math.round(g / k), Math.round(b / k));
+    }
+  }
+  return out;
+}
+
+// At most `max` colours over all frames (the file has one palette of 256). Median cut: the
+// box of colours with the widest spread is split at its middle until there are enough;
+// every colour then becomes the nearest box average. Black stays exactly black (the screen
+// around the picture), so it gets an entry of its own.
+export function reduceColors(frames, max = 256) {
+  const counts = new Map();
+  for (const f of frames) for (const c of f) counts.set(c, (counts.get(c) || 0) + 1);
+  if (counts.size <= max) return frames;
+  const hasBlack = counts.has(0);
+  const colors = [];
+  for (const [c, n] of counts) if (c !== 0) colors.push({ c, n, rgb: rgbFrom565(c) });
+  const spread = (box) => {
+    let best = { ch: 0, range: -1 };
+    for (let ch = 0; ch < 3; ch++) {
+      let lo = 255;
+      let hi = 0;
+      for (const e of box) {
+        if (e.rgb[ch] < lo) lo = e.rgb[ch];
+        if (e.rgb[ch] > hi) hi = e.rgb[ch];
+      }
+      if (hi - lo > best.range) best = { ch, range: hi - lo };
+    }
+    return best;
+  };
+  const boxes = [{ items: colors, ...spread(colors), weight: colors.reduce((a, e) => a + e.n, 0) }];
+  const target = max - (hasBlack ? 1 : 0);
+  while (boxes.length < target) {
+    let pick = -1;
+    let score = 0;
+    boxes.forEach((box, i) => {
+      const s = box.items.length > 1 ? box.range * Math.sqrt(box.weight) : 0;
+      if (s > score) {
+        score = s;
+        pick = i;
+      }
+    });
+    if (pick < 0) break;
+    const box = boxes[pick];
+    box.items.sort((a, b) => a.rgb[box.ch] - b.rgb[box.ch]);
+    let half = 0;
+    let cut = 1;
+    for (let i = 0; i < box.items.length - 1; i++) {
+      half += box.items[i].n;
+      cut = i + 1;
+      if (half * 2 >= box.weight) break;
+    }
+    const parts = [box.items.slice(0, cut), box.items.slice(cut)].map((items) => ({
+      items, ...spread(items), weight: items.reduce((a, e) => a + e.n, 0),
+    }));
+    boxes.splice(pick, 1, ...parts);
+  }
+  const palette = boxes.map(({ items, weight }) => {
+    const sum = [0, 0, 0];
+    for (const e of items) for (let ch = 0; ch < 3; ch++) sum[ch] += e.rgb[ch] * e.n;
+    return sum.map((s) => Math.round(s / weight));
+  });
+  if (hasBlack) palette.push([0, 0, 0]);
+  const map = new Map();
+  for (const c of counts.keys()) {
+    const [r, g, b] = rgbFrom565(c);
+    let best = 0;
+    let dist = Infinity;
+    palette.forEach((p, i) => {
+      const d = (p[0] - r) ** 2 + (p[1] - g) ** 2 + (p[2] - b) ** 2;
+      if (d < dist) {
+        dist = d;
+        best = i;
+      }
+    });
+    map.set(c, rgb565(...palette[best]));
+  }
+  return frames.map((f) => f.map((c) => map.get(c)));
+}
+
+// source: { width, height, frames: [{ rgba, delayMs }] } (a GIF from model/gif.js, or one
+// picture). Returns { bytes, width, height, scale, frameCount, frameMs }: the sharpest
+// version (scale 1 is one pixel per screen pixel) that fits in `maxBytes`. Throws when even
+// the smallest is too large.
+export function buildStartupAnimation(source, { fit = 'whole', screen = screenOf(null), maxBytes = MAX_UPLOAD_BYTES } = {}) {
+  const { frameMs, picks } = retime(source.frames.map((f) => f.delayMs));
+  for (const scale of SCALES) {
+    const w = Math.floor(screen.w / scale);
+    const h = Math.floor(screen.h / scale);
+    const place = placement(source.width, source.height, w, h, fit, screen.round);
+    const done = new Map();
+    const frames = picks.map((i) => {
+      if (!done.has(i)) done.set(i, fitFrame(source.frames[i].rgba, source.width, source.height, w, h, place));
+      return done.get(i);
+    });
+    const bytes = encodeAnimation({ width: w, height: h, frameMs, frames: reduceColors(frames) });
+    if (bytes.length <= maxBytes) return { bytes, width: w, height: h, scale, frameCount: frames.length, frameMs };
+  }
+  throw new Error('This is too large for the dashboard, even at a lower sharpness. Use a shorter GIF or a simpler picture.');
+}

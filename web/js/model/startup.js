@@ -1,7 +1,8 @@
-// The startup screen (display.json "startup"): an animation while the dashboard starts.
+// The startup screen (display.json "startup"): an animation while the dashboard starts, one
+// of the animals or your own ("custom", uploaded: model/startup_upload.js).
 // Mirrors lib/dashcore/boot_anim (StartupConfig; tested with node: test/js/boot_anim.test.mjs).
 
-export const ANIMATIONS = ['raccoon', 'cat', 'monkey', 'off'];
+export const ANIMATIONS = ['raccoon', 'cat', 'monkey', 'custom', 'off'];
 export const ANIMALS = [
   { value: 'raccoon', label: 'Raccoon' }, { value: 'cat', label: 'Cat' }, { value: 'monkey', label: 'Monkey' },
 ];

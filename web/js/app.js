@@ -3,6 +3,7 @@
 import { api } from './api.js';
 import { LiveConnection } from './live.js';
 import { phoneClock } from './model/clock.js';
+import { pageBuildWatcher } from './model/page_build.js';
 import { h, icon, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
@@ -94,6 +95,21 @@ const connPill = document.getElementById('conn-pill');
 const canPill = document.getElementById('can-pill');
 const offline = document.getElementById('offline');
 
+// After new firmware the dashboard serves a new page; this one keeps running until reloaded.
+// New firmware means a restart, so the page asks each time it connects (again).
+// Unsaved changes: the browser asks first (beforeunload below).
+const newPage = document.getElementById('newpage');
+const pageChanged = pageBuildWatcher();
+document.getElementById('newpage-reload').addEventListener('click', () => location.reload());
+
+function checkPageBuild() {
+  api('GET', '/api/info').then((info) => {
+    newPage.hidden = !pageChanged(info.firmware && info.firmware.web);
+  }).catch(() => {
+    // the connection dropped again: the next connect asks again
+  });
+}
+
 // The dashboard has no clock of its own that survives a power-off (unless its RTC has a
 // battery): each time the page connects, it gets the phone's time and time zone.
 function sendPhoneTime() {
@@ -104,7 +120,10 @@ function sendPhoneTime() {
 
 live.onState((state) => {
   const open = state === 'open';
-  if (open) sendPhoneTime();
+  if (open) {
+    sendPhoneTime();
+    checkPageBuild();
+  }
   connPill.textContent = open ? 'Connected' : (state === 'connecting' ? 'Connecting…' : 'Reconnecting…');
   connPill.className = `pill ${open ? 'ok' : 'warn'}`;
   offline.hidden = open || state === 'connecting';

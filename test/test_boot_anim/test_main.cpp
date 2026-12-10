@@ -173,6 +173,15 @@ void test_refuses_broken_files() {
     bad[34] = 0;  // a run of nothing
     TEST_ASSERT_TRUE(parseBootAnim(bad.data(), bad.size(), a, err));
     TEST_ASSERT_FALSE(decodeBootAnimFrame(a, 0, collect, &runs));
+
+    // Every frame at once, as an upload is checked.
+    TEST_ASSERT_TRUE(parseBootAnim(kTiny.data(), kTiny.size(), a, err));
+    TEST_ASSERT_TRUE(checkBootAnimFrames(a, err));
+    bad = kTiny;
+    bad[41] = 9;  // the last run of frame 2: palette index 9 of 3
+    TEST_ASSERT_TRUE(parseBootAnim(bad.data(), bad.size(), a, err));
+    TEST_ASSERT_FALSE(checkBootAnimFrames(a, err));
+    TEST_ASSERT_EQUAL_STRING("frame 2 of 2 is broken", err.c_str());
 }
 
 // A built-in animal: 24 frames of 120 x 120, every frame complete.
@@ -206,6 +215,9 @@ void test_the_animals() {
     StartupAnimation which = StartupAnimation::Raccoon;
     TEST_ASSERT_TRUE(startupAnimationFromName("off", which));
     TEST_ASSERT_TRUE(which == StartupAnimation::Off);
+    TEST_ASSERT_TRUE(startupAnimationFromName("custom", which));
+    TEST_ASSERT_TRUE(which == StartupAnimation::Custom);
+    TEST_ASSERT_EQUAL_STRING("custom", startupAnimationName(which));
     TEST_ASSERT_FALSE(startupAnimationFromName("dog", which));
     TEST_ASSERT_FALSE(startupAnimationFromName(nullptr, which));
 }

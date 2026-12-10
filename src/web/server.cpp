@@ -274,6 +274,7 @@ bool start() {
 }
 
 bool running() { return server != nullptr; }
+const char* pageBuild() { return webassets::kBuild; }
 uint32_t startedMs() { return started.load(); }
 
 void tick(uint32_t nowMs) {
