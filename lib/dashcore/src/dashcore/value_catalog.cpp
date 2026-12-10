@@ -66,12 +66,14 @@ bool buildRuntime(const ProfileMapping& mapping, ByteSource& signalsJson,
         if (!mapping.channels[i].mapped) continue;
         CatalogEntry e;
         e.source = ValueSource::ofChannel(Channel(i));
+        e.signal = mapping.channels[i].ref;
         entries.push_back(e);
     }
     for (const ValueSource& src : extra) {
         if (out.catalog.find(src) >= 0) continue;
         CatalogEntry e;
         e.source = src;
+        if (src.kind == ValueSource::Kind::Signal) e.signal = src.ref;
         entries.push_back(e);
     }
     if (entries.size() > capacity) {

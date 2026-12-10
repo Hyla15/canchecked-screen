@@ -43,6 +43,7 @@ struct ValueSource {
 struct CatalogEntry {
     ValueSource source;
     bool available = false;  // false: mapped to a signal that is not in the profile
+    SignalRef signal;        // the CAN signal behind it (also for channels), empty if none
     std::string label;       // default label; the display config may override it
     std::string unit;        // display unit, UTF-8
     uint8_t decimals = 0;

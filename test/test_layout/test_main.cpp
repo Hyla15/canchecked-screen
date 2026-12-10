@@ -509,11 +509,11 @@ void test_alert_rules_round_trip_and_tolerance() {
     TEST_ASSERT_TRUE(dash::parseScreenConfig(json, strlen(json), cfg, warnings, err));
     const auto& a = cfg.values[0].alerts;
     TEST_ASSERT_EQUAL(4, int(a.size()));  // the one without a style is dropped
-    TEST_ASSERT_TRUE(a[0].above);
+    TEST_ASSERT_TRUE(a[0].when == dash::AlertWhen::Above);
     TEST_ASSERT_EQUAL_HEX32(0xFFA500, a[0].color);
     TEST_ASSERT_TRUE(a[1].style == dash::AlertStyle::Flash);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 110.5f, a[1].limit);
-    TEST_ASSERT_FALSE(a[2].above);
+    TEST_ASSERT_TRUE(a[2].when == dash::AlertWhen::Below);
     TEST_ASSERT_EQUAL_HEX32(0xFF0000, a[2].color);  // default colour
     TEST_ASSERT_EQUAL_HEX32(0xFF0000, a[3].color);  // "red" is refused, default kept
     TEST_ASSERT_EQUAL(2, int(warnings.size()));
@@ -529,15 +529,24 @@ void test_alert_rules_round_trip_and_tolerance() {
     TEST_ASSERT_EQUAL_STRING(text.c_str(), dash::serializeScreenConfig(back).c_str());
 }
 
+static dash::AlertRule rule(dash::AlertWhen when, float limit, dash::AlertStyle style, uint32_t color) {
+    dash::AlertRule r;
+    r.when = when;
+    r.limit = limit;
+    r.style = style;
+    r.color = color;
+    return r;
+}
+
 void test_alert_evaluator() {
     std::vector<dash::ScreenValue> values(3);
     values[0].key = "clt";
-    values[0].alerts = {{true, 105, dash::AlertStyle::Number, 0xFFA500},
-                        {true, 110, dash::AlertStyle::Flash, 0xFF0000},
-                        {false, 10, dash::AlertStyle::Background, 0x0000FF}};
+    values[0].alerts = {rule(dash::AlertWhen::Above, 105, dash::AlertStyle::Number, 0xFFA500),
+                        rule(dash::AlertWhen::Above, 110, dash::AlertStyle::Flash, 0xFF0000),
+                        rule(dash::AlertWhen::Below, 10, dash::AlertStyle::Background, 0x0000FF)};
     values[1].key = "batt";
     values[1].enabled = false;  // a value that is off never alerts
-    values[1].alerts = {{false, 12, dash::AlertStyle::Flash, 0x00FF00}};
+    values[1].alerts = {rule(dash::AlertWhen::Below, 12, dash::AlertStyle::Flash, 0x00FF00)};
     values[2].key = "afr";
     dash::AlertEvaluator ev;
     ev.configure(values);
@@ -584,6 +593,71 @@ void test_alert_evaluator() {
     TEST_ASSERT_FALSE(dash::flashOn(dash::kFlashHalfPeriodMs));
 }
 
+void test_alert_bits_text_and_acknowledge() {
+    const char* json = R"({"schema":1,"values":[
+        {"key":"protection_flags","alerts":[
+            {"when":"bit","bit":1,"style":"flash","color":"#FF0000","text":"OIL PRESSURE"},
+            {"when":"bit","bit":0,"style":"background","text":"An alert text that is far too long"},
+            {"when":"bit","bit":32,"style":"number"},
+            {"when":"bit","style":"number"}]}],
+        "pages":[{"layout":"grid6","assign":"auto"}]})";
+    dash::ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(dash::parseScreenConfig(json, strlen(json), cfg, warnings, err));
+    const auto& a = cfg.values[0].alerts;
+    TEST_ASSERT_EQUAL(2, int(a.size()));  // bit 32 and a missing bit are refused
+    TEST_ASSERT_EQUAL(2, int(warnings.size()));
+    TEST_ASSERT_TRUE(a[0].when == dash::AlertWhen::Bit);
+    TEST_ASSERT_EQUAL(1, a[0].bit);
+    TEST_ASSERT_EQUAL_STRING("OIL PRESSURE", a[0].text.c_str());
+    TEST_ASSERT_EQUAL(int(dash::kMaxAlertText), int(a[1].text.size()));
+    const std::string text = dash::serializeScreenConfig(cfg);
+    TEST_ASSERT_TRUE(text.find("\"bit\": 1") != std::string::npos);
+    TEST_ASSERT_TRUE(text.find("\"limit\"") == std::string::npos);  // bit rules have no limit
+    dash::ScreenConfig back;
+    TEST_ASSERT_TRUE(dash::parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_TRUE(back.values[0].alerts[0] == a[0]);
+
+    dash::AlertEvaluator ev;
+    ev.configure(cfg.values);
+    ev.update(0, fresh(4), 0);  // bit 2 only: no rule
+    TEST_ASSERT_FALSE(ev.state(0).active);
+    ev.update(0, fresh(3), 100);  // bits 0 and 1
+    dash::AlertState s = ev.state(0);
+    TEST_ASSERT_TRUE(s.style == dash::AlertStyle::Flash);
+    TEST_ASSERT_EQUAL_STRING("OIL PRESSURE", s.text);
+    uint32_t color = 0;
+    TEST_ASSERT_TRUE(ev.flash(color));
+
+    TEST_ASSERT_EQUAL(1, int(ev.acknowledge()));
+    s = ev.state(0);
+    TEST_ASSERT_TRUE(s.active);
+    TEST_ASSERT_TRUE(s.acknowledged);
+    TEST_ASSERT_TRUE(s.style == dash::AlertStyle::Background);
+    TEST_ASSERT_FALSE(ev.flash(color));
+    ev.configure(cfg.values);  // same rules (page switch, pixel shift): stays acknowledged
+    ev.update(0, fresh(3), 200);
+    TEST_ASSERT_FALSE(ev.flash(color));
+
+    ev.update(0, fresh(1), 300);                       // bit 1 gone, held
+    ev.update(0, fresh(1), 300 + dash::kAlertHoldMs);  // ended: the acknowledgement too
+    TEST_ASSERT_EQUAL_STRING(a[1].text.c_str(), ev.state(0).text);
+    ev.update(0, fresh(2), 3000);  // again: flashes again
+    TEST_ASSERT_TRUE(ev.flash(color));
+    ev.update(0, fresh(-2), 3100);  // negative values have no bits
+    ev.update(0, fresh(-2), 3100 + dash::kAlertHoldMs);
+    TEST_ASSERT_FALSE(ev.state(0).active);
+
+    cfg.values[0].alerts[0].color = 0x00FF00;  // a changed rule starts fresh
+    ev.update(0, fresh(2), 5000);
+    ev.acknowledge();
+    ev.configure(cfg.values);
+    ev.update(0, fresh(2), 5100);
+    TEST_ASSERT_TRUE(ev.flash(color));
+    TEST_ASSERT_EQUAL_HEX32(0x00FF00, color);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_registry_has_both_layouts);
@@ -605,5 +679,6 @@ int main(int, char**) {
     RUN_TEST(test_nav_actions_and_pages);
     RUN_TEST(test_alert_rules_round_trip_and_tolerance);
     RUN_TEST(test_alert_evaluator);
+    RUN_TEST(test_alert_bits_text_and_acknowledge);
     return UNITY_END();
 }

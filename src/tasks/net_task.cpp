@@ -6,6 +6,7 @@
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "net/wifi_manager.h"
+#include "ota/online_update.h"
 #include "ota/ota.h"
 #include "tasks.h"
 #include "web/server.h"
@@ -26,6 +27,7 @@ void netTask(void*) {
         web::tick(now);
         app::flushPendingSaves(now);
         ota::confirmIfPending(now, web::startedMs());
+        online::loop(now);
 
         const uint32_t restartAt = app::requests.restartAtMs.load();
         if (restartAt != 0 && int32_t(now - restartAt) >= 0) {

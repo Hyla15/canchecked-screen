@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkFirmware } from '../web/js/model/firmware.js';
+import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const WEB = join(ROOT, 'web');
@@ -68,17 +68,26 @@ const state = {
     sta: { enabled: false, ssid: '', password: '' }, hostname: 'mx5dash',
   },
   scan: { running: false, at: 0, networks: [] },
-  update: { version: '0.3.0-dev', built: '2026-12-09 21:04', pendingUntil: 0, last: null, from: null },
+  update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null },
+  // Online update: a release "on GitHub", reachable once the mock has internet (Network tab:
+  // home network "Home"). Set MOCK_RELEASE=none to see "no release yet".
+  online: { state: 'idle', checkedAt: 0, until: 0, received: 0, message: '', manual: false },
 };
 
 function catalog() {
   const values = [];
   for (const c of CHANNELS) {
-    if (mapped.has(c.id)) values.push({ key: c.id, label: c.label, unit: c.unit, decimals: c.decimals, available: true, channel: true });
+    if (!mapped.has(c.id)) continue;
+    const m = mapping.channels[c.id];
+    values.push({ key: c.id, label: c.label, unit: c.unit, decimals: c.decimals, available: true, channel: true, msg: m.msg, ext: !!m.ext, signal: m.signal });
   }
   for (const v of state.screen.values) {
     if (v.key.includes(':') && !values.some((x) => x.key === v.key)) {
-      values.push({ key: v.key, label: v.key.split(':')[1], unit: '', decimals: 0, available: true, channel: false });
+      const [, id, name] = /^(x?\d+):(.+)$/.exec(v.key) || [];
+      values.push({
+        key: v.key, label: v.key.split(':')[1], unit: '', decimals: 0, available: true, channel: false,
+        msg: Number(String(id).replace('x', '')), ext: String(id).startsWith('x'), signal: name,
+      });
     }
   }
   return values;
@@ -132,19 +141,70 @@ function preview(cfg, index) {
   };
 }
 
-function liveValues(t) {
+function fakeValues(t) {
   const s = t / 1000;
-  const fake = {
+  return {
     rpm: 900 + 3000 * (1 + Math.sin(s / 2)), tps: 50 + 45 * Math.sin(s / 2), map: 30 + 60 * (1 + Math.sin(s / 2)) / 2,
     clt: 88 + 2 * Math.sin(s / 20), iat: 31 + Math.sin(s / 15), afr: 14.7 + 1.5 * Math.sin(s * 1.3), lambda: 1 + 0.1 * Math.sin(s * 1.3),
     afr_target: 14.7, batt: 13.8 + 0.2 * Math.sin(s), ign_adv: 18 + 6 * Math.sin(s / 2), oil_press: 300 + 150 * Math.sin(s / 2),
     oil_temp: 95 + 3 * Math.sin(s / 30), fuel_press: 300, egt1: 650 + 100 * Math.sin(s / 3), gear: 3, speed: 80 + 20 * Math.sin(s / 5), protection_flags: 0,
   };
+}
+
+function liveValues(t) {
+  const s = t / 1000;
+  const fake = fakeValues(t);
   return catalog().map((c) => {
     if (!state.demo) return null;
     const v = fake[c.key] ?? (Math.sin(s) * 100);
     return Number(v.toFixed(Math.min(4, c.decimals + 1)));
   });
+}
+
+// ---- CAN frames for the sniffer: the demo values encoded with signals.json ----------------
+
+const signalsLayer = JSON.parse(signalsText);
+const channelOfSignal = new Map(Object.entries(mapping.channels || {}).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
+const frameState = new Map(); // id -> { n, firstMs }
+let framesResetAt = Date.now();
+
+function encodeIntel(bytes, sig, value) {
+  let raw = Math.round((value - sig.offset) / sig.factor);
+  const max = 2 ** sig.len;
+  if (sig.signed && raw < 0) raw += max;
+  raw = Math.max(0, Math.min(max - 1, raw));
+  for (let k = 0; k < sig.len; k++) {
+    const pos = sig.start + k;
+    if (Math.floor(raw / 2 ** k) % 2) bytes[pos >> 3] |= 1 << (pos & 7);
+  }
+}
+
+function mockFrames() {
+  const now = Date.now();
+  const fake = fakeValues(now); // the mock "car" is always on the bus
+  const s = now / 1000;
+  const frames = [];
+  for (const m of signalsLayer.messages) {
+    const hz = m.id === 0x340 ? 10 : 50;
+    const bytes = new Array(m.dlc).fill(0);
+    for (const sig of m.signals) {
+      const ch = channelOfSignal.get(`${m.id}:${sig.name}`);
+      let v = ch !== undefined ? fake[ch] : null;
+      if (sig.name === 'EPS_Ev_Msk') v = Math.floor(s / 4) % 3 === 2 ? 2 : 0; // oil pressure now and then
+      if (v === null || v === undefined) v = (sig.min ?? 0) + Math.abs(Math.sin(s / 7 + sig.start)) * 10;
+      encodeIntel(bytes, sig, v);
+    }
+    const st = frameState.get(m.id) || { firstMs: Math.max(framesResetAt, state.started) };
+    frameState.set(m.id, st);
+    frames.push({
+      id: m.id, ext: !!m.ext, dlc: m.dlc,
+      data: bytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(''),
+      hz, n: Math.floor((now - st.firstMs) / 1000 * hz), age: Math.floor(Math.random() * 1000 / hz),
+    });
+  }
+  frames.push({ id: 0x7E8, ext: false, dlc: 3, data: '0241' + (Math.floor(s) % 256).toString(16).toUpperCase().padStart(2, '0'), hz: 1, n: Math.floor((now - framesResetAt) / 1000), age: 400 });
+  frames.sort((a, b) => (a.ext - b.ext) || (a.id - b.id));
+  return { now: now - state.started, ids: frames.length, untracked: 0, rx: frames.reduce((t, f) => t + f.n, 0), frames };
 }
 
 function live() {
@@ -154,6 +214,7 @@ function live() {
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
     up: Math.floor((now - state.started) / 1000),
     can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false }, demo: state.demo, v: liveValues(now),
+    ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
   });
 }
 
@@ -170,6 +231,45 @@ function wifiStatus() {
   };
 }
 
+const MOCK_RELEASE = {
+  version: '0.4.0', name: 'Sniffer, bit alerts and online updates', published: '2026-12-10T20:15:00Z', size: 1619271, sha256: true,
+  notes: '## What is new\n- CAN sniffer on the new CAN tab\n- Alerts on single bits, such as the protection flags\n- Updates from GitHub',
+};
+
+function hasInternet() {
+  return wifiStatus().sta.state === 'connected';
+}
+
+function onlineState() {
+  const o = state.online;
+  const now = Date.now();
+  const release = process.env.MOCK_RELEASE === 'none' ? null : MOCK_RELEASE;
+  if (o.state === 'checking' && now > o.until) {
+    o.checkedAt = now;
+    if (!hasInternet()) Object.assign(o, { state: 'failed', message: 'Cannot reach GitHub. Does the network have internet?' });
+    else if (!release) Object.assign(o, { state: 'noRelease', message: 'No release has been published yet.' });
+    else o.state = compareVersions(release.version, state.update.version) > 0 ? 'available' : 'upToDate';
+  }
+  if (o.state === 'downloading') {
+    o.received = Math.min(MOCK_RELEASE.size, Math.round((now - o.started) / 6000 * MOCK_RELEASE.size));
+    if (o.received >= MOCK_RELEASE.size && now - o.started > 7000) {
+      o.state = 'installed';
+      const from = state.update.version;
+      state.update = { ...state.update, from, version: MOCK_RELEASE.version, pendingUntil: now + 3000 + 9000, last: null };
+      state.downUntil = now + 3000 + 5000;
+      setTimeout(() => { state.online = { state: 'upToDate', checkedAt: Date.now(), until: 0, received: 0, message: '', manual: false }; }, 3000);
+    }
+  }
+  const out = { repo: 'Hyla15/canchecked-screen', internet: hasInternet(), state: o.state, manual: o.manual };
+  if (o.checkedAt) out.checkedAgoS = Math.round((now - o.checkedAt) / 1000);
+  if (o.message) out.message = o.message;
+  if (release && (o.state === 'available' || o.state === 'upToDate' || o.state === 'downloading' || o.state === 'installed')) {
+    out.latest = { ...release, newer: compareVersions(release.version, state.update.version) > 0 };
+  }
+  if (o.state === 'downloading' || o.state === 'installed') Object.assign(out, { received: o.received, total: MOCK_RELEASE.size });
+  return out;
+}
+
 function updateState() {
   const u = state.update;
   if (u.pendingUntil && Date.now() > u.pendingUntil) {
@@ -180,6 +280,7 @@ function updateState() {
     version: u.version, built: u.built, app: 'canchecked-screen', hw: 'esp32s3-16mb', chipId: 9,
     running: u.from ? 'app1' : 'app0', next: u.from ? 'app0' : 'app1', maxBytes: 3 * 1024 * 1024,
     pendingVerify: !!u.pendingUntil, uploading: false, received: 0, total: 0, ...(u.last ? { last: u.last } : {}),
+    online: onlineState(),
   };
 }
 
@@ -240,6 +341,8 @@ const routes = {
     })),
   }),
   'GET /api/signals': () => JSON.parse(signalsText),
+  'GET /api/frames': () => mockFrames(),
+  'POST /api/frames/reset': () => { framesResetAt = Date.now(); frameState.clear(); return { ok: true }; },
   'POST /api/page': async (req) => {
     const { index } = await json(req);
     if (!(index >= 0 && index < state.screen.pages.length)) return [400, { ok: false, error: 'That page does not exist (or the screen is busy).' }];
@@ -301,6 +404,18 @@ const routes = {
   'GET /api/wifi/scan': () => ({ running: state.scan.running, ageS: Math.floor((Date.now() - state.scan.at) / 1000), networks: state.scan.networks }),
   'GET /api/update': () => updateState(),
   'DELETE /api/update/last': () => { state.update.last = null; return { ok: true }; },
+  'POST /api/update/check': () => {
+    if (!hasInternet()) return [409, { ok: false, error: 'The dashboard has no internet. Connect it to a home network or a phone hotspot on the Network tab.' }];
+    Object.assign(state.online, { state: 'checking', until: Date.now() + 1500, message: '', manual: true });
+    return { ok: true };
+  },
+  'POST /api/update/install': async (req) => {
+    const { version } = await json(req);
+    onlineState();
+    if (state.online.state !== 'available' || version !== MOCK_RELEASE.version) return [409, { ok: false, error: `Version ${version} is not the one the last check found. Check again.` }];
+    Object.assign(state.online, { state: 'downloading', started: Date.now(), received: 0 });
+    return { ok: true };
+  },
   'POST /api/update': async (req) => {
     const bytes = new Uint8Array(await body(req, 4 * 1024 * 1024));
     const check = checkFirmware(bytes, { chipId: 9, app: 'canchecked-screen', hw: 'esp32s3-16mb' });

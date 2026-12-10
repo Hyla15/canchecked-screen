@@ -27,7 +27,7 @@ void changeBrightness(DisplayDriver& display, int delta) {
                            &value);
 }
 
-void handleNav(dash::NavAction a, DisplayDriver& display) {
+void handleNav(dash::NavAction a, DisplayDriver& display, LayoutEngine& screen) {
     switch (a) {
         case dash::NavAction::Left:
         case dash::NavAction::Right: {
@@ -40,7 +40,11 @@ void handleNav(dash::NavAction a, DisplayDriver& display) {
         }
         case dash::NavAction::Up: changeBrightness(display, kBrightnessStep); break;
         case dash::NavAction::Down: changeBrightness(display, -kBrightnessStep); break;
-        case dash::NavAction::Click: break;  // reserved: alerts and a menu will use it
+        case dash::NavAction::Click: {
+            const size_t n = screen.acknowledgeAlerts();
+            if (n) app::logf("[display] flashing stopped (%u alert%s)", unsigned(n), n == 1 ? "" : "s");
+            break;
+        }
     }
 }
 
@@ -72,7 +76,7 @@ void displayTask(void*) {
             screen.invalidate();
         }
         dash::NavAction a;
-        for (int i = 0; i < 8 && input::poll(a); ++i) handleNav(a, display);
+        for (int i = 0; i < 8 && input::poll(a); ++i) handleNav(a, display, screen);
 
         screen.update(millis());
         vTaskDelayUntil(&last, pdMS_TO_TICKS(kFramePeriodMs));

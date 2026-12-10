@@ -155,6 +155,7 @@ const ICON_PATHS = {
   live: 'M3 12h4l3-8 4 16 3-8h4',
   display: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 12l5-4',
   network: 'M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01',
+  can: 'M4 6h16M4 12h16M4 18h16M8 4v4M14 10v4M10 16v4',
   update: 'M12 3v12M7 10l5 5 5-5M4 21h16',
 };
 

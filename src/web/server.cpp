@@ -18,6 +18,7 @@
 #include "http.h"
 #include "input/nav_input.h"
 #include "net/wifi_manager.h"
+#include "ota/online_update.h"
 #include "ota/ota.h"
 
 namespace web {
@@ -185,6 +186,12 @@ std::string buildLive(uint32_t now) {
     s += data ? "true" : "false";
     s += "},\"demo\":";
     s += app::requests.demo.load() ? "true" : "false";
+    const std::string upd = online::availableVersion();
+    if (!upd.empty()) {
+        s += ",\"upd\":\"";
+        s += upd;  // digits, dots and dashes only (parseRelease)
+        s += '"';
+    }
 
     s += ",\"v\":[";
     if (rt) {
@@ -254,6 +261,7 @@ bool start() {
 
     registerScreenApi(server);
     registerSystemApi(server);
+    registerCanApi(server);
     route(server, "/api/update", HTTP_POST, ota::handleUpload);
     route(server, "/*", HTTP_GET, handleStatic);  // last: everything else
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handleNotFound);

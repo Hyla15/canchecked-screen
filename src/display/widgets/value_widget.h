@@ -34,6 +34,9 @@ public:
     // Alert colours for the number and the background (the label and unit keep theirs).
     // Returns true if they changed; then call update() with force.
     bool setColors(uint16_t valueColor, uint16_t background);
+    // Text of an active alert, shown instead of the label (nullptr: the label again).
+    // Returns true if it changed; then call update() with force.
+    bool setAlertText(const char* text);
 
     // Redraws when the formatted text, its freshness or the bar length changed, or when
     // `force` is set.
@@ -60,6 +63,7 @@ private:
     float valueScale_ = 1.0f;
     float labelScale_ = 1.0f;
     char shown_[16] = {};
+    char alertText_[24] = {};
     bool shownFresh_ = false;
     bool bar_ = false;
     float barMin_ = 0;

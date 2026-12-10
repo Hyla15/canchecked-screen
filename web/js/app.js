@@ -6,11 +6,13 @@ import { h, icon, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
 import * as networkPage from './pages/network.js';
+import * as canPage from './pages/can.js';
 import * as updatePage from './pages/update.js';
 
 const PAGES = [
   { id: 'live', title: 'Live', icon: 'live', mod: livePage },
   { id: 'display', title: 'Display', icon: 'display', mod: displayPage },
+  { id: 'can', title: 'CAN', icon: 'can', mod: canPage },
   { id: 'network', title: 'Network', icon: 'network', mod: networkPage },
   { id: 'update', title: 'Update', icon: 'update', mod: updatePage },
 ];
@@ -42,10 +44,13 @@ let current = null; // { page, cleanup }
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
 
+let updateReady = ''; // a newer version the dashboard found online
+
 function renderTabs(activeId) {
   replace(tabs, ...PAGES.map((p) => h('a', {
     href: `#/${p.id}`, class: p.id === activeId ? 'on' : '', 'aria-current': p.id === activeId ? 'page' : null,
-  }, icon(p.icon), p.title)));
+    title: p.id === 'update' && updateReady ? `Version ${updateReady} is available` : null,
+  }, icon(p.icon), p.title, p.id === 'update' && updateReady ? h('span', { class: 'dot', 'aria-label': 'new version' }) : null)));
 }
 
 function pageFromHash() {
@@ -106,6 +111,10 @@ live.on((msg) => {
   canPill.textContent = text;
   canPill.className = `pill ${cls}`;
   canPill.hidden = false;
+  if ((msg.upd || '') !== updateReady) {
+    updateReady = msg.upd || '';
+    renderTabs(pageFromHash().id);
+  }
   if (catalog.pg !== null && msg.pg !== catalog.pg) {
     catalog.data = null;
     catalog.pg = msg.pg;

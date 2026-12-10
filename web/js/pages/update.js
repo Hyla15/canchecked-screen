@@ -1,5 +1,6 @@
-// Update: install a firmware file (.bin) from the phone, with a check before the upload,
-// two confirmations, progress and the result after the restart. Also device information.
+// Update: a new version from GitHub when the dashboard has internet, or a firmware file
+// (.bin) from the phone. Both with two confirmations, progress and the result after the
+// restart. Also device information.
 
 import { api, upload, waitForDashboard } from '../api.js';
 import { checkFirmware, compareVersions } from '../model/firmware.js';
@@ -10,14 +11,17 @@ export async function mount(view, ctx) {
   let state = null;
   let info = null;
   let chosen = null;   // { file, check }
-  let phase = 'idle';  // idle | uploading | restarting
+  let phase = 'idle';  // idle | uploading | downloading | restarting
   let progress = 0;
   let timer = null;
+  let fast = null;     // polling while the dashboard downloads
+  let target = null;   // version being installed
 
   const resultHost = h('div');
+  const onlineHost = h('section', { class: 'card' });
   const installHost = h('section', { class: 'card' });
   const deviceHost = h('details', { class: 'card' });
-  replace(view, resultHost, installHost, deviceHost);
+  replace(view, resultHost, onlineHost, installHost, deviceHost);
 
   async function refresh() {
     try {
@@ -28,7 +32,152 @@ export async function mount(view, ctx) {
     }
     renderResult();
     if (phase === 'idle') renderInstall();
+    if (phase === 'idle') renderOnline();
     renderDevice();
+  }
+
+  // ---- updates from GitHub ------------------------------------------------------------
+
+  function ago(s) {
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    return `${Math.round(s / 3600)} h ago`;
+  }
+
+  async function check() {
+    try {
+      await api('POST', '/api/update/check');
+      state.online.state = 'checking';
+      renderOnline();
+      clearInterval(fast);
+      fast = setInterval(async () => {
+        try {
+          state = await api('GET', '/api/update');
+        } catch (e) {
+          return;
+        }
+        if (state.online.state !== 'checking') {
+          clearInterval(fast);
+          fast = null;
+          renderOnline();
+        }
+      }, 1000);
+    } catch (e) {
+      toast(e.message, 'bad', 6000);
+    }
+  }
+
+  function renderOnline() {
+    const o = state.online || { internet: false, state: 'idle' };
+    const parts = [h('h2', null, 'Updates from the internet')];
+    const checkBtn = (label) => h('button', { onclick: check, disabled: !o.internet }, label);
+    const when = o.checkedAgoS !== undefined ? ` Checked ${ago(o.checkedAgoS)}.` : '';
+    const L = o.latest;
+    if (o.state === 'checking') {
+      parts.push(h('p', { class: 'muted' }, 'Looking for a new version on GitHub…'));
+    } else if (o.state === 'available' && L && L.newer) {
+      parts.push(h('div', { class: 'banner banner-ok', style: { margin: 0 } },
+        h('strong', null, `Version ${L.version} is available`), L.name ? ` · ${L.name}` : '',
+        h('div', { class: 'small' }, `You have ${state.version}. Download ${fmtBytes(L.size)}.`)));
+      if (L.notes) {
+        parts.push(h('details', { class: 'notes' }, h('summary', null, 'What is new'),
+          h('pre', { class: 'small' }, L.notes)));
+      }
+      parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
+      if (!o.internet) parts.push(h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'The dashboard lost its internet connection. Connect it again on the Network tab to install.'));
+    } else if (!o.internet) {
+      parts.push(h('p', { class: 'small muted' }, 'The dashboard has no internet now. To get updates from GitHub, connect it to a home network or a phone hotspot on the Network tab. It then looks for a new version by itself.'),
+        h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/network' }, 'Open Network')));
+    } else if (o.state === 'upToDate') {
+      parts.push(h('p', { class: 'muted' }, `You have the latest version${L ? ` (${L.version})` : ''}.${when}`), h('div', { class: 'row' }, checkBtn('Check again')));
+    } else if (o.state === 'noRelease') {
+      parts.push(h('p', { class: 'muted' }, `${o.message || 'No release has been published yet.'}${when}`), h('div', { class: 'row' }, checkBtn('Check again')));
+    } else if (o.state === 'failed') {
+      parts.push(h('div', { class: 'banner banner-warn', style: { margin: 0 } }, o.message || 'That did not work.'), h('div', { class: 'row' }, checkBtn('Try again')));
+    } else {
+      parts.push(h('p', { class: 'small muted' }, 'The dashboard looks for a new version by itself once it has internet.'), h('div', { class: 'row' }, checkBtn('Check now')));
+    }
+    replace(onlineHost, h('div', { class: 'stack' }, parts));
+  }
+
+  async function installOnline(release) {
+    if (!(await confirmInstall(release.version, 'It downloads the new version from GitHub, installs it and restarts.'))) return;
+    try {
+      await api('POST', '/api/update/install', { version: release.version });
+    } catch (e) {
+      toast(`Not installed: ${e.message}`, 'bad', 8000);
+      refresh();
+      return;
+    }
+    phase = 'downloading';
+    target = release.version;
+    progress = 0;
+    renderOnlineProgress('Starting the download…');
+    clearInterval(fast);
+    fast = setInterval(pollDownload, 1000);
+  }
+
+  async function pollDownload() {
+    let s;
+    try {
+      s = await api('GET', '/api/update');
+    } catch (e) {
+      // No answer: it restarted (or the Wi-Fi hiccuped). Wait for it either way.
+      if (progress >= 1) afterInstall();
+      return;
+    }
+    const o = s.online || {};
+    if (o.state === 'downloading') {
+      progress = o.total ? o.received / o.total : 0;
+      renderOnlineProgress(progress < 1 ? `Downloading… ${Math.round(progress * 100)}% (${fmtBytes(o.received)} of ${fmtBytes(o.total)})` : 'Checking and installing…');
+    } else if (o.state === 'installed') {
+      progress = 1;
+      afterInstall();
+    } else {
+      clearInterval(fast);
+      fast = null;
+      phase = 'idle';
+      target = null;
+      installHost.hidden = false;
+      toast(`Not installed: ${o.message || 'the download stopped.'}`, 'bad', 10000);
+      state = s;
+      renderOnline();
+      renderInstall();
+    }
+  }
+
+  function renderOnlineProgress(text) {
+    const bar = h('div', { style: { width: `${Math.round(progress * 100)}%` } });
+    replace(onlineHost, h('h2', null, `Installing ${target}`),
+      h('div', { class: 'progress', role: 'progressbar' }, bar), h('p', { class: 'muted' }, text),
+      h('p', { class: 'small' }, "Keep the ignition on and don't disconnect power. Keep this page open."),
+      h('p', { class: 'small muted' }, 'The dashboard keeps working while it downloads. If the download stops, nothing changes.'));
+    installHost.hidden = true;  // one update at a time
+  }
+
+  async function afterInstall() {
+    clearInterval(fast);
+    fast = null;
+    phase = 'restarting';
+    replace(onlineHost, h('h2', null, 'Restarting'),
+      h('p', { class: 'muted' }, `Version ${target} is installed. The dashboard restarts and tries it out. This page reconnects by itself.`),
+      h('p', { class: 'small muted' }, 'If your phone moved to another Wi-Fi, connect it to the dashboard Wi-Fi again.'));
+    let after;
+    try {
+      await new Promise((r) => setTimeout(r, 3000));
+      after = await waitForDashboard({ path: '/api/update' });
+    } catch (e) {
+      phase = 'idle';
+      target = null;
+      installHost.hidden = false;
+      replace(onlineHost, h('h2', null, 'Updates from the internet'), h('div', { class: 'banner banner-warn', style: { margin: 0 } }, e.message));
+      return;
+    }
+    phase = 'idle';
+    installHost.hidden = false;
+    if (after.version === target) toast(`The dashboard runs ${after.version} now.`, 'ok', 6000);
+    target = null;
+    await refresh();
   }
 
   function renderResult() {
@@ -74,25 +223,29 @@ export async function mount(view, ctx) {
     renderInstall();
   }
 
-  async function install() {
-    const v = chosen.check.id.version;
+  // The two confirmations before any install: the version, then the power warning.
+  async function confirmInstall(v, how) {
     const cmp = compareVersions(v, state.version);
     const first = await ask({
       title: `Install firmware ${v}?`,
       body: h('div', null,
-        h('p', { class: 'muted' }, `The dashboard now runs ${state.version}. ${cmp < 0 ? 'This file is OLDER. ' : (cmp === 0 ? 'This is the same version. ' : '')}It installs the file and restarts.`),
+        h('p', { class: 'muted' }, `The dashboard now runs ${state.version}. ${cmp < 0 ? 'This version is OLDER. ' : (cmp === 0 ? 'This is the same version. ' : '')}${how}`),
         h('p', { class: 'muted' }, 'The current firmware is kept: if the new one does not start properly, the dashboard goes back to it by itself. Your settings stay.')),
       ok: 'Continue',
     });
-    if (!first) return;
-    const second = await ask({
+    if (!first) return false;
+    return ask({
       title: 'Keep the power on',
       body: h('div', null,
         h('p', null, h('strong', null, "Keep the ignition on and don't disconnect power"), ' until the dashboard has restarted, about a minute.'),
         h('p', { class: 'muted' }, 'Keep this page open and your phone near the car. If the power does go off, the dashboard starts the old firmware.')),
       ok: 'Start the update',
     });
-    if (!second) return;
+  }
+
+  async function install() {
+    const v = chosen.check.id.version;
+    if (!(await confirmInstall(v, 'It installs the file and restarts.'))) return;
 
     phase = 'uploading';
     progress = 0;
@@ -143,6 +296,7 @@ export async function mount(view, ctx) {
       renderProgress();
       return;
     }
+    if (phase === 'restarting' && target) return;  // the online card shows it
     if (phase === 'restarting') {
       replace(installHost, h('h2', null, 'Restarting'),
         h('p', { class: 'muted' }, 'The firmware is installed. The dashboard restarts and tries it out. This page reconnects by itself.'),
@@ -151,12 +305,12 @@ export async function mount(view, ctx) {
     }
     const input = h('input', { type: 'file', accept: '.bin,application/octet-stream', class: 'hidden', onchange: () => choose(input.files[0]) });
     const parts = [
-      h('h2', null, 'Install firmware'),
-      h('p', { class: 'small muted' }, 'Choose firmware.bin of a newer dashboard version on your phone. The file is checked before it is sent.'),
+      h('h2', null, 'Install a file'),
+      h('p', { class: 'small muted' }, 'No internet in the car? Download firmware.bin of a newer version on your phone, then choose it here. The file is checked before it is sent.'),
       input,
       h('button', { onclick: () => input.click(), disabled: state && state.uploading }, chosen ? 'Choose another file' : 'Choose file'),
     ];
-    if (state && state.uploading) parts.push(h('p', { class: 'small muted' }, 'Another phone is sending an update right now.'));
+    if (state && state.uploading) parts.push(h('p', { class: 'small muted' }, 'Another update is running right now.'));
     if (chosen) {
       const c = chosen.check;
       parts.push(h('div', { class: 'item', style: { marginTop: '12px', borderRadius: '12px' } },
@@ -210,5 +364,5 @@ export async function mount(view, ctx) {
 
   await refresh();
   timer = setInterval(() => { if (phase === 'idle' && document.visibilityState === 'visible') refresh(); }, 5000);
-  return () => clearInterval(timer);
+  return () => { clearInterval(timer); clearInterval(fast); };
 }

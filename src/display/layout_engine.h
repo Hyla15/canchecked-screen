@@ -23,6 +23,8 @@ public:
 
     // Builds everything again on the next update (after a rotation change).
     void invalidate() { built_ = false; }
+    // Knob click: stops the flashing of the active alerts. Returns how many.
+    size_t acknowledgeAlerts() { return alerts_.acknowledge(); }
 
 private:
     struct Item {

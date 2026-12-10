@@ -33,19 +33,28 @@ Status (2026-12-09):
 
 ## Phase 3B: alerts, sniffer, GitHub updates
 
-- **Alerts** (built 2026-12-09, still to be seen on the real screen), configurable per
-  value, with three strengths:
+Built 2026-12-09/10 (firmware 0.4.0-dev); still to be seen on the real screen and over a
+real internet connection.
+
+- **Alerts** per value, with three strengths:
   1. the value's number changes colour;
   2. the value's background changes colour;
   3. the most severe: the **whole screen background flashes** in a configurable colour.
-  No buzzer. Bit masks such as `EPS_Ev_Msk` with the bit text from the DBC.
-- **Sniffer:** raw frames with the decoded values next to them.
-- **Updates from GitHub**, only with internet on the Network tab: the dashboard shows that a
-  new version exists, the user approves it, then a second dialog warns to keep the power on
-  ("Keep the ignition on and don't disconnect power"), then it downloads and installs with
-  a progress bar. A failed update falls back to the previous version. A GitHub Actions
-  workflow publishes the `.bin` per release. While the repository is private this needs a
-  read-only token (to be decided).
+  - Above or below a limit, or **one bit** of a bit mask such as `EPS_Ev_Msk`, with the bit
+    names from the DBC and an optional text that replaces the label while the alert is on.
+  - A knob click (or the Live tab) stops the flashing; the value keeps its colour until the
+    alert is over.
+  - No buzzer.
+- **Sniffer** (CAN tab): every CAN ID with its latest bytes, rate and count; changed bytes
+  light up; tap for the signals decoded with the DBC.
+- **Updates from GitHub**, only with internet on the Network tab:
+  - the dashboard looks for a new release by itself and marks the Update tab;
+  - the user approves it, then a second dialog warns to keep the power on ("Keep the
+    ignition on and don't disconnect power");
+  - it downloads (SHA-256 checked when GitHub lists one) and installs with a progress bar;
+  - a failed update falls back to the previous version.
+  - A GitHub Actions workflow publishes `firmware.bin` for every version tag. The
+    repository must be public for dashboards to download it.
 
 ## Phase 4: profiles and DBC upload
 
