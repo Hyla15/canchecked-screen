@@ -393,6 +393,21 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         cfg.shiftLight.rpm = int(std::lround(clamped));
     }
 
+    JsonObjectConst startup = root["startup"];
+    if (!startup.isNull()) {
+        const char* name = startup["animation"] | "raccoon";
+        if (!startupAnimationFromName(name, cfg.startup.animation)) {
+            warnings.push_back(std::string("display.json: unknown startup animation \"") + name + "\"");
+        }
+        const double s = jsonNumber(startup["seconds"], kStartupSecondsDefault);
+        const double clamped = std::fmax(kStartupSecondsMin, std::fmin(kStartupSecondsMax, s));
+        if (clamped != s) {
+            warnings.push_back("display.json: startup.seconds must be " + std::to_string(kStartupSecondsMin) + " to " +
+                               std::to_string(kStartupSecondsMax));
+        }
+        cfg.startup.seconds = uint8_t(std::lround(clamped));
+    }
+
     JsonObjectConst theme = root["theme"];
     struct {
         const char* key;
@@ -491,6 +506,9 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     JsonObject shift = doc["shiftLight"].to<JsonObject>();
     shift["enabled"] = cfg.shiftLight.enabled;
     shift["rpm"] = cfg.shiftLight.rpm;
+    JsonObject startup = doc["startup"].to<JsonObject>();
+    startup["animation"] = startupAnimationName(cfg.startup.animation);
+    startup["seconds"] = cfg.startup.seconds;
     std::string out;
     serializeJsonPretty(doc, out);
     out.push_back('\n');

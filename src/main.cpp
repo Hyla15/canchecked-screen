@@ -75,9 +75,13 @@ void loadProfile(bool fsOk) {
 
 void setup() {
     Serial.begin(115200);
-    // Native USB: give a serial monitor a moment to attach so the boot report is visible.
-    const uint32_t t0 = millis();
-    while (!Serial && millis() - t0 < 1500) delay(10);
+    // Native USB: when a computer is on the USB port, give a serial monitor a moment to attach
+    // so the boot report is visible. In the car there is no computer (or only a charger): no
+    // USB frames arrive, isPlugged() is false and the dashboard starts at once.
+    if (Serial.isPlugged()) {
+        const uint32_t t0 = millis();
+        while (!Serial && millis() - t0 < 1500) delay(10);
+    }
 
     const bool fsOk = config::mountFs();
     DeviceConfig cfg;

@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "boot_anim.h"
 #include "custom_layout.h"
 #include "shift_light.h"
 #include "value_catalog.h"
@@ -135,6 +136,7 @@ struct ScreenConfig {
     uint8_t refresh = kRefreshDefault;  // 0..kRefreshMax, see refreshIntervalMs()
     Theme theme;
     ShiftLightConfig shiftLight;  // on every page, driven by the RPM channel
+    StartupConfig startup;        // the animation while the dashboard starts
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }

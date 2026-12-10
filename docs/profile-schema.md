@@ -283,7 +283,8 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "refresh": 5,
   "theme": { "background": "#000000", "value": "#FFFFFF", "label": "#808080",
              "unit": "#BDBDBD", "bar": "#9C9C9C" },
-  "shiftLight": { "enabled": true, "rpm": 6500 }
+  "shiftLight": { "enabled": true, "rpm": 6500 },
+  "startup": { "animation": "raccoon", "seconds": 3 }
 }
 ```
 
@@ -380,6 +381,21 @@ If the file is missing, the defaults apply.
   - A dot that is off draws nothing. A dot that overlaps a value, the status line or the
     clock shares its sprite and is drawn on top of it (as overlapping items, see
     [Layouts](#your-own-layout)).
+- **`startup`:** the startup screen, shown once when the dashboard starts, before the
+  first page.
+  - `animation` (default `"raccoon"`): `"raccoon"`, `"cat"` or `"monkey"`, a pixel-art
+    animal spinning on a turntable, or `"off"`. An unknown name gives a warning and the
+    raccoon.
+  - `seconds` (1–5, default 3): how long at most. Outside that range it is clamped, with a
+    warning.
+  - It plays while the other tasks start CAN, Wi-Fi and the web server, so it costs little
+    extra time. Any knob action (or a button on the Live tab) ends it at once.
+  - After a crash, a watchdog reset or a brownout (the voltage dip when the engine cranks)
+    it is left out, so the values come back straight away. After power-on, an update, a
+    rotation change or a restart from the console it plays.
+  - The animals are built into the firmware (`assets/boot/<animal>.anim`, made by
+    `tools/make_boot_animals.mjs`): 24 frames of 120 × 120 pixels with a palette and
+    run-length coding, about 50 KB each, shown three times enlarged (360 × 360, centred).
 - **`alerts`** (per value, at most 4):
   `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`,
   or for one bit of a bit mask such as `EPS_Ev_Msk`:
@@ -402,8 +418,9 @@ If the file is missing, the defaults apply.
     alerts that are on. They stay visible as a coloured background until they end; an
     alert that comes back later flashes again.
 - **Pages:** at most 8; more are ignored with a warning.
-- **Compatibility:** `saved`, `refresh`, `theme`, `alerts` and `shiftLight` are optional and the schema stays 1.
-  Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file.
+- **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight` and `startup` are optional and the schema stays 1.
+  Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file;
+  firmware before the startup screen does the same with `startup`.
   Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
   it with a warning.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update
