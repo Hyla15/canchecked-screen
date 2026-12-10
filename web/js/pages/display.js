@@ -3,9 +3,13 @@
 // brightness and rotation apply at once. A page with the layout "Your own" is edited by
 // dragging (pages/layout_editor.js).
 
-import { api, download } from '../api.js';
+import { api, download, upload } from '../api.js';
 import { decodeAnimation, rgbFrom565 } from '../model/boot_anim.js';
+import { decodeGif } from '../model/gif.js';
 import { ANIMALS, SECONDS_MAX, SECONDS_MIN, normalizeStartup } from '../model/startup.js';
+import {
+  FITS, MAX_UPLOAD_BYTES, buildStartupAnimation, screenOf,
+} from '../model/startup_upload.js';
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
@@ -708,10 +712,11 @@ export async function mount(view, ctx) {
     shiftHost.open = open;
   }
 
-  // The startup screen: which animation (or none) and for how long, with the animation the
-  // dashboard plays, fetched from it once per animal.
-  const startupAnims = new Map();  // animal -> decoded animation
-  const startupLoads = new Map();  // animal -> the request for it
+  // The startup screen: which animation (or none) and for how long, with a moving preview of
+  // what the dashboard plays. "Your own" converts a picture or GIF here and uploads it.
+  const startupAnims = new Map();  // name -> decoded animation (built-in animals; "custom" as stored)
+  const startupLoads = new Map();  // name -> the request for it
+  let ownUpload = null;            // a chosen picture: { name, source, fit, built, error, busy, progress }
   function renderStartup() {
     const d = st.draft;
     const open = startupHost.open;
@@ -721,17 +726,19 @@ export async function mount(view, ctx) {
       changed({ pages: false, editor: false, startup: true });
     };
     const on = cur.animation !== 'off';
-    const animal = ANIMALS.find((a) => a.value === cur.animation);
+    const choices = [...ANIMALS, { value: 'custom', label: 'Your own' }];
+    const chosen = choices.find((a) => a.value === cur.animation);
     const seconds = h('input', {
       type: 'range', min: SECONDS_MIN, max: SECONDS_MAX, step: 1, value: String(cur.seconds),
       'aria-label': 'How long, in seconds',
       onchange: () => set({ seconds: Number(seconds.value) }),
     });
     replace(startupHost,
-      h('summary', null, `Startup screen: ${on ? `${animal.label.toLowerCase()}, ${cur.seconds} s` : 'off'}`),
+      h('summary', null, `Startup screen: ${on ? `${chosen.label.toLowerCase()}, ${cur.seconds} s` : 'off'}`),
       h('div', { class: 'stack' },
-        segmented([...ANIMALS, { value: 'off', label: 'Off' }], cur.animation, (animation) => set({ animation })),
-        on ? startupPreview(cur.animation, animal.label) : null,
+        wrapped(segmented([...choices, { value: 'off', label: 'Off' }], cur.animation, (animation) => set({ animation }))),
+        cur.animation === 'custom' ? renderOwn()
+          : on ? animationView(loadStartup(cur.animation), `The ${chosen.label.toLowerCase()} spinning`) : null,
         on ? field(`At most ${cur.seconds} ${cur.seconds === 1 ? 'second' : 'seconds'}`, seconds) : null,
         h('p', { class: 'small muted' }, on
           ? 'Plays when the dashboard is switched on, while it connects to the ECU. A click on the knob (or a button on the Live tab) skips it. After a crash or a voltage dip it is left out, so the values come back at once.'
@@ -739,46 +746,219 @@ export async function mount(view, ctx) {
     startupHost.open = open;
   }
 
-  // A round black screen with the animation, at the size it has on the dashboard (scaled).
-  function startupPreview(name, label) {
-    const canvas = h('canvas', { class: 'startup-preview', width: 120, height: 120, 'aria-label': `The ${label.toLowerCase()} spinning` });
+  // An animation from the dashboard, fetched once. Resolves to null when there is none
+  // (no picture uploaded yet).
+  function loadStartup(name) {
+    if (!startupLoads.has(name)) {
+      startupLoads.set(name, download(`/api/startup/${name}`).then(decodeAnimation, (e) => {
+        if (e.status === 404 && name === 'custom') return null;
+        startupLoads.delete(name);
+        throw e;
+      }));
+    }
+    return startupLoads.get(name);
+  }
+
+  // Your own: what is on the dashboard now, or the picture just chosen, converted.
+  function renderOwn() {
+    const screen = screenOf(st.device);
+    const box = h('div', { class: 'stack' });
+    const pickInput = h('input', {
+      type: 'file', accept: 'image/*,.gif', hidden: true,
+      onchange: () => { if (pickInput.files[0]) choosePicture(pickInput.files[0]); },
+    });
+    const pick = (label) => h('button', { type: 'button', onclick: () => pickInput.click() }, label);
+    const u = ownUpload;
+    if (u) {
+      const fits = segmented(FITS, u.fit, (fit) => { if (!u.busy && fit !== u.fit) convertPicture({ ...u, fit }); });
+      const info = u.error ? h('p', { class: 'small warn-text' }, u.error)
+        : u.built ? h('p', { class: 'small muted' }, `${builtSummary(u.built, screen)} · ${kb(u.built.bytes.length)} of ${kb(MAX_UPLOAD_BYTES)}`)
+          : h('p', { class: 'small muted' }, 'Converting…');
+      const send = h('button', {
+        type: 'button', class: 'primary', disabled: !u.built || u.busy, onclick: () => uploadPicture(),
+      }, u.progress !== undefined ? `Uploading… ${Math.round(u.progress * 100)} %` : 'Upload to the dashboard');
+      const cancel = h('button', { type: 'button', class: 'ghost', disabled: u.busy, onclick: () => { ownUpload = null; renderStartup(); } }, 'Cancel');
+      replace(box,
+        h('div', { class: 'small' }, `New: ${u.name}`),
+        u.built ? animationView(decodeAnimation(u.built.bytes), `${u.name}, as the dashboard will show it`) : null,
+        fits, info, h('div', { class: 'row' }, send, cancel));
+      return box;
+    }
+    const note = h('p', { class: 'small muted' }, 'Looking on the dashboard…');
+    const remove = h('button', { type: 'button', class: 'ghost', hidden: true, onclick: () => removePicture() }, 'Remove');
+    const choose = pick('Choose a picture or GIF');
+    replace(box, h('div', null), note, h('div', { class: 'row' }, choose, remove, pickInput));
+    loadStartup('custom').then((anim) => {
+      if (!anim) {
+        note.textContent = 'No picture on the dashboard yet. Choose one from your phone: a photo, a logo or an animated GIF. It is made to fit here and then uploaded; the dashboard keeps it, also through updates.';
+        return;
+      }
+      box.firstChild.replaceWith(animationView(anim, 'Your own picture'));
+      note.textContent = `On the dashboard: ${builtSummary({ width: anim.width, height: anim.height, frameCount: anim.frameCount, frameMs: anim.frameMs }, screen)}`;
+      choose.textContent = 'Choose another';
+      remove.hidden = false;
+    }, () => { note.textContent = 'The dashboard could not be reached.'; });
+    return box;
+  }
+
+  function wrapped(el) {
+    el.classList.add('wrap');
+    return el;
+  }
+
+  function kb(bytes) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+
+  function builtSummary(b, screen) {
+    const scale = Math.min(Math.floor(screen.w / b.width), Math.floor(screen.h / b.height));
+    const sharp = scale <= 1 ? 'full sharpness' : `${scale} × ${scale} screen pixels per pixel`;
+    const motion = b.frameCount > 1 ? `${b.frameCount} frames, ${((b.frameCount * b.frameMs) / 1000).toFixed(1)} s, then again` : 'a still picture';
+    return `${b.width} × ${b.height}, ${sharp}, ${motion}`;
+  }
+
+  // Reads the chosen file: a GIF by our own reader (all its frames), anything else by the
+  // browser (one picture), at most twice the screen size.
+  async function readPicture(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length >= 6 && String.fromCharCode(...bytes.subarray(0, 3)) === 'GIF') {
+      return decodeGif(bytes, { maxMs: SECONDS_MAX * 1000 });
+    }
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(file);
+    } catch (e) {
+      throw new Error('This file is not a picture the browser can read. Use a JPG, PNG, WebP or GIF.');
+    }
+    const screen = screenOf(st.device);
+    const limit = 2 * Math.max(screen.w, screen.h);
+    const s = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
+    const w = Math.max(1, Math.round(bitmap.width * s));
+    const hgt = Math.max(1, Math.round(bitmap.height * s));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = hgt;
+    const c2d = canvas.getContext('2d');
+    c2d.imageSmoothingQuality = 'high';
+    c2d.drawImage(bitmap, 0, 0, w, hgt);
+    if (bitmap.close) bitmap.close();
+    return { width: w, height: hgt, frames: [{ rgba: c2d.getImageData(0, 0, w, hgt).data, delayMs: 1000 }] };
+  }
+
+  async function choosePicture(file) {
+    ownUpload = { name: file.name, fit: 'whole', busy: true };
+    renderStartup();
+    try {
+      ownUpload.source = await readPicture(file);
+    } catch (e) {
+      ownUpload = { ...ownUpload, busy: false, error: e.message };
+      renderStartup();
+      return;
+    }
+    convertPicture(ownUpload);
+  }
+
+  // Makes the animation (may take a moment for a long GIF; the page shows "Converting…").
+  function convertPicture(u) {
+    ownUpload = { ...u, built: null, error: null, busy: true };
+    renderStartup();
+    setTimeout(() => {
+      if (ownUpload.source !== u.source) return;  // another picture was chosen meanwhile
+      try {
+        const built = buildStartupAnimation(u.source, { fit: u.fit, screen: screenOf(st.device) });
+        ownUpload = { ...ownUpload, built, busy: false };
+      } catch (e) {
+        ownUpload = { ...ownUpload, error: e.message, busy: false };
+      }
+      renderStartup();
+    }, 30);
+  }
+
+  async function uploadPicture() {
+    const u = ownUpload;
+    ownUpload = { ...u, busy: true, progress: 0 };
+    renderStartup();
+    try {
+      await upload('/api/startup/custom', new Blob([u.built.bytes]), (p) => {
+        if (ownUpload && ownUpload.busy) {
+          ownUpload.progress = p;
+          renderStartup();
+        }
+      }, { method: 'PUT' });
+    } catch (e) {
+      ownUpload = { ...u, busy: false, error: e.message };
+      renderStartup();
+      return;
+    }
+    ownUpload = null;
+    startupLoads.delete('custom');
+    renderStartup();
+    const saved = normalizeStartup(st.base && st.base.startup).animation === 'custom';
+    toast(saved ? 'Uploaded. The dashboard shows it at the next start.' : 'Uploaded. Save to use it at the next start.', 'ok');
+  }
+
+  async function removePicture() {
+    const saved = normalizeStartup(st.base && st.base.startup).animation === 'custom';
+    const yes = await ask({
+      title: 'Remove your picture?',
+      body: saved ? 'It is the startup screen now: until you choose another, the dashboard starts without one.' : 'It is deleted from the dashboard.',
+      ok: 'Remove', danger: true,
+    });
+    if (!yes) return;
+    try {
+      await api('DELETE', '/api/startup/custom');
+    } catch (e) {
+      toast(e.message, 'bad');
+      return;
+    }
+    startupLoads.delete('custom');
+    renderStartup();
+  }
+
+  // A round black screen with an animation, as large as it is on the dashboard (scaled down).
+  // `anim` is a decoded animation or a promise of one.
+  function animationView(anim, label) {
+    const screen = screenOf(st.device);
+    const canvas = h('canvas', { class: 'startup-preview', width: 1, height: 1, 'aria-label': label });
     const note = h('div', { class: 'small muted' });
     const box = h('div', { class: 'startup-box' }, h('div', { class: 'startup-screen' }, canvas), note);
-    const show = (anim) => {
-      const ctx = canvas.getContext('2d');
-      canvas.width = anim.width;
-      canvas.height = anim.height;
-      const frames = Array.from({ length: anim.frameCount }, (_, i) => {
-        const px = anim.frame(i);
-        const img = ctx.createImageData(anim.width, anim.height);
-        px.forEach((c, k) => {
+    const show = (a) => {
+      // The dashboard enlarges it by whole pixels; the preview circle is 200 px for the screen.
+      const scale = Math.max(1, Math.min(Math.floor(screen.w / a.width), Math.floor(screen.h / a.height)));
+      canvas.style.width = `${(a.width * scale * 200) / Math.max(screen.w, screen.h)}px`;
+      canvas.style.height = `${(a.height * scale * 200) / Math.max(screen.w, screen.h)}px`;
+      canvas.style.imageRendering = scale > 1 ? 'pixelated' : 'auto';
+      canvas.width = a.width;
+      canvas.height = a.height;
+      const c2d = canvas.getContext('2d');
+      const frames = Array.from({ length: a.frameCount }, (_, i) => {
+        const img = c2d.createImageData(a.width, a.height);
+        a.frame(i).forEach((c, k) => {
           const [r, g, b] = rgbFrom565(c);
-          img.data.set([r, g, b, 255], k * 4);
+          img.data[k * 4] = r;
+          img.data[k * 4 + 1] = g;
+          img.data[k * 4 + 2] = b;
+          img.data[k * 4 + 3] = 255;
         });
         return img;
       });
       let i = 0;
       const tick = () => {
         if (!canvas.isConnected) return;  // the card was drawn again
-        ctx.putImageData(frames[i], 0, 0);
+        c2d.putImageData(frames[i], 0, 0);
         i = (i + 1) % frames.length;
-        setTimeout(tick, anim.frameMs);
+        if (frames.length > 1) setTimeout(tick, a.frameMs);
       };
       setTimeout(tick, 0);  // once the canvas is on the page
     };
-    if (startupAnims.has(name)) {
-      show(startupAnims.get(name));
-    } else {
+    if (anim && typeof anim.then === 'function') {
       note.textContent = 'Loading the animation…';
-      if (!startupLoads.has(name)) startupLoads.set(name, download(`/api/startup/${name}`).then(decodeAnimation));
-      startupLoads.get(name).then((anim) => {
-        startupAnims.set(name, anim);
+      anim.then((a) => {
         note.textContent = '';
-        show(anim);
-      }, () => {
-        startupLoads.delete(name);
-        note.textContent = 'The animation could not be loaded from the dashboard.';
-      });
+        if (a) show(a);
+      }, () => { note.textContent = 'The animation could not be loaded from the dashboard.'; });
+    } else if (anim) {
+      show(anim);
     }
     return box;
   }

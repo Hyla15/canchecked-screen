@@ -18,6 +18,7 @@ const char* startupAnimationName(StartupAnimation a) {
         case StartupAnimation::Raccoon: return "raccoon";
         case StartupAnimation::Cat: return "cat";
         case StartupAnimation::Monkey: return "monkey";
+        case StartupAnimation::Custom: return "custom";
     }
     return "raccoon";
 }
@@ -28,7 +29,8 @@ bool startupAnimationFromName(const char* name, StartupAnimation& out) {
         out = StartupAnimation::Off;
         return true;
     }
-    for (StartupAnimation a : {StartupAnimation::Raccoon, StartupAnimation::Cat, StartupAnimation::Monkey}) {
+    for (StartupAnimation a : {StartupAnimation::Raccoon, StartupAnimation::Cat, StartupAnimation::Monkey,
+                               StartupAnimation::Custom}) {
         if (std::strcmp(name, startupAnimationName(a)) == 0) {
             out = a;
             return true;
@@ -108,6 +110,16 @@ bool decodeBootAnimFrame(const BootAnim& anim, uint16_t index, BootAnimRun run, 
         }
     }
     return n == total;
+}
+
+bool checkBootAnimFrames(const BootAnim& anim, std::string& err) {
+    for (uint16_t i = 0; i < anim.frameCount; ++i) {
+        if (!decodeBootAnimFrame(anim, i, [](uint16_t, uint16_t, uint16_t, uint16_t, void*) {}, nullptr)) {
+            err = "frame " + std::to_string(i + 1) + " of " + std::to_string(anim.frameCount) + " is broken";
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace dash

@@ -110,7 +110,9 @@ not yet tested there.
 - **Startup screen** (asked 2026-12-10): a pixel-art raccoon, cat or monkey of our own
   spinning on a turntable while the dashboard starts, 1–5 s, or off (Display tab). A knob
   click skips it; after a crash or brownout it is left out. Built in (about 50 KB of flash
-  each), so every update brings them along. Next: your own picture or GIF, uploaded.
+  each), so every update brings them along. Or your own picture or GIF: converted on the
+  phone (placed on the round screen, 256 colours, as sharp as fits in 1 MB) and kept on the
+  dashboard.
 
 ## Next: simulator
 

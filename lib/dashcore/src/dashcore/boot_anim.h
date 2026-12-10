@@ -20,7 +20,8 @@
 
 namespace dash {
 
-enum class StartupAnimation : uint8_t { Off, Raccoon, Cat, Monkey };
+// Custom: your own picture or GIF, converted by the Display tab and stored on the dashboard.
+enum class StartupAnimation : uint8_t { Off, Raccoon, Cat, Monkey, Custom };
 
 const char* startupAnimationName(StartupAnimation a);
 bool startupAnimationFromName(const char* name, StartupAnimation& out);
@@ -62,5 +63,9 @@ using BootAnimRun = void (*)(uint16_t x, uint16_t y, uint16_t len, uint16_t rgb5
 // Decodes frame `index` row after row, splitting runs at the end of a row. False when the
 // frame data is broken; the runs before the fault have been delivered by then.
 bool decodeBootAnimFrame(const BootAnim& anim, uint16_t index, BootAnimRun run, void* ctx);
+
+// Decodes every frame (for an uploaded file, before it is stored). False with `err` when one
+// is broken.
+bool checkBootAnimFrames(const BootAnim& anim, std::string& err);
 
 }  // namespace dash

@@ -19,7 +19,9 @@ import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.j
 import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
+import { decodeAnimation } from '../web/js/model/boot_anim.js';
 import { ANIMALS, normalizeStartup } from '../web/js/model/startup.js';
+import { MAX_UPLOAD_BYTES, screenOf } from '../web/js/model/startup_upload.js';
 import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
 import { CHANNELS } from '../web/js/profile/channels.js';
 import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js';
@@ -130,6 +132,7 @@ const state = {
   // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
   device: { brightness: 200, rotation: 0, width: 466, height: 466, round: true, panel: 'co5300' },
+  startupCustom: null,  // your own startup animation, once uploaded
   screen: {
     schema: 1,
     values: CHANNELS.filter((c) => c.id !== 'protection_flags').map((c) => ({ key: c.id })),
@@ -573,6 +576,34 @@ const routes = {
   },
   ...Object.fromEntries(ANIMALS.map(({ value }) => [`GET /api/startup/${value}`,
     () => readFile(join(ROOT, `assets/boot/${value}.anim`)).then((raw) => ({ raw, type: 'application/octet-stream' }))])),
+  // Your own startup animation, checked as the firmware does (src/web/api_screen.cpp).
+  'GET /api/startup/custom': () => (state.startupCustom
+    ? { raw: state.startupCustom, type: 'application/octet-stream' }
+    : [404, { ok: false, error: 'No picture has been uploaded.' }]),
+  'PUT /api/startup/custom': async (req) => {
+    let data;
+    try {
+      data = await body(req, MAX_UPLOAD_BYTES);
+    } catch (e) {
+      return [413, { ok: false, error: 'The animation is larger than 1 MB, too large for the dashboard.' }];
+    }
+    if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
+    let anim;
+    try {
+      anim = decodeAnimation(new Uint8Array(data));
+      for (let i = 0; i < anim.frameCount; i++) anim.frame(i);
+      const screen = screenOf(state.device);
+      if (anim.width > screen.w || anim.height > screen.h) throw new Error(`larger than the screen (${screen.w} x ${screen.h})`);
+    } catch (e) {
+      return [400, { ok: false, error: `The dashboard cannot play this file: ${e.message}.` }];
+    }
+    state.startupCustom = data;
+    return { ok: true, size: data.length, width: anim.width, height: anim.height, frames: anim.frameCount, frameMs: anim.frameMs };
+  },
+  'DELETE /api/startup/custom': () => {
+    state.startupCustom = null;
+    return { ok: true };
+  },
   'GET /api/screen': () => ({ gen: state.gen, config: state.screen, warnings: [] }),
   'PUT /api/screen': async (req) => {
     const cfg = await json(req);
