@@ -329,6 +329,10 @@ void begin() {
     bootMs = millis();
     WiFi.persistent(false);  // settings live in wifi.json, not in the Wi-Fi NVS
     WiFi.setAutoReconnect(false);
+    // No modem sleep: the dashboard runs on the car's power, and asleep the radio only hears
+    // the router at each beacon, which adds delay to every answer and on a weak signal makes
+    // downloads and the web page stall. Applied when the station starts.
+    WiFi.setSleep(false);
     WiFi.setHostname(cfg.hostname.c_str());
     WiFi.onEvent(onEvent);
     apply(cfg, bootMs, true);

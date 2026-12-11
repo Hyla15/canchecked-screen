@@ -5,6 +5,7 @@
 #include <LittleFS.h>
 #include <esp_heap_caps.h>
 #include <esp_idf_version.h>
+#include <esp_system.h>
 
 #include "app/app_state.h"
 #include "app/firmware_info.h"
@@ -39,6 +40,23 @@ void putWifiStatus(JsonObject o) {
     o["hostname"] = s.hostname;
 }
 
+// Why the dashboard last started: tells a crash or a power dip from a normal restart.
+const char* resetName(esp_reset_reason_t r) {
+    switch (r) {
+        case ESP_RST_POWERON: return "powerOn";
+        case ESP_RST_SW: return "restart";
+        case ESP_RST_PANIC: return "crash";
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT: return "watchdog";
+        case ESP_RST_BROWNOUT: return "brownout";
+        case ESP_RST_EXT:
+        case ESP_RST_USB:
+        case ESP_RST_JTAG: return "resetPin";
+        default: return "other";
+    }
+}
+
 esp_err_t getInfo(httpd_req_t* req) {
     JsonDocument doc;
     JsonObject fw = doc["firmware"].to<JsonObject>();
@@ -50,6 +68,7 @@ esp_err_t getInfo(httpd_req_t* req) {
     JsonObject dev = doc["device"].to<JsonObject>();
     dev["chip"] = ESP.getChipModel();
     dev["uptimeS"] = millis() / 1000;
+    dev["reset"] = resetName(esp_reset_reason());
     dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     dev["heapMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     dev["psramFree"] = ESP.getFreePsram();

@@ -416,8 +416,16 @@ function onlineState() {
     else o.state = compareVersions(release.version, state.update.version) > 0 ? 'available' : 'upToDate';
   }
   if (o.state === 'downloading') {
-    o.received = Math.min(MOCK_RELEASE.size, Math.round((now - o.started) / 6000 * MOCK_RELEASE.size));
-    if (o.received >= MOCK_RELEASE.size && now - o.started > 7000) {
+    // Like a weak Wi-Fi: the connection to GitHub drops at 40 %, and after a pause the
+    // download continues where it stopped (src/ota/online_update.cpp).
+    const t = now - o.started;
+    const breakAt = 0.4 * 6000;
+    const pause = 2500;
+    o.retrying = t >= breakAt && t < breakAt + pause;
+    o.resumes = t >= breakAt + pause ? 1 : 0;
+    const active = t < breakAt ? t : Math.max(breakAt, t - pause);
+    o.received = Math.min(MOCK_RELEASE.size, Math.round(active / 6000 * MOCK_RELEASE.size));
+    if (o.received >= MOCK_RELEASE.size && t > 7000 + pause) {
       o.state = 'installed';
       const from = state.update.version;
       state.update = { ...state.update, from, version: MOCK_RELEASE.version, pendingUntil: now + 3000 + 9000, last: null };
@@ -431,7 +439,10 @@ function onlineState() {
   if (release && (o.state === 'available' || o.state === 'upToDate' || o.state === 'downloading' || o.state === 'installed')) {
     out.latest = { ...release, newer: compareVersions(release.version, state.update.version) > 0 };
   }
-  if (o.state === 'downloading' || o.state === 'installed') Object.assign(out, { received: o.received, total: MOCK_RELEASE.size });
+  if (o.state === 'downloading' || o.state === 'installed') {
+    if (out.latest) delete out.latest.notes;  // the firmware leaves them out while it downloads
+    Object.assign(out, { received: o.received, total: MOCK_RELEASE.size, resumes: o.resumes || 0, ...(o.retrying ? { retrying: true } : {}) });
+  }
   return out;
 }
 
@@ -695,7 +706,7 @@ const routes = {
   },
   'GET /api/info': () => ({
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
-    device: { chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), heapFree: 214000, heapMin: 188000, psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL },
+    device: { chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), reset: 'powerOn', heapFree: 214000, heapMin: 188000, psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL },
     demo: state.demo, wifi: wifiStatus(),
   }),
   'GET /api/wifi': () => ({
@@ -886,6 +897,7 @@ function frame(text) {
   return Buffer.concat([head, data]);
 }
 
+let liveTick = 0;
 setInterval(() => {
   if (Date.now() < state.downUntil) {
     for (const s of sockets) s.destroy();
@@ -893,6 +905,8 @@ setInterval(() => {
     return;
   }
   if (SILENT) return;
+  // Every second while firmware is being written, like web/server.cpp.
+  if (state.online.state === 'downloading' && liveTick++ % 10 !== 0) return;
   const f = frame(live());
   for (const s of sockets) s.write(f);
 }, 100);
