@@ -18,6 +18,7 @@ Source: <https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.43>
 |---|---|---|
 | 0 | BOOT button | strapping pin |
 | 4 | BAT_ADC | battery voltage |
+| 7 | TP_INT | touch interrupt, through R38 (0 Ω); also on the header, but not free, even with touch unused |
 | 8 | IMU_INT | |
 | 9 | QSPI_CS | display |
 | 10 | QSPI_CLK | display |
@@ -30,8 +31,10 @@ Source: <https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.43>
 | 43 / 44 | UART TXD / RXD | UART connector |
 | 47 / 48 | I2C SDA / SCL | touch, IMU, RTC, I2C connector |
 
-Free on the 2×14 header: **1, 2, 3, 5, 6, 7, 16, 17, 18, 45, 46** (and 38–41 if the SD card
+Free on the 2×14 header: **1, 2, 3, 5, 6, 16, 17, 18, 45, 46** (and 38–41 if the SD card
 is not used). GPIO 3, 45 and 46 are strapping pins: do not use them for the transceiver.
+GPIO 7 is on the header too, but the touch controller drives it (schematic V1.2): leave it
+alone.
 
 ## Clock (RTC)
 
