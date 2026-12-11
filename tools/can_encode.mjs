@@ -1,5 +1,7 @@
 // Signal encoder: the reverse of web/js/dbc/decode.js. Used by the mock server to send
-// frames of any DBC, and by tests. The dashboard itself never sends CAN frames.
+// frames of any DBC, and by tests. The dashboard itself never sends CAN frames. Its C++ twin
+// is lib/dashcore encoder.h (the bench simulator); test/fixtures/encode_vectors.json keeps
+// the two writing the same bytes.
 
 /** Bit positions of a signal, LSB first (as decode.js reads them). Null if invalid. */
 function bitPositionsLsbFirst(sig) {
