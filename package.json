@@ -8,6 +8,7 @@
   },
   "scripts": {
     "test": "node --test \"test/js/*.test.mjs\"",
-    "profile:me442": "node tools/make_profile.mjs"
+    "profile:me442": "node tools/make_profile.mjs",
+    "sim:ecus": "node tools/make_sim_ecus.mjs"
   }
 }
