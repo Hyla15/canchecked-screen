@@ -2,7 +2,7 @@
 // (.bin) from the phone. Both with two confirmations, progress and the result after the
 // restart. Also device information.
 
-import { api, upload, waitForDashboard } from '../api.js';
+import { api, repeat, upload, waitForDashboard } from '../api.js';
 import { checkFirmware, compareVersions } from '../model/firmware.js';
 import { parseMarkdown } from '../model/markdown.js';
 import { ask, fmtBytes, fmtDuration, h, replace } from '../ui.js';
@@ -29,6 +29,17 @@ function notesView(text) {
   }));
 }
 
+// device.reset of /api/info: why the dashboard last started.
+const RESET_NAMES = {
+  powerOn: 'power on',
+  restart: 'a restart (button, settings or update)',
+  crash: 'a crash',
+  watchdog: 'the watchdog (the firmware hung)',
+  brownout: 'a supply voltage dip',
+  resetPin: 'the reset button or USB',
+  other: 'something else',
+};
+
 export async function mount(view, ctx) {
   const { toast } = ctx;
   let state = null;
@@ -37,7 +48,7 @@ export async function mount(view, ctx) {
   let phase = 'idle';  // idle | uploading | downloading | restarting
   let progress = 0;
   let timer = null;
-  let fast = null;     // polling while the dashboard downloads
+  let fast = null;     // stops the polling while the dashboard checks or downloads
   let target = null;   // version being installed
 
   const resultHost = h('div');
@@ -54,9 +65,19 @@ export async function mount(view, ctx) {
       return;
     }
     renderResult();
-    if (phase === 'idle') renderInstall();
-    if (phase === 'idle') renderOnline();
+    const o = state.online || {};
+    if (phase === 'idle' && (o.state === 'downloading' || o.state === 'installed') && o.latest) {
+      followDownload(o.latest.version);  // opened or reloaded while it downloads
+    } else if (phase === 'idle') {
+      renderInstall();
+      renderOnline();
+    }
     renderDevice();
+  }
+
+  function stopFast() {
+    if (fast) fast();
+    fast = null;
   }
 
   // ---- updates from GitHub ------------------------------------------------------------
@@ -72,16 +93,15 @@ export async function mount(view, ctx) {
       await api('POST', '/api/update/check');
       state.online.state = 'checking';
       renderOnline();
-      clearInterval(fast);
-      fast = setInterval(async () => {
+      stopFast();
+      fast = repeat(async () => {
         try {
           state = await api('GET', '/api/update');
         } catch (e) {
           return;
         }
         if (state.online.state !== 'checking') {
-          clearInterval(fast);
-          fast = null;
+          stopFast();
           renderOnline();
         }
       }, 1000);
@@ -131,12 +151,18 @@ export async function mount(view, ctx) {
       refresh();
       return;
     }
+    followDownload(release.version);
+  }
+
+  // Shows the progress of the download on the dashboard until it restarts. Every 2 s: on a
+  // weak Wi-Fi the download needs the airtime more than this page needs news.
+  function followDownload(version) {
     phase = 'downloading';
-    target = release.version;
+    target = version;
     progress = 0;
     renderOnlineProgress('Starting the download…');
-    clearInterval(fast);
-    fast = setInterval(pollDownload, 1000);
+    stopFast();
+    fast = repeat(pollDownload, 2000, { now: true });
   }
 
   async function pollDownload() {
@@ -151,13 +177,17 @@ export async function mount(view, ctx) {
     const o = s.online || {};
     if (o.state === 'downloading') {
       progress = o.total ? o.received / o.total : 0;
-      renderOnlineProgress(progress < 1 ? `Downloading… ${Math.round(progress * 100)}% (${fmtBytes(o.received)} of ${fmtBytes(o.total)})` : 'Checking and installing…');
+      const done = `${Math.round(progress * 100)}% (${fmtBytes(o.received)} of ${fmtBytes(o.total)})`;
+      if (o.retrying) {
+        renderOnlineProgress(`The connection to GitHub dropped at ${done}. Trying again; the download continues where it stopped.`);
+      } else {
+        renderOnlineProgress(progress < 1 ? `Downloading… ${done}` : 'Checking and installing…');
+      }
     } else if (o.state === 'installed') {
       progress = 1;
       afterInstall();
     } else {
-      clearInterval(fast);
-      fast = null;
+      stopFast();
       phase = 'idle';
       target = null;
       installHost.hidden = false;
@@ -173,13 +203,12 @@ export async function mount(view, ctx) {
     replace(onlineHost, h('h2', null, `Installing ${target}`),
       h('div', { class: 'progress', role: 'progressbar' }, bar), h('p', { class: 'muted' }, text),
       h('p', { class: 'small' }, "Keep the ignition on and don't disconnect power. Keep this page open."),
-      h('p', { class: 'small muted' }, 'The dashboard keeps working while it downloads. If the download stops, nothing changes.'));
+      h('p', { class: 'small muted' }, 'The dashboard keeps working while it downloads. On a weak Wi-Fi it continues where the connection dropped; if it cannot finish, nothing changes.'));
     installHost.hidden = true;  // one update at a time
   }
 
   async function afterInstall() {
-    clearInterval(fast);
-    fast = null;
+    stopFast();
     phase = 'restarting';
     replace(onlineHost, h('h2', null, 'Restarting'),
       h('p', { class: 'muted' }, `Version ${target} is installed. The dashboard restarts and tries it out. This page reconnects by itself.`),
@@ -362,6 +391,7 @@ export async function mount(view, ctx) {
       ['Platform', `ESP-IDF ${fw.idf}, Arduino ${fw.arduino}`],
       ['Chip', dev.chip],
       ['Running for', fmtDuration(dev.uptimeS)],
+      ['Started by', RESET_NAMES[dev.reset] || dev.reset || 'unknown'],
       ['Free memory', `${fmtBytes(dev.heapFree)} (lowest ${fmtBytes(dev.heapMin)}), PSRAM ${fmtBytes(dev.psramFree)}`],
       ['Storage', `${fmtBytes(dev.fsUsed)} of ${fmtBytes(dev.fsTotal)} used`],
       ['App slots', `running ${state.running}, next update to ${state.next}`],
@@ -385,6 +415,6 @@ export async function mount(view, ctx) {
   }
 
   await refresh();
-  timer = setInterval(() => { if (phase === 'idle' && document.visibilityState === 'visible') refresh(); }, 5000);
-  return () => { clearInterval(timer); clearInterval(fast); };
+  timer = repeat(() => (phase === 'idle' && document.visibilityState === 'visible' ? refresh() : null), 5000);
+  return () => { timer(); stopFast(); };
 }

@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { requestInit } from '../../web/js/api.js';
+import { repeat, requestInit } from '../../web/js/api.js';
 
 // The dashboard refuses a change without application/json or application/octet-stream
 // (dashcore/request_guard): every change the page sends must carry one.
@@ -18,4 +18,60 @@ test('reads send no content type and no body', () => {
   assert.equal(init.headers['Content-Type'], undefined);
   assert.equal(init.body, undefined);
   assert.equal(init.cache, 'no-store');
+});
+
+// On a weak Wi-Fi an answer can take seconds: polling must wait for it, not stack requests.
+test('repeat waits for the previous call before it schedules the next', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const calls = [];
+    let finish = null;
+    const stop = repeat(() => {
+      calls.push('call');
+      return new Promise((r) => { finish = r; });
+    }, 1000);
+    mock.timers.tick(999);
+    assert.equal(calls.length, 0);
+    mock.timers.tick(1);
+    assert.equal(calls.length, 1);
+    mock.timers.tick(5000);  // the answer is still on its way
+    assert.equal(calls.length, 1);
+    finish();
+    await Promise.resolve();
+    await Promise.resolve();
+    mock.timers.tick(999);
+    assert.equal(calls.length, 1);
+    mock.timers.tick(1);
+    assert.equal(calls.length, 2);
+    stop();
+    finish();
+    await Promise.resolve();
+    await Promise.resolve();
+    mock.timers.tick(10000);
+    assert.equal(calls.length, 2);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('repeat keeps going after a failed call and stops from inside', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let n = 0;
+    let stop = null;
+    stop = repeat(async () => {
+      n += 1;
+      if (n === 1) throw new Error('no answer');
+      if (n === 3) stop();
+    }, 100, { now: true });
+    for (let i = 0; i < 10; i++) {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      mock.timers.tick(100);
+    }
+    assert.equal(n, 3);
+  } finally {
+    mock.timers.reset();
+  }
 });

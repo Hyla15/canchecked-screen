@@ -2,6 +2,8 @@
 
 #include <ArduinoJson.h>
 
+#include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -141,6 +143,48 @@ bool parseRelease(const char* json, size_t len, ReleaseInfo& out, std::string& e
         out.hasDigest = ok;
     }
     return true;
+}
+
+bool parseContentRange(const std::string& header, uint64_t& first, uint64_t& last, uint64_t& total) {
+    const char* p = header.c_str();
+    while (*p == ' ') ++p;
+    const char* unit = "bytes";
+    for (; *unit != '\0'; ++unit, ++p) {
+        if (char(std::tolower(static_cast<unsigned char>(*p))) != *unit) return false;
+    }
+    if (*p != ' ') return false;
+    while (*p == ' ') ++p;
+    auto number = [&p](uint64_t& v) {
+        if (*p < '0' || *p > '9') return false;
+        v = 0;
+        for (; *p >= '0' && *p <= '9'; ++p) {
+            if (v > (UINT64_MAX - 9) / 10) return false;
+            v = v * 10 + uint64_t(*p - '0');
+        }
+        return true;
+    };
+    if (!number(first) || *p != '-') return false;
+    ++p;
+    if (!number(last) || *p != '/') return false;
+    ++p;
+    if (!number(total)) return false;
+    while (*p == ' ') ++p;
+    return *p == '\0' && first <= last && last < total;
+}
+
+int64_t resumeSkip(int status, int64_t length, const std::string& contentRange, uint64_t offset,
+                   uint64_t total) {
+    if (offset >= total) return -1;
+    if (status == 200) {
+        if (length > 0 && uint64_t(length) != total) return -1;
+        return int64_t(offset);
+    }
+    if (status != 206) return -1;
+    uint64_t first = 0, last = 0, size = 0;
+    if (!parseContentRange(contentRange, first, last, size)) return -1;
+    if (first != offset || last + 1 != total || size != total) return -1;
+    if (length > 0 && uint64_t(length) != total - offset) return -1;
+    return 0;
 }
 
 }  // namespace dash

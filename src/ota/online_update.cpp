@@ -7,6 +7,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <mbedtls/sha256.h>
+#include <strings.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -54,7 +55,13 @@ constexpr size_t kChunk = 4096;
 constexpr int kTimeoutMs = 15000;
 constexpr uint32_t kTaskStack = 12 * 1024;
 constexpr UBaseType_t kTaskPriority = 3;  // below the net task and the web server
-constexpr uint32_t kRestartAfterInstallMs = 3000;  // the page polls once a second: let it see "installed"
+constexpr uint32_t kRestartAfterInstallMs = 3000;  // the page polls every 2 s: let it see "installed"
+// A download that breaks off (weak Wi-Fi) continues where it stopped, with a new request for
+// the rest. It fails after this many requests in a row that brought nothing.
+constexpr int kMaxTriesWithoutProgress = 6;
+constexpr uint32_t kFirstRetryWaitMs = 2000;  // doubles per try without progress
+constexpr uint32_t kMaxRetryWaitMs = 15000;
+constexpr uint32_t kWaitForWifiMs = 60000;    // for the home network to come back
 
 SemaphoreHandle_t mutex = nullptr;  // guards the fields below
 State state = State::Idle;
@@ -67,6 +74,8 @@ bool lastCheckFailed = false;
 std::atomic<bool> taskRunning{false};
 std::atomic<uint32_t> received{0};
 std::atomic<uint32_t> total{0};
+std::atomic<uint32_t> resumes{0};     // times the download continued after a break
+std::atomic<bool> retrying{false};    // waiting to continue after a break
 uint32_t connectedSinceMs = 0;  // net task only
 uint32_t lastLookMs = 0;        // net task only
 Job job = Job::Check;           // set before the task starts
@@ -97,7 +106,8 @@ public:
     }
 
     // Sends a GET and reads the headers. Returns the HTTP status, or -1 with error().
-    int open(const std::string& url, const char* accept) {
+    // `from` > 0 asks for the file from that byte on (a download that broke off).
+    int open(const std::string& url, const char* accept, uint32_t from = 0) {
         esp_http_client_config_t cfg = {};
         cfg.url = url.c_str();
         cfg.crt_bundle_attach = esp_crt_bundle_attach;  // the CA certificates in the firmware
@@ -106,12 +116,18 @@ public:
         cfg.buffer_size_tx = 4096;  // the request line: download addresses are long
         cfg.max_redirection_count = 5;
         cfg.keep_alive_enable = false;
+        cfg.event_handler = onEvent;
+        cfg.user_data = this;
         c_ = esp_http_client_init(&cfg);
         if (c_ == nullptr) return fail("Out of memory.");
         const std::string ua = userAgent();
         esp_http_client_set_header(c_, "User-Agent", ua.c_str());  // GitHub refuses requests without one
         esp_http_client_set_header(c_, "Accept", accept);
+        // Kept for every redirect: github.com ignores it, its download server answers 206.
+        const std::string range = "bytes=" + std::to_string(from) + "-";
+        if (from > 0) esp_http_client_set_header(c_, "Range", range.c_str());
         for (int hop = 0; hop <= 5; ++hop) {
+            contentRange_.clear();
             const esp_err_t err = esp_http_client_open(c_, 0);
             if (err != ESP_OK) {
                 return fail(err == ESP_ERR_HTTP_CONNECT ? "Cannot reach GitHub. Does the network have internet?"
@@ -133,6 +149,7 @@ public:
     int read(char* buf, int len) { return esp_http_client_read(c_, buf, len); }
     bool complete() { return esp_http_client_is_complete_data_received(c_); }
     int64_t length() const { return length_; }
+    const std::string& contentRange() const { return contentRange_; }  // "" if none
     const std::string& error() const { return error_; }
 
 private:
@@ -141,8 +158,17 @@ private:
         return -1;
     }
 
+    static esp_err_t onEvent(esp_http_client_event_t* e) {
+        if (e->event_id == HTTP_EVENT_ON_HEADER && e->user_data != nullptr && e->header_key != nullptr &&
+            e->header_value != nullptr && strcasecmp(e->header_key, "Content-Range") == 0) {
+            static_cast<Request*>(e->user_data)->contentRange_ = e->header_value;
+        }
+        return ESP_OK;
+    }
+
     esp_http_client_handle_t c_ = nullptr;
     int64_t length_ = 0;
+    std::string contentRange_;
     std::string error_;
 };
 
@@ -199,6 +225,17 @@ void runCheck() {
     }
 }
 
+// Waits before the next try of a download that broke off: longer after each try that
+// brought nothing, and until the dashboard is back on its network (up to a minute).
+void waitBeforeRetry(int triesWithoutProgress) {
+    retrying.store(true);
+    uint32_t waitMs = kFirstRetryWaitMs << (triesWithoutProgress < 4 ? triesWithoutProgress : 4);
+    if (waitMs > kMaxRetryWaitMs) waitMs = kMaxRetryWaitMs;
+    vTaskDelay(pdMS_TO_TICKS(waitMs));
+    for (uint32_t waited = 0; !haveInternet() && waited < kWaitForWifiMs; waited += 500) vTaskDelay(pdMS_TO_TICKS(500));
+    retrying.store(false);
+}
+
 void runInstall() {
     dash::ReleaseInfo info;
     {
@@ -208,18 +245,10 @@ void runInstall() {
     app::logf("[update] downloading %s (%u KB)", info.version.c_str(), unsigned(info.assetSize / 1024));
     received.store(0);
     total.store(info.assetSize);
+    resumes.store(0);
+    retrying.store(false);
 
     ota::Installer installer;
-    Request r;
-    const int status = r.open(info.assetUrl, "application/octet-stream");
-    if (status != 200) {
-        setState(State::Failed, status < 0 ? r.error() : statusProblem(status));
-        return;
-    }
-    if (r.length() > 0 && uint64_t(r.length()) != info.assetSize) {
-        setState(State::Failed, "The download has another size than GitHub listed. Nothing was changed.");
-        return;
-    }
     if (!installer.begin(info.assetSize)) {
         setState(State::Failed, installer.error());
         return;
@@ -238,24 +267,65 @@ void runInstall() {
         ~Free() { mbedtls_sha256_free(c); }
     } freeSha{&sha};
 
+    // One request per try: the first for the whole file, each next one for the rest after a
+    // break. The SHA-256 and the installer simply go on with the bytes that follow.
     size_t got = 0;
+    int triesWithoutProgress = 0;
+    std::string problem;  // why the last try ended early
     while (got < info.assetSize) {
-        const size_t want = info.assetSize - got < kChunk ? info.assetSize - got : kChunk;
-        const int n = r.read(reinterpret_cast<char*>(buf.get()), int(want));
-        if (n <= 0) {
-            setState(State::Failed, "The download stopped after " + std::to_string(got / 1024) +
-                                        " KB (connection lost?). Nothing was changed.");
-            app::logf("[update] download stopped after %u KB", unsigned(got / 1024));
+        if (triesWithoutProgress >= kMaxTriesWithoutProgress) {
+            setState(State::Failed, problem + " The download stopped after " + std::to_string(got / 1024) +
+                                        " KB. Nothing was changed.");
+            app::logf("[update] download given up after %u KB: %s", unsigned(got / 1024), problem.c_str());
             return;
         }
-        mbedtls_sha256_update(&sha, buf.get(), size_t(n));
-        if (!installer.write(buf.get(), size_t(n))) {
-            setState(State::Failed, installer.error());
-            app::logf("[update] refused: %s", installer.error().c_str());
-            return;
+        if (got > 0 || triesWithoutProgress > 0) waitBeforeRetry(triesWithoutProgress);
+        const size_t before = got;
+        {
+            Request r;
+            const int status = r.open(info.assetUrl, "application/octet-stream", uint32_t(got));
+            int64_t skip = -1;
+            if (status < 0) {
+                problem = r.error();
+            } else if (status == 429 || status >= 500) {
+                problem = statusProblem(status);  // the server is busy: try again
+            } else if ((skip = dash::resumeSkip(status, r.length(), r.contentRange(), got, info.assetSize)) < 0) {
+                setState(State::Failed, status == 200 || status == 206
+                                            ? "The download has another size than GitHub listed. Nothing was changed."
+                                            : statusProblem(status));
+                app::logf("[update] download refused: HTTP %d, %s", status, r.contentRange().c_str());
+                return;
+            } else {
+                if (got > 0) {
+                    resumes.fetch_add(1);
+                    app::logf("[update] continuing at %u KB (HTTP %d)", unsigned(got / 1024), status);
+                }
+                // A server that does not resume sends the whole file again: pass over what is here.
+                while (skip > 0) {
+                    const int n = r.read(reinterpret_cast<char*>(buf.get()), int(skip < int64_t(kChunk) ? skip : int64_t(kChunk)));
+                    if (n <= 0) break;
+                    skip -= n;
+                }
+                while (skip == 0 && got < info.assetSize) {
+                    const size_t want = info.assetSize - got < kChunk ? info.assetSize - got : kChunk;
+                    const int n = r.read(reinterpret_cast<char*>(buf.get()), int(want));
+                    if (n <= 0) break;
+                    mbedtls_sha256_update(&sha, buf.get(), size_t(n));
+                    if (!installer.write(buf.get(), size_t(n))) {
+                        setState(State::Failed, installer.error());
+                        app::logf("[update] refused: %s", installer.error().c_str());
+                        return;
+                    }
+                    got += size_t(n);
+                    received.store(uint32_t(got));
+                }
+                problem = "The connection to GitHub broke off.";
+            }
+        }  // closes the connection before the wait
+        if (got < info.assetSize) {
+            triesWithoutProgress = got > before ? 0 : triesWithoutProgress + 1;
+            app::logf("[update] download interrupted at %u KB (%s)", unsigned(got / 1024), problem.c_str());
         }
-        got += size_t(n);
-        received.store(uint32_t(got));
     }
     uint8_t digest[32];
     mbedtls_sha256_finish(&sha, digest);
@@ -269,8 +339,8 @@ void runInstall() {
         return;
     }
     setState(State::Installed);
-    app::logf("[update] %s installed%s, restarting", installer.version().c_str(),
-              info.hasDigest ? " (SHA-256 checked)" : "");
+    app::logf("[update] %s installed%s%s, restarting", installer.version().c_str(),
+              info.hasDigest ? " (SHA-256 checked)" : "", resumes.load() ? " after interruptions" : "");
     app::requests.restartAtMs.store((millis() + kRestartAfterInstallMs) | 1u);  // 0 means none
 }
 
@@ -407,7 +477,7 @@ void describe(JsonObject out) {
         JsonObject r = out["latest"].to<JsonObject>();
         r["version"] = latest.version;
         r["name"] = latest.name;
-        r["notes"] = latest.notes;
+        if (state != State::Downloading && state != State::Installed) r["notes"] = latest.notes;
         r["published"] = latest.published;
         r["size"] = latest.assetSize;
         r["sha256"] = latest.hasDigest;
@@ -416,6 +486,8 @@ void describe(JsonObject out) {
     if (state == State::Downloading || state == State::Installed) {
         out["received"] = received.load();
         out["total"] = total.load();
+        out["resumes"] = resumes.load();
+        if (retrying.load()) out["retrying"] = true;
     }
 }
 

@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <freertos/FreeRTOS.h>
+#include <lwip/sockets.h>
 
 #include <atomic>
 #include <cmath>
@@ -25,6 +26,9 @@ namespace web {
 namespace {
 
 constexpr uint32_t kLivePeriodMs = 100;
+// While firmware is being written (an upload or an online update): the Update page shows no
+// values, and on a weak Wi-Fi the download needs the airtime more than ten messages a second.
+constexpr uint32_t kLiveDuringUpdateMs = 1000;
 constexpr size_t kMaxSockets = 10;  // LWIP has 16; the server needs 3 for itself
 constexpr size_t kMaxWsMessage = 256;
 
@@ -190,6 +194,8 @@ std::string buildLive(uint32_t now) {
     return s;
 }
 
+uint32_t livePeriodMs() { return ota::uploading() ? kLiveDuringUpdateMs : kLivePeriodMs; }
+
 bool isDead(int fd) {
     for (size_t i = 0; i < deadCount; ++i) {
         if (deadFds[i] == fd) return true;
@@ -197,8 +203,16 @@ bool isDead(int fd) {
     return false;
 }
 
-// Server task only. Sends the live message to every WebSocket client. ESP-IDF 5.5 does not
-// call the handler after the handshake, so the clients are found here each time.
+// Server task only. Sends the live message to every WebSocket client that has room for it.
+// ESP-IDF 5.5 does not call the handler after the handshake, so the clients are found here
+// each time.
+//
+// A client on a weak link (the dashboard far from the router) takes the messages more slowly
+// than they come. It gets none until it has caught up: a live message is a snapshot, so an
+// old one is not worth sending late, and a send into a full socket would stall this task for
+// send_wait_timeout and then close the connection, which the page shows as "connection lost".
+// lwIP's select() calls a socket writable while more than half its send buffer is free
+// (TCP_SNDLOWAT), so a live message always fits at once.
 void pushLive(uint32_t now) {
     lastPushMs = now;
     size_t count = kMaxSockets;
@@ -213,18 +227,39 @@ void pushLive(uint32_t now) {
     }
     deadCount = keep;
 
+    fd_set ready;
+    FD_ZERO(&ready);
+    int maxFd = -1;
+    for (size_t i = 0; i < count; ++i) {
+        if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET || isDead(fds[i])) {
+            fds[i] = -1;
+            continue;
+        }
+        FD_SET(fds[i], &ready);
+        if (fds[i] > maxFd) maxFd = fds[i];
+    }
+    if (maxFd < 0) return;
+    const fd_set all = ready;
+    timeval noWait = {0, 0};
+    if (select(maxFd + 1, nullptr, &ready, nullptr, &noWait) < 0) ready = all;  // cannot tell: try them all
+
     std::string msg;  // built for the first client only
     httpd_ws_frame_t f = {};
     f.type = HTTPD_WS_TYPE_TEXT;
     f.final = true;
     for (size_t i = 0; i < count; ++i) {
-        if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET || isDead(fds[i])) continue;
+        if (fds[i] < 0 || !FD_ISSET(fds[i], &ready)) continue;
         if (msg.empty()) {
             msg = buildLive(now);
             f.payload = reinterpret_cast<uint8_t*>(&msg[0]);
             f.len = msg.size();
         }
-        if (httpd_ws_send_frame_async(server, fds[i], &f) != ESP_OK) {
+        if (httpd_ws_send_frame_async(server, fds[i], &f) == ESP_OK) {
+            // The page never sends on this socket, so to the server it looks idle: without
+            // this, a new connection while all sockets are taken (lru_purge_enable) would
+            // close the live connection first.
+            httpd_sess_update_lru_counter(server, fds[i]);
+        } else {
             // Closed once the current request is done; until then a long upload must not
             // wait for this socket again every 100 ms.
             if (deadCount < kMaxSockets) deadFds[deadCount++] = fds[i];
@@ -278,7 +313,7 @@ void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (
 void liveDuringRequest() {
     if (server == nullptr) return;
     const uint32_t now = millis();
-    if (dash::msElapsed(now, lastPushMs, kLivePeriodMs)) pushLive(now);
+    if (dash::msElapsed(now, lastPushMs, livePeriodMs())) pushLive(now);
 }
 
 dash::Viewport screenViewport() {
@@ -334,7 +369,7 @@ uint32_t startedMs() { return started.load(); }
 
 void tick(uint32_t nowMs) {
     if (server == nullptr) return;
-    if (!dash::msElapsed(nowMs, lastLiveMs, kLivePeriodMs) || liveQueued.load()) return;
+    if (!dash::msElapsed(nowMs, lastLiveMs, livePeriodMs()) || liveQueued.load()) return;
     lastLiveMs = nowMs;
     // The server task finds the clients and builds the message (only when there is one).
     // While it is busy with a long upload, that request sends them (liveDuringRequest).

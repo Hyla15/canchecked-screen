@@ -32,7 +32,9 @@ the knob: switch pages, change brightness).
 
 ## Live: WebSocket `/ws`
 
-The dashboard sends every 100 ms while a page is connected:
+The dashboard sends every 100 ms while a page is connected, every second while firmware is
+being written (an upload or an online update; on a weak Wi-Fi the download needs the
+airtime):
 
 ```json
 {"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845,
@@ -51,7 +53,19 @@ The dashboard sends every 100 ms while a page is connected:
 
 The page may send `{"t": "nav", "a": "left|right|up|down|click"}`, the same as the knob.
 The page reconnects by itself: 0.5 s, 1 s, 2 s, then every 4 s, and at once when the phone
-screen turns on again. Three seconds without a message count as a lost connection.
+screen turns on again. Eight seconds without a message count as a lost connection (on a weak
+Wi-Fi, TCP itself waits seconds before it sends a lost packet again).
+
+A client that does not keep up (its socket has less than half of its send buffer free,
+lwIP's `select()` says not writable) gets no live message until it has caught up: an old
+snapshot is not worth sending late, and a send into a full socket would stall the server and
+then close the connection. Each message sent counts as traffic for the server's
+least-recently-used purge (`httpd_sess_update_lru_counter`): the page never sends on the
+WebSocket, and without it a new connection while all sockets are taken would close the live
+connection first.
+
+Pages that poll (`/api/update`, `/api/wifi`) wait for each answer before the next request
+(`repeat` in `web/js/api.js`), so requests do not pile up on a slow link.
 
 The server handles one request at a time. A long one (a firmware or profile upload, a large
 download) sends the live messages itself between its chunks (`web::liveDuringRequest`), so
@@ -108,7 +122,7 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `hostname`) and `status`. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
@@ -155,11 +169,21 @@ Only when the dashboard has internet through a home network or phone hotspot (Ne
 - `online` in `GET /api/update`: `repo`, `internet`, `state` (`idle`, `checking`,
   `upToDate`, `available`, `noRelease`, `downloading`, `installed`, `failed`),
   `checkedAgoS`, `message`, `latest` (`version`, `name`, `notes`, `published`, `size`,
-  `sha256`, `newer`), and during the download `received` / `total`.
+  `sha256`, `newer`; `notes` not during the download), and during the download `received` /
+  `total`, `resumes` (how often it continued after a break) and `retrying` (true while it
+  waits to continue).
 - The install asks twice on the page, like a file. The dashboard then downloads over HTTPS
   (certificates from ESP-IDF's bundle) in a task of its own, so the screen and the web page
   keep working, and writes through the same checks as an upload. If GitHub lists a SHA-256
   for the file (`digest`), the download must match it. Then the same restart and rollback.
+- A download that breaks off (a weak Wi-Fi, a read that waits 15 s) continues where it
+  stopped: after 2, 4, 8, then 15 s, and once the dashboard is back on its network, it asks
+  `browser_download_url` again with `Range: bytes=<received>-` (GitHub's download server
+  answers `206` with a `Content-Range`; a server that sends the whole file again is read past
+  what is already written). The SHA-256 and the checks go on with the bytes that follow. Six
+  requests in a row that bring nothing end the download; nothing is changed then.
+- Wi-Fi modem sleep is off: the dashboard runs on the car's power, and a sleeping radio only
+  hears the router at each beacon, which slows every answer and stalls a weak link.
 - `.github/workflows/release.yml` builds a release for every tag `v*`: tests, firmware with
   the version from the tag (`FW_VERSION`, see `tools/embed_assets.py`), and `firmware.bin`
   as the release asset. A tag with a suffix (`v0.4.0-rc1`) becomes a pre-release.

@@ -84,6 +84,30 @@ export async function download(path, { as = 'bytes', timeout = 20000 } = {}) {
   }
 }
 
+// Calls `fn` (async) every `ms`, counted from the end of the previous call, until the
+// returned function is called (also from inside `fn`). Unlike setInterval, requests never
+// pile up on a slow link: each one waiting there holds a connection to the dashboard, and
+// it has only a few. Errors are `fn`'s own business; a throw does not stop the polling.
+export function repeat(fn, ms, { now = false } = {}) {
+  let stopped = false;
+  let timer = null;
+  const run = async () => {
+    timer = null;
+    try {
+      await fn();
+    } catch (e) {
+      // fn reports its own errors
+    }
+    if (!stopped) timer = setTimeout(run, ms);
+  };
+  if (now) run();
+  else timer = setTimeout(run, ms);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
 // Waits until the dashboard answers again (after a restart).
 export async function waitForDashboard({ path = '/api/update', tries = 60, delay = 2000 } = {}) {
   for (let i = 0; i < tries; i++) {
