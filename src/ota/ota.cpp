@@ -15,6 +15,7 @@
 #include "dashcore/firmware_check.h"
 #include "storage/fs_util.h"
 #include "web/http.h"
+#include "web/server.h"
 
 namespace ota {
 namespace {
@@ -240,6 +241,7 @@ esp_err_t handleUpload(httpd_req_t* req) {
         }
         timeouts = 0;
         got += size_t(n);
+        web::liveDuringRequest();
         if (refused) continue;  // read the rest so the answer arrives
         if (!installer.write(buf.get(), size_t(n))) refused = true;
     }

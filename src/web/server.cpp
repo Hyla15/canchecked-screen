@@ -7,13 +7,12 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
-#include <memory>
 #include <string>
 
 #include "app/app_state.h"
 #include "app/runtime.h"
-#include "dashcore/nav.h"
 #include "dashcore/ms_time.h"
+#include "dashcore/nav.h"
 #include "generated/web_assets.h"
 #include "http.h"
 #include "input/nav_input.h"
@@ -30,11 +29,13 @@ constexpr size_t kMaxWsMessage = 256;
 
 httpd_handle_t server = nullptr;
 std::atomic<uint32_t> started{0};
-// WebSocket clients that the last sendLive() found. Counted in the server task: ESP-IDF
-// 5.5 no longer calls the handler after the handshake, so there is no moment to count one in.
-std::atomic<int> wsClients{0};
 std::atomic<bool> liveQueued{false};
-uint32_t lastLiveMs = 0;
+uint32_t lastLiveMs = 0;  // net task (tick)
+
+// Server task only (pushLive runs there, from the queue or inside a long request).
+uint32_t lastPushMs = 0;
+int deadFds[kMaxSockets];  // sockets whose send failed; closing, not to be sent to again
+size_t deadCount = 0;
 
 const webassets::Asset* findAsset(const std::string& path) {
     for (size_t i = 0; i < webassets::kAssetCount; ++i) {
@@ -119,34 +120,6 @@ esp_err_t handleWs(httpd_req_t* req) {
     return ESP_OK;
 }
 
-// Runs in the server task (httpd_queue_work), so it never races with a request handler.
-// Sends `arg` (a live message, or null when no client was known) to every WebSocket
-// client and counts them for the next tick().
-void sendLive(void* arg) {
-    std::unique_ptr<std::string> msg(static_cast<std::string*>(arg));
-    liveQueued.store(false);
-    size_t count = kMaxSockets;
-    int fds[kMaxSockets];
-    if (httpd_get_client_list(server, &count, fds) != ESP_OK) return;
-    httpd_ws_frame_t f = {};
-    f.type = HTTPD_WS_TYPE_TEXT;
-    f.final = true;
-    if (msg) {
-        f.payload = reinterpret_cast<uint8_t*>(&(*msg)[0]);
-        f.len = msg->size();
-    }
-    int clients = 0;
-    for (size_t i = 0; i < count; ++i) {
-        if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET) continue;
-        if (!msg || httpd_ws_send_frame_async(server, fds[i], &f) == ESP_OK) {
-            ++clients;
-        } else {
-            httpd_sess_trigger_close(server, fds[i]);
-        }
-    }
-    wsClients.store(clients);
-}
-
 void appendNumber(std::string& s, uint32_t v) {
     char b[12];
     snprintf(b, sizeof b, "%lu", (unsigned long)v);
@@ -211,6 +184,55 @@ std::string buildLive(uint32_t now) {
     return s;
 }
 
+bool isDead(int fd) {
+    for (size_t i = 0; i < deadCount; ++i) {
+        if (deadFds[i] == fd) return true;
+    }
+    return false;
+}
+
+// Server task only. Sends the live message to every WebSocket client. ESP-IDF 5.5 does not
+// call the handler after the handshake, so the clients are found here each time.
+void pushLive(uint32_t now) {
+    lastPushMs = now;
+    size_t count = kMaxSockets;
+    int fds[kMaxSockets];
+    if (httpd_get_client_list(server, &count, fds) != ESP_OK) return;
+    // Forget the failed sockets that the server has closed by now.
+    size_t keep = 0;
+    for (size_t d = 0; d < deadCount; ++d) {
+        bool open = false;
+        for (size_t i = 0; i < count; ++i) open = open || fds[i] == deadFds[d];
+        if (open) deadFds[keep++] = deadFds[d];
+    }
+    deadCount = keep;
+
+    std::string msg;  // built for the first client only
+    httpd_ws_frame_t f = {};
+    f.type = HTTPD_WS_TYPE_TEXT;
+    f.final = true;
+    for (size_t i = 0; i < count; ++i) {
+        if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET || isDead(fds[i])) continue;
+        if (msg.empty()) {
+            msg = buildLive(now);
+            f.payload = reinterpret_cast<uint8_t*>(&msg[0]);
+            f.len = msg.size();
+        }
+        if (httpd_ws_send_frame_async(server, fds[i], &f) != ESP_OK) {
+            // Closed once the current request is done; until then a long upload must not
+            // wait for this socket again every 100 ms.
+            if (deadCount < kMaxSockets) deadFds[deadCount++] = fds[i];
+            httpd_sess_trigger_close(server, fds[i]);
+        }
+    }
+}
+
+// Queued by tick(): runs in the server task between requests, so it never races with one.
+void liveWork(void*) {
+    liveQueued.store(false);
+    pushLive(millis());
+}
+
 }  // namespace
 
 void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (*fn)(httpd_req_t*)) {
@@ -220,6 +242,12 @@ void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (
     u.handler = fn;
     const esp_err_t err = httpd_register_uri_handler(s, &u);
     if (err != ESP_OK) app::logf("[web] cannot register %s: %s", uri, esp_err_to_name(err));
+}
+
+void liveDuringRequest() {
+    if (server == nullptr) return;
+    const uint32_t now = millis();
+    if (dash::msElapsed(now, lastPushMs, kLivePeriodMs)) pushLive(now);
 }
 
 dash::Viewport screenViewport() {
@@ -277,14 +305,10 @@ void tick(uint32_t nowMs) {
     if (server == nullptr) return;
     if (!dash::msElapsed(nowMs, lastLiveMs, kLivePeriodMs) || liveQueued.load()) return;
     lastLiveMs = nowMs;
-    // Without clients the server task only looks for new ones (no message to build): a page
-    // that connects gets its first message within two periods.
-    std::string* msg = wsClients.load() > 0 ? new std::string(buildLive(nowMs)) : nullptr;
+    // The server task finds the clients and builds the message (only when there is one).
+    // While it is busy with a long upload, that request sends them (liveDuringRequest).
     liveQueued.store(true);
-    if (httpd_queue_work(server, sendLive, msg) != ESP_OK) {
-        liveQueued.store(false);
-        delete msg;
-    }
+    if (httpd_queue_work(server, liveWork, nullptr) != ESP_OK) liveQueued.store(false);
 }
 
 }  // namespace web

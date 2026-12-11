@@ -23,6 +23,11 @@ const char* pageBuild();
 // Net task: pushes live values to WebSocket clients every 100 ms.
 void tick(uint32_t nowMs);
 
+// Only inside a request handler that takes long (an upload, a large download): sends the
+// live values when they are due. The server task runs one request at a time, so without
+// this the Live tab would freeze, and its connection count as lost, until the request ends.
+void liveDuringRequest();
+
 // The screen as layouts see it (rotation applied), from the device config.
 dash::Viewport screenViewport();
 

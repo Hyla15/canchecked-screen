@@ -32,6 +32,10 @@ The page may send `{"t": "nav", "a": "left|right|up|down|click"}`, the same as t
 The page reconnects by itself: 0.5 s, 1 s, 2 s, then every 4 s, and at once when the phone
 screen turns on again. Three seconds without a message count as a lost connection.
 
+The server handles one request at a time. A long one (a firmware or profile upload, a large
+download) sends the live messages itself between its chunks (`web::liveDuringRequest`), so
+the Live tab keeps running meanwhile.
+
 ## Screen
 
 | Request | Body / answer |
