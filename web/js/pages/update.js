@@ -4,7 +4,30 @@
 
 import { api, upload, waitForDashboard } from '../api.js';
 import { checkFirmware, compareVersions } from '../model/firmware.js';
+import { parseMarkdown } from '../model/markdown.js';
 import { ask, fmtBytes, fmtDuration, h, replace } from '../ui.js';
+
+// The release notes (Markdown) as elements; never as HTML.
+function spansView(spans) {
+  return spans.map((s) => {
+    if (s.br) return h('br');
+    if (s.code) return h('code', null, s.text);
+    if (s.strong) return h('strong', null, s.text);
+    if (s.em) return h('em', null, s.text);
+    if (s.href) return h('a', { href: s.href, target: '_blank', rel: 'noopener noreferrer' }, s.text);
+    return s.text;
+  });
+}
+
+function notesView(text) {
+  return h('div', { class: 'md small' }, parseMarkdown(text).map((b) => {
+    if (b.type === 'heading') return h(b.level <= 2 ? 'h3' : 'h4', null, spansView(b.spans));
+    if (b.type === 'list') return h(b.ordered ? 'ol' : 'ul', null, b.items.map((spans) => h('li', null, spansView(spans))));
+    if (b.type === 'code') return h('pre', null, b.text);
+    if (b.type === 'rule') return h('hr');
+    return h('p', null, spansView(b.spans));
+  }));
+}
 
 export async function mount(view, ctx) {
   const { toast } = ctx;
@@ -80,8 +103,7 @@ export async function mount(view, ctx) {
         h('strong', null, `Version ${L.version} is available`), L.name ? ` · ${L.name}` : '',
         h('div', { class: 'small' }, `You have ${state.version}. Download ${fmtBytes(L.size)}.`)));
       if (L.notes) {
-        parts.push(h('details', { class: 'notes' }, h('summary', null, 'What is new'),
-          h('pre', { class: 'small' }, L.notes)));
+        parts.push(h('details', { class: 'notes' }, h('summary', null, 'What is new'), notesView(L.notes)));
       }
       parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
       if (!o.internet) parts.push(h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'The dashboard lost its internet connection. Connect it again on the Network tab to install.'));

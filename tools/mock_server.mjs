@@ -385,7 +385,18 @@ function wifiStatus() {
 
 const MOCK_RELEASE = {
   version: '0.4.0', name: 'Sniffer, bit alerts and online updates', published: '2026-12-10T20:15:00Z', size: 1619271, sha256: true,
-  notes: '## What is new\n- CAN sniffer on the new CAN tab\n- Alerts on single bits, such as the protection flags\n- Updates from GitHub',
+  // As GitHub's generated notes (release.yml: --generate-notes) arrive: Markdown, CRLF.
+  notes: [
+    '<!-- Release notes generated using configuration in .github/release.yml at v0.4.0 -->',
+    '',
+    "## What's Changed",
+    '* CAN sniffer on the new CAN tab by @Hyla15 in https://github.com/Hyla15/canchecked-screen/pull/2',
+    '* Alerts on single bits, such as the `protection_flags`',
+    '* Updates from GitHub, see [the Update tab](https://github.com/Hyla15/canchecked-screen#readme)',
+    '',
+    '',
+    '**Full Changelog**: https://github.com/Hyla15/canchecked-screen/compare/v0.3.0...v0.4.0',
+  ].join('\r\n'),
 };
 
 function hasInternet() {
