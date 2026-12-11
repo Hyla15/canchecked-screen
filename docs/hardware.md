@@ -114,6 +114,24 @@ Connect its ground to the same ground as the ECU CAN ground.
   with `bitrate <250|500|1000>`. The bitrate is stored in the active profile
   (`profile.json`, see [profile-schema.md](profile-schema.md)), because it belongs to the ECU.
 
+## Bench simulator
+
+A second board sends an ECU's frames to the dashboard on the bench (see
+[simulator.md](simulator.md)): an "ESP32 Mini" (classic ESP32, CH9102F USB-serial) with a
+Waveshare SN65HVD230 CAN Board. **Never on the car's bus.**
+
+| SN65HVD230 (simulator) | ESP32 Mini | Notes |
+|---|---|---|
+| 3V3 | 3V3 | not 5 V |
+| GND | GND | |
+| CTX / TX | **GPIO21** | default; `pins <tx> <rx>` in the simulator's console |
+| CRX / RX | **GPIO22** | default |
+
+Between the two transceivers: CANH to CANH, CANL to CANL, GND to GND, a short twisted pair.
+With both boards unpowered, about 60 Ω between CANH and CANL (120 Ω at each end). The
+simulator's BOOT button (GPIO0) picks the next scenario; its LED (GPIO2 by default, `led`)
+blinks while it sends.
+
 ## Display notes (AMOLED)
 
 - The panel is driven like the vendor demo (`waveshareteam/ESP32-S3-Touch-AMOLED-1.43`,

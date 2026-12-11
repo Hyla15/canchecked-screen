@@ -114,13 +114,16 @@ not yet tested there.
   phone (placed on the round screen, 256 colours, as sharp as fits in 1 MB) and kept on the
   dashboard.
 
-## Next: simulator
+## Simulator
 
-Planned 2026-12-10, see [simulator.md](simulator.md). All five phases of the spec are
-built; most of it has only run against the mock server. A second ESP32 (classic ESP32
-"ESP32 Mini" with a Waveshare SN65HVD230) sends the frames of the ME442, ECUMaster EMU or
-Haltech DBC, with scenarios and faults, so everything that needs a real CAN bus is tested
-on the bench first and in the car after that.
+Planned 2026-12-10, built 2026-12-11, see [simulator.md](simulator.md). All five phases of
+the spec are built; most of it has only run against the mock server. A second ESP32
+(classic ESP32 "ESP32 Mini" with a Waveshare SN65HVD230) sends the frames of the ME442,
+ECUMaster EMU or Haltech DBC, with scenarios and faults, so everything that needs a real
+CAN bus is tested on the bench first and in the car after that.
+
+Next: flash and wire the simulator, then the bench test round (simulator.md, bench test
+list); fixes in the dashboard as separate commits.
 
 ## Later
 

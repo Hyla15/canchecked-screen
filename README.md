@@ -18,7 +18,7 @@ See also:
 - [docs/profile-schema.md](docs/profile-schema.md): the file formats;
 - [docs/web-api.md](docs/web-api.md): the web interface's API and the update procedure;
 - [docs/roadmap.md](docs/roadmap.md): the phases as agreed;
-- [docs/simulator.md](docs/simulator.md): the plan for the bench simulator (a second ESP32 that sends ECU frames).
+- [docs/simulator.md](docs/simulator.md): the bench simulator, a second ESP32 that sends ECU frames.
 
 ## Web interface
 
@@ -64,11 +64,13 @@ pio run -e dash                 # build
 pio run -e dash -t upload       # flash over USB-C
 pio device monitor -e dash      # serial console (type "help")
 pio run -e disptest -t upload   # display bring-up test (see docs/hardware.md), then flash dash again
+pio run -e sim -t upload --upload-port COM7   # bench simulator (docs/simulator.md); always name its port
 pio test -e native              # unit tests of lib/dashcore on the host (needs gcc)
 npm test                        # JS tests: DBC parser, decoder, profile, web models (Node 20+, no packages)
 node tools/mock_server.mjs      # the web interface at http://localhost:8466/ without hardware
 node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the bus (also: haltech; --skip=<ids>)
 node tools/make_profile.mjs     # regenerate profiles/me442 from the DBC
+node tools/make_sim_ecus.mjs    # regenerate the simulator's ECU tables (src/sim/generated/) from the DBCs
 node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/
 ```
 
@@ -79,7 +81,8 @@ Update tab. Online updates need the repository to be public.
 
 The firmware build embeds `profiles/`, the gzipped `web/` and the startup animations in `assets/boot/` via `tools/embed_assets.py`
 (generated into `src/generated/`, not in git). The C++ and JS decoders are both checked against the
-hand-computed vectors in `test/fixtures/decode_vectors.json`.
+hand-computed vectors in `test/fixtures/decode_vectors.json`, the C++ and JS encoders (used by
+the simulator and the mock server) against `test/fixtures/encode_vectors.json`.
 
 **Windows:** the ESP32 libraries contain paths longer than 260 characters. Either enable
 long paths in Windows, or point PlatformIO to a short folder, e.g. set the user environment
