@@ -1,13 +1,18 @@
-# Tests and a firmware build for every push and pull request.
+# Tests and a firmware build for every push (any branch) and pull request.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
 
 permissions:
   contents: read
+
+# A newer push to the same branch or pull request makes the older run pointless.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -29,3 +34,4 @@ jobs:
       - run: npm test
       - run: pio test -e native
       - run: pio run -e dash
+      - run: pio run -e sim
