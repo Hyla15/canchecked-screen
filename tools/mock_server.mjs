@@ -800,7 +800,13 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith('/api/')) return fail(res, 404, 'Not found.');
-  const path = normalize(join(WEB, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)));
+  let name;
+  try {
+    name = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname);
+  } catch (e) {
+    return fail(res, 400, 'Bad request.');  // a broken %-escape; uncaught it stopped the mock
+  }
+  const path = normalize(join(WEB, name));
   if (!path.startsWith(WEB + sep)) return fail(res, 404, 'Not found.');
   try {
     const data = await readFile(path);
