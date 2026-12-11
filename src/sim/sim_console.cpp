@@ -63,7 +63,9 @@ void handle(Engine& engine, char* line) {
             Serial.println("Usage: set <channel> <value>|off, or set off (all back to idle values)");
             return;
         }
-        reply(engine.setFixed(a1, a2, why), why, "Set (scenario fixed).");
+        const bool all = strcasecmp(a1, "off") == 0 || strcasecmp(a1, "none") == 0;
+        reply(engine.setFixed(a1, a2, why), why,
+              all ? "Fixed values cleared: idle values." : "Set (scenario fixed).");
     } else if (strcasecmp(cmd, "rate") == 0) {
         if (a1 == nullptr) {
             Serial.print(engine.ratesText().c_str());

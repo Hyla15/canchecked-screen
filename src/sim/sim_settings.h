@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "dashcore/sim_scenario.h"
+
 namespace sim {
 
 // What the simulator keeps in NVS, so after a reset or power loss it carries on as before.
@@ -10,7 +12,7 @@ struct Settings {
     static constexpr size_t kMaxSkip = 16;
 
     uint8_t ecu = 0;           // index into sim_ecus::kEcus
-    uint8_t scenario = 2;      // dash::sim::Scenario, default Drive
+    uint8_t scenario = uint8_t(dash::sim::Scenario::Drive);
     uint32_t bitrate = 500000;
     int8_t txPin = 21;
     int8_t rxPin = 22;
