@@ -28,6 +28,15 @@ std::string dirOf(const std::string& id) { return std::string(kRoot) + "/" + id;
 
 bool validId(const std::string& id) { return dash::isValidProfileId(id); }
 
+// Every message that can reach the page is a whole sentence, like the other API errors;
+// the details of a check in dashcore ("signals.json: no messages") go in brackets.
+constexpr const char* kBadId = "A profile id uses a to z, 0 to 9, _ and -, at most 32 characters.";
+constexpr const char* kListNotSaved = "The profile list could not be saved.";
+
+std::string noSuchProfile(const std::string& id) { return "There is no profile '" + id + "'."; }
+
+std::string cannotUse(const std::string& why) { return "The profile cannot be used (" + why + ")."; }
+
 bool exists(const std::string& path) { return LittleFS.exists(path.c_str()); }
 
 bool endsWith(const std::string& s, const char* suffix) {
@@ -78,7 +87,7 @@ bool parseIndex(const std::string& text, Index& out, int& schema, std::string& e
     JsonDocument doc;
     DeserializationError e = deserializeJson(doc, text);
     if (e) {
-        err = std::string("index.json: ") + e.c_str();
+        err = std::string("The profile list cannot be read (index.json: ") + e.c_str() + ").";
         return false;
     }
     schema = doc["schema"] | kIndexSchema;
@@ -96,14 +105,14 @@ bool parseIndex(const std::string& text, Index& out, int& schema, std::string& e
 bool writeSeed(const seed::Profile& p, std::string& err) {
     const std::string dir = std::string(kRoot) + "/" + p.id;
     if (!storage::makeDirs(dir.c_str())) {
-        err = "cannot create " + dir;
+        err = "Cannot create " + dir + ".";
         return false;
     }
     for (size_t i = 0; i < p.fileCount; ++i) {
         const seed::File& f = p.files[i];
         const std::string path = pathOf(p.id, f.name);
         if (!storage::writeFileAtomic(path.c_str(), f.data, f.size)) {
-            err = "cannot write " + path;
+            err = "Cannot write " + path + ".";
             return false;
         }
     }
@@ -146,34 +155,39 @@ bool checkProfile(const std::string& id, const std::vector<std::string>& files,
     std::string profileJson;
     std::string mappingJson;
     if (!storage::readFile(effectivePath(id, "profile.json", files).c_str(), profileJson)) {
-        err = "profile.json is missing";
+        err = "The profile has no profile.json.";
         return false;
     }
     if (!storage::readFile(effectivePath(id, "mapping.json", files).c_str(), mappingJson)) {
-        err = "mapping.json is missing";
+        err = "The profile has no mapping.json.";
         return false;
     }
-    if (!dash::parseProfileMeta(profileJson.data(), profileJson.size(), meta, err)) return false;
+    std::string why;
+    if (!dash::parseProfileMeta(profileJson.data(), profileJson.size(), meta, why)) {
+        err = cannotUse(why);
+        return false;
+    }
     if (meta.id != id) {
-        err = "profile.json belongs to profile '" + meta.id + "', not '" + id + "'";
+        err = "This profile.json is for profile '" + meta.id + "', not '" + id + "'.";
         return false;
     }
     if (meta.name.size() > dash::kMaxProfileNameBytes) {
-        err = "the profile name is longer than 64 bytes";
+        err = "The profile name is longer than 64 bytes.";
         return false;
     }
     const std::string signalsPath = effectivePath(id, "signals.json", files);
     File signals = LittleFS.open(signalsPath.c_str(), "r");
     if (!signals || signals.isDirectory()) {
-        err = "signals.json is missing";
+        err = "The profile has no signals.json.";
         return false;
     }
     storage::FileSource src(signals);
     dash::ProfileRuntime rt;
     const bool ok = build(profileJson.data(), profileJson.size(), mappingJson.data(), mappingJson.size(),
-                          src, {}, kCheckCapacity, rt, err);
+                          src, {}, kCheckCapacity, rt, why);
     signals.close();
     if (ok) warnings = rt.warnings;
+    else err = cannotUse(why);
     return ok;
 }
 
@@ -185,11 +199,11 @@ bool applyStaged(const std::string& id, const std::vector<std::string>& files, s
         const std::string staged = final + kStagedSuffix;
         if (!exists(staged)) continue;
         if (exists(final) && !LittleFS.remove(final.c_str())) {
-            err = "cannot replace " + final;
+            err = "Cannot replace " + final + ".";
             return false;
         }
         if (!LittleFS.rename(staged.c_str(), final.c_str())) {
-            err = "cannot rename " + staged;
+            err = "Cannot rename " + staged + ".";
             return false;
         }
     }
@@ -323,7 +337,7 @@ bool ensureSeeded(std::string& log) {
     Index idx;
     int schema = 0;
     if (!storage::readFile(kIndexPath, text) || !parseIndex(text, idx, schema, err)) {
-        log = "index.json unreadable (" + err + "); built-in profile will be used";
+        log = err + " The built-in profile is used.";
         return true;
     }
     if (schema > kIndexSchema) {
@@ -340,13 +354,13 @@ bool ensureSeeded(std::string& log) {
 bool readIndex(Index& out, std::string& err) {
     std::string text;
     if (!storage::readFile(kIndexPath, text)) {
-        err = "no /profiles/index.json";
+        err = "The profile list (/profiles/index.json) is missing.";
         return false;
     }
     int schema = 0;
     if (!parseIndex(text, out, schema, err)) return false;
     if (schema > kIndexSchema) {
-        err = "index.json is from newer firmware";
+        err = "The profile list was written by newer firmware.";
         return false;
     }
     return true;
@@ -358,12 +372,12 @@ bool setActive(const std::string& id, std::string& err) {
     bool known = false;
     for (const IndexEntry& e : idx.profiles) known = known || e.id == id;
     if (!known) {
-        err = "unknown profile '" + id + "'";
+        err = noSuchProfile(id);
         return false;
     }
     idx.active = id;
     if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
-        err = "cannot write index.json";
+        err = kListNotSaved;
         return false;
     }
     return true;
@@ -376,7 +390,7 @@ bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
     std::string problem;
     if (readIndex(idx, problem)) {
         if (!validId(idx.active)) {
-            problem = "no valid active profile in index.json";
+            problem = "The profile list names no valid active profile.";
         } else {
             std::string profileJson;
             std::string mappingJson;
@@ -386,14 +400,14 @@ bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
             if (!storage::readFile(pathOf(idx.active, "profile.json").c_str(), profileJson) ||
                 !storage::readFile(pathOf(idx.active, "mapping.json").c_str(), mappingJson) ||
                 !signals) {
-                problem = "files of profile '" + idx.active + "' are missing";
+                problem = "Files of profile '" + idx.active + "' are missing.";
             } else {
                 storage::FileSource src(signals);
                 bool ok = build(profileJson.data(), profileJson.size(), mappingJson.data(),
                                 mappingJson.size(), src, extra, capacity, out, problem);
                 signals.close();
                 if (ok) return true;
-                problem = "profile '" + idx.active + "': " + problem;
+                problem = "Profile '" + idx.active + "' cannot be used (" + problem + ").";
             }
         }
     }
@@ -407,13 +421,17 @@ bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
     const seed::File* mf = seedFile(*sp, "mapping.json");
     const seed::File* sf = seedFile(*sp, "signals.json");
     if (!pf || !mf || !sf) {
-        err = "built-in profile incomplete";
+        err = "The built-in profile is incomplete.";
         return false;
     }
     dash::MemorySource src(reinterpret_cast<const char*>(sf->data), sf->size);
-    return build(reinterpret_cast<const char*>(pf->data), pf->size,
-                 reinterpret_cast<const char*>(mf->data), mf->size, src, extra, capacity, out,
-                 err);
+    std::string why;
+    if (build(reinterpret_cast<const char*>(pf->data), pf->size,
+              reinterpret_cast<const char*>(mf->data), mf->size, src, extra, capacity, out, why)) {
+        return true;
+    }
+    err = "The built-in profile cannot be used (" + why + ").";
+    return false;
 }
 
 bool list(Index& index, std::vector<Summary>& out, std::string& err) {
@@ -426,9 +444,9 @@ bool list(Index& index, std::vector<Summary>& out, std::string& err) {
         std::string text;
         std::string why;
         if (!storage::readFile(pathOf(e.id, "profile.json").c_str(), text)) {
-            s.problem = "profile.json is missing";
+            s.problem = "Its profile.json is missing.";
         } else if (!dash::parseProfileSummary(text.data(), text.size(), s.info, why)) {
-            s.problem = why;
+            s.problem = "Its profile.json cannot be read (" + why + ").";
         }
         if (s.info.meta.name.empty()) s.info.meta.name = e.name.empty() ? e.id : e.name;
         out.push_back(s);
@@ -444,11 +462,11 @@ std::string stagedPath(const std::string& id, const std::string& file) {
 
 bool prepareStaging(const std::string& id, std::string& err) {
     if (!validId(id)) {
-        err = "invalid profile id '" + id + "'";
+        err = kBadId;
         return false;
     }
     if (!storage::makeDirs(dirOf(id).c_str())) {
-        err = "cannot create " + dirOf(id);
+        err = "Cannot create " + dirOf(id) + ".";
         return false;
     }
     return true;
@@ -458,16 +476,16 @@ bool commit(const std::string& id, const std::vector<std::string>& files, Commit
             std::string& err) {
     result = CommitResult{};
     if (!validId(id)) {
-        err = "invalid profile id '" + id + "'";
+        err = kBadId;
         return false;
     }
     for (const std::string& f : files) {
         if (!dash::isProfileFileName(f)) {
-            err = "'" + f + "' is not a profile file";
+            err = "'" + f + "' is not a profile file.";
             return false;
         }
         if (!exists(stagedPath(id, f))) {
-            err = f + " was not uploaded (or the upload broke off); try again";
+            err = f + " was not uploaded (or the upload broke off). Try again.";
             return false;
         }
     }
@@ -476,27 +494,24 @@ bool commit(const std::string& id, const std::vector<std::string>& files, Commit
     bool known = false;
     for (const IndexEntry& e : idx.profiles) known = known || e.id == id;
     if (!known && files.empty()) {
-        err = "unknown profile '" + id + "'";
+        err = noSuchProfile(id);
         return false;
     }
 
     dash::ProfileMeta meta;
-    if (!checkProfile(id, files, meta, result.warnings, err)) {
-        err = "the profile cannot be used: " + err;
-        return false;
-    }
+    if (!checkProfile(id, files, meta, result.warnings, err)) return false;
 
     discardStaged(id, files);
     if (!files.empty()) {
         if (!writeJournal(id, files)) {
-            err = "cannot write the commit journal";
+            err = "Cannot write the commit journal; nothing was changed.";
             return false;
         }
         if (!applyStaged(id, files, err)) return false;  // the journal finishes it at the next start
     }
     upsertIndex(idx, id, meta.name);
     if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
-        err = "cannot write index.json";
+        err = "The profile list could not be saved; the dashboard finishes the change at its next start.";
         return false;
     }
     LittleFS.remove(pathOf(id, kJournal).c_str());
@@ -510,21 +525,21 @@ bool remove(const std::string& id, std::string& err) {
     auto it = std::find_if(idx.profiles.begin(), idx.profiles.end(),
                            [&](const IndexEntry& e) { return e.id == id; });
     if (it == idx.profiles.end()) {
-        err = "unknown profile '" + id + "'";
+        err = noSuchProfile(id);
         return false;
     }
     if (idx.active == id) {
-        err = "this is the active profile; switch to another profile first";
+        err = "This is the active profile. Switch to another profile first.";
         return false;
     }
     idx.profiles.erase(it);
     // Index first: a directory that is not in the index is removed at the next start.
     if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
-        err = "cannot write index.json";
+        err = kListNotSaved;
         return false;
     }
     if (!storage::removeDir(dirOf(id).c_str())) {
-        err = "cannot remove all files of '" + id + "'; they go at the next start";
+        err = "Not all files of '" + id + "' could be removed; they go at the next start.";
         return false;
     }
     return true;
@@ -536,14 +551,18 @@ bool setCanSettings(uint32_t bitrate, bool autoBitrate, std::string& err) {
     const std::string path = pathOf(idx.active, "profile.json");
     std::string text;
     if (!storage::readFile(path.c_str(), text)) {
-        err = "cannot read " + path;
+        err = "Cannot read " + path + ".";
         return false;
     }
     std::string updated;
+    std::string why;
     // No clock yet (NTP arrives with WiFi in phase 3): updatedAt stays as it is.
-    if (!dash::updateProfileCan(text, bitrate, autoBitrate, nullptr, updated, err)) return false;
+    if (!dash::updateProfileCan(text, bitrate, autoBitrate, nullptr, updated, why)) {
+        err = "The CAN settings cannot be stored in the profile (" + why + ").";
+        return false;
+    }
     if (!storage::writeFileAtomic(path.c_str(), updated)) {
-        err = "cannot write " + path;
+        err = "Cannot write " + path + ".";
         return false;
     }
     return true;
