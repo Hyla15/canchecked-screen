@@ -271,25 +271,26 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "schema": 1,
   "values": [
     { "key": "rpm" },
-    { "key": "clt", "label": "Water" },
+    { "key": "clt", "label": "Water", "gaugeMin": 40, "gaugeMax": 130 },
     { "key": "774:Knock_Evs_Cnt", "label": "Knock", "enabled": false, "decimals": 0 }
   ],
   "pages": [
-    { "layout": "big1small4", "assign": "auto", "settings": { "bigBar": 1, "barMax": 7500 } },
+    { "layout": "big1small4", "assign": "auto", "settings": { "bigBar": 1, "barMax": 7500 },
+      "styles": ["both", "gauge"] },
     { "layout": "grid6", "assign": ["rpm", "clt", "", "774:Knock_Evs_Cnt"], "settings": {} }
   ],
   "activePage": 0,
   "pixelShift": true,
   "refresh": 5,
   "theme": { "background": "#000000", "value": "#FFFFFF", "label": "#808080",
-             "unit": "#BDBDBD", "bar": "#9C9C9C" },
+             "unit": "#BDBDBD", "bar": "#9C9C9C", "needle": "#FF4A1C" },
   "shiftLight": { "enabled": true, "rpm": 6500 },
   "startup": { "animation": "raccoon", "seconds": 3 }
 }
 ```
 
 A page can also hold `"saved"`, the setup of layouts it used before. It has the same
-`assign` and `settings` per layout id, for example
+`assign`, `settings` and `styles` per layout id, for example
 `"saved": { "grid6": { "assign": "auto", "settings": {} } }`. Switching back to that
 layout restores it.
 
@@ -307,7 +308,7 @@ dragging; see [Layouts](#your-own-layout).
       { "type": "value", "key": "rpm", "x": 78, "y": 70, "w": 310, "h": 160,
         "big": true, "bar": true, "barMin": 0, "barMax": 7500 },
       { "type": "value", "key": "clt", "x": 78, "y": 240, "w": 150, "h": 74,
-        "big": false, "bar": false, "barMin": 0, "barMax": 7500 },
+        "big": false, "bar": false, "barMin": 0, "barMax": 7500, "style": "gauge" },
       { "type": "status", "x": 108, "y": 394, "w": 250, "h": 30 },
       { "type": "clock", "x": 174, "y": 20, "w": 118, "h": 44, "seconds": false, "hour12": false }
     ]
@@ -329,7 +330,9 @@ dragging; see [Layouts](#your-own-layout).
   - `key`: the value key. A value that is off in `values`, or that the profile cannot
     decode, shows `--`.
   - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
-  - `bar`: a bar along the bottom from `barMin` to `barMax`.
+  - `bar`: a bar along the bottom from `barMin` to `barMax`. Only with the style `number`.
+  - `style`: `number` (default), `gauge` or `both`, as in a page's `styles` (see
+    [Analog gauges](#analog-gauges)). Unknown: `number`.
   - `seconds` (clock): `14:05:09` instead of `14:05`. `hour12` (clock): `2:05 PM` instead
     of `14:05`. While the dashboard does not know the time, the clock shows `--:--`.
 - Unknown item types, values without a key, items that are too small and a second status
@@ -339,13 +342,56 @@ dragging; see [Layouts](#your-own-layout).
   page with the first layout that fits instead. It keeps `custom` in the file only until it
   saves the configuration itself.
 
+### Analog gauges
+
+Every value on the screen can be a number, an analog gauge or both.
+
+- **`styles`** (page, optional): one entry per slot, in slot order: `"number"`, `"gauge"`
+  or `"both"` (a gauge with the number in it). Missing entries, unknown names and slots
+  past the end are `number`; at most 16 entries are read. Only written when a slot is not
+  `number`. In the layout `custom` each item has its own `style` instead.
+- **Scale:** from `gaugeMin` to `gaugeMax` of the value (both optional, finite, at most
+  10^9 in size). The defaults per channel:
+
+  | Channel | Scale | Channel | Scale |
+  |---|---|---|---|
+  | `rpm` | 0–8000 | `batt` | 10–16 V |
+  | `tps` | 0–100 % | `ign_adv` | −10–50° |
+  | `map` | 0–200 kPa | `oil_press` | 0–700 kPa |
+  | `clt` | 40–120 °C | `oil_temp` | 40–160 °C |
+  | `iat` | 0–80 °C | `fuel_press` | 0–600 kPa |
+  | `afr`, `afr_target` | 10–20 | `egt1` | 0–1000 °C |
+  | `lambda`, `lambda_target` | 0.7–1.3 | `gear` | 0–6 |
+  | `speed` | 0–200 km/h | | |
+
+  Other values use the plausible range of their channel, otherwise 0–100. A scale whose end
+  is not above its start uses the default; when both ends are in the file, with a warning.
+  A value outside the scale puts the needle at the nearest end.
+- **Shape:** a 270° dial where the place is about square, a half-round 180° dial where it
+  is clearly wider than high. Major ticks with numbers at round steps (1, 2, 2.5 or 5
+  times a power of ten), minor ticks between them. Scales from 2000 on count in thousands,
+  marked `x1000`. A small gauge leaves out the numbers; a place too small for a dial with
+  a radius of 24 pixels shows the number instead.
+- **Colours:** the alerts of the value with `above` or `below` colour the part of the scale
+  beyond their limit in the alert's colour. An alert that colours the number also colours
+  the needle and shows its text in place of the label; one that colours the background
+  colours the gauge's background. Without a fresh value the needle rests at the start of
+  the scale, in the stale colour.
+- **Speed:** the needle follows every reading, never the averaged one (see `refresh`). The
+  digits of `both` are averaged like other small values, unless `big` is on. The dial is
+  drawn once into a PSRAM cache; each change only redraws and sends the strip around the
+  old and new needle.
+- **Bars:** a gauge has no bar. `bigBar` of `big1small4` only draws when its big slot is a
+  number.
+
 If the file is missing, the defaults apply.
 
 - **Defaults:** every channel in the order `rpm, clt, afr, batt, oil_temp, oil_press, iat,
   map, tps, speed, gear, ign_adv, afr_target, fuel_press, egt1, lambda`, and the pages
   `big1small4` and `grid6`.
 - **`values`:** the values that may be shown, in order of importance. `label`, `unit` and
-  `decimals` override the defaults. A channel that the active profile does not provide is
+  `decimals` override the defaults. `gaugeMin` and `gaugeMax` set the scale of its gauges
+  (see [Analog gauges](#analog-gauges)). A channel that the active profile does not provide is
   allowed: it is skipped, or shows `--` when it is assigned explicitly.
 - **`assign`:**
   - `"auto"`: each layout slot first gets its preferred channel. The remaining slots are
@@ -362,7 +408,8 @@ If the file is missing, the defaults apply.
   - 10 shows every reading, as before phase 3.
   - A value that goes missing, or comes back, is shown at once.
   - The big value is never averaged.
-- **`theme`:** colours as `#RRGGBB` (shown as RGB565 on the screen).
+- **`theme`:** colours as `#RRGGBB` (shown as RGB565 on the screen). `needle` (default
+  `#FF4A1C`) is the colour of the gauge needles.
 - **`shiftLight`:** eleven dots along the top edge of the screen, on every page, driven by
   the `rpm` channel.
   - `enabled` (default `false`): `true`/`false`, or 1/0.
@@ -427,7 +474,10 @@ If the file is missing, the defaults apply.
     alerts that are on. They stay visible as a coloured background until they end; an
     alert that comes back later flashes again.
 - **Pages:** at most 8; more are ignored with a warning.
-- **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight` and `startup` are optional and the schema stays 1.
+- **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight`, `startup`,
+  `styles`, `style`, `gaugeMin`, `gaugeMax` and `needle` are optional and the schema stays 1.
+  Firmware before the analog gauges shows every value as a number and drops the gauge
+  fields when it saves the file itself.
   Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file;
   firmware before the startup screen does the same with `startup`.
   Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
@@ -461,8 +511,9 @@ The file holds the passwords in plain text. The API never sends them back.
 
 ## Layouts
 
-A layout only decides geometry. The shared widgets draw the values, show `--` for missing
-or stale data, and redraw only what changed. A new layout is one file in
+A layout only decides geometry. The shared widgets draw the values, as a number or an
+analog gauge (see [Analog gauges](#analog-gauges)), show `--` for missing or stale data,
+and redraw only what changed. A new layout is one file in
 `lib/dashcore/src/dashcore/layouts/` with `DASH_REGISTER_LAYOUT`.
 
 | id | Name | Slots (preferred channels) | Settings |

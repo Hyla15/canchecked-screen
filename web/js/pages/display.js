@@ -14,6 +14,10 @@ import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
 import { createLayoutEditor } from './layout_editor.js';
+import { gaugeSvg } from './gauge_svg.js';
+import {
+  STYLES, gaugeScale, gaugeZones, hasDial,
+} from '../model/gauge.js';
 import {
   RPM_DEFAULT, RPM_MAX, RPM_MIN, dotColor, normalizeShiftLight, shiftLightDots, stepSummary,
 } from '../model/shift_light.js';
@@ -26,13 +30,18 @@ import {
 } from '../model/screen.js';
 import {
   DEFAULT_THEME, MAX_PAGES, REFRESH_MAX, addPage, addValue, addableValues, canonical, clampRefresh,
-  clone, movePage, moveItem, refreshText, removePage, removeValue, sameConfig, setAuto,
-  setSlot, setValueEnabled, setValueOverride, slotLabel, switchLayout, valueDisplay,
+  clone, commonStyle, movePage, moveItem, refreshText, removePage, removeValue, sameConfig, setAllStyles, setAuto,
+  setSlot, setSlotStyle, setValueEnabled, setValueOverride, slotLabel, slotStyle, switchLayout, valueDisplay,
 } from '../model/screen.js';
 
 const DRAFT_KEY = 'display';
 const THEME_FIELDS = [
   ['background', 'Background'], ['value', 'Numbers'], ['label', 'Labels'], ['unit', 'Units'], ['bar', 'Bars'],
+  ['needle', 'Needles'],
+];
+// The page-wide choice above the slots: one style for all of them.
+const PAGE_STYLES = [
+  { value: 'number', label: 'Numbers' }, { value: 'gauge', label: 'Gauges' }, { value: 'both', label: 'Both' },
 ];
 
 let dirtyNow = () => false;
@@ -231,6 +240,20 @@ export async function mount(view, ctx) {
 
   // ---- rendering ---------------------------------------------------------------------
 
+  // What a value's dial looks like: its scale, the zones of its alerts and the needle colour.
+  function gaugeLook(key) {
+    const scale = gaugeScale(key, st.draft, st.cat);
+    const v = st.draft.values.find((x) => x.key === key);
+    return { scale, zones: gaugeZones(v && v.alerts, scale), needle: { ...DEFAULT_THEME, ...(st.draft.theme || {}) }.needle };
+  }
+
+  // "2 gauges", for the page list.
+  function styleSummary(page) {
+    const lay = layoutById(page.layout);
+    const n = (lay ? lay.slots : []).filter((_, i) => hasDial(slotStyle(page, i))).length;
+    return n ? ` · ${n} gauge${n === 1 ? '' : 's'}` : '';
+  }
+
   function layoutById(id) {
     return st.layouts?.layouts.find((l) => l.id === id) || null;
   }
@@ -251,6 +274,7 @@ export async function mount(view, ctx) {
         toast,
         onChange: () => changed({ pages: true, editor: false }),
         describe: (key) => valueDisplay(key, st.draft, st.cat),
+        gauge: (key) => gaugeLook(key),
         values: () => st.draft.values.filter((v) => v.enabled !== false)
           .map((v) => ({ key: v.key, label: valueDisplay(v.key, st.draft, st.cat).label })),
         clockStatus: () => api('GET', '/api/time'),
@@ -352,7 +376,7 @@ export async function mount(view, ctx) {
             fits ? null : h('span', { class: 'badge warn' }, 'Does not fit')),
           h('div', { class: 'sub' }, layoutName(p.layout),
             p.layout === CUSTOM_ID ? ` · ${itemSummary(p.custom || { items: [] })}`
-              : (p.assign === 'auto' ? ' · values chosen automatically' : ' · values chosen by hand'))),
+              : `${p.assign === 'auto' ? ' · values chosen automatically' : ' · values chosen by hand'}${styleSummary(p)}`)),
           h('button', { class: 'icon small', 'aria-label': `Move page ${i + 1} up`, disabled: i === 0, onclick: () => { movePage(d, i, -1); if (st.selected === i) st.selected--; else if (st.selected === i - 1) st.selected++; changed(); } }, '↑'),
           h('button', { class: 'icon small', 'aria-label': `Move page ${i + 1} down`, disabled: i === d.pages.length - 1, onclick: () => { movePage(d, i, 1); if (st.selected === i) st.selected++; else if (st.selected === i + 1) st.selected--; changed(); } }, '↓')));
     });
@@ -416,18 +440,28 @@ export async function mount(view, ctx) {
       changed();
     }, 'Fills the places in the order of the value list, each with the value it suits best.'));
     if (lay) {
+      parts.push(h('div', { class: 'field' }, h('span', null, 'Show values as'),
+        segmented(PAGE_STYLES, commonStyle(page, slotCount), (style) => { setAllStyles(page, style, slotCount); changed(); }),
+        h('div', { class: 'small muted', style: { marginTop: '4px' } },
+          'Numbers as before, analog gauges with a needle, or gauges with the number in them. Each place below can have its own.')));
       const options = d.values.filter((v) => v.enabled !== false).map((v) => ({ key: v.key, label: valueDisplay(v.key, d, st.cat).label }));
       lay.slots.forEach((slot, s) => {
         const key = auto ? (currentKeys[s] || '') : ((page.assign || [])[s] || '');
         const sel = h('select', {
-          disabled: auto,
+          class: 'grow', disabled: auto, 'aria-label': `Value of ${slotLabel(slot.name, slot.kind)}`,
           onchange: () => { setSlot(page, s, sel.value, slotCount, currentKeys); changed(); },
         },
         h('option', { value: '' }, '(empty)'),
         options.map((o) => h('option', { value: o.key, selected: o.key === key }, o.label)),
         key && !options.some((o) => o.key === key)
           ? h('option', { value: key, selected: true }, `${valueDisplay(key, d, st.cat).label} (off in the value list)`) : null);
-        parts.push(field(slotLabel(slot.name, slot.kind), sel));
+        const cur = slotStyle(page, s);
+        const styleSel = h('select', {
+          class: 'style-select', 'aria-label': `How ${slotLabel(slot.name, slot.kind)} shows its value`,
+          onchange: () => { setSlotStyle(page, s, styleSel.value); changed(); },
+        }, STYLES.map((o) => h('option', { value: o.value, selected: o.value === cur }, o.label)));
+        parts.push(h('div', { class: 'field' }, h('span', null, slotLabel(slot.name, slot.kind)),
+          h('div', { class: 'row slot-row' }, sel, styleSel)));
       });
     }
 
@@ -437,7 +471,8 @@ export async function mount(view, ctx) {
       for (const s of lay.settings) {
         const cur = page.settings && page.settings[s.key] !== undefined ? page.settings[s.key] : s.default;
         if (s.type === 'bool') {
-          parts.push(switchRow(s.label, !!cur, (on) => { page.settings = { ...page.settings, [s.key]: on }; changed(); }));
+          const gaugeNote = s.key === 'bigBar' && hasDial(slotStyle(page, 0)) ? 'Only when the main value shows a number, not a gauge.' : undefined;
+          parts.push(switchRow(s.label, !!cur, (on) => { page.settings = { ...page.settings, [s.key]: on }; changed(); }, gaugeNote));
         } else {
           const input = h('input', {
             type: 'number', inputMode: s.type === 'int' ? 'numeric' : 'decimal', value: String(cur), min: s.min, max: s.max,
@@ -516,10 +551,13 @@ export async function mount(view, ctx) {
     for (const s of (pv && pv.slots) || []) {
       if (!s.rect) continue;
       const r = s.rect;
-      const cls = `slot${s.kind === 'big' ? ' big' : ''}${s.key ? '' : ' empty'}${s.key && !s.available ? ' missing' : ''}`;
+      const dial = s.key && hasDial(s.style) ? gaugeFor(s, r) : null;
+      const cls = `slot${s.kind === 'big' ? ' big' : ''}${s.key ? '' : ' empty'}${s.key && !s.available ? ' missing' : ''}${dial ? ' dial' : ''}`;
       kids.push(svg('rect', { class: cls, x: r.x + 2, y: r.y + 2, width: Math.max(0, r.w - 4), height: Math.max(0, r.h - 4) }));
       const size = Math.max(14, Math.min(s.kind === 'big' ? 44 : 26, r.h / 3, r.w / 7));
-      if (s.key) {
+      if (dial) {
+        kids.push(dial);
+      } else if (s.key) {
         kids.push(svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 - (s.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, s.label));
         if (s.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: r.y + r.h / 2 + size * 0.75, style: `font-size:${size * 0.75}px` }, s.unit));
       }
@@ -527,6 +565,17 @@ export async function mount(view, ctx) {
     for (const d of dots) kids.push(svg('circle', { class: 'shift-dot', cx: d.x, cy: d.y, r: d.r, fill: d.color }));
     if (!pv && lay) kids.push(svg('text', { x: sc.w / 2, y: sc.h / 2, class: 'unit' }, 'Loading preview…'));
     return svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, role: 'img', 'aria-label': 'Preview of the page' }, kids);
+  }
+
+  // A slot's dial in the preview, or null when it is too small for one (the screen then
+  // shows the number).
+  function gaugeFor(s, r) {
+    const look = gaugeLook(s.key);
+    const disp = valueDisplay(s.key, st.draft, st.cat);
+    return gaugeSvg(r, {
+      style: s.style, scale: look.scale, zones: look.zones, needle: look.needle,
+      label: s.label, unit: s.unit, decimals: disp.decimals,
+    });
   }
 
   function layoutSvg(l) {
@@ -568,10 +617,27 @@ export async function mount(view, ctx) {
           oninput: () => { setValueOverride(d, i, 'unit', unit.value); changed({ pages: false, editor: false }); } });
         const dec = h('input', { type: 'number', inputMode: 'numeric', min: 0, max: 6, step: 1, value: Number.isFinite(v.decimals) ? String(v.decimals) : '', placeholder: String(base.decimals),
           oninput: () => { setValueOverride(d, i, 'decimals', dec.value); changed({ pages: false, editor: false }); } });
+        const scale = gaugeScale(v.key, { values: [] }, st.cat);
+        const scaleNote = h('div', { class: 'small muted', style: { marginTop: '4px' } });
+        const showScaleNote = () => {
+          const lo = Number.isFinite(v.gaugeMin) ? v.gaugeMin : scale.min;
+          const hi = Number.isFinite(v.gaugeMax) ? v.gaugeMax : scale.max;
+          scaleNote.textContent = lo < hi
+            ? 'For the gauges of this value. Empty: the usual range. Its alert limits colour the scale.'
+            : 'The end must be above the start; until then the gauge uses the usual range.';
+          scaleNote.classList.toggle('warn-text', !(lo < hi));
+        };
+        const gaugeEnd = (fieldName, base) => h('input', {
+          type: 'text', inputMode: 'decimal', value: Number.isFinite(v[fieldName]) ? String(v[fieldName]) : '', placeholder: String(base),
+          oninput: (e) => { setValueOverride(d, i, fieldName, e.target.value); showScaleNote(); changed({ pages: false, editor: true }); },
+        });
+        showScaleNote();
         item.append(h('div', { class: 'edit stack' },
           field('Label', label, 'Empty: the name from the profile.'),
           field('Unit', unit),
           field('Decimals', dec),
+          h('div', null, h('div', { class: 'grid2' },
+            field('Gauge from', gaugeEnd('gaugeMin', scale.min)), field('Gauge to', gaugeEnd('gaugeMax', scale.max))), scaleNote),
           alertsEditor(i, disp.unit),
           h('div', { class: 'row' },
             h('button', { class: 'small', disabled: i === 0, onclick: () => { moveItem(d.values, i, -1); changed({ values: true }); } }, '↑ Earlier'),

@@ -17,6 +17,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
 import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
+import { GAUGE_DEFAULTS, normalizeStyle } from '../web/js/model/gauge.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
 import { decodeAnimation } from '../web/js/model/boot_anim.js';
@@ -156,7 +157,7 @@ const state = {
     values: CHANNELS.filter((c) => c.id !== 'protection_flags').map((c) => ({ key: c.id })),
     pages: [{ layout: 'big1small4', assign: 'auto', settings: {} }, { layout: 'grid6', assign: 'auto', settings: {} }],
     activePage: 0, pixelShift: true, refresh: 5,
-    theme: { background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C' },
+    theme: { background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C', needle: '#FF4A1C' },
     shiftLight: { enabled: false, rpm: 6500 },
     startup: { animation: 'raccoon', seconds: 3 },
   },
@@ -178,9 +179,10 @@ function catalog() {
     const m = p.mapping.channels[c.id];
     if (!m) continue;
     const e = effectiveSignal(p.signals, p.mapping, m);
+    const [gaugeMin, gaugeMax] = GAUGE_DEFAULTS[c.id] || [c.min, c.max];
     values.push({
       key: c.id, label: c.label, unit: c.unit, decimals: c.decimals, available: !!e, channel: true,
-      min: c.min, max: c.max, msg: m.msg, ext: !!m.ext, signal: m.signal,
+      min: c.min, max: c.max, gaugeMin, gaugeMax, msg: m.msg, ext: !!m.ext, signal: m.signal,
     });
   }
   for (const v of state.screen.values) {
@@ -190,7 +192,7 @@ function catalog() {
     const e = effectiveSignal(p.signals, p.mapping, ref);
     values.push({
       key: v.key, label: ref.signal, unit: e ? e.sig.unit || '' : '', decimals: e && Math.abs(e.sig.factor) < 1 ? 1 : 0,
-      available: !!e, channel: false, msg: ref.msg, ext: ref.ext, signal: ref.signal,
+      available: !!e, channel: false, gaugeMin: 0, gaugeMax: 100, msg: ref.msg, ext: ref.ext, signal: ref.signal,
     });
   }
   return values;
@@ -236,7 +238,7 @@ function customPreview(cfg, page) {
     }
     const entry = cat.find((e) => e.key === it.key);
     const ov = cfg.values.find((v) => v.key === it.key) || {};
-    const o = { name: `item${i + 1}`, item: i, kind: it.big ? 'big' : 'value', key: it.key };
+    const o = { name: `item${i + 1}`, item: i, kind: it.big ? 'big' : 'value', style: normalizeStyle(it.style), key: it.key };
     if (r) o.rect = r;
     o.label = ov.label || (entry ? entry.label : it.key);
     o.unit = ov.unit ?? (entry ? entry.unit : '');
@@ -264,7 +266,7 @@ function preview(cfg, index) {
   return {
     screen: screenInfo(), fallback: layout.id !== page.layout, layout: layout.id, shiftLights: shiftLights(cfg),
     slots: layout.slots.map(([name, kind], i) => {
-      const o = { name, kind };
+      const o = { name, kind, style: normalizeStyle((page.styles || [])[i]) };
       if (keys[i]) {
         const entry = cat.find((c) => c.key === keys[i]);
         const ov = cfg.values.find((v) => v.key === keys[i]) || {};

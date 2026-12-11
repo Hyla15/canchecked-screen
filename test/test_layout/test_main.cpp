@@ -89,6 +89,12 @@ const std::vector<Channel> kMe442Channels = {
     Channel::ProtectionFlags,
 };
 
+size_t countOf(const std::string& text, const std::string& what) {
+    size_t n = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+    return n;
+}
+
 std::vector<std::string> assignedKeys(const std::vector<AssignedValue>& a, const ValueCatalog& c) {
     std::vector<std::string> out;
     for (const AssignedValue& v : a) out.push_back(v.slot < 0 ? "" : c[size_t(v.slot)].source.key());
@@ -416,6 +422,79 @@ void test_screen_config_new_fields_tolerant() {
     TEST_ASSERT_EQUAL(3, warnings.size());  // two colours, too many pages
 }
 
+// Gauges: a style per layout slot (kept per layout when switching), per custom item, a
+// scale per value and the needle colour; all optional, and missing means as before.
+void test_styles_scales_needle_round_trip() {
+    ScreenConfig cfg = defaultScreenConfig();
+    cfg.pages[0].styles = {WidgetStyle::Both, WidgetStyle::Number, WidgetStyle::Gauge, WidgetStyle::Number};
+    cfg.values[0].hasGaugeMax = true;
+    cfg.values[0].gaugeMax = 9000;
+    cfg.values[1].hasGaugeMin = true;
+    cfg.values[1].gaugeMin = 50;
+    cfg.theme.needle = 0x00FF00;
+
+    const std::string text = serializeScreenConfig(cfg);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, text.find(R"("both",)"));
+    ScreenConfig back;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(text.data(), text.size(), back, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(0, warnings.size());
+    TEST_ASSERT_EQUAL(3, back.pages[0].styles.size());  // the trailing number is left out
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(0) == WidgetStyle::Both);
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(1) == WidgetStyle::Number);
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(2) == WidgetStyle::Gauge);
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(7) == WidgetStyle::Number);
+    TEST_ASSERT_TRUE(back.pages[1].styles.empty());
+    TEST_ASSERT_TRUE(back.values[0].hasGaugeMax);
+    TEST_ASSERT_FALSE(back.values[0].hasGaugeMin);
+    TEST_ASSERT_EQUAL_FLOAT(9000, back.values[0].gaugeMax);
+    TEST_ASSERT_EQUAL_FLOAT(50, back.values[1].gaugeMin);
+    TEST_ASSERT_EQUAL_HEX32(0x00FF00, back.theme.needle);
+    TEST_ASSERT_EQUAL_STRING(text.c_str(), serializeScreenConfig(back).c_str());
+
+    // Defaults: no "styles", no gauge scale; the needle colour is part of the theme.
+    const std::string def = serializeScreenConfig(defaultScreenConfig());
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("\"styles\""));
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("gaugeM"));
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, def.find(R"("needle": "#FF4A1C")"));
+
+    // Each layout keeps its own styles on a page.
+    PageConfig page;
+    page.styles = {WidgetStyle::Gauge};
+    page.switchLayout("grid6");
+    TEST_ASSERT_TRUE(page.styles.empty());
+    page.styles = {WidgetStyle::Number, WidgetStyle::Both};
+    page.switchLayout("big1small4");
+    TEST_ASSERT_TRUE(page.styleOf(0) == WidgetStyle::Gauge);
+    page.switchLayout("grid6");
+    TEST_ASSERT_TRUE(page.styleOf(1) == WidgetStyle::Both);
+
+    // Unknown styles draw as numbers; a scale that ends below its start is dropped.
+    const std::string odd =
+        R"({"values":[{"key":"rpm","gaugeMin":5000,"gaugeMax":1000},{"key":"clt","gaugeMax":"x"}],
+            "pages":[{"layout":"grid6","styles":["dial","gauge",7],
+                      "saved":{"big1small4":{"assign":"auto","styles":["both"]}}}]})";
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(odd.data(), odd.size(), back, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(1, warnings.size());
+    TEST_ASSERT_FALSE(back.values[0].hasGaugeMin || back.values[0].hasGaugeMax);
+    TEST_ASSERT_FALSE(back.values[1].hasGaugeMax);
+    TEST_ASSERT_EQUAL(2, back.pages[0].styles.size());
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(0) == WidgetStyle::Number);
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(1) == WidgetStyle::Gauge);
+    back.pages[0].switchLayout("big1small4");
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(0) == WidgetStyle::Both);
+
+    // The scale reaches the widgets through displayFor().
+    ValueCatalog catalog = catalogWith(kMe442Channels);
+    AssignedValue a;
+    a.slot = catalog.findChannel(Channel::Rpm);
+    a.screenValue = 0;
+    TEST_ASSERT_EQUAL_FLOAT(9000, displayFor(a, cfg, catalog).scale.max);
+    a.screenValue = -1;
+    TEST_ASSERT_EQUAL_FLOAT(8000, displayFor(a, cfg, catalog).scale.max);
+}
+
 // --- Custom pages ---------------------------------------------------------------------
 
 const char* const kCustomScreen = R"({
@@ -424,7 +503,7 @@ const char* const kCustomScreen = R"({
     {"layout":"custom","assign":"auto","settings":{},
      "custom":{"mode":"free","w":466,"h":466,"items":[
        {"type":"value","key":"rpm","x":60,"y":80,"w":346,"h":150,"big":true,"bar":true,"barMin":0,"barMax":7000},
-       {"type":"value","key":"772:CLT","x":100,"y":200,"w":120,"h":80},
+       {"type":"value","key":"772:CLT","x":100,"y":200,"w":120,"h":80,"style":"gauge"},
        {"type":"status","x":180,"y":400,"w":106,"h":24},
        {"type":"clock","x":150,"y":20,"w":166,"h":56,"seconds":true,"hour12":false}]}},
     {"layout":"grid6","custom":{"mode":"easy","w":466,"h":466,"items":[{"type":"value","key":"773:Speed","x":0,"y":0,"w":80,"h":80}]}}
@@ -445,6 +524,8 @@ void test_custom_page_round_trip() {
     TEST_ASSERT_TRUE(p.custom.items[0].bar);
     TEST_ASSERT_EQUAL_FLOAT(7000.0f, p.custom.items[0].barMax);
     TEST_ASSERT_EQUAL(346, p.custom.items[0].rect.w);
+    TEST_ASSERT_TRUE(p.custom.items[0].style == WidgetStyle::Number);
+    TEST_ASSERT_TRUE(p.custom.items[1].style == WidgetStyle::Gauge);
     TEST_ASSERT_TRUE(p.custom.items[2].type == CustomItemType::Status);
     TEST_ASSERT_TRUE(p.custom.items[3].type == CustomItemType::Clock);
     TEST_ASSERT_TRUE(p.custom.items[3].seconds);
@@ -464,6 +545,7 @@ void test_custom_page_round_trip() {
         TEST_ASSERT_EQUAL(cfg.pages[pg].custom.freeMode, again.pages[pg].custom.freeMode);
     }
     TEST_ASSERT_EQUAL_STRING(text.c_str(), serializeScreenConfig(again).c_str());
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"style\""));  // only where it is not a number
 
     // Values of the custom page are decoded; those of a custom layout not in use are not.
     bool clt = false, speed = false;
@@ -843,6 +925,7 @@ int main(int, char**) {
     RUN_TEST(test_switch_layout_keeps_each_layouts_setup);
     RUN_TEST(test_screen_config_saved_theme_refresh_round_trip);
     RUN_TEST(test_screen_config_new_fields_tolerant);
+    RUN_TEST(test_styles_scales_needle_round_trip);
     RUN_TEST(test_custom_page_round_trip);
     RUN_TEST(test_custom_page_tolerant);
     RUN_TEST(test_custom_arrange_and_groups);

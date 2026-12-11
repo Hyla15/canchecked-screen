@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "channels.h"
+#include "gauge.h"
 #include "screen_config.h"
 #include "value_catalog.h"
 #include "viewport.h"
@@ -114,10 +115,11 @@ struct ValueDisplay {
     std::string unit;
     uint8_t decimals = 0;
     std::string sample;  // widest text the widget must fit, e.g. "-188" or "88.8"
+    GaugeScale scale;    // of its gauges
 };
 
-// Label, unit and decimals for an assigned value: catalog defaults with the screen
-// config's overrides applied.
+// Label, unit, decimals and gauge scale for an assigned value: catalog defaults with the
+// screen config's overrides applied.
 ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
                         const ValueCatalog& catalog);
 

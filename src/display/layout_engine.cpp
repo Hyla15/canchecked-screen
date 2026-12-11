@@ -49,7 +49,8 @@ bool LayoutEngine::begin(DisplayDriver& display) {
 }
 
 LayoutEngine::Item* LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r,
-                                          dash::WidgetKind kind, bool bar, float barMin, float barMax) {
+                                          dash::WidgetKind kind, bool bar, float barMin, float barMax,
+                                          dash::WidgetStyle drawAs) {
     const dash::ScreenConfig& screen = rt_->screen;
     const dash::ValueDisplay d = dash::displayFor(a, screen, rt_->profile.catalog);
     auto item = std::make_unique<Item>();
@@ -65,6 +66,15 @@ LayoutEngine::Item* LayoutEngine::addItem(const dash::AssignedValue& a, const Re
     const bool big = kind == dash::WidgetKind::BigValue;
     item->smoother.setInterval(big ? 0 : dash::refreshIntervalMs(screen.refresh));
     item->widget.setBar(bar, barMin, barMax);
+    if (dash::hasDial(drawAs)) {
+        std::vector<ValueWidget::Zone> zones;
+        if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
+            for (const dash::GaugeZone& z : dash::gaugeZones(screen.values[size_t(a.screenValue)].alerts, d.scale)) {
+                zones.push_back({z.from, z.to, dash::toRgb565(z.color)});
+            }
+        }
+        item->widget.setGauge(drawAs, d.scale, zones, dash::toRgb565(screen.theme.needle));
+    }
     items_.push_back(std::move(item));
     return items_.back().get();
 }
@@ -96,7 +106,7 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
         } else {
             if (assigned[i].slot < 0) continue;
             addItem(assigned[i], r, it.big ? dash::WidgetKind::BigValue : dash::WidgetKind::Value, it.bar,
-                    it.barMin, it.barMax);
+                    it.barMin, it.barMax, it.style);
             members.push_back(int(items_.size() - 1));
         }
         rects.push_back(r);
@@ -281,7 +291,8 @@ void LayoutEngine::rebuild() {
         const Rect r = dash::offsetRect(placement.slots[i], dx, dy);
         const bool big = meta.slots[i].kind == dash::WidgetKind::BigValue;
         addItem(assigned[i], r, meta.slots[i].kind, big && layout_->setting(page.settings, "bigBar") != 0,
-                float(layout_->setting(page.settings, "barMin")), float(layout_->setting(page.settings, "barMax")));
+                float(layout_->setting(page.settings, "barMin")), float(layout_->setting(page.settings, "barMax")),
+                page.styleOf(i));
         rects.push_back(r);
         members.push_back(int(items_.size() - 1));
     }
@@ -347,11 +358,15 @@ void LayoutEngine::update(uint32_t nowMs) {
         }
         if (value == bg) value = bg == item->baseValue ? uint16_t(~bg) : item->baseValue;  // stay readable
         const bool recolor = item->widget.setColors(value, bg) | item->widget.setAlertText(a.active ? a.text : nullptr);
-        const bool due = item->smoother.feed(app::values.read(item->slot, nowMs, app::kStaleAfterMs), nowMs);
-        if (!(due || force || recolor)) continue;
+        const dash::ValueReading raw = app::values.read(item->slot, nowMs, app::kStaleAfterMs);
+        const bool due = item->smoother.feed(raw, nowMs);
+        // A gauge's needle follows the raw reading every frame; it redraws when it moves.
+        const bool gauge = item->widget.gauge();
+        if (!(due || force || recolor || gauge)) continue;
+        const dash::ValueReading* needle = gauge ? &raw : nullptr;
         if (item->group == nullptr) {
-            item->widget.update(item->smoother.shown(), force || recolor);
-        } else if (item->widget.refresh(item->smoother.shown(), force || recolor)) {
+            item->widget.update(item->smoother.shown(), force || recolor, needle);
+        } else if (item->widget.refresh(item->smoother.shown(), force || recolor, needle)) {
             item->group->dirty = true;
         }
     }

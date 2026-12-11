@@ -45,6 +45,8 @@ public:
     // Sends a sprite made by createSprite to `area` (logical coordinates, even-aligned).
     // Returns once the pixels are on their way out of the sprite, so it can be redrawn.
     void push(lgfx::LGFX_Sprite& s, const Rect& area);
+    // Sends only `part` of it (relative to `area`, even-aligned): a gauge's moving needle.
+    void push(lgfx::LGFX_Sprite& s, const Rect& area, const Rect& part);
 
     // Fills the whole screen with one RGB565 colour.
     void fill(uint16_t rgb565);
