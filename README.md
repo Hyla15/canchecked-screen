@@ -77,7 +77,9 @@ node tools/make_boot_animals.mjs   # regenerate the startup animations in assets
 **Releases:** push a version tag, e.g. `git tag v0.4.0 && git push origin v0.4.0`. GitHub
 Actions (`.github/workflows/release.yml`) runs the tests, builds the firmware with that
 version and publishes `firmware.bin` as a release; dashboards with internet offer it on the
-Update tab. Online updates need the repository to be public.
+Update tab. Online updates need the repository to be public. A build of your own is named
+after the latest tag in git (after `v0.6.0` it is `0.6.1-dev`), so a dashboard running it
+only offers a release that is really newer.
 
 The firmware build embeds `profiles/`, the gzipped `web/` and the startup animations in `assets/boot/` via `tools/embed_assets.py`
 (generated into `src/generated/`, not in git). The C++ and JS decoders are both checked against the

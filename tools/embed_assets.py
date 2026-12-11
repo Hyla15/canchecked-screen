@@ -11,11 +11,14 @@
 #
 # A header is only rewritten when its content changes, so builds stay incremental (except
 # build_info.h, which changes every build; only firmware_info.cpp includes it).
+#
+# It also sets the firmware version (FW_VERSION): see version_from_environment().
 
 import gzip
 import hashlib
 import os
 import re
+import subprocess
 import time
 
 Import("env")  # noqa: F821  (provided by PlatformIO)
@@ -220,11 +223,43 @@ def render_build_info():
     ])
 
 
+def dev_version(tag):
+    # The version of a build after release `tag`: the next patch with "-dev" (v0.6.0 ->
+    # 0.6.1-dev), so it counts as newer than that release and older than the next one. The
+    # dashboard then only offers a release that really is newer than this build. After a
+    # pre-release tag (v0.7.0-rc1) it is that version with ".dev" (0.7.0-rc1.dev).
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?", tag)
+    if not m:
+        return None
+    major, minor, patch, pre = m.groups()
+    if pre:
+        return "%s.%s.%s-%s.dev" % (major, minor, patch, pre)
+    return "%s.%s.%d-dev" % (major, minor, int(patch) + 1)
+
+
+def version_from_git():
+    try:
+        out = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
+                             cwd=ROOT, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return dev_version(out.stdout.strip())
+
+
 def version_from_environment():
     # The release workflow builds with FW_VERSION=0.4.0 (from the tag v0.4.0); that version
-    # replaces the one in platformio.ini, so the firmware says what the release says.
+    # replaces the one in platformio.ini, so the firmware says what the release says. Any
+    # other build is named after the latest release tag in git (dev_version); the value in
+    # platformio.ini is only left when git has no tags (a shallow CI checkout, a zip).
     version = os.environ.get("FW_VERSION", "").strip()
+    source = "FW_VERSION"
     if not version:
+        version = version_from_git()
+        source = "the latest git tag"
+    if not version:
+        print("Firmware version from platformio.ini (no FW_VERSION, no version tag in git)")
         return
     if not re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,30}", version):
         raise SystemExit("FW_VERSION %r is not a version such as 0.4.0" % version)
@@ -235,7 +270,7 @@ def version_from_environment():
     flags = [f for f in flags if not f.startswith("-DFW_VERSION=")]
     flags.append('-DFW_VERSION=\\"%s\\"' % version)
     env.Replace(BUILD_FLAGS=flags)  # noqa: F821
-    print("Firmware version from FW_VERSION: %s" % version)
+    print("Firmware version from %s: %s" % (source, version))
 
 
 def main():
