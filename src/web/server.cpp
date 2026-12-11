@@ -13,6 +13,7 @@
 #include "app/runtime.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/nav.h"
+#include "dashcore/request_guard.h"
 #include "generated/web_assets.h"
 #include "http.h"
 #include "input/nav_input.h"
@@ -36,6 +37,11 @@ uint32_t lastLiveMs = 0;  // net task (tick)
 uint32_t lastPushMs = 0;
 int deadFds[kMaxSockets];  // sockets whose send failed; closing, not to be sent to again
 size_t deadCount = 0;
+
+// A route's handler, behind guarded().
+struct Route {
+    esp_err_t (*fn)(httpd_req_t*);
+};
 
 const webassets::Asset* findAsset(const std::string& path) {
     for (size_t i = 0; i < webassets::kAssetCount; ++i) {
@@ -233,13 +239,38 @@ void liveWork(void*) {
     pushLive(millis());
 }
 
+// Every request that changes something passes here first (see dashcore/request_guard.h).
+bool allowChange(httpd_req_t* req) {
+    const std::string hostname = net::status().hostname;
+    if (!dash::isOwnHost(header(req, "Host"), hostname)) {
+        sendError(req, "403 Forbidden",
+                  "Changes are only accepted on the dashboard's own address: open http://192.168.4.1/ or http://" +
+                      hostname + ".local/.");
+        return false;
+    }
+    if (!dash::isApiContentType(header(req, "Content-Type"))) {
+        sendError(req, "415 Unsupported Media Type",
+                  "The dashboard only accepts changes sent by its own page (as application/json or "
+                  "application/octet-stream).");
+        return false;
+    }
+    return true;
+}
+
+esp_err_t guarded(httpd_req_t* req) {
+    const Route* r = static_cast<const Route*>(req->user_ctx);
+    if (req->method != HTTP_GET && !allowChange(req)) return ESP_OK;
+    return r->fn(req);
+}
+
 }  // namespace
 
 void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (*fn)(httpd_req_t*)) {
     httpd_uri_t u = {};
     u.uri = uri;
     u.method = method;
-    u.handler = fn;
+    u.handler = guarded;
+    u.user_ctx = new Route{fn};  // lives as long as the server
     const esp_err_t err = httpd_register_uri_handler(s, &u);
     if (err != ESP_OK) app::logf("[web] cannot register %s: %s", uri, esp_err_to_name(err));
 }

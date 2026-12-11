@@ -31,7 +31,8 @@ void liveDuringRequest();
 // The screen as layouts see it (rotation applied), from the device config.
 dash::Viewport screenViewport();
 
-// Used by the API files.
+// Used by the API files. A request that is not a GET (it changes something) is refused
+// before `fn` runs unless it comes from the dashboard's own page (dashcore/request_guard.h).
 void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (*fn)(httpd_req_t*));
 void registerScreenApi(httpd_handle_t s);
 void registerSystemApi(httpd_handle_t s);

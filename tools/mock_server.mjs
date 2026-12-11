@@ -444,6 +444,11 @@ function send(res, status, obj) {
 }
 const fail = (res, status, error) => send(res, status, { ok: false, error });
 
+function isApiContentType(header) {
+  const type = String(header || '').split(';')[0].trim().toLowerCase();
+  return type === 'application/json' || type === 'application/octet-stream';
+}
+
 async function body(req, limit = 4 * 1024 * 1024) {
   const chunks = [];
   let n = 0;
@@ -786,6 +791,10 @@ const server = createServer(async (req, res) => {
     return;
   }
   const handler = routes[`${req.method} ${url.pathname}`];
+  if (handler && req.method !== 'GET' && !isApiContentType(req.headers['content-type'])) {
+    // As the dashboard (dashcore/request_guard): changes only from the page itself.
+    return fail(res, 415, 'The dashboard only accepts changes sent by its own page (as application/json or application/octet-stream).');
+  }
   if (handler) {
     try {
       const out = await handler(req, url);

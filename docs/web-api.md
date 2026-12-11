@@ -9,6 +9,27 @@ The server is ESP-IDF's `esp_http_server` (`src/web/`), at most 10 connections a
 Any request for another host gets a redirect to `http://192.168.4.1/` (captive portal), so
 a phone that joins the dashboard Wi-Fi opens the page by itself.
 
+## Security
+
+There is no login: whoever is on the dashboard Wi-Fi (or on the home network it joined) can
+use the page, so the Wi-Fi password is the lock (the Network tab warns while it is still the
+default). What the API does refuse is a change sent by **another website** through the
+phone's browser (`lib/dashcore/src/dashcore/request_guard.h`, checked for every request that
+is not a `GET`):
+
+- **Content type** `application/json` or `application/octet-stream` (uploads), also for a
+  request without a body; otherwise `415`. A form or a "simple" `fetch` of another site can
+  only send the types of a form or none; the two above need a CORS preflight, which the
+  dashboard never allows.
+- **Host** an IP address, `<hostname>`, `<hostname>.local` or `<hostname>.<anything>` (a
+  router's name for it, such as `mx5dash.fritz.box`); otherwise `403`. This stops DNS
+  rebinding, where a site points its own name at the dashboard's address.
+
+`web/js/api.js` sends `Content-Type: application/json` with every change. Still open: the
+WebSocket (`/ws`) cannot check where a page comes from (ESP-IDF calls no handler during the
+handshake), so another site could read the live values and send `nav` actions (the same as
+the knob: switch pages, change brightness).
+
 ## Live: WebSocket `/ws`
 
 The dashboard sends every 100 ms while a page is connected:
