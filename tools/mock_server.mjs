@@ -385,7 +385,18 @@ function wifiStatus() {
 
 const MOCK_RELEASE = {
   version: '0.4.0', name: 'Sniffer, bit alerts and online updates', published: '2026-12-10T20:15:00Z', size: 1619271, sha256: true,
-  notes: '## What is new\n- CAN sniffer on the new CAN tab\n- Alerts on single bits, such as the protection flags\n- Updates from GitHub',
+  // As GitHub's generated notes (release.yml: --generate-notes) arrive: Markdown, CRLF.
+  notes: [
+    '<!-- Release notes generated using configuration in .github/release.yml at v0.4.0 -->',
+    '',
+    "## What's Changed",
+    '* CAN sniffer on the new CAN tab by @Hyla15 in https://github.com/Hyla15/canchecked-screen/pull/2',
+    '* Alerts on single bits, such as the `protection_flags`',
+    '* Updates from GitHub, see [the Update tab](https://github.com/Hyla15/canchecked-screen#readme)',
+    '',
+    '',
+    '**Full Changelog**: https://github.com/Hyla15/canchecked-screen/compare/v0.3.0...v0.4.0',
+  ].join('\r\n'),
 };
 
 function hasInternet() {
@@ -444,6 +455,11 @@ function send(res, status, obj) {
 }
 const fail = (res, status, error) => send(res, status, { ok: false, error });
 
+function isApiContentType(header) {
+  const type = String(header || '').split(';')[0].trim().toLowerCase();
+  return type === 'application/json' || type === 'application/octet-stream';
+}
+
 async function body(req, limit = 4 * 1024 * 1024) {
   const chunks = [];
   let n = 0;
@@ -487,28 +503,28 @@ function profileList() {
 // As profiles::commit() on the dashboard: the profile as it will be must load.
 function commitProfile(id, names) {
   for (const n of names) {
-    if (!PROFILE_FILES.includes(n)) throw new Error(`'${n}' is not a profile file`);
-    if (!staged.has(`${id}/${n}`)) throw new Error(`${n} was not uploaded (or the upload broke off); try again`);
+    if (!PROFILE_FILES.includes(n)) throw new Error(`'${n}' is not a profile file.`);
+    if (!staged.has(`${id}/${n}`)) throw new Error(`${n} was not uploaded (or the upload broke off). Try again.`);
   }
   const known = store.has(id);
-  if (!known && !names.length) throw new Error(`unknown profile '${id}'`);
+  if (!known && !names.length) throw new Error(`There is no profile '${id}'.`);
   const files = new Map(store.get(id) || []);
   for (const n of names) files.set(n, staged.get(`${id}/${n}`));
   const read = (n) => {
-    if (!files.has(n)) throw new Error(`the profile cannot be used: ${n} is missing`);
+    if (!files.has(n)) throw new Error(`The profile has no ${n}.`);
     try {
       return jsonOf(files.get(n));
     } catch (e) {
-      throw new Error(`the profile cannot be used: ${n}: ${e.message}`);
+      throw new Error(`The profile cannot be used (${n}: ${e.message}).`);
     }
   };
   const profile = read('profile.json');
   const mapping = normalizeMapping(read('mapping.json'));
   const signals = read('signals.json');
-  if (profile.schema !== 1 || mapping.schema !== 1) throw new Error('the profile cannot be used: unsupported schema');
-  if (profile.id !== id) throw new Error(`the profile cannot be used: profile.json belongs to profile '${profile.id}', not '${id}'`);
-  if (Buffer.byteLength(profile.name || '') > 64) throw new Error('the profile cannot be used: the profile name is longer than 64 bytes');
-  if (!Array.isArray(signals.messages)) throw new Error('the profile cannot be used: signals.json: no messages');
+  if (profile.schema !== 1 || mapping.schema !== 1) throw new Error('The profile cannot be used (unsupported schema).');
+  if (profile.id !== id) throw new Error(`This profile.json is for profile '${profile.id}', not '${id}'.`);
+  if (Buffer.byteLength(profile.name || '') > 64) throw new Error('The profile name is longer than 64 bytes.');
+  if (!Array.isArray(signals.messages)) throw new Error('The profile cannot be used (signals.json: no messages).');
   for (const n of [...staged.keys()].filter((k) => k.startsWith(`${id}/`))) staged.delete(n);
   store.set(id, files);
   if (!known) index.order.push(id);
@@ -539,7 +555,7 @@ const routes = {
   }),
   'POST /api/profiles/active': async (req) => {
     const { id } = await json(req);
-    if (!store.has(id)) return [400, { ok: false, error: `unknown profile '${id}'` }];
+    if (!store.has(id)) return [400, { ok: false, error: `There is no profile '${id}'.` }];
     index.active = id;
     profileChanged();
     return { ok: true, gen: state.gen, pg: state.pg, loaded: loadedInfo() };
@@ -567,7 +583,7 @@ const routes = {
   },
   'POST /api/profiles/commit': async (req) => {
     const { id, files = [], activate = false } = await json(req);
-    if (!VALID_ID.test(id || '')) return [400, { ok: false, error: `invalid profile id '${id}'` }];
+    if (!VALID_ID.test(id || '')) return [400, { ok: false, error: 'A profile id uses a to z, 0 to 9, _ and -, at most 32 characters.' }];
     let result;
     try {
       result = commitProfile(id, files);
@@ -580,8 +596,8 @@ const routes = {
   },
   'DELETE /api/profiles': (req, url) => {
     const id = url.searchParams.get('id') || '';
-    if (!store.has(id)) return [400, { ok: false, error: `unknown profile '${id}'` }];
-    if (id === index.active) return [400, { ok: false, error: 'this is the active profile; switch to another profile first' }];
+    if (!store.has(id)) return [400, { ok: false, error: `There is no profile '${id}'.` }];
+    if (id === index.active) return [400, { ok: false, error: 'This is the active profile. Switch to another profile first.' }];
     store.delete(id);
     index.order = index.order.filter((x) => x !== id);
     return { ok: true };
@@ -786,6 +802,10 @@ const server = createServer(async (req, res) => {
     return;
   }
   const handler = routes[`${req.method} ${url.pathname}`];
+  if (handler && req.method !== 'GET' && !isApiContentType(req.headers['content-type'])) {
+    // As the dashboard (dashcore/request_guard): changes only from the page itself.
+    return fail(res, 415, 'The dashboard only accepts changes sent by its own page (as application/json or application/octet-stream).');
+  }
   if (handler) {
     try {
       const out = await handler(req, url);
@@ -800,7 +820,13 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith('/api/')) return fail(res, 404, 'Not found.');
-  const path = normalize(join(WEB, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)));
+  let name;
+  try {
+    name = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname);
+  } catch (e) {
+    return fail(res, 400, 'Bad request.');  // a broken %-escape; uncaught it stopped the mock
+  }
+  const path = normalize(join(WEB, name));
   if (!path.startsWith(WEB + sep)) return fail(res, 404, 'Not found.');
   try {
     const data = await readFile(path);

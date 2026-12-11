@@ -10,6 +10,7 @@
 #include <string>
 
 #include "app/app_state.h"
+#include "dashcore/ms_time.h"
 #include "generated/boot_anims.h"
 #include "input/nav_input.h"
 
@@ -168,10 +169,10 @@ void play(DisplayDriver& display, const dash::StartupConfig& cfg) {
     uint32_t due = start;
     uint16_t frame = 0;
     bool drawn = false;
-    while (millis() - start < durationMs) {
+    while (!dash::msElapsed(millis(), start, durationMs)) {
         dash::NavAction action;
         if (input::poll(action)) break;  // skipped
-        if ((!drawn || anim.frameCount > 1) && int32_t(millis() - due) >= 0) {
+        if ((!drawn || anim.frameCount > 1) && dash::msReached(millis(), due)) {
             if (!dash::decodeBootAnimFrame(anim, frame, paintRun, &painter)) {
                 app::logf("[display] startup animation: frame %u is broken", unsigned(frame));
                 break;
@@ -180,7 +181,7 @@ void play(DisplayDriver& display, const dash::StartupConfig& cfg) {
             drawn = true;
             frame = uint16_t((frame + 1) % anim.frameCount);
             due += anim.frameMs;
-            if (int32_t(millis() - due) > 0) due = millis();  // running late: do not rush to catch up
+            if (dash::msSince(millis(), due) > 0) due = millis();  // running late: do not rush to catch up
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }

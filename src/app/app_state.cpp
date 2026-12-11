@@ -2,6 +2,8 @@
 
 #include <cstdarg>
 
+#include "dashcore/ms_time.h"
+
 namespace app {
 
 dash::ValueTable values(kSlotCount);
@@ -78,7 +80,7 @@ void updateConfigLater(void (*fn)(DeviceConfig&, void*), void* ctx) {
 }
 
 void flushConfig(uint32_t nowMs) {
-    if (!configDirty.load() || nowMs - configChangedMs.load() < kConfigQuietMs) return;
+    if (!configDirty.load() || !dash::msElapsed(nowMs, configChangedMs.load(), kConfigQuietMs)) return;
     configDirty.store(false);
     if (!config::save(getConfig())) logf("[config] could not save device.json");
 }

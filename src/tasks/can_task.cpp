@@ -11,6 +11,7 @@
 #include "app/runtime.h"
 #include "can/bitrate_detect.h"
 #include "can/can_driver.h"
+#include "dashcore/ms_time.h"
 #include "tasks.h"
 
 namespace tasks {
@@ -157,7 +158,7 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
         return;
     }
 
-    if (now - bc.windowStartMs < kWatchdogWindowMs) return;
+    if (!dash::msElapsed(now, bc.windowStartMs, kWatchdogWindowMs)) return;
     const CanDriver::Counters c = d.counters();
     const uint32_t frames = c.rxFrames - bc.windowFrames;
     const uint32_t errors = c.busErrors - bc.windowErrors;
@@ -184,7 +185,7 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
                       (unsigned long)(d.bitrate() / 1000));
             bc.forcedListenOnly = false;
             startBus(d, bc, /*allowAuto=*/false);
-        } else if (bc.autoBitrate && now - bc.lastRedetectMs >= kRedetectIntervalMs) {
+        } else if (bc.autoBitrate && dash::msElapsed(now, bc.lastRedetectMs, kRedetectIntervalMs)) {
             bc.lastRedetectMs = now;
             startBus(d, bc, /*allowAuto=*/true);
             if (d.running() && d.listenOnly() && !app::getConfig().can.listenOnly) {
@@ -243,11 +244,11 @@ void canTask(void*) {
         }
 
         const uint32_t now = millis();
-        if (demo && now - lastDemo >= 20) {
+        if (demo && dash::msElapsed(now, lastDemo, 20)) {
             lastDemo = now;
             updateDemo(*rt, now);
         }
-        if (now - lastTick >= 100) {
+        if (dash::msElapsed(now, lastTick, 100)) {
             lastTick = now;
             if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
                 app::frameStats.tick(now);

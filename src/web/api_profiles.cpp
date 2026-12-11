@@ -141,6 +141,7 @@ esp_err_t putFile(httpd_req_t* req) {
             return sendError(req, "507 Insufficient Storage", "Writing failed: the dashboard's storage is full.");
         }
         got += size_t(n);
+        liveDuringRequest();
     }
     f.close();
     JsonDocument doc;
@@ -172,6 +173,7 @@ esp_err_t getFile(httpd_req_t* req) {
             f.close();
             return ESP_FAIL;
         }
+        liveDuringRequest();
     }
     f.close();
     return httpd_resp_send_chunk(req, nullptr, 0);

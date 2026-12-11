@@ -8,6 +8,7 @@
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "dashcore/layout.h"
+#include "dashcore/ms_time.h"
 #include "dashcore/nav.h"
 #include "input/nav_input.h"
 #include "net/wifi_manager.h"
@@ -83,6 +84,13 @@ void printStats() {
                   unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
                   unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
                   unsigned(ESP.getFreePsram()), unsigned(ESP.getPsramSize()));
+    // The least stack each task has had free since the start: a task near 0 needs more.
+    Serial.print("Stacks:   least free bytes:");
+    for (const char* name : {"can", "display", "net", "httpd", "console", "serial_log", "update"}) {
+        const TaskHandle_t t = xTaskGetHandle(name);
+        if (t != nullptr) Serial.printf(" %s %u", name, unsigned(uxTaskGetStackHighWaterMark(t)));
+    }
+    Serial.println();
 }
 
 bool parseOnOff(const char* arg, bool& out) {
@@ -184,7 +192,7 @@ void scanWifi() {
     std::vector<net::ScanEntry> list;
     const uint32_t start = millis();
     delay(500);
-    while (millis() - start < 12000) {
+    while (!dash::msElapsed(millis(), start, 12000)) {
         list = net::scanResults(running, age);
         if (!running && age < 15000) break;
         delay(250);

@@ -1,5 +1,7 @@
 #include "bitrate_detect.h"
 
+#include "dashcore/ms_time.h"
+
 namespace bitrate {
 
 Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs, uint32_t minFrames) {
@@ -15,7 +17,7 @@ Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs, uint32
 
         const uint32_t t0 = millis();
         dash::CanFrame f;
-        while (millis() - t0 < windowMs) {
+        while (!dash::msElapsed(millis(), t0, windowMs)) {
             if (driver.receive(f, pdMS_TO_TICKS(10))) ++p.frames;
             // Stop early once the evidence is clear either way.
             const CanDriver::Counters c = driver.counters();

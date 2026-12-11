@@ -3,17 +3,17 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <freertos/FreeRTOS.h>
-#include <unistd.h>
 
 #include <atomic>
 #include <cmath>
 #include <cstring>
-#include <memory>
 #include <string>
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "dashcore/ms_time.h"
 #include "dashcore/nav.h"
+#include "dashcore/request_guard.h"
 #include "generated/web_assets.h"
 #include "http.h"
 #include "input/nav_input.h"
@@ -30,9 +30,18 @@ constexpr size_t kMaxWsMessage = 256;
 
 httpd_handle_t server = nullptr;
 std::atomic<uint32_t> started{0};
-std::atomic<int> wsClients{0};
 std::atomic<bool> liveQueued{false};
-uint32_t lastLiveMs = 0;
+uint32_t lastLiveMs = 0;  // net task (tick)
+
+// Server task only (pushLive runs there, from the queue or inside a long request).
+uint32_t lastPushMs = 0;
+int deadFds[kMaxSockets];  // sockets whose send failed; closing, not to be sent to again
+size_t deadCount = 0;
+
+// A route's handler, behind guarded().
+struct Route {
+    esp_err_t (*fn)(httpd_req_t*);
+};
 
 const webassets::Asset* findAsset(const std::string& path) {
     for (size_t i = 0; i < webassets::kAssetCount; ++i) {
@@ -101,10 +110,8 @@ void handleWsMessage(const std::string& text) {
 }
 
 esp_err_t handleWs(httpd_req_t* req) {
-    if (req->method == HTTP_GET) {  // handshake done
-        wsClients.fetch_add(1);
-        return ESP_OK;
-    }
+    // Older ESP-IDF versions call this once with GET after the handshake; 5.5 does not.
+    if (req->method == HTTP_GET) return ESP_OK;
     httpd_ws_frame_t pkt = {};
     pkt.type = HTTPD_WS_TYPE_TEXT;
     esp_err_t err = httpd_ws_recv_frame(req, &pkt, 0);
@@ -117,37 +124,6 @@ esp_err_t handleWs(httpd_req_t* req) {
     if (err != ESP_OK) return err;
     if (pkt.type == HTTPD_WS_TYPE_TEXT) handleWsMessage(buf);
     return ESP_OK;
-}
-
-void onClose(httpd_handle_t hd, int fd) {
-    if (httpd_ws_get_fd_info(hd, fd) == HTTPD_WS_CLIENT_WEBSOCKET && wsClients.load() > 0) {
-        wsClients.fetch_sub(1);
-    }
-    close(fd);
-}
-
-// Runs in the server task (httpd_queue_work), so it never races with a request handler.
-void sendLive(void* arg) {
-    std::unique_ptr<std::string> msg(static_cast<std::string*>(arg));
-    liveQueued.store(false);
-    size_t count = kMaxSockets;
-    int fds[kMaxSockets];
-    if (httpd_get_client_list(server, &count, fds) != ESP_OK) return;
-    httpd_ws_frame_t f = {};
-    f.type = HTTPD_WS_TYPE_TEXT;
-    f.final = true;
-    f.payload = reinterpret_cast<uint8_t*>(&(*msg)[0]);
-    f.len = msg->size();
-    int sent = 0;
-    for (size_t i = 0; i < count; ++i) {
-        if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET) continue;
-        if (httpd_ws_send_frame_async(server, fds[i], &f) == ESP_OK) {
-            ++sent;
-        } else {
-            httpd_sess_trigger_close(server, fds[i]);
-        }
-    }
-    if (sent == 0) wsClients.store(0);  // the count drifted (a socket closed without notice)
 }
 
 void appendNumber(std::string& s, uint32_t v) {
@@ -173,7 +149,7 @@ std::string buildLive(uint32_t now) {
 
     const auto state = app::CanState(app::status.canState.load());
     const bool data = app::status.anyFrame.load() &&
-                      now - app::status.lastFrameMs.load() <= app::kStaleAfterMs;
+                      dash::msSince(now, app::status.lastFrameMs.load()) <= int32_t(app::kStaleAfterMs);
     s += ",\"can\":{\"state\":\"";
     s += app::canStateName(state);
     s += "\",\"kbps\":";
@@ -214,15 +190,95 @@ std::string buildLive(uint32_t now) {
     return s;
 }
 
+bool isDead(int fd) {
+    for (size_t i = 0; i < deadCount; ++i) {
+        if (deadFds[i] == fd) return true;
+    }
+    return false;
+}
+
+// Server task only. Sends the live message to every WebSocket client. ESP-IDF 5.5 does not
+// call the handler after the handshake, so the clients are found here each time.
+void pushLive(uint32_t now) {
+    lastPushMs = now;
+    size_t count = kMaxSockets;
+    int fds[kMaxSockets];
+    if (httpd_get_client_list(server, &count, fds) != ESP_OK) return;
+    // Forget the failed sockets that the server has closed by now.
+    size_t keep = 0;
+    for (size_t d = 0; d < deadCount; ++d) {
+        bool open = false;
+        for (size_t i = 0; i < count; ++i) open = open || fds[i] == deadFds[d];
+        if (open) deadFds[keep++] = deadFds[d];
+    }
+    deadCount = keep;
+
+    std::string msg;  // built for the first client only
+    httpd_ws_frame_t f = {};
+    f.type = HTTPD_WS_TYPE_TEXT;
+    f.final = true;
+    for (size_t i = 0; i < count; ++i) {
+        if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET || isDead(fds[i])) continue;
+        if (msg.empty()) {
+            msg = buildLive(now);
+            f.payload = reinterpret_cast<uint8_t*>(&msg[0]);
+            f.len = msg.size();
+        }
+        if (httpd_ws_send_frame_async(server, fds[i], &f) != ESP_OK) {
+            // Closed once the current request is done; until then a long upload must not
+            // wait for this socket again every 100 ms.
+            if (deadCount < kMaxSockets) deadFds[deadCount++] = fds[i];
+            httpd_sess_trigger_close(server, fds[i]);
+        }
+    }
+}
+
+// Queued by tick(): runs in the server task between requests, so it never races with one.
+void liveWork(void*) {
+    liveQueued.store(false);
+    pushLive(millis());
+}
+
+// Every request that changes something passes here first (see dashcore/request_guard.h).
+bool allowChange(httpd_req_t* req) {
+    const std::string hostname = net::status().hostname;
+    if (!dash::isOwnHost(header(req, "Host"), hostname)) {
+        sendError(req, "403 Forbidden",
+                  "Changes are only accepted on the dashboard's own address: open http://192.168.4.1/ or http://" +
+                      hostname + ".local/.");
+        return false;
+    }
+    if (!dash::isApiContentType(header(req, "Content-Type"))) {
+        sendError(req, "415 Unsupported Media Type",
+                  "The dashboard only accepts changes sent by its own page (as application/json or "
+                  "application/octet-stream).");
+        return false;
+    }
+    return true;
+}
+
+esp_err_t guarded(httpd_req_t* req) {
+    const Route* r = static_cast<const Route*>(req->user_ctx);
+    if (req->method != HTTP_GET && !allowChange(req)) return ESP_OK;
+    return r->fn(req);
+}
+
 }  // namespace
 
 void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (*fn)(httpd_req_t*)) {
     httpd_uri_t u = {};
     u.uri = uri;
     u.method = method;
-    u.handler = fn;
+    u.handler = guarded;
+    u.user_ctx = new Route{fn};  // lives as long as the server
     const esp_err_t err = httpd_register_uri_handler(s, &u);
     if (err != ESP_OK) app::logf("[web] cannot register %s: %s", uri, esp_err_to_name(err));
+}
+
+void liveDuringRequest() {
+    if (server == nullptr) return;
+    const uint32_t now = millis();
+    if (dash::msElapsed(now, lastPushMs, kLivePeriodMs)) pushLive(now);
 }
 
 dash::Viewport screenViewport() {
@@ -244,7 +300,6 @@ bool start() {
     cfg.send_wait_timeout = 3;    // a sleeping phone must not stall the server for long
     cfg.recv_wait_timeout = 5;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    cfg.close_fn = onClose;
     const esp_err_t err = httpd_start(&server, &cfg);
     if (err != ESP_OK) {
         app::logf("[web] server did not start: %s", esp_err_to_name(err));
@@ -278,15 +333,13 @@ const char* pageBuild() { return webassets::kBuild; }
 uint32_t startedMs() { return started.load(); }
 
 void tick(uint32_t nowMs) {
-    if (server == nullptr || wsClients.load() <= 0) return;
-    if (nowMs - lastLiveMs < kLivePeriodMs || liveQueued.load()) return;
+    if (server == nullptr) return;
+    if (!dash::msElapsed(nowMs, lastLiveMs, kLivePeriodMs) || liveQueued.load()) return;
     lastLiveMs = nowMs;
-    auto* msg = new std::string(buildLive(nowMs));
+    // The server task finds the clients and builds the message (only when there is one).
+    // While it is busy with a long upload, that request sends them (liveDuringRequest).
     liveQueued.store(true);
-    if (httpd_queue_work(server, sendLive, msg) != ESP_OK) {
-        liveQueued.store(false);
-        delete msg;
-    }
+    if (httpd_queue_work(server, liveWork, nullptr) != ESP_OK) liveQueued.store(false);
 }
 
 }  // namespace web

@@ -15,6 +15,7 @@
 
 #include "app/app_state.h"
 #include "app/firmware_info.h"
+#include "dashcore/ms_time.h"
 #include "dashcore/release_info.h"
 #include "net/wifi_manager.h"
 #include "ota.h"
@@ -270,7 +271,7 @@ void runInstall() {
     setState(State::Installed);
     app::logf("[update] %s installed%s, restarting", installer.version().c_str(),
               info.hasDigest ? " (SHA-256 checked)" : "");
-    app::requests.restartAtMs.store(millis() + kRestartAfterInstallMs);
+    app::requests.restartAtMs.store((millis() + kRestartAfterInstallMs) | 1u);  // 0 means none
 }
 
 void worker(void*) {
@@ -308,19 +309,20 @@ void begin() {
 }
 
 void loop(uint32_t nowMs) {
-    if (nowMs - lastLookMs < kLookEveryMs) return;
+    if (!dash::msElapsed(nowMs, lastLookMs, kLookEveryMs)) return;
     lastLookMs = nowMs;
     if (!haveInternet()) {
         connectedSinceMs = 0;
         return;
     }
     if (connectedSinceMs == 0) connectedSinceMs = nowMs | 1;
-    if (taskRunning.load() || nowMs - connectedSinceMs < kFirstCheckDelayMs) return;
+    if (taskRunning.load() || !dash::msElapsed(nowMs, connectedSinceMs, kFirstCheckDelayMs)) return;
     bool due;
     {
         Lock l;
         const bool busy = state == State::Downloading || state == State::Installed;
-        due = !busy && (checkedAtMs == 0 || nowMs - checkedAtMs >= (lastCheckFailed ? kRetryMs : kRecheckMs));
+        due = !busy && (checkedAtMs == 0 ||
+                         dash::msElapsed(nowMs, checkedAtMs, lastCheckFailed ? kRetryMs : kRecheckMs));
         if (due) {
             state = State::Checking;
             manualCheck = false;
@@ -399,7 +401,7 @@ void describe(JsonObject out) {
     out["internet"] = haveInternet();
     out["state"] = stateName(state);
     out["manual"] = manualCheck;
-    if (checkedAtMs != 0) out["checkedAgoS"] = (millis() - checkedAtMs) / 1000;
+    if (checkedAtMs != 0) out["checkedAgoS"] = dash::msAge(millis(), checkedAtMs) / 1000;
     if (!message.empty()) out["message"] = message;
     if (!latest.version.empty()) {
         JsonObject r = out["latest"].to<JsonObject>();

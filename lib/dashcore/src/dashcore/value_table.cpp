@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "ms_time.h"
+
 namespace dash {
 namespace {
 
@@ -68,13 +70,10 @@ ValueReading ValueTable::read(size_t slot, uint32_t nowMs, uint32_t staleAfterMs
     r.value = bitsToFloat(bits);
     // A reader takes `nowMs` once and may read a value the writer stored after that moment:
     // the timestamp is then a little ahead of `nowMs`. That value is brand new (age 0), not
-    // ~49 days old, which the plain unsigned subtraction would make of it.
-    const uint32_t ahead = ts - nowMs;
-    if (ahead != 0 && ahead <= kMaxAheadMs) {
-        r.ageMs = 0;
-    } else {
-        r.ageMs = nowMs - ts;  // unsigned subtraction handles millis() wrap-around
-    }
+    // ~49 days old, which the plain unsigned subtraction would make of it. Further ahead
+    // than kMaxAheadMs it is a value from more than 49 days ago (millis() wrapped).
+    const int32_t since = msSince(nowMs, ts);
+    r.ageMs = (since < 0 && since >= -int32_t(kMaxAheadMs)) ? 0 : nowMs - ts;
     r.state = (r.ageMs > staleAfterMs) ? ValueState::Stale : ValueState::Fresh;
     return r;
 }

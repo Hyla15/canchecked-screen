@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "ms_time.h"
+
 namespace dash {
 
 void AlertEvaluator::configure(const std::vector<ScreenValue>& values) {
@@ -53,7 +55,7 @@ void AlertEvaluator::update(size_t index, const ValueReading& reading, uint32_t 
             r.everTrue = true;
         }
         // Missing data ends an alert at once: "--" in alarm colours would be misleading.
-        r.active = fresh && r.everTrue && (now || nowMs - r.lastTrueMs < kAlertHoldMs);
+        r.active = fresh && r.everTrue && (now || !msElapsed(nowMs, r.lastTrueMs, kAlertHoldMs));
         if (!r.active) r.acked = false;  // the next time it is new again
     }
 }

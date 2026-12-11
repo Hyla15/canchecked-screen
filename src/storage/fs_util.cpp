@@ -29,6 +29,10 @@ bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
         LittleFS.remove(tmp.c_str());
         return false;
     }
+    // LittleFS renames over an existing file in one step: after a power loss the file is
+    // either the old one or the new one. Removing it first left a moment without either.
+    if (LittleFS.rename(tmp.c_str(), path)) return true;
+    // Not expected on LittleFS; the old way as a last resort.
     LittleFS.remove(path);
     return LittleFS.rename(tmp.c_str(), path);
 }

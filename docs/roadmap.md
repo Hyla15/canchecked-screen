@@ -125,6 +125,6 @@ on the bench first and in the car after that.
 ## Later
 
 - Switching pages by touch (swipe/tap).
-- Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6, 7 (and 16 when no
-  buzzer is used). A rotary encoder with push needs 3 pins, a 5-way switch 5; an I2C
+- Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 (and 16 when no
+  buzzer is used; not 7, the touch interrupt, see [hardware.md](hardware.md)). A rotary encoder with push needs 3 pins, a 5-way switch 5; an I2C
   version shares the touch bus (GPIO47/48) and needs no extra pins.

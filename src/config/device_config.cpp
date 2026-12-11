@@ -3,12 +3,15 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 
+#include <string>
+
+#include "storage/fs_util.h"
+
 namespace {
 
 constexpr const char* kPartitionLabel = "littlefs";
 constexpr const char* kConfigDir = "/config";
 constexpr const char* kDevicePath = "/config/device.json";
-constexpr const char* kDeviceTmpPath = "/config/device.json.tmp";
 
 bool fsMounted = false;
 
@@ -151,16 +154,10 @@ bool save(const DeviceConfig& cfg) {
 
     doc["buzzerPin"] = cfg.buzzerPin;
 
-    File f = LittleFS.open(kDeviceTmpPath, "w");
-    if (!f) return false;
-    size_t written = serializeJsonPretty(doc, f);
-    f.close();
-    if (written == 0) {
-        LittleFS.remove(kDeviceTmpPath);
-        return false;
-    }
-    LittleFS.remove(kDevicePath);
-    return LittleFS.rename(kDeviceTmpPath, kDevicePath);
+    // Through a string, so a full storage (a short write) never replaces a good file.
+    std::string text;
+    serializeJsonPretty(doc, text);
+    return storage::writeFileAtomic(kDevicePath, text);
 }
 
 void print(const DeviceConfig& cfg, Print& out) {

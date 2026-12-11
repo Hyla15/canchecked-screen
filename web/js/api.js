@@ -7,6 +7,16 @@ export class ApiError extends Error {
   }
 }
 
+// The fetch options of an API call. Every request that changes something says
+// application/json, also without a body: the dashboard refuses changes of any other type,
+// the kind another website could send through this browser (docs/web-api.md, Security).
+export function requestInit(method, body, signal) {
+  const init = { method, signal, cache: 'no-store', headers: {} };
+  if (method !== 'GET' && method !== 'HEAD') init.headers['Content-Type'] = 'application/json';
+  if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body);
+  return init;
+}
+
 // Calls the API. Throws ApiError with the dashboard's own message when it answers with an
 // error, or a "not reachable" message when it does not answer at all.
 export async function api(method, path, body, { timeout = 8000 } = {}) {
@@ -14,12 +24,7 @@ export async function api(method, path, body, { timeout = 8000 } = {}) {
   const timer = setTimeout(() => ctrl.abort(), timeout);
   let res;
   try {
-    const init = { method, signal: ctrl.signal, cache: 'no-store', headers: {} };
-    if (body !== undefined) {
-      init.headers['Content-Type'] = 'application/json';
-      init.body = typeof body === 'string' ? body : JSON.stringify(body);
-    }
-    res = await fetch(path, init);
+    res = await fetch(path, requestInit(method, body, ctrl.signal));
   } catch (e) {
     throw new ApiError('The dashboard is not reachable. Check the Wi-Fi connection.', 0);
   } finally {

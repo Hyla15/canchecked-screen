@@ -1,5 +1,7 @@
 #include "http.h"
 
+#include "server.h"
+
 namespace web {
 
 esp_err_t sendJson(httpd_req_t* req, const JsonDocument& doc, const char* status) {
@@ -41,6 +43,7 @@ bool readBody(httpd_req_t* req, std::string& out, size_t maxLen) {
             return false;
         }
         got += size_t(n);
+        liveDuringRequest();
     }
     return true;
 }

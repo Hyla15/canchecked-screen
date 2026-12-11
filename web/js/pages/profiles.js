@@ -114,7 +114,7 @@ export async function mount(view, ctx) {
   function loadedLines(res) {
     const out = [];
     const l = res && res.loaded;
-    if (l && (l.fromSeed || l.problem)) out.push(`The dashboard could not load the profile and uses its built-in one: ${l.problem}`);
+    if (l && (l.fromSeed || l.problem)) out.push(`The dashboard could not load the profile and uses its built-in one. ${l.problem || ''}`.trim());
     for (const w of (res && res.warnings) || []) out.push(w);
     return out;
   }
@@ -397,7 +397,7 @@ export async function mount(view, ctx) {
 
   function profileSub(p) {
     const parts = [];
-    if (p.problem) parts.push(`Cannot be read: ${p.problem}`);
+    if (p.problem) parts.push(p.problem);  // a sentence: "Its profile.json is missing."
     else if (p.hasDbc) parts.push([p.fileName, cleanVersion(p.version) ? `version ${cleanVersion(p.version)}` : '', fmtBytes(p.size)].filter(Boolean).join(' · '));
     else parts.push('No DBC: own signals only');
     if (p.updatedAt) parts.push(`changed ${p.updatedAt.slice(0, 10)}`);

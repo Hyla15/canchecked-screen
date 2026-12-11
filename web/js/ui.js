@@ -58,19 +58,28 @@ export function toast(message, kind = 'info', ms = 3500) {
   setTimeout(() => t.remove(), ms);
 }
 
+// Dialogs name themselves by their title, so a screen reader reads it when one opens.
+let dialogCount = 0;
+function dialog(title, ...children) {
+  const titleId = `dialog-title-${++dialogCount}`;
+  return h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+    h('h2', { id: titleId }, title), ...children);
+}
+
 // A modal question. Resolves to true (ok) or false.
 export function ask({ title, body, ok = 'OK', cancel = 'Cancel', danger = false }) {
   return new Promise((resolve) => {
+    const before = document.activeElement;
     const done = (v) => {
       overlay.remove();
       document.removeEventListener('keydown', onKey);
+      if (before && before.isConnected) before.focus();  // back where the keyboard was
       resolve(v);
     };
     const onKey = (e) => { if (e.key === 'Escape') done(false); };
     const okBtn = h('button', { class: danger ? 'danger' : 'primary', onclick: () => done(true) }, ok);
     const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(false); } },
-      h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' },
-        h('h2', null, title),
+      dialog(title,
         typeof body === 'string' ? h('p', { class: 'muted' }, body) : body,
         h('div', { class: 'row' },
           cancel ? h('button', { onclick: () => done(false) }, cancel) : null,
@@ -87,9 +96,11 @@ export function askText({ title, label, value = '', ok = 'OK', hint = '', check 
   return new Promise((resolve) => {
     const input = h('input', { type: 'text', value, autocapitalize: 'off', spellcheck: false });
     const msg = h('p', { class: 'small', style: { color: 'var(--danger)' }, hidden: true });
+    const before = document.activeElement;
     const done = (v) => {
       overlay.remove();
       document.removeEventListener('keydown', onKey);
+      if (before && before.isConnected) before.focus();
       resolve(v);
     };
     const submit = () => {
@@ -107,8 +118,7 @@ export function askText({ title, label, value = '', ok = 'OK', hint = '', check 
       else if (e.key === 'Enter' && document.activeElement === input) submit();
     };
     const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(null); } },
-      h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' },
-        h('h2', null, title),
+      dialog(title,
         field(label, input, hint || null),
         msg,
         h('div', { class: 'row' },

@@ -145,6 +145,7 @@ esp_err_t getSignals(httpd_req_t* req) {
             f.close();
             return ESP_FAIL;
         }
+        liveDuringRequest();
     }
     f.close();
     return httpd_resp_send_chunk(req, nullptr, 0);
@@ -379,6 +380,7 @@ esp_err_t getStartupAnimation(httpd_req_t* req) {
                 f.close();
                 return ESP_FAIL;
             }
+            liveDuringRequest();
         }
         f.close();
         return httpd_resp_send_chunk(req, nullptr, 0);
@@ -421,6 +423,7 @@ esp_err_t putStartupCustom(httpd_req_t* req) {
         if (n <= 0) return sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
         timeouts = 0;
         got += size_t(n);
+        liveDuringRequest();
     }
     const dash::Viewport vp = screenViewport();
     dash::BootAnim anim;
