@@ -1,7 +1,12 @@
 // Editing the screen configuration (display.json) in the browser. Pure functions, tested
 // with node (test/js/screen_model.test.mjs). The rules mirror lib/dashcore/screen_config.
 //
-// A page in JSON: { layout, assign: "auto" | [key|""...], settings: {}, saved: { id: {assign, settings} } }
+// A page in JSON: { layout, assign: "auto" | [key|""...], settings: {}, styles: ["gauge", ...],
+//                   saved: { id: {assign, settings, styles} } }
+// "styles" (how each slot draws its value: "number", "gauge" or "both") is left out when every
+// slot shows a number, as the firmware writes it.
+
+import { normalizeStyle } from './gauge.js';
 
 export const REFRESH_MS = [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0];
 export const REFRESH_MAX = REFRESH_MS.length - 1;
@@ -9,7 +14,7 @@ export const REFRESH_DEFAULT = 5;
 export const MAX_PAGES = 8;
 
 export const DEFAULT_THEME = {
-  background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C',
+  background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C', needle: '#FF4A1C',
 };
 
 export function clone(v) {
@@ -50,14 +55,58 @@ export function refreshText(level) {
 export function switchLayout(page, id) {
   if (page.layout === id) return page;
   const saved = { ...(page.saved || {}) };
-  saved[page.layout] = { assign: page.assign ?? 'auto', settings: page.settings || {} };
+  saved[page.layout] = withStyles({ assign: page.assign ?? 'auto', settings: page.settings || {} }, page.styles);
   const next = saved[id] || { assign: 'auto', settings: {} };
   delete saved[id];
   page.layout = id;
   page.assign = next.assign ?? 'auto';
   page.settings = next.settings || {};
+  setStyles(page, next.styles);
   page.saved = saved;
   return page;
+}
+
+// Styles without the numbers at the end (as the firmware writes them); null when none is left.
+export function trimStyles(styles) {
+  const out = (styles || []).map(normalizeStyle);
+  while (out.length && out[out.length - 1] === 'number') out.pop();
+  return out.length ? out : null;
+}
+
+function withStyles(state, styles) {
+  const t = trimStyles(styles);
+  if (t) state.styles = t;
+  return state;
+}
+
+function setStyles(page, styles) {
+  const t = trimStyles(styles);
+  if (t) page.styles = t;
+  else delete page.styles;
+}
+
+// How slot `slot` draws its value; "number" when the page says nothing.
+export function slotStyle(page, slot) {
+  return normalizeStyle((page.styles || [])[slot]);
+}
+
+export function setSlotStyle(page, slot, style) {
+  const styles = (page.styles || []).slice();
+  while (styles.length <= slot) styles.push('number');
+  styles[slot] = normalizeStyle(style);
+  setStyles(page, styles);
+}
+
+// Every one of the `slotCount` slots in the same style.
+export function setAllStyles(page, style, slotCount) {
+  setStyles(page, new Array(slotCount).fill(normalizeStyle(style)));
+}
+
+// The style all `slotCount` slots share, or null when they differ.
+export function commonStyle(page, slotCount) {
+  const first = slotStyle(page, 0);
+  for (let i = 1; i < slotCount; i++) if (slotStyle(page, i) !== first) return null;
+  return first;
 }
 
 export function newPage(layoutId) {
@@ -132,6 +181,11 @@ export function setValueOverride(cfg, index, field, value) {
     const d = Number(value);
     if (value === '' || value === null || !Number.isFinite(d) || d < 0) delete v.decimals;
     else v.decimals = Math.min(6, Math.round(d));
+  } else if (field === 'gaugeMin' || field === 'gaugeMax') {
+    const text = String(value ?? '').trim().replace(',', '.');
+    const n = Number(text);
+    if (!text || !Number.isFinite(n)) delete v[field];
+    else v[field] = n;
   } else {
     const text = String(value ?? '').trim();
     if (text) v[field] = text;

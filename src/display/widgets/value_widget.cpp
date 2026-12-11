@@ -30,6 +30,15 @@ void ValueWidget::setup(DisplayDriver* display, Rect area, const char* label, co
     allocated_ = false;
     shared_ = false;
     target_ = nullptr;
+    gaugeStyle_ = dash::WidgetStyle::Number;
+    gauge_ = false;
+    zones_.clear();
+    dial_.deleteSprite();
+    dialOk_ = false;
+    fullRedraw_ = true;
+    shownNeedle_ = -1;
+    drawnNeedle_ = -1;
+    drawnText_[0] = '\0';
 }
 
 void ValueWidget::setBar(bool enabled, float min, float max) {
@@ -61,6 +70,7 @@ bool ValueWidget::setColors(uint16_t valueColor, uint16_t background) {
     if (valueColor == style_.valueColor && background == style_.background) return false;
     style_.valueColor = valueColor;
     style_.background = background;
+    dialOk_ = false;  // the dial's background (and an alert text's colour) changed
     return true;
 }
 
@@ -69,6 +79,7 @@ bool ValueWidget::setAlertText(const char* text) {
     if (std::strncmp(t, alertText_, sizeof alertText_ - 1) == 0) return false;
     std::strncpy(alertText_, t, sizeof alertText_ - 1);
     alertText_[sizeof alertText_ - 1] = '\0';
+    dialOk_ = false;  // the label is part of the dial
     return true;
 }
 
@@ -81,6 +92,10 @@ bool ValueWidget::allocate() {
     target_ = &sprite_;
     ox_ = 0;
     oy_ = 0;
+    dialOk_ = false;
+    fullRedraw_ = true;
+    // A gauge keeps its static part in PSRAM; without room it redraws all of it each time.
+    if (allocated_ && gauge_ && !display_->createSprite(dial_, area_.w, area_.h, true)) dial_.deleteSprite();
     if (allocated_) computeFontScale();
     return allocated_;
 }
@@ -88,6 +103,9 @@ bool ValueWidget::allocate() {
 bool ValueWidget::attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy) {
     if (canvas == nullptr || area_.empty()) return false;
     sprite_.deleteSprite();
+    dial_.deleteSprite();
+    dialOk_ = false;
+    fullRedraw_ = true;
     shared_ = true;
     target_ = canvas;
     ox_ = ox;
@@ -98,6 +116,10 @@ bool ValueWidget::attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy) {
 }
 
 void ValueWidget::computeFontScale() {
+    if (gauge_) {
+        computeGaugeScale();
+        return;
+    }
     lgfx::LGFX_Sprite& s = *target_;
     const int16_t labelH = int16_t(area_.h * style_.labelHeightFrac);
     const int16_t valueH = int16_t(area_.h - labelH - barHeight());
@@ -155,6 +177,10 @@ int16_t ValueWidget::drawUnit(int16_t x, int16_t baseline, uint16_t color, bool 
 
 void ValueWidget::draw(uint16_t canvasBackground) {
     if (!allocated_ || target_ == nullptr) return;
+    if (gauge_) {
+        drawGauge(canvasBackground);
+        return;
+    }
     lgfx::LGFX_Sprite& s = *target_;
     const char* text = shown_;
     const bool fresh = shownFresh_;
@@ -225,7 +251,7 @@ void ValueWidget::draw(uint16_t canvasBackground) {
     if (!shared_) display_->push(sprite_, area_);
 }
 
-bool ValueWidget::refresh(const dash::ValueReading& reading, bool force) {
+bool ValueWidget::refresh(const dash::ValueReading& reading, bool force, const dash::ValueReading* needle) {
     if (!allocated_) return false;
 
     char text[sizeof shown_];
@@ -241,19 +267,28 @@ bool ValueWidget::refresh(const dash::ValueReading& reading, bool force) {
     }
 
     const int16_t barPx = barPixels(reading);
-    if (!force && drawnOnce_ && fresh == shownFresh_ && barPx == shownBarPx_ &&
+    int16_t needlePos = -1;
+    if (gauge_) {
+        const dash::ValueReading& n = needle ? *needle : reading;
+        if (n.state == dash::ValueState::Fresh) {
+            needlePos = int16_t(std::lround(dash::gaugeFraction(n.value, scale_) * needleSteps_));
+        }
+    }
+    if (!force && drawnOnce_ && fresh == shownFresh_ && barPx == shownBarPx_ && needlePos == shownNeedle_ &&
         std::strcmp(text, shown_) == 0) {
         return false;
     }
     strlcpy(shown_, text, sizeof shown_);
     shownFresh_ = fresh;
     shownBarPx_ = barPx;
+    shownNeedle_ = needlePos;
+    if (force || !drawnOnce_) fullRedraw_ = true;
     drawnOnce_ = true;
     return true;
 }
 
-bool ValueWidget::update(const dash::ValueReading& reading, bool force) {
-    if (!refresh(reading, force)) return false;
+bool ValueWidget::update(const dash::ValueReading& reading, bool force, const dash::ValueReading* needle) {
+    if (!refresh(reading, force, needle)) return false;
     draw(style_.background);
     return true;
 }

@@ -45,9 +45,11 @@ std::string colorText(uint32_t rgb) {
     return s;
 }
 
-// "assign" and "settings" of a page or of a saved layout.
+constexpr size_t kMaxSlotStyles = 16;
+
+// "assign", "settings" and "styles" of a page or of a saved layout.
 void readLayoutState(JsonObjectConst o, bool& autoAssign, std::vector<std::string>& assign,
-                     LayoutSettings& settings) {
+                     LayoutSettings& settings, std::vector<WidgetStyle>& styles) {
     JsonVariantConst a = o["assign"];
     autoAssign = true;
     assign.clear();
@@ -65,6 +67,15 @@ void readLayoutState(JsonObjectConst o, bool& autoAssign, std::vector<std::strin
             settings.set(kv.key().c_str(), jsonNumber(v, 0));
         }
     }
+    // A style this firmware does not know (a newer one's) draws as a number.
+    styles.clear();
+    for (JsonVariantConst st : o["styles"].as<JsonArrayConst>()) {
+        if (styles.size() >= kMaxSlotStyles) break;
+        WidgetStyle style = WidgetStyle::Number;
+        widgetStyleFromName(st.as<const char*>(), style);
+        styles.push_back(style);
+    }
+    while (!styles.empty() && styles.back() == WidgetStyle::Number) styles.pop_back();
 }
 
 // "custom" of a page. Items that make no sense are dropped with a warning; positions are
@@ -74,6 +85,16 @@ bool jsonFlag(JsonVariantConst v, bool fallback) {
     if (v.is<bool>()) return v.as<bool>();
     if (v.is<double>()) return v.as<double>() != 0;
     return fallback;
+}
+
+// One end of a gauge scale: a finite number, or unset.
+void readGaugeEnd(JsonVariantConst v, bool& has, float& out) {
+    has = false;
+    if (!v.is<double>()) return;
+    const double d = jsonNumber(v, 0);
+    if (!std::isfinite(d) || std::fabs(d) > 1e9) return;
+    out = float(d);
+    has = true;
 }
 
 void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& where,
@@ -101,6 +122,7 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
             item.hour12 = jsonFlag(it["hour12"], false);
         } else if (std::strcmp(type, "value") == 0) {
             item.key = it["key"] | "";
+            widgetStyleFromName(it["style"] | "number", item.style);  // unknown: a number
         } else {
             ++dropped;  // a kind of a newer firmware
             continue;
@@ -152,6 +174,7 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
         it["w"] = item.rect.w;
         it["h"] = item.rect.h;
         if (item.type == CustomItemType::Value) {
+            if (item.style != WidgetStyle::Number) it["style"] = widgetStyleName(item.style);
             it["big"] = item.big;
             it["bar"] = item.bar;
             it["barMin"] = item.barMin;
@@ -164,7 +187,7 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
 }
 
 void writeLayoutState(JsonObject o, bool autoAssign, const std::vector<std::string>& assign,
-                      const LayoutSettings& settings) {
+                      const LayoutSettings& settings, const std::vector<WidgetStyle>& styles) {
     if (autoAssign) {
         o["assign"] = "auto";
     } else {
@@ -173,6 +196,12 @@ void writeLayoutState(JsonObject o, bool autoAssign, const std::vector<std::stri
     }
     JsonObject s = o["settings"].to<JsonObject>();
     for (const auto& kv : settings.items()) s[kv.first] = kv.second;
+    size_t n = styles.size();
+    while (n > 0 && styles[n - 1] == WidgetStyle::Number) --n;
+    if (n > 0) {
+        JsonArray a = o["styles"].to<JsonArray>();
+        for (size_t i = 0; i < n; ++i) a.add(widgetStyleName(styles[i]));
+    }
 }
 
 }  // namespace
@@ -188,6 +217,7 @@ void PageConfig::switchLayout(const std::string& id) {
     current.autoAssign = autoAssign;
     current.assign = assign;
     current.settings = settings;
+    current.styles = styles;
 
     LayoutState next;
     next.layout = id;
@@ -210,6 +240,7 @@ void PageConfig::switchLayout(const std::string& id) {
     autoAssign = next.autoAssign;
     assign = next.assign;
     settings = next.settings;
+    styles = next.styles;
 }
 
 double LayoutSettings::get(const std::string& key, double fallback) const {
@@ -309,6 +340,12 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             v.unit = o["unit"] | "";
             int d = o["decimals"] | -1;
             v.decimals = int8_t(d < -1 ? -1 : (d > 6 ? 6 : d));
+            readGaugeEnd(o["gaugeMin"], v.hasGaugeMin, v.gaugeMin);
+            readGaugeEnd(o["gaugeMax"], v.hasGaugeMax, v.gaugeMax);
+            if (v.hasGaugeMin && v.hasGaugeMax && !(v.gaugeMin < v.gaugeMax)) {
+                warnings.push_back("display.json: the gauge scale of " + v.key + " must end above its start; the default applies");
+                v.hasGaugeMin = v.hasGaugeMax = false;
+            }
             for (JsonObjectConst a : o["alerts"].as<JsonArrayConst>()) {
                 if (v.alerts.size() >= kMaxAlertsPerValue) {
                     warnings.push_back("display.json: " + v.key + " has more than " +
@@ -359,12 +396,12 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             PageConfig p;
             p.layout = o["layout"] | "big1small4";
             if (p.layout.empty()) p.layout = "big1small4";
-            readLayoutState(o, p.autoAssign, p.assign, p.settings);
+            readLayoutState(o, p.autoAssign, p.assign, p.settings, p.styles);
             for (JsonPairConst kv : o["saved"].as<JsonObjectConst>()) {
                 if (kv.key() == p.layout.c_str() || !kv.value().is<JsonObjectConst>()) continue;
                 LayoutState st;
                 st.layout = kv.key().c_str();
-                readLayoutState(kv.value().as<JsonObjectConst>(), st.autoAssign, st.assign, st.settings);
+                readLayoutState(kv.value().as<JsonObjectConst>(), st.autoAssign, st.assign, st.settings, st.styles);
                 p.saved.push_back(st);
             }
             if (o["custom"].is<JsonObjectConst>()) {
@@ -414,7 +451,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         uint32_t* dst;
     } colors[] = {{"background", &cfg.theme.background}, {"value", &cfg.theme.value},
                   {"label", &cfg.theme.label},           {"unit", &cfg.theme.unit},
-                  {"bar", &cfg.theme.bar}};
+                  {"bar", &cfg.theme.bar},               {"needle", &cfg.theme.needle}};
     for (const auto& c : colors) {
         JsonVariantConst v = theme[c.key];
         if (v.isNull()) continue;
@@ -466,6 +503,8 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         if (!v.label.empty()) o["label"] = v.label;
         if (!v.unit.empty()) o["unit"] = v.unit;
         if (v.decimals >= 0) o["decimals"] = v.decimals;
+        if (v.hasGaugeMin) o["gaugeMin"] = v.gaugeMin;
+        if (v.hasGaugeMax) o["gaugeMax"] = v.gaugeMax;
         if (!v.alerts.empty()) {
             JsonArray alerts = o["alerts"].to<JsonArray>();
             for (const AlertRule& r : v.alerts) {
@@ -483,13 +522,13 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     for (const PageConfig& p : cfg.pages) {
         JsonObject o = pages.add<JsonObject>();
         o["layout"] = p.layout;
-        writeLayoutState(o, p.autoAssign, p.assign, p.settings);
+        writeLayoutState(o, p.autoAssign, p.assign, p.settings, p.styles);
         if (!p.saved.empty()) {
             JsonObject saved = o["saved"].to<JsonObject>();
             for (const LayoutState& st : p.saved) {
                 if (st.layout.empty() || st.layout == p.layout) continue;
                 writeLayoutState(saved[st.layout].to<JsonObject>(), st.autoAssign, st.assign,
-                                 st.settings);
+                                 st.settings, st.styles);
             }
         }
         if (p.custom.isSet() || !p.custom.items.empty()) writeCustomLayout(o["custom"].to<JsonObject>(), p.custom);
@@ -503,6 +542,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     theme["label"] = colorText(cfg.theme.label);
     theme["unit"] = colorText(cfg.theme.unit);
     theme["bar"] = colorText(cfg.theme.bar);
+    theme["needle"] = colorText(cfg.theme.needle);
     JsonObject shift = doc["shiftLight"].to<JsonObject>();
     shift["enabled"] = cfg.shiftLight.enabled;
     shift["rpm"] = cfg.shiftLight.rpm;

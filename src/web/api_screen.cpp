@@ -13,6 +13,7 @@
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "dashcore/channels.h"
+#include "dashcore/gauge.h"
 #include "dashcore/layout.h"
 #include "dashcore/nav.h"
 #include "dashcore/shift_light.h"
@@ -109,6 +110,9 @@ esp_err_t getCatalog(httpd_req_t* req) {
             o["min"] = e.rangeMin;
             o["max"] = e.rangeMax;
         }
+        const dash::GaugeScale scale = dash::defaultGaugeScale(e);  // before display.json's overrides
+        o["gaugeMin"] = scale.min;
+        o["gaugeMax"] = scale.max;
         if (!e.signal.signal.empty()) {  // lets the page find bit names in signals.json
             o["msg"] = e.signal.msg;
             o["ext"] = e.signal.ext;
@@ -209,6 +213,7 @@ JsonDocument customPreview(const dash::PageConfig& page, const dash::ScreenConfi
         o["name"] = "item" + std::to_string(i + 1);
         o["item"] = i;
         o["kind"] = item.big ? "big" : "value";
+        o["style"] = dash::widgetStyleName(item.style);
         if (!rects[i].empty()) putRect(o["rect"].to<JsonObject>(), rects[i]);
         o["key"] = item.key;
         if (assigned[i].slot >= 0) {
@@ -264,6 +269,7 @@ esp_err_t postPreview(httpd_req_t* req) {
         JsonObject o = slots.add<JsonObject>();
         o["name"] = meta.slots[i].name;
         o["kind"] = kindName(meta.slots[i].kind);
+        o["style"] = dash::widgetStyleName(page.styleOf(i));
         if (i < p.slots.size() && !p.slots[i].empty()) putRect(o["rect"].to<JsonObject>(), p.slots[i]);
         if (i < assigned.size() && assigned[i].slot >= 0) {
             const dash::ValueDisplay d = dash::displayFor(assigned[i], cfg, rt->profile.catalog);

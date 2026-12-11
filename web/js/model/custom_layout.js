@@ -7,6 +7,8 @@
 //  - free: any position and size, items may overlap (later items are drawn on top).
 // The firmware draws what is stored either way (lib/dashcore custom_layout.h).
 
+import { normalizeStyle } from './gauge.js';
+
 export const CUSTOM_ID = 'custom';
 export const MAX_ITEMS = 12;          // as the firmware (kMaxCustomItems)
 export const GRID = 24;               // easy mode: grid lines per side
@@ -34,8 +36,9 @@ export function normalizeItem(it) {
   if (it.type === 'clock') return { type: 'clock', ...rect, seconds: !!it.seconds, hour12: !!it.hour12 };
   const barMin = Number(it.barMin);
   const barMax = Number(it.barMax);
+  const style = normalizeStyle(it.style);
   return {
-    type: 'value', key: String(it.key || ''), ...rect, big: !!it.big, bar: !!it.bar,
+    type: 'value', key: String(it.key || ''), ...rect, ...(style === 'number' ? {} : { style }), big: !!it.big, bar: !!it.bar,
     barMin: Number.isFinite(barMin) ? barMin : 0, barMax: Number.isFinite(barMax) ? barMax : 7500,
   };
 }
@@ -218,7 +221,7 @@ export function fromPreview(preview, page, screen) {
     if (!s.rect || !s.key) continue;
     const big = s.kind === 'big';
     c.items.push(normalizeItem({
-      type: 'value', key: s.key, ...s.rect, big,
+      type: 'value', key: s.key, ...s.rect, big, style: s.style,
       bar: big && (settings.bigBar === undefined ? true : !!settings.bigBar),
       barMin: settings.barMin ?? 0, barMax: settings.barMax ?? 7500,
     }));

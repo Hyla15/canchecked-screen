@@ -181,13 +181,15 @@ ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
     d.label = e.label;
     d.unit = e.unit;
     d.decimals = e.decimals;
+    const ScreenValue* v = nullptr;
     if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
-        const ScreenValue& v = screen.values[size_t(a.screenValue)];
-        if (!v.label.empty()) d.label = v.label;
-        if (!v.unit.empty()) d.unit = v.unit;
-        if (v.decimals >= 0) d.decimals = uint8_t(v.decimals);
+        v = &screen.values[size_t(a.screenValue)];
+        if (!v->label.empty()) d.label = v->label;
+        if (!v->unit.empty()) d.unit = v->unit;
+        if (v->decimals >= 0) d.decimals = uint8_t(v->decimals);
     }
     d.sample = makeSample(e, d.decimals);
+    d.scale = gaugeScaleFor(e, v);
     return d;
 }
 

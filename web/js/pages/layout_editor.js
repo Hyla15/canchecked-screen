@@ -9,6 +9,8 @@
 import { ask, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import { clockText } from '../model/clock.js';
 import { dotColor } from '../model/shift_light.js';
+import { STYLES, hasDial } from '../model/gauge.js';
+import { gaugeSvg } from './gauge_svg.js';
 import {
   MAX_ITEMS, clampFree, cell, defaultRect, fitsEasy, freeSpot, gridLines, hasClock, hasProblems, hasStatus,
   lower, minSize, moved, nearestFit, normalizeItem, problems, raise, resized, tidyForEasy,
@@ -18,8 +20,11 @@ const CORNERS = ['nw', 'ne', 'sw', 'se'];
 const TAP_PX = 4;      // canvas pixels a pointer may move and still count as a tap
 const UNDO_MAX = 30;
 
-// `clockStatus()`: a promise of GET /api/time, for the clock's panel.
-export function createLayoutEditor({ screen, toast, onChange, describe, values, clockStatus, shiftLights = () => null }) {
+// `clockStatus()`: a promise of GET /api/time, for the clock's panel. `gauge(key)`: the
+// scale, zones and needle colour of a value's dial ({ scale, zones, needle }).
+export function createLayoutEditor({
+  screen, toast, onChange, describe, values, clockStatus, shiftLights = () => null, gauge = () => null,
+}) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
   // scales them to the screen it has.
   let W = screen.w;
@@ -34,7 +39,7 @@ export function createLayoutEditor({ screen, toast, onChange, describe, values, 
   const svgEl = svg('svg', { class: 'preview editor', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Your page: drag to move, drag a corner to resize' });
   const outsideNote = h('div', { class: 'drop-out', hidden: true }, 'Release to remove');
   const stage = h('div', { class: 'editor-stage' }, svgEl, outsideNote);
-  const toolbar = h('div', { class: 'row between' });
+  const toolbar = h('div', { class: 'row between editor-toolbar' });
   const help = h('p', { class: 'small muted' });
   const palette = h('div', { class: 'palette' });
   const panel = h('div', { class: 'stack' });
@@ -314,7 +319,10 @@ export function createLayoutEditor({ screen, toast, onChange, describe, values, 
       kids.push(svg('text', { class: 'clock-text', 'data-clock': i, x: r.x + r.w / 2, y: r.y + r.h / 2, style: `font-size:${size}px` }, text));
     } else {
       const d = describe(it.key);
-      kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available ? '' : ' missing'} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      const look = hasDial(it.style) ? gauge(it.key) : null;
+      const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals }) : null;
+      kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available ? '' : ' missing'}${dial ? ' dial' : ''} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      if (dial) return svg('g', { 'data-item': i, class: 'item' }, kids, dial);
       const size = textSize(r, big);
       const barH = it.bar ? Math.max(6, r.h * 0.1) : 0;
       const cy = r.y + (r.h - barH) / 2;
@@ -502,9 +510,18 @@ export function createLayoutEditor({ screen, toast, onChange, describe, values, 
       }, opts.map((o) => h('option', { value: o.key, selected: o.key === it.key }, o.label)),
       opts.some((o) => o.key === it.key) ? null : h('option', { value: it.key, selected: true }, `${describe(it.key).label} (off in the value list)`));
       parts.push(field('Value', sel));
-      parts.push(switchRow('Big number', it.big, (on) => edit(() => { it.big = on; }), 'Larger digits, never slowed down by the refresh speed.'));
-      parts.push(switchRow('Bar', it.bar, (on) => edit(() => { it.bar = on; }), 'A bar along the bottom that fills from start to end.'));
-      if (it.bar) {
+      const style = it.style || 'number';
+      parts.push(h('div', { class: 'field' }, h('span', null, 'Show as'),
+        segmented(STYLES, style, (v) => edit(() => { if (v === 'number') delete it.style; else it.style = v; })),
+        hasDial(style) ? h('div', { class: 'small muted', style: { marginTop: '4px' } },
+          `An analog gauge with a needle${style === 'both' ? ' and the number in it' : ''}. Its scale is set per value in the value list below; alert limits colour it. Too small for a dial, the screen shows the number.`) : null));
+      if (style !== 'gauge') {
+        parts.push(switchRow('Big number', it.big, (on) => edit(() => { it.big = on; }), 'Larger digits, never slowed down by the refresh speed.'));
+      }
+      if (style === 'number') {
+        parts.push(switchRow('Bar', it.bar, (on) => edit(() => { it.bar = on; }), 'A bar along the bottom that fills from start to end.'));
+      }
+      if (it.bar && style === 'number') {
         parts.push(h('div', { class: 'grid2' },
           numberInput('Bar start', it.barMin, (v) => edit(() => { it.barMin = v; }), 'any'),
           numberInput('Bar end', it.barMax, (v) => edit(() => { it.barMax = v; }), 'any')));

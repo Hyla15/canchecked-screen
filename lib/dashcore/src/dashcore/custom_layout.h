@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "viewport.h"
+#include "widget_style.h"
 
 // A page the user lays out by hand (layout id "custom"): values, the CAN status line and
 // a clock placed anywhere, in any size. The web page edits it in two modes:
@@ -27,7 +28,8 @@ struct CustomItem {
     std::string key;         // Value: what it shows ("rpm", "768:RPM", ...)
     Rect rect;               // in the canvas of the CustomLayout
     bool big = false;        // big-number style: larger digits, never slowed down
-    bool bar = false;        // bar along the bottom, from barMin to barMax
+    WidgetStyle style = WidgetStyle::Number;  // Value: digits, a gauge, or both
+    bool bar = false;        // bar along the bottom, from barMin to barMax (Number style only)
     float barMin = 0.0f;
     float barMax = 7500.0f;
     bool seconds = false;    // Clock: "14:05:09" instead of "14:05"
@@ -35,7 +37,7 @@ struct CustomItem {
 
     bool operator==(const CustomItem& o) const {
         return type == o.type && key == o.key && rect.x == o.rect.x && rect.y == o.rect.y &&
-               rect.w == o.rect.w && rect.h == o.rect.h && big == o.big && bar == o.bar &&
+               rect.w == o.rect.w && rect.h == o.rect.h && big == o.big && style == o.style && bar == o.bar &&
                barMin == o.barMin && barMax == o.barMax && seconds == o.seconds && hour12 == o.hour12;
     }
 };

@@ -102,7 +102,7 @@ details.card[open] > summary { margin-bottom: 12px; }
 .stack > * + * { margin-top: 12px; }
 
 label.field { display: block; }
-label.field > span { display: block; font-size: 0.875rem; color: var(--muted); margin-bottom: 6px; }
+label.field > span, div.field > span { display: block; font-size: 0.875rem; color: var(--muted); margin-bottom: 6px; }
 input[type="text"], input[type="password"], input[type="number"], input[type="search"], select {
   width: 100%; min-height: var(--tap);
   padding: 10px 12px;
@@ -241,6 +241,19 @@ button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
 .preview text { fill: var(--text); font: 600 26px system-ui, sans-serif; text-anchor: middle; dominant-baseline: middle; }
 .preview text.unit { fill: var(--muted); font-weight: 400; font-size: 20px; }
 .preview .shift-dot { stroke: #000; stroke-width: 2; pointer-events: none; }
+.preview .slot.dial { fill: #0d1520; }
+.preview .gauge { pointer-events: none; }
+.preview .gauge-zone { fill: none; }
+.preview .gauge-edge { fill: none; stroke: #808080; }
+.preview .gauge-tick { stroke: #bdbdbd; stroke-linecap: round; }
+.preview .gauge-tick.minor { stroke: #808080; }
+.preview text.gauge-num { fill: #bdbdbd; font-weight: 500; }
+.preview text.gauge-label { fill: #a0a0a0; font-weight: 500; }
+.preview text.gauge-digits { font-weight: 700; font-variant-numeric: tabular-nums; }
+.preview .gauge-needle { stroke-linecap: round; }
+.slot-row { flex-wrap: nowrap; }
+.slot-row select.grow { flex: 1 1 auto; width: auto; min-width: 0; }
+.slot-row .style-select { flex: 0 1 auto; width: auto; max-width: 48%; }
 .preview.editor .shift-guide { opacity: 0.6; pointer-events: none; }
 .shift-legend { width: 100%; max-width: 280px; height: auto; display: block; }
 .shift-step.green { color: #3ddc5a; }
@@ -251,8 +264,8 @@ button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
 .startup-screen { width: 200px; height: 200px; border-radius: 50%; overflow: hidden; background: #000; display: flex; align-items: center; justify-content: center; }
 .startup-preview { display: block; }  /* size and sharpness per animation, set by display.js */
 /* Layout editor (Display, "Your own") */
-.layout-editor .segmented { flex: 1; max-width: 300px; }
-.layout-editor .segmented button { white-space: nowrap; padding: 0 10px; }
+.editor-toolbar .segmented { flex: 1; max-width: 300px; }
+.editor-toolbar .segmented button { white-space: nowrap; padding: 0 10px; }
 .editor-stage { position: relative; max-width: 360px; width: 100%; margin: 0 auto; }
 .preview.editor { touch-action: none; user-select: none; -webkit-user-select: none; }
 .preview.editor .item { cursor: grab; }

@@ -26,6 +26,10 @@
 // The shift lights (display.json "shiftLight") are dots along the top edge, on every page.
 // A dot that overlaps a widget joins its group and is drawn on top of it; a dot that is off
 // draws nothing, so it hides nothing.
+//
+// A value whose place has the style "gauge" or "both" (a page's "styles", a custom item's
+// "style") is an analog dial: its needle follows the raw reading every frame, its digits the
+// averaged one, and the value's above/below alert limits colour its scale.
 class LayoutEngine {
 public:
     bool begin(DisplayDriver& display);
@@ -79,7 +83,7 @@ private:
     void addShiftLights(int16_t dx, int16_t dy, std::vector<Rect>& rects, std::vector<int>& members);
     bool compose(const std::vector<Rect>& rects, const std::vector<int>& members);
     Item* addItem(const dash::AssignedValue& a, const Rect& r, dash::WidgetKind kind, bool bar,
-                  float barMin, float barMax);
+                  float barMin, float barMax, dash::WidgetStyle drawAs);
     void drawGroups();
     void updateStatus(uint32_t nowMs, bool force);
     void updateClock(bool force);
