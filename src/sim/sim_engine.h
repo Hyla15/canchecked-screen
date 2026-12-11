@@ -15,11 +15,14 @@
 
 namespace sim {
 
-// The simulator's state: which ECU it plays, on which bus, and its schedule. The transmit
-// task calls tick() every millisecond; the console changes settings in between. Both go
-// through one mutex. Every change that is kept is saved to NVS.
+// The simulator's state: which ECU it plays, in which scenario, on which bus, with which
+// faults. The transmit task calls tick() every millisecond; the console and the BOOT button
+// change things in between. Both go through one mutex. Every change that is kept is saved to
+// NVS.
 class Engine {
 public:
+    enum class Led : uint8_t { Off, Blink, On };
+
     explicit Engine(SimCan& can) : can_(can) {}
 
     void begin(const Settings& s, uint32_t nowMs);
@@ -27,17 +30,33 @@ public:
 
     // Console commands: false with the reason in `why` when refused.
     bool setEcu(const char* id, std::string& why);
+    bool setScenario(const char* name, std::string& why);
+    const char* nextScenario();  // the BOOT button; returns the new scenario's name
+    bool setFixed(const char* channel, const char* value, std::string& why);
+    bool setRate(const char* id, const char* hz, std::string& why);
+    bool skip(const char* id, std::string& why);  // an ID, or "none"
+    void setNoise(bool on);
     bool setBitrate(uint32_t bitrate, std::string& why);
+    void setNeedAck(bool on);
     bool setPins(int tx, int rx, std::string& why);
+    bool setLedPin(int pin, std::string& why);  // -1: off
     void setRunning(bool on);
 
     std::string statusText();
+    std::string valuesText();
+    std::string ratesText();
     std::string ecuList();
+
+    Led led(uint32_t nowMs);
+    int ledPin();
 
 private:
     void startCanLocked();
     void useEcuLocked(uint8_t index, uint32_t nowMs);
+    void updateSkipLocked();
+    int findMessageLocked(const char* idText, std::string& why) const;
     double busLoadLocked() const;
+    std::string idText(uint32_t id, bool ext) const;
 
     SimCan& can_;
     std::mutex mu_;
@@ -45,16 +64,25 @@ private:
     const dash::sim::SimEcu* ecu_ = nullptr;
     dash::sim::FrameBuilder builder_;
     dash::sim::Schedule schedule_;
-    std::vector<uint16_t> periods_;  // per message of the ECU
+    std::vector<uint16_t> periods_;  // per message of the ECU; `rate` changes them
+    std::vector<bool> skipped_;      // per message of the ECU, from settings_.skip
     dash::sim::Scenario scenario_ = dash::sim::Scenario::Drive;
     uint32_t scenarioStartMs_ = 0;
-    std::string canProblem_;  // why CAN did not start, for status
+    double fixed_[dash::kChannelCount];  // `set` values; NaN = not set
+    std::string canProblem_;             // why CAN did not start, for status
+
+    // Noise: a few IDs that are not in the ECU's DBC, at 5 Hz each.
+    std::vector<uint32_t> noiseIds_;  // bit 31 set for an extended one
+    dash::sim::Schedule noiseSchedule_;
+    uint32_t noiseCount_ = 0;
 
     uint32_t rateSinceMs_ = 0;  // frames per second, counted over the last second
     uint32_t rateSent_ = 0;
     uint32_t rateAckErrors_ = 0;
+    uint32_t rateBusErrors_ = 0;
     uint32_t framesPerSecond_ = 0;
     uint32_t ackErrorsPerSecond_ = 0;
+    uint32_t busErrorsPerSecond_ = 0;
 };
 
 }  // namespace sim
