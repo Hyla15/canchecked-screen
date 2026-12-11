@@ -1,0 +1,81 @@
+#pragma once
+
+#include <esp_twai.h>
+#include <esp_twai_onchip.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+#include "dashcore/can_frame.h"
+
+namespace sim {
+
+// The simulator's TWAI node (ESP-IDF 5.5 node driver): sends frames without waiting and
+// counts what becomes of them. Only the simulator transmits; the dashboard never does.
+class SimCan {
+public:
+    enum class State : uint8_t { Stopped, Active, Warning, Passive, BusOff };
+
+    struct Counters {
+        uint32_t sent = 0;       // frames that went out (acknowledged, or in self-test mode)
+        uint32_t failed = 0;     // frames that did not: no ACK, or a bus error
+        uint32_t queueFull = 0;  // frames not sent because the transmit queue was full
+        uint32_t ackErrors = 0;
+        uint32_t busErrors = 0;  // every error the controller reported, ACK errors included
+        uint32_t busOffs = 0;
+    };
+
+    // `selfTest`: frames need no ACK (the controller's self-test mode), as on a car bus
+    // where other nodes acknowledge. Otherwise a frame needs the dashboard's ACK.
+    bool start(int txPin, int rxPin, uint32_t bitrate, bool selfTest);
+    void stop();
+    bool running() const { return node_ != nullptr; }
+
+    // Queues one frame without waiting; false when it could not be queued.
+    bool send(const dash::CanFrame& f);
+
+    // Call regularly from a task: starts the recovery after a bus-off, and frees transmit
+    // slots the driver is done with when it reported nothing back for a while.
+    void poll(uint32_t nowMs);
+
+    State state() const;
+    bool errorCounters(uint16_t& tec, uint16_t& rec) const;
+    Counters counters() const;
+    uint32_t lastTxMs() const { return lastTxMs_.load(); }  // millis() of the last frame sent
+
+private:
+    static bool onTxDone(twai_node_handle_t, const twai_tx_done_event_data_t* e, void* ctx);
+    static bool onError(twai_node_handle_t, const twai_error_event_data_t* e, void* ctx);
+    static bool onStateChange(twai_node_handle_t, const twai_state_change_event_data_t* e, void* ctx);
+
+    // The driver keeps a pointer to a queued frame and its data until it has gone out, so
+    // each frame waits in a slot of its own until "tx done" frees it.
+    static constexpr size_t kQueueDepth = 8;
+    static constexpr size_t kSlots = kQueueDepth + 4;
+    struct Slot {
+        twai_frame_t frame;
+        uint8_t data[8];
+    };
+
+    Slot slots_[kSlots] = {};
+    std::atomic<bool> busy_[kSlots] = {};
+    size_t nextSlot_ = 0;
+
+    twai_node_handle_t node_ = nullptr;
+    std::atomic<uint8_t> state_{uint8_t(State::Stopped)};
+    std::atomic<bool> recovering_{false};
+    std::atomic<uint32_t> lastDoneMs_{0};
+    std::atomic<uint32_t> lastTxMs_{0};
+
+    std::atomic<uint32_t> sent_{0};
+    std::atomic<uint32_t> failed_{0};
+    std::atomic<uint32_t> queueFull_{0};
+    std::atomic<uint32_t> ackErrors_{0};
+    std::atomic<uint32_t> busErrors_{0};
+    std::atomic<uint32_t> busOffs_{0};
+};
+
+const char* stateName(SimCan::State s);
+
+}  // namespace sim
