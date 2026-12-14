@@ -4,7 +4,8 @@
 
 import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../dbc/parser.js';
 import { autoMap } from './automap.js';
-import { PROFILE_SCHEMA, sha256Hex } from './build.js';
+import { PROFILE_SCHEMA } from './build.js';
+import { sha256Hex } from './sha256.js';
 import { buildMapping, emptyMapping, normalizeMapping } from './mapping.js';
 
 export const EXPORT_FORMAT = 'canchecked-profile';
@@ -96,7 +97,7 @@ export async function makeProfileJson({ id, name, source = null, can = null, cre
     out.source = {
       fileName: source.fileName,
       size: source.bytes.length,
-      sha256: await sha256Hex(source.bytes),
+      sha256: sha256Hex(source.bytes),
       version: cleanVersion(source.version),
     };
   }
