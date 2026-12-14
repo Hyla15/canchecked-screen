@@ -250,3 +250,11 @@ test('CAN data of another ECU is not used to decide', () => {
   assert.equal(autoMap(me14, { frames: framesFor(me14) }).busMismatch, false);
   assert.equal(autoMap(me14).busMismatch, false);
 });
+
+test('summarize says why the names alone decided: no CAN data, or the CAN data of another ECU', async () => {
+  const { summarize } = await import('../../web/js/profile/automap.js');
+  assert.equal(summarize(autoMap(me14, { frames: framesFor(me14) })).namesOnly, '');
+  assert.match(summarize(autoMap(me14)).namesOnly, /^There was no CAN data/);
+  const other = [{ id: 0x600, ext: false, dlc: 8, data: '0000000000000000', n: 10 }];
+  assert.match(summarize(autoMap(me14, { frames: other })).namesOnly, /none of it is a message of this DBC/);
+});

@@ -166,11 +166,7 @@ export async function mount(view, ctx) {
   function newProfileResult(name, auto, res, warnings, added) {
     const sum = summarize(auto);
     const lines = [sum.headline + '.'];
-    if (auto.busMismatch) {
-      lines.push('There is CAN data, but none of it is a message of this DBC. Is it the DBC of the ECU on this bus? The signals were chosen by their names only.');
-    } else if (!auto.live) {
-      lines.push('There was no CAN data, so the signals were chosen by their names only. Check the values on the Live tab with the ignition on.');
-    }
+    if (sum.namesOnly) lines.push(auto.busMismatch ? sum.namesOnly : `${sum.namesOnly} Check the values on the Live tab with the ignition on.`);
     if (added.length) lines.push(`Added to the screen's value list: ${added.map((c) => channelById(c).label).join(', ')}.`);
     lines.push(...loadedLines(res));
     const mappedRows = auto.found.map((f) => {

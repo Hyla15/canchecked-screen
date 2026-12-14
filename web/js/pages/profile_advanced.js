@@ -521,7 +521,8 @@ export function createAdvanced(host, ctx, { onSaved }) {
     const base = { ...st.draft.mapping, channels: {}, snapshot: {} };
     st.draft.mapping = buildMapping(st.loaded.signals, r.channels, { auto: true, base });
     edited();
-    toast(`${summarize(r).headline}.${r.live ? '' : ' There was no CAN data, so the names decided.'} Save to use it.`, 'info', 7000);
+    const sum = summarize(r);
+    toast(`${sum.headline}.${sum.namesOnly ? ` ${sum.namesOnly}` : ''} Save to use it.`, 'info', sum.namesOnly ? 10000 : 7000);
   }
 
   // ---- save --------------------------------------------------------------------------
