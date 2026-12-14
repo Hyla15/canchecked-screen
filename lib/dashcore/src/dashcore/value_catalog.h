@@ -52,6 +52,9 @@ struct CatalogEntry {
     float rangeMax = 0;
 };
 
+// A channel's label, unit, decimals and plausible range (dashcore/channels.h) into `e`.
+void describeChannel(CatalogEntry& e, Channel ch);
+
 // Slot directory of the active profile. The index of an entry is its value-table slot.
 class ValueCatalog {
 public:

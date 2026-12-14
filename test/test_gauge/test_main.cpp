@@ -20,6 +20,8 @@
 #include <dashcore/gauge_design.h>
 #include <dashcore/widget_style.h>
 
+#include "../support/repo_file.h"
+
 using namespace dash;
 
 void setUp() {}
@@ -31,9 +33,7 @@ CatalogEntry channelEntry(Channel ch) {
     CatalogEntry e;
     e.source = ValueSource::ofChannel(ch);
     e.available = true;
-    e.hasRange = true;
-    e.rangeMin = channelInfo(ch).plausibleMin;
-    e.rangeMax = channelInfo(ch).plausibleMax;
+    describeChannel(e, ch);
     return e;
 }
 
@@ -41,30 +41,7 @@ bool inside(const Rect& r, int16_t w, int16_t h) {
     return !r.empty() && r.x >= 0 && r.y >= 0 && r.right() <= w && r.bottom() <= h;
 }
 
-std::string dirOf(const std::string& path) {
-    size_t p = path.find_last_of("/\\");
-    return p == std::string::npos ? std::string(".") : path.substr(0, p);
-}
-
-// Reads a file relative to the repository root, whatever the working directory is.
-std::string readRepoFile(const char* rel) {
-    const std::string here = dirOf(__FILE__);
-    const std::string candidates[] = {rel, std::string("../") + rel, std::string("../../") + rel,
-                                      here + "/../../" + rel};
-    for (const std::string& path : candidates) {
-        FILE* f = std::fopen(path.c_str(), "rb");
-        if (f == nullptr) continue;
-        std::string out;
-        char buf[4096];
-        size_t n;
-        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
-        std::fclose(f);
-        return out;
-    }
-    const std::string msg = std::string("cannot open ") + rel;
-    TEST_FAIL_MESSAGE(msg.c_str());
-    return "";
-}
+using testsupport::readRepoFile;
 
 bool sameRect(const Rect& a, const Rect& b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
 

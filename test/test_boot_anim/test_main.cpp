@@ -12,6 +12,8 @@
 #include <dashcore/boot_anim.h>
 #include <dashcore/screen_config.h>
 
+#include "../support/repo_file.h"
+
 using namespace dash;
 
 void setUp() {}
@@ -52,29 +54,7 @@ std::vector<uint16_t> pixels(const BootAnim& a, uint16_t frame, bool* ok = nullp
     return px;
 }
 
-std::string dirOf(const std::string& path) {
-    size_t p = path.find_last_of("/\\");
-    return p == std::string::npos ? std::string(".") : path.substr(0, p);
-}
-
-std::vector<uint8_t> readRepoFile(const char* rel) {
-    const std::string here = dirOf(__FILE__);
-    const std::string candidates[] = {rel, std::string("../") + rel, std::string("../../") + rel,
-                                      here + "/../../" + rel};
-    for (const std::string& path : candidates) {
-        FILE* f = std::fopen(path.c_str(), "rb");
-        if (f == nullptr) continue;
-        std::vector<uint8_t> out;
-        uint8_t buf[4096];
-        size_t n;
-        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.insert(out.end(), buf, buf + n);
-        std::fclose(f);
-        return out;
-    }
-    std::string msg = std::string("cannot open ") + rel;
-    TEST_FAIL_MESSAGE(msg.c_str());
-    return {};
-}
+using testsupport::readRepoBytes;
 
 bool parses(const std::vector<uint8_t>& data, std::string* errOut = nullptr) {
     BootAnim a;
@@ -218,7 +198,7 @@ void test_the_animals() {
         TEST_ASSERT_TRUE(startupAnimationFromName(name, which));
         TEST_ASSERT_EQUAL_STRING(name, startupAnimationName(which));
         const std::string path = std::string("assets/boot/") + name + ".anim";
-        const std::vector<uint8_t> data = readRepoFile(path.c_str());
+        const std::vector<uint8_t> data = readRepoBytes(path);
         checkAnimal(data);
     }
     StartupAnimation which = StartupAnimation::Raccoon;

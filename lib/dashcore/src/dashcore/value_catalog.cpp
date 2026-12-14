@@ -41,6 +41,16 @@ bool ValueSource::fromKey(const std::string& key, ValueSource& out) {
     return true;
 }
 
+void describeChannel(CatalogEntry& e, Channel ch) {
+    const ChannelInfo& info = channelInfo(ch);
+    e.label = info.label;
+    e.unit = info.unit;
+    e.decimals = info.decimals;
+    e.hasRange = true;
+    e.rangeMin = info.plausibleMin;
+    e.rangeMax = info.plausibleMax;
+}
+
 int ValueCatalog::find(const ValueSource& src) const {
     for (size_t i = 0; i < entries_.size(); ++i) {
         if (entries_[i].source == src) return int(i);
@@ -122,13 +132,7 @@ bool buildRuntime(const ProfileMapping& mapping, ByteSource& signalsJson,
         }
 
         if (e.source.kind == ValueSource::Kind::Channel) {
-            const ChannelInfo& info = channelInfo(e.source.channel);
-            e.label = info.label;
-            e.unit = info.unit;
-            e.decimals = info.decimals;
-            e.hasRange = true;
-            e.rangeMin = info.plausibleMin;
-            e.rangeMax = info.plausibleMax;
+            describeChannel(e, e.source.channel);
         } else {
             e.label = e.source.ref.signal;
         }

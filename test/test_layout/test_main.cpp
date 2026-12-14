@@ -72,13 +72,7 @@ ValueCatalog catalogWith(const std::vector<Channel>& channels) {
         CatalogEntry e;
         e.source = ValueSource::ofChannel(ch);
         e.available = true;
-        const ChannelInfo& info = channelInfo(ch);
-        e.label = info.label;
-        e.unit = info.unit;
-        e.decimals = info.decimals;
-        e.hasRange = true;
-        e.rangeMin = info.plausibleMin;
-        e.rangeMax = info.plausibleMax;
+        describeChannel(e, ch);
         c.mutableEntries().push_back(e);
     }
     return c;
