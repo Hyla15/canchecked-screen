@@ -1,0 +1,112 @@
+#pragma once
+
+// CAN bus errors as the TWAI controller reports them, for the dashboard and the simulator.
+//
+// The ESP-IDF 5.5 node driver only says bit, form, stuff or ACK, and nothing for a CRC error.
+// The controller itself captures more for every bus error, in its error code capture (ECC)
+// register (SJA1000 layout): the type of the error, whether the node was sending or
+// receiving, and where in the frame it happened. These functions read that byte; the firmware
+// reads the register (lib/twai_diag).
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace dash {
+
+enum class BusErrorKind : uint8_t { Bit, Stuff, Form, Crc, Ack, Other };
+constexpr size_t kBusErrorKinds = 6;
+
+const char* busErrorKindName(BusErrorKind k);  // "bit", "stuff", "form", "CRC", "ACK", "other"
+
+// Errors per kind, indexed by BusErrorKind, as text: "bit 0, stuff 58, form 0, CRC 600, ACK 6, other 0".
+std::string busErrorKindsText(const uint32_t (&kinds)[kBusErrorKinds]);
+
+// The parts of an ECC byte: bits 7-6 the type (bit, form, stuff, other), bit 5 the direction
+// (1 = while receiving), bits 4-0 the segment of the frame.
+inline uint8_t errorCodeSegment(uint8_t ecc) { return ecc & 0x1F; }
+inline bool errorCodeWhileReceiving(uint8_t ecc) { return (ecc & 0x20) != 0; }
+
+// The kind of error: bit, form and stuff by their type; an "other" error in the CRC or just
+// after it is a CRC error, in the ACK slot an ACK error.
+BusErrorKind busErrorKind(uint8_t ecc);
+
+// Where in the frame: "data field", "CRC delimiter", "ACK slot", ...; "segment 0x.." when the
+// code is not one the controller uses.
+const char* errorSegmentName(uint8_t segment);
+
+// One line about a code: "0xF8 CRC while receiving, in the CRC delimiter".
+std::string describeErrorCode(uint8_t ecc);
+
+// How often each code was seen. add() may be called from an interrupt.
+class ErrorCodeCounts {
+public:
+    ErrorCodeCounts() { reset(); }
+
+    void add(uint8_t ecc) { counts_[ecc].fetch_add(1, std::memory_order_relaxed); }
+    void reset();
+
+    uint32_t at(uint8_t ecc) const { return counts_[ecc].load(std::memory_order_relaxed); }
+    uint32_t total() const;
+    uint32_t ofKind(BusErrorKind k) const;
+
+    void kinds(uint32_t (&out)[kBusErrorKinds]) const;
+    std::string kindsText() const;  // busErrorKindsText of kinds()
+
+    // The codes seen, most frequent first, one per line with `indent` before it; at most
+    // `maxLines` (the rest is summed up in one last line). Empty when there were none.
+    std::string codesText(const char* indent, size_t maxLines) const;
+
+private:
+    std::atomic<uint32_t> counts_[256];
+};
+
+// Frames and errors in the last minute, from two running totals sampled about once a second
+// (from snapshots, so up to a second old). Not thread-safe: its owner samples and reads it.
+class MinuteRate {
+public:
+    struct Window {
+        uint32_t ms = 0;  // how long the window is: up to 60 s, less just after a reset
+        uint32_t frames = 0;
+        uint32_t errors = 0;
+        // Errors per frame attempt (frames + errors), in percent; 0 without either.
+        double percent() const;
+    };
+
+    void reset(uint32_t nowMs, uint32_t frames, uint32_t errors);
+    // Call often (every 100 ms is fine); keeps one snapshot per second.
+    void sample(uint32_t nowMs, uint32_t frames, uint32_t errors);
+    Window window() const;
+
+    static constexpr uint32_t kWindowMs = 60000;
+
+private:
+    struct Snapshot {
+        uint32_t ms;
+        uint32_t frames;
+        uint32_t errors;
+    };
+    static constexpr size_t kSnapshots = 64;  // more than 60 one-second steps
+    Snapshot snaps_[kSnapshots] = {};
+    size_t count_ = 0;
+    size_t newest_ = 0;
+};
+
+// The bit timing of a TWAI controller, as its BTR registers hold it.
+struct BitTiming {
+    uint32_t clockHz = 0;  // the controller's clock (APB, 80 MHz)
+    uint32_t brp = 0;      // prescaler: one time quantum is brp clock cycles
+    uint8_t tseg1 = 0;     // quanta before the sample point (after the sync quantum)
+    uint8_t tseg2 = 0;     // quanta after it
+    uint8_t sjw = 0;       // synchronisation jump width in quanta
+    bool tripleSampling = false;
+
+    uint32_t quanta() const { return 1u + tseg1 + tseg2; }
+    uint32_t bitrate() const;
+    uint16_t samplePointPermille() const;
+    // "250 kbit/s: 80 MHz / 16 = 20 quanta, sample point 80.0 %, SJW 4".
+    std::string text() const;
+};
+
+}  // namespace dash

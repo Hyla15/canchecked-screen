@@ -1,0 +1,34 @@
+#pragma once
+
+// What the ESP-IDF 5.5 TWAI node driver does not report, read from the controller's registers
+// (classic ESP32 and ESP32-S3, one controller each): the error code capture (ECC) of the last
+// bus error and the bit timing. Used by the dashboard (src/can) and the simulator (src/sim).
+
+#include <Arduino.h>
+#include <sdkconfig.h>
+#include <soc/twai_struct.h>
+
+#include "dashcore/bus_errors.h"
+
+namespace twai_diag {
+
+// The ECC byte of the last bus error. Read it in the driver's `on_error` callback: the driver
+// has just read the register to re-arm the interrupt, and the value stays until the next error.
+inline uint8_t lastErrorCode() { return uint8_t(TWAI.error_code_capture_reg.val & 0xFF); }
+
+// The bit timing the driver chose (BTR0/BTR1; the classic ESP32 can halve the clock first).
+inline dash::BitTiming bitTiming() {
+    dash::BitTiming t;
+    t.clockHz = getApbFrequency();  // TWAI_CLK_SRC_DEFAULT is the APB clock on both chips
+    t.brp = (uint32_t(TWAI.bus_timing_0_reg.brp) + 1u) * 2u;
+#if CONFIG_IDF_TARGET_ESP32
+    if (TWAI.interrupt_enable_reg.brp_div) t.brp *= 2u;
+#endif
+    t.sjw = uint8_t(TWAI.bus_timing_0_reg.sjw + 1u);
+    t.tseg1 = uint8_t(TWAI.bus_timing_1_reg.tseg1 + 1u);
+    t.tseg2 = uint8_t(TWAI.bus_timing_1_reg.tseg2 + 1u);
+    t.tripleSampling = TWAI.bus_timing_1_reg.sam != 0;
+    return t;
+}
+
+}  // namespace twai_diag
