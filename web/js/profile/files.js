@@ -3,8 +3,9 @@
 // functions, tested with node (test/js/files.test.mjs).
 
 import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../dbc/parser.js';
+import { autoMap } from './automap.js';
 import { PROFILE_SCHEMA, sha256Hex } from './build.js';
-import { emptyMapping, normalizeMapping } from './mapping.js';
+import { buildMapping, emptyMapping, normalizeMapping } from './mapping.js';
 
 export const EXPORT_FORMAT = 'canchecked-profile';
 export const MAX_NAME_BYTES = 64;  // as the firmware (dash::kMaxProfileNameBytes)
@@ -101,6 +102,26 @@ export async function makeProfileJson({ id, name, source = null, can = null, cre
   }
   out.can = { bitrate: 500000, bitrateMode: 'auto', ...(can || {}) };
   return out;
+}
+
+/**
+ * A new profile from a DBC, as the Profiles tab makes it: the signals mapped to channels
+ * automatically, using the frames on the bus when there are any (`frames` as GET
+ * /api/frames lists them). `taken`: the ids already on the dashboard. Resolves to
+ * { id, auto, mapping, files } where `files` is what storeProfile() sends and `auto` the
+ * autoMap() result.
+ */
+export async function newProfileFiles({ name, fileName, bytes, parsed = readDbc(bytes), frames = [], taken = [], createdAt, can = null }) {
+  const auto = autoMap(parsed.signals, { frames });
+  const mapping = buildMapping(parsed.signals, auto.channels, { auto: true });
+  const id = makeId(name, taken);
+  const profile = await makeProfileJson({
+    id, name, source: { fileName, bytes, version: parsed.dbc.version }, can, createdAt: createdAt ?? nowIso(),
+  });
+  return {
+    id, auto, mapping,
+    files: { 'source.dbc': bytes, 'signals.json': parsed.signals, 'mapping.json': mapping, 'profile.json': profile },
+  };
 }
 
 export function emptySignals() {

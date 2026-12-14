@@ -4,16 +4,16 @@
 // settings of the active profile (pages/profile_advanced.js).
 
 import { api } from '../api.js';
-import { autoMap, idText, summarize } from '../profile/automap.js';
+import { idText, summarize } from '../profile/automap.js';
 import { channelById } from '../profile/channels.js';
 import {
   activateProfile, deleteProfile, listProfiles, liveFrames, readBytesFile, readJsonFile, storeProfile,
 } from '../profile/device.js';
 import {
-  checkName, cleanVersion, emptySignals, exportFileName, makeExport, makeId, makeProfileJson, nameFromFile, nowIso, readDbc,
-  readExport, uniqueName,
+  checkName, cleanVersion, emptySignals, exportFileName, makeExport, makeId, makeProfileJson, nameFromFile, newProfileFiles, nowIso,
+  readDbc, readExport, uniqueName,
 } from '../profile/files.js';
-import { buildMapping, emptyMapping, mappedChannels, updateMapping } from '../profile/mapping.js';
+import { emptyMapping, mappedChannels, updateMapping } from '../profile/mapping.js';
 import { ask, askText, fmtBytes, fmtValue, h, replace } from '../ui.js';
 import { createAdvanced } from './profile_advanced.js';
 
@@ -149,15 +149,8 @@ export async function mount(view, ctx) {
     await run('Looking at the CAN bus…', async (progress) => {
       const frames = await liveFrames();
       progress('Mapping the signals…');
-      const auto = autoMap(parsed.signals, { frames });
-      const mapping = buildMapping(parsed.signals, auto.channels, { auto: true });
-      const id = makeId(name, ids());
-      const profile = await makeProfileJson({
-        id, name, source: { fileName: file.name, bytes, version: parsed.dbc.version }, createdAt: nowIso(),
-      });
-      const res = await storeProfile(id, {
-        'source.dbc': bytes, 'signals.json': parsed.signals, 'mapping.json': mapping, 'profile.json': profile,
-      }, { activate: true, onProgress: progress });
+      const { id, auto, mapping, files } = await newProfileFiles({ name, fileName: file.name, bytes, parsed, frames, taken: ids() });
+      const res = await storeProfile(id, files, { activate: true, onProgress: progress });
       let added = [];
       try {
         added = await addToScreen(mapping);

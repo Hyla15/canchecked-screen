@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   cleanVersion, makeId, uniqueName, nameFromFile, checkName, readDbc, makeProfileJson, makeExport, readExport,
-  bytesToBase64, base64ToBytes, nowIso, exportFileName,
+  bytesToBase64, base64ToBytes, nowIso, exportFileName, newProfileFiles,
 } from '../../web/js/profile/files.js';
 import { root } from '../../tools/make_profile.mjs';
 
@@ -75,4 +75,29 @@ test('export and import keep the whole profile', () => {
 test('base64 of large and binary data', () => {
   const bytes = new Uint8Array(100000).map((_, i) => (i * 7919) & 0xff);
   assert.deepEqual([...base64ToBytes(bytesToBase64(bytes))], [...bytes]);
+});
+
+test('a new profile from a DBC: the files the Profiles tab sends', async () => {
+  const frames = [{ id: 0x300, ext: false, dlc: 8, data: 'DC05000000000000', n: 5 }];  // only ME1_1: 1500 rpm
+  const r = await newProfileFiles({
+    name: 'ME442 bench', fileName: 'ME1_4.dbc', bytes: me14Bytes, frames, taken: ['me442_bench'], createdAt: '2026-12-14T20:00:00Z',
+  });
+  assert.equal(r.id, 'me442_bench_2');
+  assert.deepEqual(Object.keys(r.files), ['source.dbc', 'signals.json', 'mapping.json', 'profile.json']);
+  assert.equal(r.files['source.dbc'], me14Bytes);
+  assert.equal(r.files['mapping.json'], r.mapping);
+  const p = r.files['profile.json'];
+  assert.equal(p.name, 'ME442 bench');
+  assert.equal(p.source.fileName, 'ME1_4.dbc');
+  assert.deepEqual(p.can, { bitrate: 500000, bitrateMode: 'auto' });
+  // With frames on the bus, only channels in received messages are mapped; the rest are
+  // reported as not received.
+  assert.ok(r.auto.live);
+  assert.deepEqual(Object.keys(r.auto.channels).sort(), ['iat', 'map', 'rpm', 'tps']);
+  assert.equal(r.auto.found.find((f) => f.channel === 'rpm').value, 1500);
+  assert.ok(r.auto.notReceived.some((n) => n.channel === 'clt'));
+  // Without frames: mapped by name only, as the seed profile.
+  const all = await newProfileFiles({ name: 'x', fileName: 'ME1_4.dbc', bytes: me14Bytes, can: { bitrate: 250000, bitrateMode: 'fixed' } });
+  assert.deepEqual(Object.keys(all.mapping.channels).sort(), Object.keys(seedMapping.channels).sort());
+  assert.deepEqual(all.files['profile.json'].can, { bitrate: 250000, bitrateMode: 'fixed' });
 });
