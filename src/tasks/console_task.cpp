@@ -7,6 +7,7 @@
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "dashcore/bus_errors.h"
 #include "dashcore/layout.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/nav.h"
@@ -25,6 +26,7 @@ void printHelp() {
         "Commands:\n"
         "  help                         this list\n"
         "  stats                        CAN counters, memory, uptime\n"
+        "  errors [clear]               every CAN bus error by its code / clear the list\n"
         "  config                       show device configuration\n"
         "  profile                      active profile, its values and warnings\n"
         "  profile reload               re-read profile and screen config\n"
@@ -74,10 +76,20 @@ void printStats() {
     Serial.printf("Frames:   %lu received, %lu dropped (RX queue full), %u IDs, %lu untracked\n",
                   (unsigned long)c.rxFrames, (unsigned long)c.rxQueueDrops, unsigned(ids),
                   (unsigned long)untracked);
-    Serial.printf("Errors:   %lu (bit %lu, stuff %lu, form %lu, ack %lu)\n",
-                  (unsigned long)c.busErrors, (unsigned long)c.bitErrors,
-                  (unsigned long)c.stuffErrors, (unsigned long)c.formErrors,
-                  (unsigned long)c.ackErrors);
+    Serial.printf("Errors:   %lu since the CAN start (%s)\n", (unsigned long)c.busErrors,
+                  dash::busErrorKindsText(c.kinds).c_str());
+    dash::MinuteRate::Window minute;
+    minute.frames = app::status.minuteFrames.load();
+    minute.errors = app::status.minuteErrors.load();
+    minute.ms = app::status.minuteMs.load();
+    Serial.printf("          last %lu s: %lu errors, %lu frames (%.3f %% of frames)\n",
+                  (unsigned long)(minute.ms / 1000), (unsigned long)minute.errors,
+                  (unsigned long)minute.frames, minute.percent());
+    const CanDiagnostics diag = canDiagnostics();
+    if (diag.running) {
+        Serial.printf("Bus:      TEC %u, REC %u; %s\n", unsigned(diag.tec), unsigned(diag.rec),
+                      diag.timing.text().c_str());
+    }
     Serial.printf("Log:      %lu lines/frames dropped\n",
                   (unsigned long)app::status.logDrops.load());
     Serial.printf("Memory:   internal %u free (min %u), PSRAM %u free of %u\n",
@@ -253,6 +265,15 @@ void handle(char* line) {
         printHelp();
     } else if (strcasecmp(cmd, "stats") == 0) {
         printStats();
+    } else if (strcasecmp(cmd, "errors") == 0) {
+        if (a1 && strcasecmp(a1, "clear") == 0) {
+            canClearErrorCodes();
+            Serial.println("Error codes cleared.");
+            return;
+        }
+        const std::string codes = canErrorCodesText("  ", 0);
+        Serial.print(codes.empty() ? "No bus errors since the CAN start or 'errors clear'.\n"
+                                   : ("Bus errors by code (count, code, kind, sending or receiving, where):\n" + codes).c_str());
     } else if (strcasecmp(cmd, "config") == 0) {
         config::print(app::getConfig(), Serial);
     } else if (strcasecmp(cmd, "profile") == 0) {

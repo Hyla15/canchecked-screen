@@ -370,7 +370,8 @@ function live() {
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
     up: Math.floor((now - state.started) / 1000),
-    can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false }, demo: state.demo, v: liveValues(now),
+    can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win: Math.min(60, Math.floor((now - state.started) / 1000)) },
+    demo: state.demo, v: liveValues(now),
     ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
   });
 }

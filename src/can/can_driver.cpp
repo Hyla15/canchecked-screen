@@ -4,6 +4,8 @@
 
 #include <cstring>
 
+#include "twai_diag.h"
+
 CanDriver::CanDriver(size_t queueLength) {
     queue_ = xQueueCreate(queueLength, sizeof(dash::CanFrame));
     configASSERT(queue_);
@@ -71,10 +73,7 @@ CanDriver::Counters CanDriver::counters() const {
     c.rxFrames = rxFrames_.load();
     c.rxQueueDrops = rxQueueDrops_.load();
     c.busErrors = busErrors_.load();
-    c.bitErrors = bitErrors_.load();
-    c.stuffErrors = stuffErrors_.load();
-    c.formErrors = formErrors_.load();
-    c.ackErrors = ackErrors_.load();
+    codes_.kinds(c.kinds);
     return c;
 }
 
@@ -82,10 +81,16 @@ void CanDriver::resetCounters() {
     rxFrames_ = 0;
     rxQueueDrops_ = 0;
     busErrors_ = 0;
-    bitErrors_ = 0;
-    stuffErrors_ = 0;
-    formErrors_ = 0;
-    ackErrors_ = 0;
+    codes_.reset();
+}
+
+bool CanDriver::errorCounters(uint16_t& tec, uint16_t& rec) const {
+    if (node_ == nullptr) return false;
+    twai_node_status_t st = {};
+    if (twai_node_get_info(node_, &st, nullptr) != ESP_OK) return false;
+    tec = st.tx_error_count;
+    rec = st.rx_error_count;
+    return true;
 }
 
 bool CanDriver::recover() {
@@ -120,14 +125,11 @@ bool CanDriver::onRxDone(twai_node_handle_t handle, const twai_rx_done_event_dat
     return woken == pdTRUE;
 }
 
-bool CanDriver::onError(twai_node_handle_t, const twai_error_event_data_t* e,
-                                  void* ctx) {
+bool CanDriver::onError(twai_node_handle_t, const twai_error_event_data_t*, void* ctx) {
     auto* self = static_cast<CanDriver*>(ctx);
     self->busErrors_.fetch_add(1, std::memory_order_relaxed);
-    if (e->err_flags.bit_err) self->bitErrors_.fetch_add(1, std::memory_order_relaxed);
-    if (e->err_flags.stuff_err) self->stuffErrors_.fetch_add(1, std::memory_order_relaxed);
-    if (e->err_flags.form_err) self->formErrors_.fetch_add(1, std::memory_order_relaxed);
-    if (e->err_flags.ack_err) self->ackErrors_.fetch_add(1, std::memory_order_relaxed);
+    // The driver's flags leave out CRC errors and where the error was: the register has both.
+    self->codes_.add(twai_diag::lastErrorCode());
     return false;
 }
 

@@ -38,13 +38,17 @@ airtime):
 
 ```json
 {"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845,
- "can": {"state": "running", "kbps": 500, "lo": false, "rx": 123456, "data": true},
+ "can": {"state": "running", "kbps": 500, "lo": false, "rx": 123456, "data": true,
+         "err": 2, "fpm": 24300, "win": 60},
  "demo": false, "upd": "0.4.0", "v": [3150, 88, 14.72, null]}
 ```
 
 - `upd`: only present when the dashboard found a newer release online (the page marks the
   Update tab).
 
+- `can.err`, `can.fpm`: bus errors and frames received in the last `can.win` seconds (a
+  minute, less just after the CAN start). The Live tab shows them as errors per frame attempt
+  (errors / (frames + errors)), as the console's `stats` does.
 - `v`: one number per catalog slot (`/api/catalog` `values`, same order); `null` means
   missing or stale (older than 500 ms).
 - `gen` changes whenever the running configuration changes (screen saved, page switched,

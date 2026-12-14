@@ -11,8 +11,10 @@
 #include "app/runtime.h"
 #include "can/bitrate_detect.h"
 #include "can/can_driver.h"
+#include "dashcore/bus_errors.h"
 #include "dashcore/ms_time.h"
 #include "tasks.h"
+#include "twai_diag.h"
 
 namespace tasks {
 namespace {
@@ -35,7 +37,15 @@ struct BusControl {
     uint32_t windowFrames = 0;
     uint32_t windowErrors = 0;
     uint32_t lastRedetectMs = 0;
+    dash::MinuteRate minute;        // frames and errors of the last minute, for the status
 };
+
+void publishMinute(const dash::MinuteRate& m) {
+    const dash::MinuteRate::Window w = m.window();
+    app::status.minuteFrames.store(w.frames);
+    app::status.minuteErrors.store(w.errors);
+    app::status.minuteMs.store(w.ms);
+}
 
 void setState(app::CanState s) { app::status.canState.store(uint8_t(s)); }
 
@@ -74,6 +84,8 @@ void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     bc.windowStartMs = millis();
     bc.windowFrames = 0;
     bc.windowErrors = 0;
+    bc.minute.reset(bc.windowStartMs, 0, 0);
+    publishMinute(bc.minute);
     publishRunning(d);
     app::logf("[can] running at %lu kbit/s, %s", (unsigned long)(rate / 1000),
               listenOnly ? "listen-only" : "normal mode (ACK, no transmit)");
@@ -248,6 +260,11 @@ void canTask(void*) {
                 xSemaphoreGive(app::statsMutex);
             }
             watchdog(d, bc, now);
+            if (d.running()) {
+                const CanDriver::Counters c = d.counters();
+                bc.minute.sample(now, c.rxFrames, c.busErrors);
+                publishMinute(bc.minute);
+            }
         }
     }
 }
@@ -264,6 +281,22 @@ CanDriver::Counters canCounters() {
 
 CanDriver::ErrorState canErrorState() {
     return driver ? driver->errorState() : CanDriver::ErrorState::Active;
+}
+
+CanDiagnostics canDiagnostics() {
+    CanDiagnostics out;
+    if (driver == nullptr || !driver->running()) return out;
+    out.running = driver->errorCounters(out.tec, out.rec);
+    out.timing = twai_diag::bitTiming();
+    return out;
+}
+
+std::string canErrorCodesText(const char* indent, size_t maxLines) {
+    return driver ? driver->errorCodes().codesText(indent, maxLines) : std::string();
+}
+
+void canClearErrorCodes() {
+    if (driver) driver->clearErrorCodes();
 }
 
 }  // namespace tasks

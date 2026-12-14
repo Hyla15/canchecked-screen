@@ -36,6 +36,11 @@ struct Status {
     std::atomic<uint32_t> lastFrameMs{0};
     std::atomic<bool> anyFrame{false};
     std::atomic<uint32_t> framesRx{0};
+    // The last minute on the bus (dashcore MinuteRate, kept by the CAN task): frames received,
+    // bus errors, and how long the window is (up to 60 s, less just after a CAN start).
+    std::atomic<uint32_t> minuteFrames{0};
+    std::atomic<uint32_t> minuteErrors{0};
+    std::atomic<uint32_t> minuteMs{0};
     std::atomic<uint32_t> logDrops{0};
     // The display task, for "stats": how long its updates take and how the page background
     // keeps up (the values come first; the animation waits when the time is used up).
