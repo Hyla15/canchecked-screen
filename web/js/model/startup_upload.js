@@ -186,11 +186,14 @@ export function reduceColors(frames, max = 256) {
 }
 
 // source: { width, height, frames: [{ rgba, delayMs }] } (a GIF from model/gif.js, or one
-// picture). Returns { bytes, width, height, scale, frameCount, frameMs }: the sharpest
+// picture); `maxMs`: how long a GIF may run before it loops (page backgrounds: longer than the
+// startup screen). Returns { bytes, width, height, scale, frameCount, frameMs }: the sharpest
 // version (scale 1 is one pixel per screen pixel) that fits in `maxBytes`. Throws when even
 // the smallest is too large.
-export function buildStartupAnimation(source, { fit = 'whole', screen = screenOf(null), maxBytes = MAX_UPLOAD_BYTES } = {}) {
-  const { frameMs, picks } = retime(source.frames.map((f) => f.delayMs));
+export function buildStartupAnimation(source, {
+  fit = 'whole', screen = screenOf(null), maxBytes = MAX_UPLOAD_BYTES, maxMs = SECONDS_MAX * 1000,
+} = {}) {
+  const { frameMs, picks } = retime(source.frames.map((f) => f.delayMs), maxMs);
   for (const scale of SCALES) {
     const w = Math.floor(screen.w / scale);
     const h = Math.floor(screen.h / scale);

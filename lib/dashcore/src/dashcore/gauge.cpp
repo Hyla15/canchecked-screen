@@ -35,11 +35,50 @@ const DefaultScale kDefaultScales[] = {
 };
 
 constexpr float kPi = 3.14159265f;
-constexpr float kPad = 2.0f;         // pixels kept free at the widget's edges
-constexpr float kOpenBelow = 0.74f;  // 270° dial: its drawing reaches this far below the centre (x r)
+constexpr float kPad = 2.0f;  // pixels kept free at the widget's edges
 
-// 180° dial: room under the centre line for the text (x r).
-float roomBelow(WidgetStyle style) { return style == WidgetStyle::Both ? 0.66f : 0.36f; }
+// The geometry only needs a design's family.
+enum class Family : uint8_t { Classic, Face, Band };
+
+Family familyOf(GaugeDesign d) {
+    switch (d) {
+        case GaugeDesign::Sport:
+        case GaugeDesign::Vintage: return Family::Face;
+        case GaugeDesign::Ring:
+        case GaugeDesign::Segments: return Family::Band;
+        case GaugeDesign::Classic: break;
+    }
+    return Family::Classic;
+}
+
+// Round dial: how far its drawing reaches below the centre (x r).
+float openBelow(Family f) { return f == Family::Face ? 1.0f : (f == Family::Band ? 0.80f : 0.74f); }
+
+// Half dial (180°): room under the centre line for the text (x r).
+float roomBelow(Family f, bool digits) {
+    if (f == Family::Band) return 0.36f;
+    if (f == Family::Face) return digits ? 0.70f : 0.40f;
+    return digits ? 0.66f : 0.36f;
+}
+
+// Text boxes: top, bottom and half width in x r from the centre (web/js/model/gauge.js TEXT).
+struct TextBox {
+    float top, bottom, halfW;
+};
+struct TextBoxes {
+    TextBox number, label, only;
+};
+const TextBoxes kText[3][2] = {
+    // Classic: round, half
+    {{{0.12f, 0.46f, 0.46f}, {0.50f, 0.70f, 0.40f}, {0.22f, 0.50f, 0.42f}},
+     {{0.10f, 0.46f, 0.90f}, {0.46f, 0.66f, 0.80f}, {0.08f, 0.36f, 0.80f}}},
+    // Face (Sport, Vintage)
+    {{{0.24f, 0.52f, 0.40f}, {0.55f, 0.73f, 0.34f}, {0.30f, 0.58f, 0.40f}},
+     {{0.10f, 0.46f, 0.80f}, {0.46f, 0.62f, 0.72f}, {0.08f, 0.32f, 0.72f}}},
+    // Band (Ring, Segments)
+    {{{-0.30f, 0.24f, 0.58f}, {0.30f, 0.52f, 0.40f}, {-0.16f, 0.16f, 0.50f}},
+     {{-0.56f, -0.04f, 0.58f}, {0.06f, 0.32f, 0.80f}, {-0.40f, -0.08f, 0.55f}}},
+};
 
 Rect box(float cx, float y0, float y1, float halfW) {
     const int16_t x = int16_t(std::lround(cx - halfW));
@@ -96,38 +135,47 @@ GaugeScale gaugeScaleFor(const CatalogEntry& e, const ScreenValue* overrides) {
 }
 
 GaugeGeometry gaugeGeometry(int16_t w, int16_t h, WidgetStyle style) {
+    return gaugeGeometry(w, h, style, GaugeDesign::Classic, GaugeArc::Auto);
+}
+
+GaugeGeometry gaugeGeometry(int16_t w, int16_t h, WidgetStyle style, GaugeDesign design, GaugeArc arc) {
     GaugeGeometry g;
+    g.design = design;
+    g.minRadius = gaugeDesignMinRadius(design);
     const float width = float(w) - 2 * kPad;
     const float height = float(h) - 2 * kPad;
     if (width <= 0 || height <= 0) return g;
-    const float below = roomBelow(style);
-    const float r270 = std::fmin(width / 2, height / (1 + kOpenBelow));
+    const Family family = familyOf(design);
+    const bool digits = style == WidgetStyle::Both;
+    const float open = openBelow(family);
+    const float below = roomBelow(family, digits);
+    const float r270 = std::fmin(width / 2, height / (1 + open));
     const float r180 = std::fmin(width / 2, height / (1 + below));
+    const bool half = arc == GaugeArc::A180 || (arc == GaugeArc::Auto && r180 > r270 * 1.08f);
     g.cx = float(w) / 2;
-    if (r180 <= r270 * 1.08f) {
+    if (!half) {
         g.r = std::floor(r270);
-        g.start = 135;
-        g.sweep = 270;
-        g.cy = height >= 2 * g.r ? float(h) / 2 : kPad + (height - (1 + kOpenBelow) * g.r) / 2 + g.r;
-        const float r = g.r;
-        if (style == WidgetStyle::Both) {
-            g.number = box(g.cx, g.cy + 0.12f * r, g.cy + 0.46f * r, 0.46f * r);
-            g.label = box(g.cx, g.cy + 0.50f * r, g.cy + 0.70f * r, 0.40f * r);
-        } else {
-            g.label = box(g.cx, g.cy + 0.22f * r, g.cy + 0.50f * r, 0.42f * r);
-        }
+        g.start = arc == GaugeArc::A240 ? 150 : 135;
+        g.sweep = arc == GaugeArc::A240 ? 240 : 270;
+        g.cy = height >= 2 * g.r ? float(h) / 2 : kPad + (height - (1 + open) * g.r) / 2 + g.r;
+        g.bottom = open;
     } else {
         g.r = std::floor(r180);
         g.start = 180;
         g.sweep = 180;
+        g.half = true;
         g.cy = kPad + (height - (1 + below) * g.r) / 2 + g.r;
-        const float r = g.r;
-        if (style == WidgetStyle::Both) {
-            g.number = box(g.cx, g.cy + 0.10f * r, g.cy + 0.46f * r, 0.90f * r);
-            g.label = box(g.cx, g.cy + 0.46f * r, g.cy + 0.66f * r, 0.80f * r);
-        } else {
-            g.label = box(g.cx, g.cy + 0.08f * r, g.cy + 0.36f * r, 0.80f * r);
-        }
+        g.bottom = below;
+    }
+    const TextBoxes& t = kText[int(family)][half ? 1 : 0];
+    const auto at = [&](const TextBox& b) {
+        return box(g.cx, g.cy + b.top * g.r, g.cy + b.bottom * g.r, b.halfW * g.r);
+    };
+    if (digits) {
+        g.number = at(t.number);
+        g.label = at(t.label);
+    } else {
+        g.label = at(t.only);
     }
     return g;
 }

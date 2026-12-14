@@ -1,14 +1,23 @@
 // Native tests for the analog gauges: styles, default scales, where the dial goes, the
-// round tick values and the coloured zones from alert rules. web/js/model/gauge.js has the
-// same rules; test/js/gauge.test.mjs checks the same cases.
+// round tick values and the coloured zones from alert rules; the designs (Classic, Sport,
+// Ring, Segments, Vintage) with their looks and the shapes they draw. web/js/model/gauge.js
+// and gauge_design.js have the same rules; test/js/gauge.test.mjs checks the same cases, and
+// test/fixtures/gauge_designs.json (tools/gauge_trace.mjs) holds what the web computes for
+// every design, compared here.
 
+#include <ArduinoJson.h>
 #include <unity.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #include <dashcore/gauge.h>
+#include <dashcore/gauge_design.h>
 #include <dashcore/widget_style.h>
 
 using namespace dash;
@@ -30,6 +39,131 @@ CatalogEntry channelEntry(Channel ch) {
 
 bool inside(const Rect& r, int16_t w, int16_t h) {
     return !r.empty() && r.x >= 0 && r.y >= 0 && r.right() <= w && r.bottom() <= h;
+}
+
+std::string dirOf(const std::string& path) {
+    size_t p = path.find_last_of("/\\");
+    return p == std::string::npos ? std::string(".") : path.substr(0, p);
+}
+
+// Reads a file relative to the repository root, whatever the working directory is.
+std::string readRepoFile(const char* rel) {
+    const std::string here = dirOf(__FILE__);
+    const std::string candidates[] = {rel, std::string("../") + rel, std::string("../../") + rel,
+                                      here + "/../../" + rel};
+    for (const std::string& path : candidates) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (f == nullptr) continue;
+        std::string out;
+        char buf[4096];
+        size_t n;
+        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+        std::fclose(f);
+        return out;
+    }
+    const std::string msg = std::string("cannot open ") + rel;
+    TEST_FAIL_MESSAGE(msg.c_str());
+    return "";
+}
+
+bool sameRect(const Rect& a, const Rect& b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
+
+uint32_t hexOf(const char* s) { return s == nullptr ? kNoColor : uint32_t(std::strtoul(s + 1, nullptr, 16)); }
+
+WidgetStyle styleOf(const char* name) {
+    WidgetStyle s = WidgetStyle::Number;
+    widgetStyleFromName(name, s);
+    return s;
+}
+
+GaugeDesign designOf(const char* name) {
+    GaugeDesign d = GaugeDesign::Classic;
+    TEST_ASSERT_TRUE(gaugeDesignFromName(name, d));
+    return d;
+}
+
+GaugeArc arcOf(const char* name) {
+    GaugeArc a = GaugeArc::Auto;
+    TEST_ASSERT_TRUE(gaugeArcFromName(name, a));
+    return a;
+}
+
+GaugeLook lookOf(JsonObjectConst o) {
+    GaugeLook l = defaultLook(designOf(o["design"] | "classic"));
+    l.arc = arcOf(o["arc"] | "auto");
+    l.scaleNumbers = o["scaleNumbers"] | true;
+    l.minorTicks = o["minorTicks"] | designMinorTicks(l.design);
+    gaugeThicknessFromName(o["needle"] | "normal", l.needle);
+    gaugeThicknessFromName(o["band"] | "normal", l.band);
+    for (JsonPairConst kv : o["colors"].as<JsonObjectConst>()) {
+        LookRole r;
+        TEST_ASSERT_TRUE(lookRoleFromName(kv.key().c_str(), r));
+        const char* c = kv.value().as<const char*>();
+        l.setColor(r, std::strcmp(c, "none") == 0 ? kNoColor : hexOf(c));
+    }
+    return l;
+}
+
+const char* kindName(GaugeShape::Kind k) {
+    switch (k) {
+        case GaugeShape::Kind::Arc: return "arc";
+        case GaugeShape::Kind::Disc: return "disc";
+        case GaugeShape::Kind::Line: return "line";
+        case GaugeShape::Kind::Rect: return "rect";
+        case GaugeShape::Kind::Num: return "num";
+        case GaugeShape::Kind::Text: return "text";
+    }
+    return "";
+}
+
+const char* fontName(GaugeFont f) {
+    return f == GaugeFont::SansBold ? "sansBold" : (f == GaugeFont::Serif ? "serif" : "sans");
+}
+
+void expectNear(JsonObjectConst o, const char* field, float got, const std::string& where) {
+    if (o[field].isNull()) return;
+    const float want = o[field].as<float>();
+    if (std::fabs(want - got) > 0.02f) {
+        const std::string msg = where + ": " + field + " is " + std::to_string(got) + ", the web has " + std::to_string(want);
+        TEST_FAIL_MESSAGE(msg.c_str());
+    }
+}
+
+void expectShapes(JsonArrayConst want, const std::vector<GaugeShape>& got, const std::string& where) {
+    if (want.size() != got.size()) {
+        const std::string msg = where + ": " + std::to_string(got.size()) + " shapes, the web has " + std::to_string(want.size());
+        TEST_FAIL_MESSAGE(msg.c_str());
+    }
+    size_t i = 0;
+    for (JsonObjectConst o : want) {
+        const GaugeShape& s = got[i];
+        const std::string at = where + " shape " + std::to_string(i++);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(o["k"] | "", kindName(s.kind), at.c_str());
+        const bool line = s.kind == GaugeShape::Kind::Line;
+        expectNear(o, line ? "x0" : "x", s.x, at);
+        expectNear(o, line ? "y0" : "y", s.y, at);
+        expectNear(o, "x1", s.x1, at);
+        expectNear(o, "y1", s.y1, at);
+        expectNear(o, "t0", s.t0, at);
+        expectNear(o, "t1", s.t1, at);
+        expectNear(o, "r", s.r, at);
+        expectNear(o, "w", s.w, at);
+        expectNear(o, "h", s.h, at);
+        expectNear(o, "r0", s.r0, at);
+        expectNear(o, "r1", s.r1, at);
+        expectNear(o, "a0", s.a0, at);
+        expectNear(o, "a1", s.a1, at);
+        expectNear(o, "a", s.a, at);
+        expectNear(o, "rIn", s.rIn, at);
+        expectNear(o, "size", s.size, at);
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE(hexOf(o["color"] | static_cast<const char*>(nullptr)), s.color, at.c_str());
+        if (!o["text"].isNull()) TEST_ASSERT_EQUAL_STRING_MESSAGE(o["text"] | "", s.text.c_str(), at.c_str());
+        if (!o["font"].isNull()) TEST_ASSERT_EQUAL_STRING_MESSAGE(o["font"] | "", fontName(s.font), at.c_str());
+        TEST_ASSERT_EQUAL_MESSAGE(o["cap0"] | 0, s.cap0 ? 1 : 0, at.c_str());
+        TEST_ASSERT_EQUAL_MESSAGE(o["cap1"] | 0, s.cap1 ? 1 : 0, at.c_str());
+        TEST_ASSERT_EQUAL_MESSAGE(o["hole"] | 0, s.hole ? 1 : 0, at.c_str());
+        TEST_ASSERT_EQUAL_MESSAGE(o["block"] | -1, s.block, at.c_str());
+    }
 }
 
 }  // namespace
@@ -260,6 +394,236 @@ void test_zones_from_alerts() {
     TEST_ASSERT_EQUAL_HEX32(0x0000FF, z[1].color);
 }
 
+void test_design_names_and_defaults() {
+    const char* names[] = {"classic", "sport", "ring", "segments", "vintage"};
+    for (int i = 0; i < int(kGaugeDesigns); ++i) {
+        GaugeDesign d;
+        TEST_ASSERT_TRUE(gaugeDesignFromName(names[i], d));
+        TEST_ASSERT_EQUAL_STRING(names[i], gaugeDesignName(d));
+    }
+    GaugeDesign d;
+    TEST_ASSERT_FALSE(gaugeDesignFromName("fancy", d));
+    TEST_ASSERT_EQUAL_FLOAT(24, gaugeDesignMinRadius(GaugeDesign::Classic));
+    TEST_ASSERT_EQUAL_FLOAT(32, gaugeDesignMinRadius(GaugeDesign::Segments));
+    // A design without a face of its own draws on black: none of its colours is (nearly) black.
+    for (int i = 0; i < int(kGaugeDesigns); ++i) {
+        if (std::strcmp(designDefaultColor(GaugeDesign(i), LookRole::Face), "none") != 0) continue;
+        for (size_t r = 0; r < kLookRoles; ++r) {
+            const char* c = designDefaultColor(GaugeDesign(i), LookRole(r));
+            if (c == nullptr || c[0] != '#') continue;
+            if (LookRole(r) == LookRole::Face) continue;
+            const uint32_t v = hexOf(c);
+            const uint32_t brightest = std::max({v >> 16, (v >> 8) & 0xFF, v & 0xFF});
+            TEST_ASSERT_TRUE_MESSAGE(brightest >= 0x28, c);
+        }
+    }
+    TEST_ASSERT_FALSE(designHasNeedle(GaugeDesign::Ring));
+    TEST_ASSERT_TRUE(designHasBand(GaugeDesign::Segments));
+    TEST_ASSERT_FALSE(designMinorTicks(GaugeDesign::Ring));
+    TEST_ASSERT_TRUE(designMinorTicks(GaugeDesign::Vintage));
+}
+
+void test_look_colors_and_defaults() {
+    GaugeLook l = defaultLook(GaugeDesign::Sport);
+    TEST_ASSERT_TRUE(l == defaultLook(GaugeDesign::Sport));
+    TEST_ASSERT_FALSE(isDefaultLook(l));
+    TEST_ASSERT_TRUE(isDefaultLook(defaultLook(GaugeDesign::Classic)));
+    l.setColor(LookRole::Rim, 0xE0262C);  // the default: not kept
+    TEST_ASSERT_FALSE(l.hasOwn(LookRole::Rim));
+    l.setColor(LookRole::Rim, 0x00FF00);
+    TEST_ASSERT_TRUE(l.hasOwn(LookRole::Rim));
+    l.setColor(LookRole::Track, 0x123456);  // Sport has no track
+    TEST_ASSERT_FALSE(l.hasOwn(LookRole::Track));
+    l.setColor(LookRole::Rim, 0x00FF00);
+    l.setColor(LookRole::Rim, kNoColor);  // only the face may be none: back to the default
+    TEST_ASSERT_FALSE(l.hasOwn(LookRole::Rim));
+    l.setColor(LookRole::Rim, 0x00FF00);
+    l.setColor(LookRole::Face, kNoColor);
+    TEST_ASSERT_TRUE(l.hasOwn(LookRole::Face));
+    Theme t;
+    const LookColors c = lookColors(l, t);
+    TEST_ASSERT_EQUAL_HEX32(0x00FF00, c[LookRole::Rim]);
+    TEST_ASSERT_EQUAL_HEX32(kNoColor, c[LookRole::Face]);
+    // Classic takes the theme's colours.
+    const LookColors classic = lookColors(defaultLook(GaugeDesign::Classic), t);
+    TEST_ASSERT_EQUAL_HEX32(t.label, classic[LookRole::Rim]);
+    TEST_ASSERT_EQUAL_HEX32(t.unit, classic[LookRole::Major]);
+    TEST_ASSERT_EQUAL_HEX32(t.needle, classic[LookRole::Needle]);
+    TEST_ASSERT_EQUAL_HEX32(t.value, classic[LookRole::Digits]);
+    TEST_ASSERT_EQUAL_HEX32(kNoColor, classic[LookRole::Face]);
+    TEST_ASSERT_EQUAL_HEX32(0x808080, mixColor(0x000000, 0xFFFFFF, 0.5f));
+}
+
+// Classic with its defaults is the dial as it was: the same geometry as without a look.
+void test_classic_is_the_old_dial() {
+    for (int w = 40; w <= 466; w += 37) {
+        for (int h = 30; h <= 466; h += 41) {
+            for (WidgetStyle st : {WidgetStyle::Gauge, WidgetStyle::Both}) {
+                const GaugeGeometry a = gaugeGeometry(int16_t(w), int16_t(h), st);
+                const GaugeGeometry b = gaugeGeometry(int16_t(w), int16_t(h), st, GaugeDesign::Classic, GaugeArc::Auto);
+                TEST_ASSERT_EQUAL(a.valid(), b.valid());
+                TEST_ASSERT_EQUAL_FLOAT(a.r, b.r);
+                TEST_ASSERT_EQUAL_FLOAT(a.cx, b.cx);
+                TEST_ASSERT_EQUAL_FLOAT(a.cy, b.cy);
+                TEST_ASSERT_EQUAL_FLOAT(a.start, b.start);
+                TEST_ASSERT_EQUAL_FLOAT(a.sweep, b.sweep);
+                TEST_ASSERT_TRUE(sameRect(a.number, b.number));
+                TEST_ASSERT_TRUE(sameRect(a.label, b.label));
+            }
+        }
+    }
+}
+
+// Every design and arc: the same place for the dial as the web computes.
+void test_geometry_matches_the_web() {
+    const std::string text = readRepoFile("test/fixtures/gauge_designs.json");
+    JsonDocument doc;
+    TEST_ASSERT_FALSE(deserializeJson(doc, text));
+    size_t n = 0;
+    for (JsonArrayConst c : doc["geometry"].as<JsonArrayConst>()) {
+        const int16_t w = c[0], h = c[1];
+        const GaugeGeometry g = gaugeGeometry(w, h, styleOf(c[2]), designOf(c[3]), arcOf(c[4]));
+        char where[96];
+        std::snprintf(where, sizeof where, "%dx%d %s %s %s", w, h, c[2].as<const char*>(), c[3].as<const char*>(),
+                      c[4].as<const char*>());
+        TEST_ASSERT_EQUAL_MESSAGE(c[5].as<int>(), g.valid() ? 1 : 0, where);
+        TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.01f, c[6].as<float>(), g.cx, where);
+        TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.01f, c[7].as<float>(), g.cy, where);
+        TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.01f, c[8].as<float>(), g.r, where);
+        TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.01f, c[9].as<float>(), g.start, where);
+        TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.01f, c[10].as<float>(), g.sweep, where);
+        TEST_ASSERT_EQUAL_MESSAGE(c[11].as<int>(), g.half ? 1 : 0, where);
+        TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.01f, c[12].as<float>(), g.bottom, where);
+        for (int k = 0; k < 2; ++k) {
+            JsonArrayConst b = c[13 + k];
+            const Rect& r = k == 0 ? g.number : g.label;
+            if (b.isNull()) {
+                TEST_ASSERT_TRUE_MESSAGE(r.empty(), where);
+                continue;
+            }
+            TEST_ASSERT_EQUAL_MESSAGE(b[0].as<int>(), r.x, where);
+            TEST_ASSERT_EQUAL_MESSAGE(b[1].as<int>(), r.y, where);
+            TEST_ASSERT_EQUAL_MESSAGE(b[2].as<int>(), r.w, where);
+            TEST_ASSERT_EQUAL_MESSAGE(b[3].as<int>(), r.h, where);
+        }
+        ++n;
+    }
+    TEST_ASSERT_EQUAL(320, n);
+}
+
+// The shapes of every design, with its defaults and with a look of its own: as the web.
+void test_shapes_match_the_web() {
+    const std::string text = readRepoFile("test/fixtures/gauge_designs.json");
+    JsonDocument doc;
+    TEST_ASSERT_FALSE(deserializeJson(doc, text));
+    JsonObjectConst th = doc["theme"];
+    Theme theme;
+    theme.background = hexOf(th["background"]);
+    theme.value = hexOf(th["value"]);
+    theme.label = hexOf(th["label"]);
+    theme.unit = hexOf(th["unit"]);
+    theme.bar = hexOf(th["bar"]);
+    theme.needle = hexOf(th["needle"]);
+    std::vector<GaugeZone> zones;
+    for (JsonObjectConst z : doc["zones"].as<JsonArrayConst>()) zones.push_back({z["from"], z["to"], hexOf(z["color"])});
+    size_t n = 0;
+    for (JsonObjectConst c : doc["shapes"].as<JsonArrayConst>()) {
+        const GaugeLook look = lookOf(c["look"]);
+        const GaugeGeometry g = gaugeGeometry(c["w"], c["h"], styleOf(c["style"]), look.design, look.arc);
+        TEST_ASSERT_TRUE(g.valid());
+        const GaugeScale scale{c["scale"]["min"], c["scale"]["max"]};
+        const LookColors colors = lookColors(look, theme);
+        const std::string where = std::string(gaugeDesignName(look.design)) + " " + std::to_string(c["w"].as<int>()) +
+                                  "x" + std::to_string(c["h"].as<int>()) + (look.own ? " (own look)" : "");
+        std::vector<GaugeShape> shapes;
+        dialShapes(g, look, colors, scale, zones, shapes);
+        expectShapes(c["dial"], shapes, where + " dial");
+        ValueShapeColors vc;
+        vc.background = theme.background;
+        valueShapes(g, look, colors, zones, true, 0.37f, vc, shapes);
+        expectShapes(c["value"], shapes, where + " at 0.37");
+        ValueShapeColors alert = vc;
+        alert.alert = 0xFFD000;
+        valueShapes(g, look, colors, zones, true, 0.93f, alert, shapes);
+        expectShapes(c["alert"], shapes, where + " alert");
+        valueShapes(g, look, colors, zones, false, 0, vc, shapes);
+        expectShapes(c["stale"], shapes, where + " stale");
+        ++n;
+    }
+    TEST_ASSERT_EQUAL(20, n);
+}
+
+void test_ring_and_blocks() {
+    const GaugeLook ring = defaultLook(GaugeDesign::Ring);
+    const GaugeGeometry g = gaugeGeometry(300, 300, WidgetStyle::Both, GaugeDesign::Ring, GaugeArc::Auto);
+    float outer, inner;
+    bandRadii(g, ring, outer, inner);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, g.r - 1, outer);
+    TEST_ASSERT_TRUE(inner < outer && inner > g.r * 0.7f);
+    GaugeLook thick = ring;
+    thick.band = GaugeThickness::Thick;
+    float o2, i2;
+    bandRadii(g, thick, o2, i2);
+    TEST_ASSERT_TRUE(i2 < inner);
+
+    // The fill: nothing at 0, one round-ended piece, cut where it crosses a zone.
+    const LookColors c = lookColors(ring, Theme{});
+    std::vector<GaugeShape> s;
+    valueShapes(g, ring, c, {}, true, 0, ValueShapeColors{}, s);
+    TEST_ASSERT_EQUAL(0, s.size());
+    valueShapes(g, ring, c, {}, true, 0.5f, ValueShapeColors{}, s);
+    TEST_ASSERT_EQUAL(1, s.size());
+    TEST_ASSERT_TRUE(s[0].cap0 && s[0].cap1);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, gaugeAngle(g, 0.5f), s[0].a1);
+    const std::vector<GaugeZone> zones = {{0.4f, 1.0f, 0xFF0000}};
+    valueShapes(g, ring, c, zones, true, 0.6f, ValueShapeColors{}, s);
+    TEST_ASSERT_EQUAL(2, s.size());
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000, s[1].color);
+    TEST_ASSERT_FALSE(s[0].cap1);
+
+    // Blocks: a sensible count, lit by the value, each inside the sweep.
+    const GaugeLook seg = defaultLook(GaugeDesign::Segments);
+    const GaugeGeometry sg = gaugeGeometry(300, 300, WidgetStyle::Both, GaugeDesign::Segments, GaugeArc::Auto);
+    const int n = segmentCount(sg, seg);
+    TEST_ASSERT_TRUE(n >= 10 && n <= 48);
+    TEST_ASSERT_EQUAL(0, segmentsLit(0, n));
+    TEST_ASSERT_EQUAL(n, segmentsLit(1, n));
+    TEST_ASSERT_EQUAL(int(std::lround(0.5f * float(n))), segmentsLit(0.5f, n));
+    float a0, a1, b0, b1;
+    segmentAngles(sg, n, 0, a0, a1);
+    TEST_ASSERT_TRUE(a0 > sg.start && a1 > a0);
+    segmentAngles(sg, n, n - 1, b0, b1);
+    TEST_ASSERT_TRUE(b1 < sg.start + sg.sweep);
+    const LookColors sc = lookColors(seg, Theme{});
+    valueShapes(sg, seg, sc, {}, true, 0.5f, ValueShapeColors{}, s);
+    TEST_ASSERT_EQUAL(segmentsLit(0.5f, n), int(s.size()));
+    for (size_t i = 0; i < s.size(); ++i) TEST_ASSERT_EQUAL(int(i), s[i].block);
+    std::vector<GaugeShape> dial;
+    dialShapes(sg, seg, sc, GaugeScale{0, 100}, {}, dial);
+    int blocks = 0;
+    for (const GaugeShape& d : dial) blocks += d.block >= 0 ? 1 : 0;
+    TEST_ASSERT_EQUAL(n, blocks);  // every block is in the dial, dimmed
+}
+
+// A place too small for a design's dial shows the number; each design has its minimum.
+void test_design_minimum_size() {
+    for (int d = 0; d < int(kGaugeDesigns); ++d) {
+        const GaugeDesign design = GaugeDesign(d);
+        bool seenSmall = false, seenBig = false;
+        for (int side = 30; side <= 140; side += 2) {
+            const GaugeGeometry g = gaugeGeometry(int16_t(side), int16_t(side), WidgetStyle::Both, design, GaugeArc::Auto);
+            if (g.valid()) {
+                TEST_ASSERT_TRUE(g.r >= gaugeDesignMinRadius(design));
+                seenBig = true;
+            } else {
+                TEST_ASSERT_FALSE(seenBig);  // once it fits, larger fits too
+                seenSmall = true;
+            }
+        }
+        TEST_ASSERT_TRUE(seenSmall && seenBig);
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_style_names);
@@ -271,5 +635,12 @@ int main(int, char**) {
     RUN_TEST(test_fraction_angle_point);
     RUN_TEST(test_ticks);
     RUN_TEST(test_zones_from_alerts);
+    RUN_TEST(test_design_names_and_defaults);
+    RUN_TEST(test_look_colors_and_defaults);
+    RUN_TEST(test_classic_is_the_old_dial);
+    RUN_TEST(test_geometry_matches_the_web);
+    RUN_TEST(test_shapes_match_the_web);
+    RUN_TEST(test_ring_and_blocks);
+    RUN_TEST(test_design_minimum_size);
     return UNITY_END();
 }

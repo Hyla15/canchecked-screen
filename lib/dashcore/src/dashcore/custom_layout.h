@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "gauge_look.h"
 #include "viewport.h"
 #include "widget_style.h"
 
@@ -29,6 +30,8 @@ struct CustomItem {
     Rect rect;               // in the canvas of the CustomLayout
     bool big = false;        // big-number style: larger digits, never slowed down
     WidgetStyle style = WidgetStyle::Number;  // Value: digits, a gauge, or both
+    bool hasLook = false;    // Value: the gauge has a look of its own ("look"); else the default look
+    GaugeLook look;
     bool bar = false;        // bar along the bottom, from barMin to barMax (Number style only)
     float barMin = 0.0f;
     float barMax = 7500.0f;
@@ -37,7 +40,8 @@ struct CustomItem {
 
     bool operator==(const CustomItem& o) const {
         return type == o.type && key == o.key && rect.x == o.rect.x && rect.y == o.rect.y &&
-               rect.w == o.rect.w && rect.h == o.rect.h && big == o.big && style == o.style && bar == o.bar &&
+               rect.w == o.rect.w && rect.h == o.rect.h && big == o.big && style == o.style &&
+               hasLook == o.hasLook && (!hasLook || look == o.look) && bar == o.bar &&
                barMin == o.barMin && barMax == o.barMax && seconds == o.seconds && hour12 == o.hour12;
     }
 };

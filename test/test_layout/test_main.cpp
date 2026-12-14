@@ -8,7 +8,9 @@
 #include <vector>
 
 #include <dashcore/alerts.h>
+#include <dashcore/background.h>
 #include <dashcore/custom_layout.h>
+#include <dashcore/gauge_design.h>
 #include <dashcore/layout.h>
 #include <dashcore/nav.h>
 #include <dashcore/screen_config.h>
@@ -908,6 +910,124 @@ void test_alert_bits_text_and_acknowledge() {
     TEST_ASSERT_EQUAL_HEX32(0x00FF00, color);
 }
 
+// --- Gauge designs and page backgrounds -------------------------------------------------
+
+const char* const kDesignScreen = R"({
+  "values": [{"key":"rpm"}],
+  "gaugeLook": {"design":"vintage","arc":240,"minorTicks":false,"needle":"thin","colors":{"needle":"#112233","face":"#EEE4CC"}},
+  "stillWhileDriving": {"enabled":true,"speed":25,"rpm":99999},
+  "pages": [
+    {"layout":"custom","background":{"type":"gif","file":"2","darken":35,"animal":"cat"},
+     "custom":{"mode":"free","w":466,"h":466,"items":[
+       {"type":"value","key":"rpm","x":60,"y":80,"w":300,"h":300,"style":"both",
+        "look":{"design":"ring","band":"thick","scaleNumbers":false,"colors":{"fill":"#FFB000","face":"none"}}},
+       {"type":"value","key":"rpm","x":0,"y":0,"w":100,"h":100,"style":"gauge","look":{"design":"classic"}}]}},
+    {"layout":"grid6","background":{"animal":"monkey","animalSize":5}},
+    {"layout":"grid6","background":{"type":"picture","file":4,"darken":500,"animalSize":2}},
+    {"layout":"grid6","background":{"type":"hologram","animal":"dragon"}},
+    {"layout":"grid6","background":{"animal":"raccoon","animalSize":-3}}
+  ]})";
+
+void test_designs_and_backgrounds_round_trip() {
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(kDesignScreen, std::strlen(kDesignScreen), cfg, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(2, warnings.size());  // the hologram and the dragon
+
+    // The default look; colours equal to the design's defaults are not kept.
+    TEST_ASSERT_TRUE(cfg.gaugeLook.design == GaugeDesign::Vintage);
+    TEST_ASSERT_TRUE(cfg.gaugeLook.arc == GaugeArc::A240);
+    TEST_ASSERT_FALSE(cfg.gaugeLook.minorTicks);
+    TEST_ASSERT_TRUE(cfg.gaugeLook.needle == GaugeThickness::Thin);
+    TEST_ASSERT_TRUE(cfg.gaugeLook.hasOwn(LookRole::Needle));
+    TEST_ASSERT_FALSE(cfg.gaugeLook.hasOwn(LookRole::Face));  // #EEE4CC is Vintage's own
+    TEST_ASSERT_EQUAL_HEX32(0x112233, cfg.gaugeLook.colors[size_t(LookRole::Needle)]);
+    TEST_ASSERT_TRUE(cfg.stillWhileDriving.enabled);
+    TEST_ASSERT_EQUAL(25, cfg.stillWhileDriving.speed);
+    TEST_ASSERT_EQUAL(kStillRpmMax, cfg.stillWhileDriving.rpm);  // clamped
+
+    // An item's own look; "look": {"design":"classic"} is kept: the item does not follow the
+    // default look.
+    const CustomItem& ring = cfg.pages[0].custom.items[0];
+    TEST_ASSERT_TRUE(ring.hasLook);
+    TEST_ASSERT_TRUE(ring.look.design == GaugeDesign::Ring);
+    TEST_ASSERT_TRUE(ring.look.band == GaugeThickness::Thick);
+    TEST_ASSERT_FALSE(ring.look.scaleNumbers);
+    TEST_ASSERT_TRUE(ring.look.hasOwn(LookRole::Fill));
+    TEST_ASSERT_FALSE(ring.look.hasOwn(LookRole::Face));  // none is Ring's default
+    TEST_ASSERT_TRUE(cfg.pages[0].custom.items[1].hasLook);
+    TEST_ASSERT_TRUE(isDefaultLook(cfg.pages[0].custom.items[1].look));
+
+    // Backgrounds.
+    const PageBackground& gif = cfg.pages[0].background;
+    TEST_ASSERT_TRUE(gif.type == BackgroundType::Gif);
+    TEST_ASSERT_EQUAL(2, gif.file);
+    TEST_ASSERT_EQUAL(35, gif.darken);
+    TEST_ASSERT_TRUE(gif.animal == Animal::Cat);
+    TEST_ASSERT_EQUAL(kCritterDefaultSize, gif.animalSize);
+    TEST_ASSERT_TRUE(cfg.pages[1].background.type == BackgroundType::Theme);
+    TEST_ASSERT_TRUE(cfg.pages[1].background.animal == Animal::Monkey);
+    TEST_ASSERT_EQUAL(5, cfg.pages[1].background.animalSize);
+    TEST_ASSERT_EQUAL(4, cfg.pages[2].background.file);       // a number is read too
+    TEST_ASSERT_EQUAL(kMaxDarken, cfg.pages[2].background.darken);  // clamped
+    TEST_ASSERT_TRUE(cfg.pages[3].background.isDefault());     // what it does not know: the theme
+    TEST_ASSERT_EQUAL(1, cfg.pages[4].background.animalSize);  // clamped
+
+    // Written and read again: the same, and only what differs from the defaults.
+    const std::string text = serializeScreenConfig(cfg);
+    ScreenConfig back;
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_TRUE(back.gaugeLook == cfg.gaugeLook);
+    TEST_ASSERT_TRUE(back.stillWhileDriving == cfg.stillWhileDriving);
+    for (size_t i = 0; i < cfg.pages.size(); ++i) TEST_ASSERT_TRUE(back.pages[i].background == cfg.pages[i].background);
+    TEST_ASSERT_TRUE(back.pages[0].custom.items[0] == ring);
+    TEST_ASSERT_EQUAL_STRING(text.c_str(), serializeScreenConfig(back).c_str());
+    TEST_ASSERT_EQUAL(5, countOf(text, "\"background\""));  // the theme's and 4 pages (not the one that fell back)
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"file\": \"2\""));  // ids are written as text
+    // The size only with an animal and when it is not the default.
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"animalSize\""));
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"animalSize\": 5"));
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"animalSize\": 1"));
+    TEST_ASSERT_EQUAL(0, countOf(text, "#EEE4CC"));
+    TEST_ASSERT_EQUAL(std::string::npos, text.find("\"face\""));  // both faces are their design's default
+
+    // The defaults write nothing new: older firmware reads the file as before.
+    const std::string def = serializeScreenConfig(defaultScreenConfig());
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("gaugeLook"));
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("stillWhileDriving"));
+    TEST_ASSERT_EQUAL(1, countOf(def, "\"background\""));  // the theme's only
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("\"look\""));
+}
+
+// A file from before there were designs and backgrounds reads and writes exactly as before.
+void test_old_files_unchanged() {
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(kCustomScreen, std::strlen(kCustomScreen), cfg, warnings, err));
+    TEST_ASSERT_TRUE(isDefaultLook(cfg.gaugeLook));
+    for (const PageConfig& p : cfg.pages) TEST_ASSERT_TRUE(p.background.isDefault());
+    for (const CustomItem& it : cfg.pages[0].custom.items) TEST_ASSERT_FALSE(it.hasLook);
+    const std::string text = serializeScreenConfig(cfg);
+    TEST_ASSERT_EQUAL(std::string::npos, text.find("look"));
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"background\""));  // the theme's only
+    TEST_ASSERT_EQUAL(std::string::npos, text.find("stillWhileDriving"));
+    TEST_ASSERT_TRUE(text.find("\"schema\": 1") != std::string::npos);
+}
+
+// The animation holds still while driving, when asked: by the speed, or the RPM without one.
+void test_still_while_driving() {
+    StillWhileDriving s;
+    TEST_ASSERT_FALSE(backgroundStill(s, true, 100, true, 6000));  // off by default
+    s.enabled = true;
+    TEST_ASSERT_TRUE(backgroundStill(s, true, 11, true, 900));      // above the speed
+    TEST_ASSERT_FALSE(backgroundStill(s, true, 10, true, 6000));    // the speed decides
+    TEST_ASSERT_TRUE(backgroundStill(s, false, 0, true, 2600));     // no speed: the RPM
+    TEST_ASSERT_FALSE(backgroundStill(s, false, 0, true, 2500));
+    TEST_ASSERT_FALSE(backgroundStill(s, false, 0, false, 0));      // nothing known: moves
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_registry_has_both_layouts);
@@ -935,5 +1055,8 @@ int main(int, char**) {
     RUN_TEST(test_alert_rules_round_trip_and_tolerance);
     RUN_TEST(test_alert_evaluator);
     RUN_TEST(test_alert_bits_text_and_acknowledge);
+    RUN_TEST(test_designs_and_backgrounds_round_trip);
+    RUN_TEST(test_old_files_unchanged);
+    RUN_TEST(test_still_while_driving);
     return UNITY_END();
 }
