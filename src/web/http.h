@@ -22,4 +22,26 @@ bool readJson(httpd_req_t* req, JsonDocument& doc, size_t maxLen = 4096);
 bool queryValue(httpd_req_t* req, const char* key, std::string& out);
 std::string header(httpd_req_t* req, const char* name);
 
+// What follows `prefix` in the request's URI, without the query ("/api/startup/cat?x" with
+// "/api/startup/" -> "cat").
+std::string uriTail(httpd_req_t* req, const char* prefix);
+
+// Sends a file of LittleFS as it is, in pieces. Without the file: 404 with `missing`.
+esp_err_t sendFile(httpd_req_t* req, const char* path, const char* type, const std::string& missing);
+// Sends bytes built into the firmware (an animal's sprites, a startup animation).
+esp_err_t sendBytes(httpd_req_t* req, const uint8_t* data, size_t size);
+
+// The next piece of the request body, at most `len` bytes into `buf`, waiting out a stalled
+// client for half a minute and keeping the Live tab going meanwhile. The number of bytes; 0
+// when the client stopped sending, -1 when the connection is gone.
+int receivePiece(httpd_req_t* req, void* buf, size_t len);
+// The whole body (req->content_len bytes) into `buf`. On failure an error response has been
+// sent and the caller returns ESP_OK.
+bool receiveAll(httpd_req_t* req, uint8_t* buf, size_t len);
+
+// Before an upload of req->content_len bytes is stored on LittleFS: not empty, at most
+// `maxBytes` (else 413 with `tooLarge`), and room left for it beside the settings, counting
+// the `replaced` bytes of the file it overwrites. On failure an error response has been sent.
+bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge, size_t replaced = 0);
+
 }  // namespace web

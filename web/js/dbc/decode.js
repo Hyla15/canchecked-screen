@@ -5,7 +5,7 @@
  * Positions of a signal's bits, MSB first for Motorola, LSB first for Intel.
  * Returns null for an invalid layout.
  */
-function bitPositions(sig) {
+export function bitPositions(sig) {
   const { start, len, order } = sig;
   if (!(len >= 1 && len <= 64) || !(start >= 0 && start < 64)) return null;
   const out = [];

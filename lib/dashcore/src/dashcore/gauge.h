@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "channels.h"
+#include "gauge_look.h"
 #include "screen_config.h"
 #include "value_catalog.h"
 #include "viewport.h"
@@ -39,24 +40,30 @@ GaugeScale defaultGaugeScale(const CatalogEntry& e);
 // an override that would make the scale end at or below its start is ignored.
 GaugeScale gaugeScaleFor(const CatalogEntry& e, const ScreenValue* overrides);
 
-constexpr float kGaugeMinRadius = 24.0f;  // a smaller dial is drawn as a number instead
+constexpr float kGaugeMinRadius = 24.0f;  // a smaller Classic dial is drawn as a number instead
 
 struct GaugeGeometry {
     float cx = 0, cy = 0;  // centre of the dial, relative to the widget's top-left corner
     float r = 0;           // outer radius of the scale
     float start = 0;       // angle of the start of the scale
     float sweep = 0;       // degrees clockwise from the start to the end of the scale
+    bool half = false;     // a 180° dial with the text under it
+    float bottom = 0;      // how far below the centre the dial's own drawing reaches (x r)
     Rect number;           // style Both: the digits and unit, relative to the widget
     Rect label;            // the label (style Gauge: label and unit)
+    GaugeDesign design = GaugeDesign::Classic;
+    float minRadius = kGaugeMinRadius;
 
-    bool valid() const { return r >= kGaugeMinRadius; }
+    bool valid() const { return r >= minRadius; }
 };
 
 // Places the dial in a widget of w x h pixels: a 270° dial open at the bottom (the text
-// goes in the opening), or in a wide area a 180° dial with the text under it, whichever
-// is larger. A dial whose whole circle fits sits in the middle, so a square area on a
-// round screen gets a dial that follows the screen's edge.
+// goes in the opening; 240° ends higher), or in a wide area a 180° dial with the text under
+// it, whichever is larger (Auto), or the arc asked for. A dial whose whole circle fits sits
+// in the middle, so a square area on a round screen gets a dial that follows the screen's
+// edge. Without a design: Classic, Auto.
 GaugeGeometry gaugeGeometry(int16_t w, int16_t h, WidgetStyle style);
+GaugeGeometry gaugeGeometry(int16_t w, int16_t h, WidgetStyle style, GaugeDesign design, GaugeArc arc);
 
 // Where `value` sits on the scale, 0..1 (clamped).
 float gaugeFraction(float value, const GaugeScale& scale);

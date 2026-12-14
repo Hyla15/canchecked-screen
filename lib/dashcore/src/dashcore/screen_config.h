@@ -5,8 +5,10 @@
 #include <utility>
 #include <vector>
 
+#include "background.h"
 #include "boot_anim.h"
 #include "custom_layout.h"
+#include "gauge_look.h"
 #include "shift_light.h"
 #include "value_catalog.h"
 #include "widget_style.h"
@@ -108,6 +110,9 @@ struct PageConfig {
     // The page's own layout (layout "custom"). Kept while another layout is used, so
     // switching back brings it back.
     CustomLayout custom;
+    // What is behind the values (JSON "background"): the theme colour, a colour, a picture or a
+    // GIF, maybe with an animal.
+    PageBackground background;
 
     bool isCustom() const { return layout == kCustomLayoutId; }
     WidgetStyle styleOf(size_t slot) const { return slot < styles.size() ? styles[slot] : WidgetStyle::Number; }
@@ -150,6 +155,10 @@ struct ScreenConfig {
     Theme theme;
     ShiftLightConfig shiftLight;  // on every page, driven by the RPM channel
     StartupConfig startup;        // the animation while the dashboard starts
+    // The look of every gauge without one of its own (JSON "gaugeLook"): the gauges of the
+    // fixed layouts and custom items without "look".
+    GaugeLook gaugeLook;
+    StillWhileDriving stillWhileDriving;  // animated backgrounds stand still while driving
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }

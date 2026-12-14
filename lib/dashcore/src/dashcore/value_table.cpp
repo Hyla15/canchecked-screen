@@ -19,6 +19,16 @@ inline float bitsToFloat(uint32_t u) {
     return f;
 }
 
+// One write under the slot's sequence lock: odd while `write` runs, so readers retry.
+template <class Write>
+void lockedWrite(std::atomic<uint32_t>& seqLock, Write write) {
+    const uint32_t seq = seqLock.load(std::memory_order_relaxed);
+    seqLock.store(seq + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    write();
+    seqLock.store(seq + 2, std::memory_order_release);
+}
+
 }  // namespace
 
 ValueTable::ValueTable(size_t capacity) : capacity_(capacity), slots_(new Slot[capacity]) {}
@@ -26,23 +36,17 @@ ValueTable::ValueTable(size_t capacity) : capacity_(capacity), slots_(new Slot[c
 void ValueTable::set(size_t slot, float value, uint32_t nowMs) {
     if (slot >= capacity_) return;
     Slot& s = slots_[slot];
-    const uint32_t seq = s.seq.load(std::memory_order_relaxed);
-    s.seq.store(seq + 1, std::memory_order_relaxed);
-    std::atomic_thread_fence(std::memory_order_release);
-    s.valueBits.store(floatToBits(value), std::memory_order_relaxed);
-    s.timestampMs.store(nowMs, std::memory_order_relaxed);
-    s.valid.store(true, std::memory_order_relaxed);
-    s.seq.store(seq + 2, std::memory_order_release);
+    lockedWrite(s.seq, [&] {
+        s.valueBits.store(floatToBits(value), std::memory_order_relaxed);
+        s.timestampMs.store(nowMs, std::memory_order_relaxed);
+        s.valid.store(true, std::memory_order_relaxed);
+    });
 }
 
 void ValueTable::clear(size_t slot) {
     if (slot >= capacity_) return;
     Slot& s = slots_[slot];
-    const uint32_t seq = s.seq.load(std::memory_order_relaxed);
-    s.seq.store(seq + 1, std::memory_order_relaxed);
-    std::atomic_thread_fence(std::memory_order_release);
-    s.valid.store(false, std::memory_order_relaxed);
-    s.seq.store(seq + 2, std::memory_order_release);
+    lockedWrite(s.seq, [&] { s.valid.store(false, std::memory_order_relaxed); });
 }
 
 void ValueTable::clearAll() {

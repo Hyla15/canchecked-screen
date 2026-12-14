@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { decodeAnimation, encodeAnimation, rgb565 } from '../web/js/model/boot_anim.js';
+import { castRay, outline } from './ellipsoids.mjs';
 
 export const SIZE = 120;     // pixels per side; the firmware enlarges it 3x on the 466 px screen
 export const FRAMES = 24;    // one full turn
@@ -210,44 +211,13 @@ export function renderFrame(name, f) {
       const sx = ((i + 0.5 - N / 2) * VIEW) / N;
       const sy = ((N / 2 - j - 0.5) * VIEW) / N;
       const o = turn([sx, CENTER_Y + cosE * sy + sinE * 10, -sinE * sy + cosE * 10], -angle);
-      let best = Infinity;
-      let hit = null;
-      for (const part of list) {
-        const oc = [0, 1, 2].map((k) => (o[k] - part.c[k]) / part.r[k]);
-        const dd = [0, 1, 2].map((k) => dir[k] / part.r[k]);
-        const a = dd[0] * dd[0] + dd[1] * dd[1] + dd[2] * dd[2];
-        const b = 2 * (oc[0] * dd[0] + oc[1] * dd[1] + oc[2] * dd[2]);
-        const c = oc[0] * oc[0] + oc[1] * oc[1] + oc[2] * oc[2] - 1;
-        const disc = b * b - 4 * a * c;
-        if (disc < 0) continue;
-        const t = (-b - Math.sqrt(disc)) / (2 * a);
-        if (t > 0 && t < best) {
-          best = t;
-          hit = part;
-        }
-      }
+      const hit = castRay(list, o, dir);
       if (!hit) continue;
-      const p = [0, 1, 2].map((k) => o[k] + dir[k] * best);
-      const n = [0, 1, 2].map((k) => (p[k] - hit.c[k]) / (hit.r[k] * hit.r[k]));
-      const nl = Math.hypot(...n);
-      color[j * N + i] = shade(animal, p, hit, n.map((x) => x / nl), light);
-      depth[j * N + i] = best;
+      color[j * N + i] = shade(animal, hit.p, hit.part, hit.n, light);
+      depth[j * N + i] = hit.t;
     }
   }
-  const out = color.map((c) => c || [0, 0, 0]);
-  for (let j = 0; j < N; j++) {
-    for (let i = 0; i < N; i++) {
-      const k = j * N + i;
-      const around = [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]]
-        .filter(([x, y]) => x >= 0 && y >= 0 && x < N && y < N).map(([x, y]) => y * N + x);
-      if (!color[k]) {
-        if (around.some((m) => color[m])) out[k] = OUTLINE;
-      } else if (around.some((m) => color[m] && depth[m] < depth[k] - 0.18)) {
-        out[k] = color[k].map((x) => Math.round(x * 0.55));  // a nearer part in front: outline
-      }
-    }
-  }
-  return out;
+  return outline(color, depth, N, { edge: OUTLINE, step: 0.18, dim: 0.55 }).map((c) => c || [0, 0, 0]);
 }
 
 export function makeAnimation(name) {

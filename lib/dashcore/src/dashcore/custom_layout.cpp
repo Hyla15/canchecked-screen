@@ -31,14 +31,6 @@ std::vector<Rect> arrangeCustom(const CustomLayout& layout, const Viewport& vp, 
     return out;
 }
 
-Rect unite(const Rect& a, const Rect& b) {
-    if (a.empty()) return b;
-    if (b.empty()) return a;
-    const int16_t x0 = std::min(a.x, b.x), y0 = std::min(a.y, b.y);
-    const int16_t x1 = std::max(a.right(), b.right()), y1 = std::max(a.bottom(), b.bottom());
-    return Rect{x0, y0, int16_t(x1 - x0), int16_t(y1 - y0)};
-}
-
 std::vector<std::vector<size_t>> overlapGroups(const std::vector<Rect>& rects) {
     const size_t n = rects.size();
     std::vector<size_t> parent(n);

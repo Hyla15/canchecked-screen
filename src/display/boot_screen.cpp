@@ -1,8 +1,6 @@
 #include "boot_screen.h"
 
 #include <Arduino.h>
-#include <LittleFS.h>
-#include <esp_heap_caps.h>
 #include <esp_system.h>
 
 #include <algorithm>
@@ -13,6 +11,7 @@
 #include "dashcore/ms_time.h"
 #include "generated/boot_anims.h"
 #include "input/nav_input.h"
+#include "storage/fs_util.h"
 
 namespace bootscreen {
 namespace {
@@ -47,30 +46,11 @@ void paintRun(uint16_t x, uint16_t y, uint16_t len, uint16_t rgb565, void* ctx) 
     for (int k = 0; k < p->scale; ++k) p->sprite->pushImage(0, y * p->scale + k, w, 1, pixels);
 }
 
-struct PsramFree {
-    void operator()(uint8_t* p) const { heap_caps_free(p); }
-};
-using PsramBytes = std::unique_ptr<uint8_t, PsramFree>;
-
 // Reads the uploaded animation into PSRAM. Empty when there is none or it cannot be read.
-PsramBytes loadCustom(size_t& size) {
-    size = 0;
-    File f = LittleFS.open(kCustomPath, "r");
-    if (!f || f.isDirectory()) {
-        app::logf("[display] no startup picture uploaded");
-        return PsramBytes();
-    }
-    const size_t len = f.size();
-    if (len == 0 || len > kCustomMaxBytes) {
-        app::logf("[display] startup picture has a bad size (%u bytes)", unsigned(len));
-        return PsramBytes();
-    }
-    PsramBytes data(static_cast<uint8_t*>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM)));
-    if (!data || f.read(data.get(), len) != len) {
-        app::logf("[display] startup picture could not be read");
-        return PsramBytes();
-    }
-    size = len;
+psram::Ptr<uint8_t> loadCustom(size_t& size) {
+    std::string why;
+    psram::Ptr<uint8_t> data = storage::readFilePsram(kCustomPath, dash::kMaxUploadedAnimBytes, size, why);
+    if (!data) app::logf("[display] the startup picture %s", why.c_str());
     return data;
 }
 
@@ -94,20 +74,6 @@ const uint8_t* animationData(dash::StartupAnimation a, size_t& size) {
     return nullptr;
 }
 
-bool checkCustom(const uint8_t* data, size_t size, int screenW, int screenH, dash::BootAnim& anim,
-                 std::string& err) {
-    if (size > kCustomMaxBytes) {
-        err = "larger than 1 MB";
-        return false;
-    }
-    if (!dash::parseBootAnim(data, size, anim, err) || !dash::checkBootAnimFrames(anim, err)) return false;
-    if (anim.width > screenW || anim.height > screenH) {
-        err = "larger than the screen (" + std::to_string(screenW) + " x " + std::to_string(screenH) + ")";
-        return false;
-    }
-    return true;
-}
-
 bool resetAllowsAnimation() {
     switch (esp_reset_reason()) {
         case ESP_RST_POWERON:
@@ -126,7 +92,7 @@ void play(DisplayDriver& display, const dash::StartupConfig& cfg) {
         return;
     }
     size_t size = 0;
-    PsramBytes custom;
+    psram::Ptr<uint8_t> custom;
     const uint8_t* data = nullptr;
     if (cfg.animation == dash::StartupAnimation::Custom) {
         custom = loadCustom(size);

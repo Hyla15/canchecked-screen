@@ -3,19 +3,13 @@
 #include <cstring>
 
 void ClockWidget::setup(DisplayDriver* display, Rect area, const char* sample) {
-    display_ = display;
-    area_ = alignEvenInward(area);
+    place(display, area);
     sample_ = sample;
     // The source font closest to the final size: less scaling, crisper digits.
     font_ = area_.h >= 110 ? &fonts::DejaVu72 : (area_.h >= 70 ? &fonts::DejaVu56 : &fonts::DejaVu40);
-    drawnOnce_ = false;
-    allocated_ = false;
-    shared_ = false;
-    target_ = nullptr;
-    if (area_.empty()) sprite_.deleteSprite();
 }
 
-void ClockWidget::computeScale() {
+void ClockWidget::targetChanged() {
     lgfx::LGFX_Sprite& s = *target_;
     s.setFont(font_);
     s.setTextSize(1.0f);
@@ -27,29 +21,6 @@ void ClockWidget::computeScale() {
     if (scale_ <= 0.05f) scale_ = 0.05f;
 }
 
-bool ClockWidget::allocate() {
-    if (display_ == nullptr || area_.empty()) return false;
-    allocated_ = display_->createSprite(sprite_, area_.w, area_.h, false);
-    shared_ = false;
-    target_ = &sprite_;
-    ox_ = 0;
-    oy_ = 0;
-    if (allocated_) computeScale();
-    return allocated_;
-}
-
-bool ClockWidget::attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy) {
-    if (canvas == nullptr || area_.empty()) return false;
-    sprite_.deleteSprite();
-    shared_ = true;
-    target_ = canvas;
-    ox_ = ox;
-    oy_ = oy;
-    allocated_ = true;
-    computeScale();
-    return true;
-}
-
 bool ClockWidget::refresh(const char* text, uint16_t color, bool force) {
     if (!allocated_) return false;
     if (!force && drawnOnce_ && color == shownColor_ && std::strcmp(text, shown_) == 0) return false;
@@ -59,20 +30,16 @@ bool ClockWidget::refresh(const char* text, uint16_t color, bool force) {
     return true;
 }
 
-void ClockWidget::draw(uint16_t canvasBackground) {
+void ClockWidget::draw(const Fill& canvas, bool push) {
     if (!allocated_ || target_ == nullptr) return;
     lgfx::LGFX_Sprite& s = *target_;
-    if (!shared_) {
-        s.fillSprite(background_);
-    } else if (background_ != canvasBackground) {
-        s.fillRect(ox_, oy_, area_.w, area_.h, background_);
-    }
+    paintBackground(s, canvas);
     s.setFont(font_);
     s.setTextSize(scale_);
     s.setTextColor(shownColor_);
     s.setTextDatum(lgfx::textdatum_t::middle_center);
     s.drawString(shown_, ox_ + area_.w / 2, oy_ + area_.h / 2);
-    if (!shared_) display_->push(sprite_, area_);
+    pushOwn(push);
 }
 
 bool ClockWidget::update(const char* text, uint16_t color, bool force) {

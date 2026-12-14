@@ -41,8 +41,44 @@ export function gaugeScale(key, cfg, catalog) {
 
 export const MIN_RADIUS = 24;
 const PAD = 2;
-const OPEN_BELOW = 0.74;
-const roomBelow = (style) => (style === 'both' ? 0.66 : 0.36);
+
+// The five designs (model/gauge_design.js has their colours and shapes). The geometry only
+// needs their family: Classic as before; Sport and Vintage have a whole round dial with a
+// rim, so they need the room below the centre; Ring and Segments are a thick band with
+// the digits in the middle.
+export const DESIGN_IDS = ['classic', 'sport', 'ring', 'segments', 'vintage'];
+export const ARC_IDS = ['auto', '270', '240', '180'];
+const FAMILY = { classic: 'classic', sport: 'face', vintage: 'face', ring: 'band', segments: 'band' };
+// Smallest outer radius per design; a smaller place shows the number.
+export const DESIGN_MIN_RADIUS = { classic: 24, sport: 32, ring: 24, segments: 32, vintage: 32 };
+
+export const designOf = (look) => (DESIGN_IDS.includes(look && look.design) ? look.design : 'classic');
+export const arcOf = (look) => (ARC_IDS.includes(String(look && look.arc)) ? String(look.arc) : 'auto');
+
+// Round dial: how far its drawing reaches below the centre (x r). Half dial (180°): room
+// under the centre line for the text (x r).
+const OPEN_BELOW = { classic: 0.74, face: 1.0, band: 0.80 };
+function roomBelow(family, digits) {
+  if (family === 'band') return 0.36;
+  if (family === 'face') return digits ? 0.70 : 0.40;
+  return digits ? 0.66 : 0.36;
+}
+
+// Text boxes: [top, bottom, half width] in x r from the centre, for the digits and the label.
+const TEXT = {
+  classic: {
+    round: { number: [0.12, 0.46, 0.46], label: [0.50, 0.70, 0.40], only: [0.22, 0.50, 0.42] },
+    half: { number: [0.10, 0.46, 0.90], label: [0.46, 0.66, 0.80], only: [0.08, 0.36, 0.80] },
+  },
+  face: {
+    round: { number: [0.24, 0.52, 0.40], label: [0.55, 0.73, 0.34], only: [0.30, 0.58, 0.40] },
+    half: { number: [0.10, 0.46, 0.80], label: [0.46, 0.62, 0.72], only: [0.08, 0.32, 0.72] },
+  },
+  band: {
+    round: { number: [-0.30, 0.24, 0.58], label: [0.30, 0.52, 0.40], only: [-0.16, 0.16, 0.50] },
+    half: { number: [-0.56, -0.04, 0.58], label: [0.06, 0.32, 0.80], only: [-0.40, -0.08, 0.55] },
+  },
+};
 
 function box(cx, y0, y1, halfW) {
   const x = Math.round(cx - halfW);
@@ -50,42 +86,53 @@ function box(cx, y0, y1, halfW) {
   return { x, y, w: Math.round(cx + halfW) - x, h: Math.round(y1) - y };
 }
 
-// Where the dial goes in a w x h area: { cx, cy, r, start, sweep, number, label, valid }.
-export function gaugeGeometry(w, h, style) {
-  const g = { cx: 0, cy: 0, r: 0, start: 0, sweep: 0, number: null, label: null, valid: false };
+// Where the dial goes in a w x h area, for `style` ("gauge", or "both" with the digits in the
+// dial) and a look ({ design, arc }; none: Classic). Returns { cx, cy, r, start, sweep, half,
+// bottom, number, label, design, valid }: a 270° dial open at the bottom (the text goes in the
+// opening; 240° ends higher), or in a wide area a 180° dial with the text under it, whichever
+// is larger ("auto"), or the arc the look asks for. A dial whose whole circle fits sits in the
+// middle, so a square area on a round screen gets a dial that follows the screen's edge.
+// `bottom` is how far below the centre the dial's own drawing may reach (x r).
+export function gaugeGeometry(w, h, style, look) {
+  const design = designOf(look);
+  const arc = arcOf(look);
+  const family = FAMILY[design];
+  const digits = style === 'both';
+  const g = {
+    cx: 0, cy: 0, r: 0, start: 0, sweep: 0, half: false, bottom: 0, number: null, label: null, design, valid: false,
+  };
   const width = w - 2 * PAD;
   const height = h - 2 * PAD;
   if (width <= 0 || height <= 0) return g;
-  const below = roomBelow(style);
-  const r270 = Math.min(width / 2, height / (1 + OPEN_BELOW));
+  const openBelow = OPEN_BELOW[family];
+  const below = roomBelow(family, digits);
+  const r270 = Math.min(width / 2, height / (1 + openBelow));
   const r180 = Math.min(width / 2, height / (1 + below));
+  const half = arc === '180' || (arc === 'auto' && r180 > r270 * 1.08);
   g.cx = w / 2;
-  if (r180 <= r270 * 1.08) {
+  if (!half) {
     g.r = Math.floor(r270);
-    g.start = 135;
-    g.sweep = 270;
-    g.cy = height >= 2 * g.r ? h / 2 : PAD + (height - (1 + OPEN_BELOW) * g.r) / 2 + g.r;
-    const { r } = g;
-    if (style === 'both') {
-      g.number = box(g.cx, g.cy + 0.12 * r, g.cy + 0.46 * r, 0.46 * r);
-      g.label = box(g.cx, g.cy + 0.50 * r, g.cy + 0.70 * r, 0.40 * r);
-    } else {
-      g.label = box(g.cx, g.cy + 0.22 * r, g.cy + 0.50 * r, 0.42 * r);
-    }
+    g.start = arc === '240' ? 150 : 135;
+    g.sweep = arc === '240' ? 240 : 270;
+    g.cy = height >= 2 * g.r ? h / 2 : PAD + (height - (1 + openBelow) * g.r) / 2 + g.r;
+    g.bottom = openBelow;
   } else {
     g.r = Math.floor(r180);
     g.start = 180;
     g.sweep = 180;
+    g.half = true;
     g.cy = PAD + (height - (1 + below) * g.r) / 2 + g.r;
-    const { r } = g;
-    if (style === 'both') {
-      g.number = box(g.cx, g.cy + 0.10 * r, g.cy + 0.46 * r, 0.90 * r);
-      g.label = box(g.cx, g.cy + 0.46 * r, g.cy + 0.66 * r, 0.80 * r);
-    } else {
-      g.label = box(g.cx, g.cy + 0.08 * r, g.cy + 0.36 * r, 0.80 * r);
-    }
+    g.bottom = below;
   }
-  g.valid = g.r >= MIN_RADIUS;
+  const t = TEXT[family][half ? 'half' : 'round'];
+  const at = (k) => box(g.cx, g.cy + t[k][0] * g.r, g.cy + t[k][1] * g.r, t[k][2] * g.r);
+  if (digits) {
+    g.number = at('number');
+    g.label = at('label');
+  } else {
+    g.label = at('only');
+  }
+  g.valid = g.r >= DESIGN_MIN_RADIUS[design];
   return g;
 }
 

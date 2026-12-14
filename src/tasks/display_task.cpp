@@ -85,7 +85,12 @@ void displayTask(void*) {
         dash::NavAction a;
         for (int i = 0; i < 8 && input::poll(a); ++i) handleNav(a, display, screen);
 
+        const uint32_t t0 = micros();
         screen.update(millis());
+        const uint32_t took = micros() - t0;
+        app::status.displayLoops.fetch_add(1, std::memory_order_relaxed);
+        if (took > kFramePeriodMs * 1000) app::status.displayOver.fetch_add(1, std::memory_order_relaxed);
+        if (took > app::status.displayMaxUs.load(std::memory_order_relaxed)) app::status.displayMaxUs.store(took);
         vTaskDelayUntil(&last, pdMS_TO_TICKS(kFramePeriodMs));
     }
 }

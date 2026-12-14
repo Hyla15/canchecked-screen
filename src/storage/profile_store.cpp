@@ -35,6 +35,13 @@ constexpr const char* kListNotSaved = "The profile list could not be saved.";
 
 std::string noSuchProfile(const std::string& id) { return "There is no profile '" + id + "'."; }
 
+bool inIndex(const Index& idx, const std::string& id) {
+    for (const IndexEntry& e : idx.profiles) {
+        if (e.id == id) return true;
+    }
+    return false;
+}
+
 std::string cannotUse(const std::string& why) { return "The profile cannot be used (" + why + ")."; }
 
 bool exists(const std::string& path) { return LittleFS.exists(path.c_str()); }
@@ -265,8 +272,7 @@ void recover(Index& idx, std::string& log) {
         d.close();
         if (!isDir) continue;
         const std::string id = baseName(dir);
-        bool known = false;
-        for (const IndexEntry& e : idx.profiles) known = known || e.id == id;
+        bool known = inIndex(idx, id);
 
         std::vector<std::string> files;
         if (validId(id) && readJournal(id, files)) {
@@ -369,8 +375,7 @@ bool readIndex(Index& out, std::string& err) {
 bool setActive(const std::string& id, std::string& err) {
     Index idx;
     if (!readIndex(idx, err)) return false;
-    bool known = false;
-    for (const IndexEntry& e : idx.profiles) known = known || e.id == id;
+    const bool known = inIndex(idx, id);
     if (!known) {
         err = noSuchProfile(id);
         return false;
@@ -491,8 +496,7 @@ bool commit(const std::string& id, const std::vector<std::string>& files, Commit
     }
     Index idx;
     if (!readIndex(idx, err)) return false;
-    bool known = false;
-    for (const IndexEntry& e : idx.profiles) known = known || e.id == id;
+    const bool known = inIndex(idx, id);
     if (!known && files.empty()) {
         err = noSuchProfile(id);
         return false;

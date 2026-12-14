@@ -3,7 +3,7 @@
 #include <cstdint>
 
 // Navigation actions. One input layer for every way to steer the dashboard: the web
-// interface now, a rotary/push knob and touch later. Each source posts these actions; the
+// interface now, a rotary/push knob later. Each source posts these actions; the
 // display decides what they do on the current screen.
 //
 // Current meaning:

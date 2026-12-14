@@ -21,9 +21,7 @@ namespace web {
 namespace {
 
 constexpr size_t kMaxFileBytes = 4 * 1024 * 1024;
-constexpr size_t kSpareBytes = 64 * 1024;  // kept free on LittleFS for settings and journals
 constexpr size_t kChunk = 4096;
-constexpr int kMaxRecvTimeouts = 6;  // x recv_wait_timeout (5 s)
 
 void putProfileResult(JsonDocument& doc) {
     const auto rt = app::runtime();
@@ -105,16 +103,8 @@ esp_err_t putFile(httpd_req_t* req) {
     std::string id;
     std::string name;
     if (!fileParams(req, id, name)) return ESP_OK;
+    if (!checkUpload(req, kMaxFileBytes, "The file is larger than 4 MB, too large for the dashboard.")) return ESP_OK;
     const size_t len = req->content_len;
-    if (len == 0) return sendError(req, "400 Bad Request", "The file is empty.");
-    if (len > kMaxFileBytes) {
-        return sendError(req, "413 Payload Too Large", "The file is larger than 4 MB, too large for the dashboard.");
-    }
-    if (len + kSpareBytes > storage::freeBytes()) {
-        return sendError(req, "507 Insufficient Storage",
-                         "Not enough room on the dashboard (" + std::to_string(storage::freeBytes() / 1024) +
-                             " KB free). Delete a profile you no longer use.");
-    }
     std::string err;
     if (!profiles::prepareStaging(id, err)) return sendError(req, "500 Internal Server Error", err);
     const std::string path = profiles::stagedPath(id, name);
@@ -124,24 +114,19 @@ esp_err_t putFile(httpd_req_t* req) {
     if (!f) return sendError(req, "500 Internal Server Error", "Cannot write " + path + ".");
 
     size_t got = 0;
-    int timeouts = 0;
     while (got < len) {
-        const size_t want = len - got < kChunk ? len - got : kChunk;
-        const int n = httpd_req_recv(req, buf.get(), want);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < kMaxRecvTimeouts) continue;
+        const int n = receivePiece(req, buf.get(), len - got < kChunk ? len - got : kChunk);
         if (n <= 0) {
             f.close();
             LittleFS.remove(path.c_str());
             return sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
         }
-        timeouts = 0;
         if (f.write(reinterpret_cast<const uint8_t*>(buf.get()), size_t(n)) != size_t(n)) {
             f.close();
             LittleFS.remove(path.c_str());
             return sendError(req, "507 Insufficient Storage", "Writing failed: the dashboard's storage is full.");
         }
         got += size_t(n);
-        liveDuringRequest();
     }
     f.close();
     JsonDocument doc;
@@ -155,28 +140,9 @@ esp_err_t getFile(httpd_req_t* req) {
     std::string id;
     std::string name;
     if (!fileParams(req, id, name)) return ESP_OK;
-    const std::string path = profiles::filePath(id, name);
-    File f = LittleFS.open(path.c_str(), "r");
-    if (!f || f.isDirectory()) return sendError(req, "404 Not Found", "The profile has no " + name + ".");
     const bool json = name.size() > 5 && name.compare(name.size() - 5, 5, ".json") == 0;
-    httpd_resp_set_type(req, json ? "application/json" : "application/octet-stream");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    std::unique_ptr<char[]> buf(new (std::nothrow) char[kChunk]);
-    if (!buf) {
-        f.close();
-        return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
-    }
-    for (;;) {
-        const size_t n = f.read(reinterpret_cast<uint8_t*>(buf.get()), kChunk);
-        if (n == 0) break;
-        if (httpd_resp_send_chunk(req, buf.get(), n) != ESP_OK) {
-            f.close();
-            return ESP_FAIL;
-        }
-        liveDuringRequest();
-    }
-    f.close();
-    return httpd_resp_send_chunk(req, nullptr, 0);
+    return sendFile(req, profiles::filePath(id, name).c_str(), json ? "application/json" : "application/octet-stream",
+                    "The profile has no " + name + ".");
 }
 
 // POST /api/profiles/commit {"id": "emu_black", "files": ["source.dbc", ...], "activate": true}

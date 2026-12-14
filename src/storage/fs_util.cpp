@@ -19,6 +19,27 @@ bool readFile(const char* path, std::string& out) {
     return true;
 }
 
+psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& size, std::string& why) {
+    size = 0;
+    File f = LittleFS.open(path, "r");
+    if (!f || f.isDirectory()) {
+        why = "has not been uploaded";
+        return {};
+    }
+    const size_t len = f.size();
+    if (len == 0 || len > maxBytes) {
+        why = "has a bad size (" + std::to_string(len) + " bytes)";
+        return {};
+    }
+    psram::Ptr<uint8_t> data = psram::alloc<uint8_t>(len);
+    if (!data || f.read(data.get(), len) != len) {
+        why = "could not be read";
+        return {};
+    }
+    size = len;
+    return data;
+}
+
 bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
     std::string tmp = std::string(path) + ".tmp";
     File f = LittleFS.open(tmp.c_str(), "w");

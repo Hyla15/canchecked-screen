@@ -1,0 +1,206 @@
+// The Display tab's "Values" card: the values in the order the pages that choose automatically
+// take them, each with its label, unit, decimals, gauge range and alerts, and adding a value
+// (from the catalog, or any signal of the profile).
+
+import { loadSignals as loadProfileSignals } from '../model/signals.js';
+import { gaugeScale } from '../model/gauge.js';
+import { field, h, replace } from '../ui.js';
+import {
+  ALERT_STYLES, MAX_ALERTS, MAX_ALERT_TEXT, addAlert, addValue, addableValues, alertSummary, bitNames,
+  findSignalDef, moveItem, removeAlert, removeValue, setAlert, setValueEnabled, setValueOverride, valueDisplay,
+} from '../model/screen.js';
+
+export function createValuesCard({ st, changed }) {
+  const el = h('details', { class: 'card' });
+
+  // The profile's signals, loaded the first time they are needed.
+  async function loadSignals() {
+    if (!st.signals) st.signals = await loadProfileSignals(st.cat);
+    return st.signals;
+  }
+
+  function render() {
+    const d = st.draft;
+    const open = el.open;
+    const rows = d.values.map((v, i) => {
+      const disp = valueDisplay(v.key, d, st.cat);
+      const on = v.enabled !== false;
+      const title = h('div', { class: 'title' }, disp.label, disp.available ? null : h('span', { class: 'badge warn' }, 'No data'));
+      const item = h('div', { class: `item${on ? '' : ' off'}` });
+      const toggle = h('input', {
+        type: 'checkbox', role: 'switch', checked: on, 'aria-label': `Show ${disp.label}`,
+        onchange: () => { setValueEnabled(d, i, toggle.checked); changed({ values: true }); },
+      });
+      const head = h('div', { class: 'row' },
+        h('button', {
+          class: 'ghost grow', style: { textAlign: 'left', padding: '0' }, 'aria-expanded': String(st.openValue === v.key),
+          onclick: () => { st.openValue = st.openValue === v.key ? null : v.key; render(); },
+        }, title, h('div', { class: 'sub' }, `${v.key}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`),
+        v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts)}`) : null),
+        h('label', { class: 'switch' }, toggle));
+      item.append(head);
+      if (st.openValue === v.key) {
+        const base = valueDisplay(v.key, { values: [] }, st.cat);
+        const label = h('input', { type: 'text', value: v.label || '', placeholder: base.label, maxLength: 24,
+          oninput: () => { setValueOverride(d, i, 'label', label.value); title.firstChild.textContent = label.value || base.label; changed({ pages: false, editor: false }); } });
+        const unit = h('input', { type: 'text', value: v.unit || '', placeholder: base.unit || '(none)', maxLength: 12,
+          oninput: () => { setValueOverride(d, i, 'unit', unit.value); changed({ pages: false, editor: false }); } });
+        const dec = h('input', { type: 'number', inputMode: 'numeric', min: 0, max: 6, step: 1, value: Number.isFinite(v.decimals) ? String(v.decimals) : '', placeholder: String(base.decimals),
+          oninput: () => { setValueOverride(d, i, 'decimals', dec.value); changed({ pages: false, editor: false }); } });
+        const scale = gaugeScale(v.key, { values: [] }, st.cat);
+        const scaleNote = h('div', { class: 'small muted', style: { marginTop: '4px' } });
+        const showScaleNote = () => {
+          const lo = Number.isFinite(v.gaugeMin) ? v.gaugeMin : scale.min;
+          const hi = Number.isFinite(v.gaugeMax) ? v.gaugeMax : scale.max;
+          scaleNote.textContent = lo < hi
+            ? 'For the gauges of this value. Empty: the usual range. Its alert limits colour the scale.'
+            : 'The end must be above the start; until then the gauge uses the usual range.';
+          scaleNote.classList.toggle('warn-text', !(lo < hi));
+        };
+        const gaugeEnd = (fieldName, base) => h('input', {
+          type: 'text', inputMode: 'decimal', value: Number.isFinite(v[fieldName]) ? String(v[fieldName]) : '', placeholder: String(base),
+          oninput: (e) => { setValueOverride(d, i, fieldName, e.target.value); showScaleNote(); changed({ pages: false, editor: true }); },
+        });
+        showScaleNote();
+        item.append(h('div', { class: 'edit stack' },
+          field('Label', label, 'Empty: the name from the profile.'),
+          field('Unit', unit),
+          field('Decimals', dec),
+          h('div', null, h('div', { class: 'grid2' },
+            field('Gauge from', gaugeEnd('gaugeMin', scale.min)), field('Gauge to', gaugeEnd('gaugeMax', scale.max))), scaleNote),
+          alertsEditor(i, disp.unit),
+          h('div', { class: 'row' },
+            h('button', { class: 'small', disabled: i === 0, onclick: () => { moveItem(d.values, i, -1); changed({ values: true }); } }, '↑ Earlier'),
+            h('button', { class: 'small', disabled: i === d.values.length - 1, onclick: () => { moveItem(d.values, i, 1); changed({ values: true }); } }, '↓ Later'),
+            h('span', { class: 'grow' }),
+            h('button', { class: 'small danger', onclick: () => { removeValue(d, i); st.openValue = null; changed({ values: true }); } }, 'Remove'))));
+      }
+      return item;
+    });
+
+    const addSel = h('select', { 'aria-label': 'Value to add' }, h('option', { value: '' }, 'Add a value…'));
+    const fillAdd = () => {
+      const list = addableValues(d, st.cat, st.signals);
+      replace(addSel, h('option', { value: '' }, 'Add a value…'));
+      const groups = new Map();
+      for (const a of list) {
+        if (!groups.has(a.group)) groups.set(a.group, []);
+        groups.get(a.group).push(a);
+      }
+      for (const [g, items] of groups) {
+        addSel.append(h('optgroup', { label: g }, items.map((a) => h('option', { value: a.key }, a.label))));
+      }
+      if (!st.signals) addSel.append(h('option', { value: '__signals' }, 'Show all signals of the profile…'));
+    };
+    fillAdd();
+    addSel.addEventListener('change', async () => {
+      const key = addSel.value;
+      if (!key) return;
+      if (key === '__signals') {
+        await loadSignals();
+        fillAdd();
+        addSel.focus();
+        return;
+      }
+      const i = addValue(d, key);
+      st.openValue = d.values[i].key;
+      changed({ values: true });
+    });
+
+    replace(el,
+      h('summary', null, `Values (${d.values.filter((v) => v.enabled !== false).length} on)`),
+      h('p', { class: 'small muted' }, 'The order counts: pages that choose automatically take values from the top. A value that is off is never shown. A value from the DBC starts to show after saving.'),
+      h('div', { class: 'list' }, rows),
+      h('div', { style: { marginTop: '12px' } }, addSel));
+    el.open = open;
+  }
+
+  // Alert rules of value `i`: above/below a limit, how it shows, which colour.
+  function alertsEditor(i, unit) {
+    const d = st.draft;
+    const box = h('div', { class: 'stack' });
+    const edited = () => changed({ pages: false, editor: false });
+    // Bit names from the DBC (signals.json), for bit masks such as EPS_Ev_Msk.
+    const entry = st.cat?.values?.find((c) => c.key === d.values[i]?.key);
+    let names = {};
+    if (entry && entry.signal) {
+      if (st.signals) names = bitNames(findSignalDef(st.signals, entry));
+      else loadSignals().then(() => { names = bitNames(findSignalDef(st.signals, entry)); draw(); });
+    }
+    const draw = () => {
+      const v = d.values[i];
+      const list = (v && v.alerts) || [];
+      const hasNames = Object.keys(names).length > 0;
+      replace(box,
+        h('h3', null, 'Alerts'),
+        list.length ? null : h('p', { class: 'small muted' }, hasNames
+          ? 'Colour the number, colour the background, or flash the whole screen when one of these bits is on, or when the value is too high or too low.'
+          : 'Colour the number, colour the background, or flash the whole screen when this value is too high or too low.'),
+        list.map((a, j) => {
+          const when = h('select', {
+            'aria-label': 'When',
+            onchange: () => {
+              setAlert(d, i, j, 'when', when.value);
+              // A bit with a name from the DBC: that name is a good alert text.
+              if (when.value === 'bit' && !a.text && names[0]) setAlert(d, i, j, 'text', names[0]);
+              edited();
+              draw();
+            },
+          },
+          h('option', { value: 'above', selected: a.when === 'above' || !a.when }, 'Above'),
+          h('option', { value: 'below', selected: a.when === 'below' }, 'Below'),
+          h('option', { value: 'bit', selected: a.when === 'bit' }, 'Bit is on'));
+          const textInput = h('input', {
+            type: 'text', value: a.text || '', maxLength: MAX_ALERT_TEXT, placeholder: 'Text on the screen (optional)',
+            'aria-label': 'Text on the screen', autocapitalize: 'characters',
+            oninput: () => { setAlert(d, i, j, 'text', textInput.value); edited(); },
+          });
+          let target;
+          if (a.when === 'bit') {
+            target = hasNames
+              ? h('select', {
+                'aria-label': 'Bit',
+                onchange: () => {
+                  const old = names[a.bit];
+                  setAlert(d, i, j, 'bit', target.value);
+                  if (!a.text || a.text === old) { setAlert(d, i, j, 'text', names[a.bit] || ''); textInput.value = a.text || ''; }
+                  edited();
+                },
+              }, Array.from({ length: 32 }, (_, b) => b).filter((b) => names[b] || b === a.bit)
+                .map((b) => h('option', { value: String(b), selected: b === a.bit }, names[b] ? `${b}: ${names[b]}` : `Bit ${b}`)))
+              : h('input', {
+                type: 'number', min: 0, max: 31, step: 1, value: String(a.bit ?? 0), 'aria-label': 'Bit number (0 to 31)',
+                oninput: () => { const ok = setAlert(d, i, j, 'bit', target.value); target.style.outline = ok ? '' : '2px solid var(--danger)'; if (ok) edited(); },
+              });
+          }
+          const limit = a.when === 'bit' ? null : h('input', {
+            type: 'number', step: 'any', value: String(a.limit), 'aria-label': 'Limit',
+            oninput: () => {
+              const ok = setAlert(d, i, j, 'limit', limit.value);
+              limit.style.outline = ok ? '' : '2px solid var(--danger)';
+              if (ok) edited();
+            },
+          });
+          const style = h('select', { 'aria-label': 'How it shows', onchange: () => { setAlert(d, i, j, 'style', style.value); edited(); } },
+            ALERT_STYLES.map((s) => h('option', { value: s.value, selected: s.value === a.style }, s.label)));
+          const color = h('input', { type: 'color', value: (a.color || '#FF0000').toLowerCase(), 'aria-label': 'Alert colour',
+            oninput: () => { setAlert(d, i, j, 'color', color.value); edited(); } });
+          return h('div', { class: 'alert-rule' },
+            a.when === 'bit'
+              ? [h('div', { class: 'row' }, when), h('div', { class: 'row' }, target)]  // bit names need the width
+              : h('div', { class: 'row' }, when, limit, unit ? h('span', { class: 'muted' }, unit) : null),
+            h('div', { class: 'row' }, style),
+            h('div', { class: 'row' }, textInput),
+            h('div', { class: 'row' }, color, h('span', { class: 'grow small muted' }, 'Colour'),
+              h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
+        }),
+        list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
+        list.length ? h('p', { class: 'small muted' }, 'Works on every page, whichever page is shown. An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. When several alerts are on, the strongest wins: flash, then background, then number. A click on the knob (or the middle button on the Live tab) stops the flashing until the alert is over. The text replaces the label while the alert is on.') : null,
+        v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
+    };
+    draw();
+    return box;
+  }
+
+  return { el, render };
+}

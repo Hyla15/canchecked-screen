@@ -5,7 +5,7 @@
 #include "dashcore/nav.h"
 
 // Queue of navigation actions (dash::NavAction) for the display task. Every input posts
-// here: the web interface now, a rotary/push knob and touch later.
+// here: the web interface now, a rotary/push knob later.
 namespace input {
 
 void init();

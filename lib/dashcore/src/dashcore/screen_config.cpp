@@ -3,8 +3,10 @@
 #include <ArduinoJson.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
+#include "gauge_design.h"
 #include "json_number.h"
 
 namespace dash {
@@ -97,6 +99,85 @@ void readGaugeEnd(JsonVariantConst v, bool& has, float& out) {
     has = true;
 }
 
+// A gauge's look ("look" of an item, "gaugeLook" of the root). Unknown names fall back to the
+// defaults, as the web page reads them.
+void readLook(JsonObjectConst o, GaugeLook& out) {
+    GaugeDesign design = GaugeDesign::Classic;
+    gaugeDesignFromName(o["design"] | "classic", design);
+    out = defaultLook(design);
+    JsonVariantConst arc = o["arc"];
+    if (arc.is<int>()) {
+        const std::string text = std::to_string(arc.as<int>());
+        gaugeArcFromName(text.c_str(), out.arc);
+    } else {
+        gaugeArcFromName(arc.as<const char*>(), out.arc);
+    }
+    if (o["scaleNumbers"].is<bool>()) out.scaleNumbers = o["scaleNumbers"].as<bool>();
+    if (o["minorTicks"].is<bool>()) out.minorTicks = o["minorTicks"].as<bool>();
+    gaugeThicknessFromName(o["needle"].as<const char*>(), out.needle);
+    gaugeThicknessFromName(o["band"].as<const char*>(), out.band);
+    for (JsonPairConst kv : o["colors"].as<JsonObjectConst>()) {
+        LookRole role;
+        if (!lookRoleFromName(kv.key().c_str(), role)) continue;
+        const char* text = kv.value().as<const char*>();
+        uint32_t rgb;
+        if (text != nullptr && std::strcmp(text, "none") == 0) {
+            out.setColor(role, kNoColor);
+        } else if (parseColor(kv.value(), rgb)) {
+            out.setColor(role, rgb);
+        }
+    }
+}
+
+// Only what differs from the design's defaults (the design always).
+void writeLook(JsonObject o, const GaugeLook& l) {
+    o["design"] = gaugeDesignName(l.design);
+    if (l.arc != GaugeArc::Auto) o["arc"] = gaugeArcName(l.arc);
+    if (!l.scaleNumbers) o["scaleNumbers"] = false;
+    if (l.minorTicks != designMinorTicks(l.design)) o["minorTicks"] = l.minorTicks;
+    if (l.needle != GaugeThickness::Normal && designHasNeedle(l.design)) o["needle"] = gaugeThicknessName(l.needle);
+    if (l.band != GaugeThickness::Normal && designHasBand(l.design)) o["band"] = gaugeThicknessName(l.band);
+    if (l.own != 0) {
+        JsonObject colors = o["colors"].to<JsonObject>();
+        for (size_t i = 0; i < kLookRoles; ++i) {
+            const LookRole r = LookRole(i);
+            if (!l.hasOwn(r)) continue;
+            colors[lookRoleName(r)] = l.colors[i] == kNoColor ? std::string("none") : colorText(l.colors[i]);
+        }
+    }
+}
+
+// A page's "background"; what this firmware does not know is left at the default.
+void readBackground(JsonObjectConst o, PageBackground& out, const std::string& where,
+                    std::vector<std::string>& warnings) {
+    out = PageBackground{};
+    if (o.isNull()) return;
+    const char* type = o["type"] | "theme";
+    if (!backgroundTypeFromName(type, out.type)) {
+        warnings.push_back("display.json: " + where + ": unknown background \"" + type + "\"");
+    }
+    JsonVariantConst file = o["file"];
+    const int id = file.is<const char*>() ? std::atoi(file.as<const char*>()) : (file | 0);
+    if (id >= 1 && id <= kBackgroundFiles) out.file = uint8_t(id);
+    const double darken = jsonNumber(o["darken"], 0);
+    out.darken = uint8_t(std::lround(std::fmax(0, std::fmin(kMaxDarken, darken))));
+    const char* animal = o["animal"] | "";
+    if (animal[0] && !animalFromName(animal, out.animal)) {
+        warnings.push_back(std::string("display.json: ") + where + ": unknown animal \"" + animal + "\"");
+    }
+    const double size = jsonNumber(o["animalSize"], kCritterDefaultSize);
+    out.animalSize = uint8_t(std::lround(std::fmax(1, std::fmin(kCritterSizes, size))));
+}
+
+void writeBackground(JsonObject o, const PageBackground& b) {
+    if (b.type != BackgroundType::Theme) o["type"] = backgroundTypeName(b.type);
+    const bool file = b.type == BackgroundType::Picture || b.type == BackgroundType::Gif;
+    if (file && b.file > 0) o["file"] = std::to_string(b.file);
+    if (file && b.darken > 0) o["darken"] = b.darken;
+    if (b.animal != Animal::None) o["animal"] = animalName(b.animal);
+    if (b.animal != Animal::None && b.animalSize != kCritterDefaultSize) o["animalSize"] = b.animalSize;
+}
+
 void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& where,
                       std::vector<std::string>& warnings) {
     out = CustomLayout{};
@@ -123,6 +204,10 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         } else if (std::strcmp(type, "value") == 0) {
             item.key = it["key"] | "";
             widgetStyleFromName(it["style"] | "number", item.style);  // unknown: a number
+            if (it["look"].is<JsonObjectConst>()) {
+                item.hasLook = true;
+                readLook(it["look"].as<JsonObjectConst>(), item.look);
+            }
         } else {
             ++dropped;  // a kind of a newer firmware
             continue;
@@ -175,6 +260,7 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
         it["h"] = item.rect.h;
         if (item.type == CustomItemType::Value) {
             if (item.style != WidgetStyle::Number) it["style"] = widgetStyleName(item.style);
+            if (item.hasLook) writeLook(it["look"].to<JsonObject>(), item.look);
             it["big"] = item.big;
             it["bar"] = item.bar;
             it["barMin"] = item.barMin;
@@ -408,6 +494,10 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 readCustomLayout(o["custom"].as<JsonObjectConst>(), p.custom,
                                  "page " + std::to_string(cfg.pages.size() + 1), warnings);
             }
+            if (o["background"].is<JsonObjectConst>()) {
+                readBackground(o["background"].as<JsonObjectConst>(), p.background,
+                               "page " + std::to_string(cfg.pages.size() + 1), warnings);
+            }
             cfg.pages.push_back(p);
         }
     }
@@ -443,6 +533,17 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                                std::to_string(kStartupSecondsMax));
         }
         cfg.startup.seconds = uint8_t(std::lround(clamped));
+    }
+
+    if (root["gaugeLook"].is<JsonObjectConst>()) readLook(root["gaugeLook"].as<JsonObjectConst>(), cfg.gaugeLook);
+
+    JsonObjectConst still = root["stillWhileDriving"];
+    if (!still.isNull()) {
+        cfg.stillWhileDriving.enabled = jsonFlag(still["enabled"], false);
+        const double speed = jsonNumber(still["speed"], cfg.stillWhileDriving.speed);
+        const double rpm = jsonNumber(still["rpm"], cfg.stillWhileDriving.rpm);
+        cfg.stillWhileDriving.speed = uint16_t(std::lround(std::fmax(0, std::fmin(kStillSpeedMax, speed))));
+        cfg.stillWhileDriving.rpm = uint16_t(std::lround(std::fmax(0, std::fmin(kStillRpmMax, rpm))));
     }
 
     JsonObjectConst theme = root["theme"];
@@ -532,6 +633,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
             }
         }
         if (p.custom.isSet() || !p.custom.items.empty()) writeCustomLayout(o["custom"].to<JsonObject>(), p.custom);
+        if (!p.background.isDefault()) writeBackground(o["background"].to<JsonObject>(), p.background);
     }
     doc["activePage"] = cfg.activePage;
     doc["pixelShift"] = cfg.pixelShift;
@@ -549,6 +651,14 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     JsonObject startup = doc["startup"].to<JsonObject>();
     startup["animation"] = startupAnimationName(cfg.startup.animation);
     startup["seconds"] = cfg.startup.seconds;
+    // Newer fields only when they differ from the default, so the file stays as it was.
+    if (!isDefaultLook(cfg.gaugeLook)) writeLook(doc["gaugeLook"].to<JsonObject>(), cfg.gaugeLook);
+    if (!(cfg.stillWhileDriving == StillWhileDriving{})) {
+        JsonObject still = doc["stillWhileDriving"].to<JsonObject>();
+        still["enabled"] = cfg.stillWhileDriving.enabled;
+        still["speed"] = cfg.stillWhileDriving.speed;
+        still["rpm"] = cfg.stillWhileDriving.rpm;
+    }
     std::string out;
     serializeJsonPretty(doc, out);
     out.push_back('\n');

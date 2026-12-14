@@ -52,14 +52,7 @@ void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     if (bc.autoBitrate && allowAuto) {
         setState(app::CanState::Detecting);
         bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin);
-        for (size_t i = 0; i < r.probeCount; ++i) {
-            const bitrate::Probe& p = r.probes[i];
-            app::logf("[can] probe %lu kbit/s: %lu frames, %lu errors (bit %lu stuff %lu form %lu ack %lu)",
-                      (unsigned long)(p.bitrate / 1000), (unsigned long)p.frames,
-                      (unsigned long)p.counters.busErrors, (unsigned long)p.counters.bitErrors,
-                      (unsigned long)p.counters.stuffErrors, (unsigned long)p.counters.formErrors,
-                      (unsigned long)p.counters.ackErrors);
-        }
+        for (size_t i = 0; i < r.probeCount; ++i) app::logf("[can] probe %s", bitrate::describe(r.probes[i]).c_str());
         if (r.found) {
             // Clean frames mean another node ACKs at this bitrate: normal mode is safe.
             rate = r.bitrate;

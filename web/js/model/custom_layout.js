@@ -7,7 +7,8 @@
 //  - free: any position and size, items may overlap (later items are drawn on top).
 // The firmware draws what is stored either way (lib/dashcore custom_layout.h).
 
-import { normalizeStyle } from './gauge.js';
+import { hasDial, normalizeStyle } from './gauge.js';
+import { storedLook } from './gauge_design.js';
 
 export const CUSTOM_ID = 'custom';
 export const MAX_ITEMS = 12;          // as the firmware (kMaxCustomItems)
@@ -17,7 +18,7 @@ export const MIN_SIZE = {
   easy: { value: { w: 60, h: 40 }, status: { w: 60, h: 18 }, clock: { w: 60, h: 24 } },
   free: { value: { w: 32, h: 24 }, status: { w: 32, h: 16 }, clock: { w: 32, h: 16 } },
 };
-export const DEFAULT_SIZE = { value: [8, 4], big: [14, 7], status: [10, 2], clock: [8, 3] };  // in grid cells
+export const DEFAULT_SIZE = { value: [8, 4], big: [14, 7], gauge: [9, 9], status: [10, 2], clock: [8, 3] };  // in grid cells
 
 // Items of which a page has at most one (as the firmware).
 const SINGLE = new Set(['status', 'clock']);
@@ -37,9 +38,11 @@ export function normalizeItem(it) {
   const barMin = Number(it.barMin);
   const barMax = Number(it.barMax);
   const style = normalizeStyle(it.style);
+  // A gauge's own look (design, colours); none: the default look of the Display tab.
+  const look = it.look && typeof it.look === 'object' ? storedLook(it.look) || { design: 'classic' } : null;
   return {
-    type: 'value', key: String(it.key || ''), ...rect, ...(style === 'number' ? {} : { style }), big: !!it.big, bar: !!it.bar,
-    barMin: Number.isFinite(barMin) ? barMin : 0, barMax: Number.isFinite(barMax) ? barMax : 7500,
+    type: 'value', key: String(it.key || ''), ...rect, ...(style === 'number' ? {} : { style }), ...(look ? { look } : {}),
+    big: !!it.big, bar: !!it.bar, barMin: Number.isFinite(barMin) ? barMin : 0, barMax: Number.isFinite(barMax) ? barMax : 7500,
   };
 }
 
@@ -169,7 +172,8 @@ export function resized(start, corner, dx, dy, c, mode, item) {
 
 // Default size of a new item, in pixels on the grid.
 export function defaultRect(c, item) {
-  const [cw, ch] = DEFAULT_SIZE[item.type === 'value' && item.big ? 'big' : sizeKind(item)];
+  const dial = item.type === 'value' && hasDial(normalizeStyle(item.style));
+  const [cw, ch] = DEFAULT_SIZE[dial ? 'gauge' : item.type === 'value' && item.big ? 'big' : sizeKind(item)];
   const xs = gridLines(c.w);
   const ys = gridLines(c.h);
   return { x: 0, y: 0, w: xs[cw] - xs[0], h: ys[ch] - ys[0] };

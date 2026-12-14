@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -25,6 +26,39 @@ inline Rect alignEvenInward(Rect r) {
     const int16_t y0 = int16_t((r.y + 1) & ~1);
     const int16_t x1 = int16_t(r.right() & ~1);
     const int16_t y1 = int16_t(r.bottom() & ~1);
+    return Rect{x0, y0, int16_t(x1 - x0), int16_t(y1 - y0)};
+}
+
+// Outwards to even edges, counted from the corner of `within` (a sprite that is sent from its
+// own corner), and cut to `within`. Empty when nothing of `r` lies in it.
+inline Rect alignEvenOutward(const Rect& r, const Rect& within) {
+    const int x0 = std::max<int>(within.x, within.x + ((r.x - within.x) & ~1));
+    const int y0 = std::max<int>(within.y, within.y + ((r.y - within.y) & ~1));
+    const int x1 = std::min<int>(within.right(), within.x + ((r.right() - within.x + 1) & ~1));
+    const int y1 = std::min<int>(within.bottom(), within.y + ((r.bottom() - within.y + 1) & ~1));
+    if (x1 <= x0 || y1 <= y0) return Rect{};
+    return Rect{int16_t(x0), int16_t(y0), int16_t(x1 - x0), int16_t(y1 - y0)};
+}
+
+inline bool intersects(const Rect& a, const Rect& b) {
+    return !a.empty() && !b.empty() && a.x < b.right() && b.x < a.right() && a.y < b.bottom() &&
+           b.y < a.bottom();
+}
+
+// What lies in both (empty when they do not overlap).
+inline Rect intersection(const Rect& a, const Rect& b) {
+    const int x0 = std::max(a.x, b.x), y0 = std::max(a.y, b.y);
+    const int x1 = std::min(a.right(), b.right()), y1 = std::min(a.bottom(), b.bottom());
+    if (x1 <= x0 || y1 <= y0) return Rect{};
+    return Rect{int16_t(x0), int16_t(y0), int16_t(x1 - x0), int16_t(y1 - y0)};
+}
+
+// Smallest rect that holds both (an empty one counts as nothing).
+inline Rect unite(const Rect& a, const Rect& b) {
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    const int16_t x0 = std::min(a.x, b.x), y0 = std::min(a.y, b.y);
+    const int16_t x1 = std::max(a.right(), b.right()), y1 = std::max(a.bottom(), b.bottom());
     return Rect{x0, y0, int16_t(x1 - x0), int16_t(y1 - y0)};
 }
 

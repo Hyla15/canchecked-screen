@@ -21,6 +21,8 @@ import { GAUGE_DEFAULTS, normalizeStyle } from '../web/js/model/gauge.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
 import { decodeAnimation } from '../web/js/model/boot_anim.js';
+import { BACKGROUND_FILES } from '../web/js/model/background.js';
+import { ANIMAL_IDS as CRITTERS } from '../web/js/model/critter_frames.js';
 import { ANIMALS, normalizeStartup } from '../web/js/model/startup.js';
 import { MAX_UPLOAD_BYTES, screenOf } from '../web/js/model/startup_upload.js';
 import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
@@ -152,6 +154,7 @@ const state = {
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
   device: { brightness: 200, rotation: 0, width: 466, height: 466, round: true, panel: 'co5300' },
   startupCustom: null,  // your own startup animation, once uploaded
+  backgrounds: new Map(),  // page background files: id -> bytes
   screen: {
     schema: 1,
     values: CHANNELS.filter((c) => c.id !== 'protection_flags').map((c) => ({ key: c.id })),
@@ -473,6 +476,46 @@ function isApiContentType(header) {
   return type === 'application/json' || type === 'application/octet-stream';
 }
 
+// An uploaded animation (startup picture, page background), checked as the firmware does
+// (src/web/animation_upload.cpp); `store(data)` keeps it. `what` names it in the messages,
+// `replaced` is the file it replaces (its room is free again).
+async function receiveAnimation(req, what, replaced, store) {
+  let data;
+  try {
+    data = await body(req, MAX_UPLOAD_BYTES);
+  } catch (e) {
+    return [413, { ok: false, error: `The ${what} is larger than 1 MB, too large for the dashboard.` }];
+  }
+  if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
+  const free = backgroundRoom() + (replaced ? replaced.length : 0);
+  if (data.length + 65536 > free) {
+    return [507, { ok: false, error: noRoom(free) }];
+  }
+  let anim;
+  try {
+    anim = decodeAnimation(new Uint8Array(data));
+    for (let i = 0; i < anim.frameCount; i++) anim.frame(i);
+    const screen = screenOf(state.device);
+    if (anim.width > screen.w || anim.height > screen.h) throw new Error(`larger than the screen (${screen.w} x ${screen.h})`);
+  } catch (e) {
+    return [400, { ok: false, error: `The dashboard cannot show this file: ${e.message}.` }];
+  }
+  store(data);
+  return { ok: true, size: data.length, width: anim.width, height: anim.height, frames: anim.frameCount, frameMs: anim.frameMs };
+}
+
+// As the firmware says it (src/web/http.cpp checkUpload).
+function noRoom(free) {
+  return `Not enough room on the dashboard (${Math.floor(free / 1024)} KB free). Delete a background or a profile you no longer use.`;
+}
+
+// What is free for pictures: LittleFS is about 9.9 MB on the board; the profiles and the rest
+// take some.
+function backgroundRoom() {
+  return 9 * 1024 * 1024 - [...state.backgrounds.values()].reduce((a, d) => a + d.length, 0)
+    - (state.startupCustom ? state.startupCustom.length : 0);
+}
+
 async function body(req, limit = 4 * 1024 * 1024) {
   const chunks = [];
   let n = 0;
@@ -583,7 +626,8 @@ const routes = {
       return [413, { ok: false, error: 'The file is larger than 4 MB, too large for the dashboard.' }];
     }
     if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
-    if (fsUsed() + data.length + 65536 > FS_TOTAL) return [507, { ok: false, error: 'Not enough room on the dashboard. Delete a profile you no longer use.' }];
+    const free = FS_TOTAL - fsUsed();
+    if (data.length + 65536 > free) return [507, { ok: false, error: noRoom(free) }];
     staged.set(`${f.id}/${f.name}`, data);
     return { ok: true, size: data.length };
   },
@@ -627,30 +671,37 @@ const routes = {
   'GET /api/startup/custom': () => (state.startupCustom
     ? { raw: state.startupCustom, type: 'application/octet-stream' }
     : [404, { ok: false, error: 'No picture has been uploaded.' }]),
-  'PUT /api/startup/custom': async (req) => {
-    let data;
-    try {
-      data = await body(req, MAX_UPLOAD_BYTES);
-    } catch (e) {
-      return [413, { ok: false, error: 'The animation is larger than 1 MB, too large for the dashboard.' }];
-    }
-    if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
-    let anim;
-    try {
-      anim = decodeAnimation(new Uint8Array(data));
-      for (let i = 0; i < anim.frameCount; i++) anim.frame(i);
-      const screen = screenOf(state.device);
-      if (anim.width > screen.w || anim.height > screen.h) throw new Error(`larger than the screen (${screen.w} x ${screen.h})`);
-    } catch (e) {
-      return [400, { ok: false, error: `The dashboard cannot play this file: ${e.message}.` }];
-    }
+  'PUT /api/startup/custom': (req) => receiveAnimation(req, 'animation', state.startupCustom, (data) => {
     state.startupCustom = data;
-    return { ok: true, size: data.length, width: anim.width, height: anim.height, frames: anim.frameCount, frameMs: anim.frameMs };
-  },
+  }),
   'DELETE /api/startup/custom': () => {
     state.startupCustom = null;
     return { ok: true };
   },
+  // The animals of the page backgrounds (built into the firmware).
+  ...Object.fromEntries(CRITTERS.map((animal) => [`GET /api/critters/${animal}`,
+    () => readFile(join(ROOT, `assets/critters/${animal}.anim`)).then((raw) => ({ raw, type: 'application/octet-stream' }))])),
+  // Page backgrounds: pictures and GIFs, checked as the firmware does.
+  'GET /api/background': () => ({
+    max: BACKGROUND_FILES.length, maxBytes: MAX_UPLOAD_BYTES, free: backgroundRoom(),
+    files: [...state.backgrounds.entries()].map(([id, data]) => {
+      const a = decodeAnimation(new Uint8Array(data));
+      return { id, size: data.length, width: a.width, height: a.height, frames: a.frameCount, frameMs: a.frameMs };
+    }),
+  }),
+  ...Object.fromEntries(BACKGROUND_FILES.flatMap((id) => [
+    [`GET /api/background/${id}`, () => (state.backgrounds.has(id)
+      ? { raw: state.backgrounds.get(id), type: 'application/octet-stream' }
+      : [404, { ok: false, error: 'No picture has been uploaded here.' }])],
+    [`PUT /api/background/${id}`, async (req) => {
+      const answer = await receiveAnimation(req, 'picture', state.backgrounds.get(id), (data) => state.backgrounds.set(id, data));
+      return answer.ok ? { ...answer, id } : answer;
+    }],
+    [`DELETE /api/background/${id}`, () => {
+      state.backgrounds.delete(id);
+      return { ok: true };
+    }],
+  ])),
   'GET /api/screen': () => ({ gen: state.gen, config: state.screen, warnings: [] }),
   'PUT /api/screen': async (req) => {
     const cfg = await json(req);
