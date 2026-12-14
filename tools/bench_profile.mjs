@@ -38,7 +38,17 @@ async function call(method, path, body, { timeout = 30000, type = 'application/j
   const init = { method, headers: {}, signal: AbortSignal.timeout(timeout) };
   if (method !== 'GET') init.headers['Content-Type'] = type;  // the dashboard refuses other types (415)
   if (body !== undefined) init.body = body;
-  const res = await fetch(base + path, init);
+  // A GET is tried three times: over Wi-Fi a single request sometimes gets no answer.
+  let res;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      res = await fetch(base + path, { ...init, signal: AbortSignal.timeout(timeout) });
+      break;
+    } catch (e) {
+      if (method !== 'GET' || attempt >= 3) throw e;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
   const text = await res.text();
   let data = null;
   try {

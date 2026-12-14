@@ -544,10 +544,12 @@ def cmd_compare(bench, args):
 def frames_decoded(bench):
     """The active profile's channels, decoded by the web page's decoder from /api/frames."""
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench_profile.mjs")
-    out = subprocess.run(["node", tool, "--host", bench.dash.host, "decode"], capture_output=True, text=True, timeout=30)
-    if out.returncode != 0:
-        sys.exit("bench_profile.mjs decode: " + out.stderr.strip())
-    return json.loads(out.stdout)["values"]
+    for attempt in range(3):
+        out = subprocess.run(["node", tool, "--host", bench.dash.host, "decode"], capture_output=True, text=True, timeout=60)
+        if out.returncode == 0:
+            return json.loads(out.stdout)["values"]
+        time.sleep(1.0)
+    sys.exit("bench_profile.mjs decode: " + out.stderr.strip())
 
 
 def wait_value(bench, key, want, tol, timeout=2.0):
