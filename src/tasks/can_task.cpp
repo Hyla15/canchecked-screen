@@ -22,8 +22,9 @@ namespace {
 
 using RuntimePtr = std::shared_ptr<const app::Runtime>;
 
-// Watchdog: in normal mode a wrong bitrate makes the controller send error frames, which
-// disturbs the ECU. If a whole window has errors but no valid frame, go listen-only.
+// In normal mode a wrong bitrate makes the controller send error frames, which disturbs the
+// ECU. So CAN starts listen-only and acknowledges frames only after a window of clean ones at
+// that bitrate; and if a window in normal mode has errors but no valid frame, it listens again.
 constexpr uint32_t kWatchdogWindowMs = 1000;
 constexpr uint32_t kWatchdogMinErrors = 20;
 constexpr uint32_t kRedetectIntervalMs = 5000;
@@ -33,7 +34,8 @@ CanDriver* driver = nullptr;
 struct BusControl {
     uint32_t bitrate = 500000;      // from the active profile
     bool autoBitrate = true;
-    bool forcedListenOnly = false;  // set by the watchdog
+    bool listenFirst = true;        // listen-only until a window of clean frames
+    bool forcedListenOnly = false;  // set by the watchdog: wrong bitrate
     uint32_t windowStartMs = 0;
     uint32_t windowFrames = 0;
     uint32_t windowErrors = 0;
@@ -74,6 +76,7 @@ void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
             // Clean frames mean another node ACKs at this bitrate: normal mode is safe.
             rate = r.bitrate;
             bc.forcedListenOnly = false;
+            bc.listenFirst = false;
             app::logf("[can] detected %lu kbit/s", (unsigned long)(rate / 1000));
         } else {
             app::logf("[can] no clean frames; using the profile's %lu kbit/s",
@@ -81,7 +84,7 @@ void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
         }
     }
 
-    const bool listenOnly = cfg.listenOnly || bc.forcedListenOnly;
+    const bool listenOnly = cfg.listenOnly || bc.forcedListenOnly || bc.listenFirst;
     dash::BitTiming timing;
     const bool ownTiming = timingSamplePermille.load() != 0 &&
                            dash::makeBitTiming(getApbFrequency(), rate, timingSamplePermille.load(), timingSjw.load(), timing);
@@ -190,16 +193,33 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
     bc.windowErrors = c.busErrors;
     bc.windowStartMs = now;
 
-    if (!d.listenOnly() && frames == 0 && errors >= kWatchdogMinErrors) {
+    const bool wrongBitrate = frames == 0 && errors >= kWatchdogMinErrors;
+    if (wrongBitrate && (bc.listenFirst || !d.listenOnly())) {
         app::logf("[can] %lu bus errors and no valid frame at %lu kbit/s: wrong bitrate or "
-                  "wiring. Going listen-only to stop disturbing the bus. Set the bitrate with "
-                  "'bitrate <250|500|1000>'.",
+                  "wiring. Listening only, so as not to disturb the bus. Set the bitrate with "
+                  "'bitrate <125|250|500|1000>'.",
                   (unsigned long)errors, (unsigned long)(d.bitrate() / 1000));
         bc.forcedListenOnly = true;
         bc.lastRedetectMs = now;
-        startBus(d, bc, /*allowAuto=*/false);
+        if (bc.listenFirst) {
+            bc.listenFirst = false;  // listening already
+        } else {
+            startBus(d, bc, /*allowAuto=*/false);
+        }
         setState(app::CanState::Errors);
         return;
+    }
+
+    if (bc.listenFirst) {
+        if (frames > 0 && errors == 0) {
+            bc.listenFirst = false;
+            if (!app::getConfig().can.listenOnly) {
+                app::logf("[can] clean frames at %lu kbit/s: acknowledging them from now on",
+                          (unsigned long)(d.bitrate() / 1000));
+                startBus(d, bc, /*allowAuto=*/false);
+            }
+        }
+        return;  // a silent bus, or not yet clean: keep listening
     }
 
     if (bc.forcedListenOnly) {
