@@ -141,7 +141,8 @@ not yet tested there.
   keeps 30 updates a second with every background; without a background 7 % of them take
   longer than 33 ms (at most 50 ms), with numbers only 13 %, with an animal 9–27 % (at most
   about 67 ms). The animal then moves 1–8 steps a second instead of 10 (the larger, the
-  slower). A GIF that changes all over plays well under one frame a second behind gauges.
+  slower). Every 3 minutes the pixel shift rebuilds the screen: about 0.3–0.4 s with a
+  picture, GIF or animal. A GIF that changes all over plays well under one frame a second behind gauges.
   Gauges that overlap each other cannot keep their dials and are slow (half the updates or
   more take longer than a frame).
 
