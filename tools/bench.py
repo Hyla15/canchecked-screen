@@ -112,6 +112,8 @@ class Console:
             elif buf and time.time() - last > quiet:
                 break
         text = buf.decode("utf-8", "replace").replace("\r", "")
+        # ESP-IDF log lines ("E (7891141) esp_twai: ...") can land in the middle of a line.
+        text = re.sub(r"[EWIDV] \(\d+\) [^\n]*\n", "", text)
         out = []
         echoed = False
         for ln in text.split("\n"):

@@ -61,9 +61,12 @@ private:
     static bool onStateChange(twai_node_handle_t, const twai_state_change_event_data_t* e, void* ctx);
 
     // The driver keeps a pointer to a queued frame and its data until it has gone out, so
-    // each frame waits in a slot of its own until "tx done" frees it.
+    // each frame waits in a slot of its own until "tx done" frees it. No more slots than the
+    // driver's queue: on a full queue the driver logs an error for every frame, in the middle
+    // of the console's answers. The driver frees a slot just before it takes the next frame
+    // from its queue, so with one slot fewer than queue plus controller it always has room.
     static constexpr size_t kQueueDepth = 8;
-    static constexpr size_t kSlots = kQueueDepth + 4;
+    static constexpr size_t kSlots = kQueueDepth;
     struct Slot {
         twai_frame_t frame;
         uint8_t data[8];

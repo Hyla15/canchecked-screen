@@ -115,7 +115,8 @@ bool SimCan::send(const dash::CanFrame& f) {
     const esp_err_t err = twai_node_transmit(node_, &s.frame, 0);
     if (err != ESP_OK) {
         busy_[slot].store(false);
-        if (err == ESP_ERR_TIMEOUT) queueFull_.fetch_add(1, std::memory_order_relaxed);
+        // Bus-off (ESP_ERR_INVALID_STATE, just after the check above) is no full queue.
+        if (err != ESP_ERR_INVALID_STATE) queueFull_.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
     nextSlot_ = (slot + 1) % kSlots;
