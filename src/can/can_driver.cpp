@@ -1,10 +1,30 @@
 #include "can_driver.h"
 
+#include <driver/gpio.h>
 #include <esp_timer.h>
 
 #include <cstring>
 
 #include "twai_diag.h"
+
+namespace {
+
+// The transceiver's TX input held recessive (high) by a plain GPIO instead of the controller.
+// Listen-only mode alone does not keep the bus free: at a wrong bitrate the ESP32-S3's
+// controller still drove dominant bits in it (with REC held at 128 by the driver's errata
+// workaround), some 200 bit errors a second for the simulator on the bench. And a deleted node
+// leaves the pin connected to the controller's output.
+void holdRecessive(int pin) {
+    if (pin < 0) return;
+    gpio_set_level(gpio_num_t(pin), 1);
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << pin;
+    io.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&io);
+    gpio_set_level(gpio_num_t(pin), 1);
+}
+
+}  // namespace
 
 CanDriver::CanDriver(size_t queueLength) {
     queue_ = xQueueCreate(queueLength, sizeof(dash::CanFrame));
@@ -18,9 +38,12 @@ CanDriver::~CanDriver() {
 
 bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, const dash::BitTiming* timing) {
     stop();
+    txPin_ = txPin;
 
+    // Listening, the controller gets no TX pin at all: nothing it does can reach the bus.
+    if (listenOnly) holdRecessive(txPin);
     twai_onchip_node_config_t cfg = {};
-    cfg.io_cfg.tx = gpio_num_t(txPin);
+    cfg.io_cfg.tx = listenOnly ? GPIO_NUM_NC : gpio_num_t(txPin);
     cfg.io_cfg.rx = gpio_num_t(rxPin);
     cfg.io_cfg.quanta_clk_out = GPIO_NUM_NC;
     cfg.io_cfg.bus_off_indicator = GPIO_NUM_NC;
@@ -33,12 +56,14 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
     esp_err_t err = twai_new_node_onchip(&cfg, &node);
     if (err != ESP_OK) {
         log_e("twai_new_node_onchip failed: %s", esp_err_to_name(err));
+        holdRecessive(txPin);
         return false;
     }
 
     err = twai_diag::setBitTiming(node, bitrate, timing);
     if (err != ESP_OK) {
         twai_node_delete(node);
+        holdRecessive(txPin);
         return false;
     }
 
@@ -51,6 +76,7 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
     if (err != ESP_OK) {
         log_e("TWAI start failed: %s", esp_err_to_name(err));
         twai_node_delete(node);
+        holdRecessive(txPin);
         return false;
     }
 
@@ -68,6 +94,7 @@ void CanDriver::stop() {
     node_ = nullptr;
     twai_node_disable(node);
     twai_node_delete(node);
+    holdRecessive(txPin_);
 }
 
 bool CanDriver::receive(dash::CanFrame& out, TickType_t timeout) {

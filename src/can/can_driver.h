@@ -69,6 +69,7 @@ private:
 
     QueueHandle_t queue_ = nullptr;
     twai_node_handle_t node_ = nullptr;
+    int txPin_ = -1;
     uint32_t bitrate_ = 0;
     bool listenOnly_ = false;
 
