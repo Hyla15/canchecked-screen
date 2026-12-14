@@ -703,8 +703,10 @@ def cmd_bitrate(bench, args):
         s0 = bench.sim_status()
         time.sleep(5.0)
         s1 = bench.sim_status()
-        report(s1["errors"] == s0["errors"], "listen-only at the wrong bitrate does not disturb the bus (%d sim errors in 5 s)" %
-               (s1["errors"] - s0["errors"]))
+        sent = s1["sent"] - s0["sent"]
+        report(sent > 0 and s1["errors"] == s0["errors"],
+               "listen-only at the wrong bitrate does not disturb the bus (%d sim errors in 5 s, %d frames sent)" %
+               (s1["errors"] - s0["errors"], sent))
         # 2. Auto-detection at each bitrate (nobody else ACKs, so the simulator needs no ACK).
         bench.dcmd("bitrate auto")
         for rate in args.rates:
