@@ -16,7 +16,7 @@ CanDriver::~CanDriver() {
     if (queue_) vQueueDelete(queue_);
 }
 
-bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly) {
+bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, const dash::BitTiming* timing) {
     stop();
 
     twai_onchip_node_config_t cfg = {};
@@ -33,6 +33,12 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly) {
     esp_err_t err = twai_new_node_onchip(&cfg, &node);
     if (err != ESP_OK) {
         log_e("twai_new_node_onchip failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    err = twai_diag::setBitTiming(node, bitrate, timing);
+    if (err != ESP_OK) {
+        twai_node_delete(node);
         return false;
     }
 

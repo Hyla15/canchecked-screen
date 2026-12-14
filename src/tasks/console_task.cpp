@@ -27,6 +27,7 @@ void printHelp() {
         "  help                         this list\n"
         "  stats                        CAN counters, memory, uptime\n"
         "  errors [clear]               every CAN bus error by its code / clear the list\n"
+        "  timing <sp permille> <sjw> | default  CAN bit timing until restart (diagnosis)\n"
         "  config                       show device configuration\n"
         "  profile                      active profile, its values and warnings\n"
         "  profile reload               re-read profile and screen config\n"
@@ -325,6 +326,20 @@ void handle(char* line) {
                       autoRate ? "(auto)" : "(fixed)");
         reportReload(app::reloadRuntime(err), err);
         app::requests.canRestart.store(true);
+    } else if (strcasecmp(cmd, "timing") == 0 && a1) {
+        if (strcasecmp(a1, "default") == 0) {
+            tasks::canSetTiming(0, 0);
+            Serial.println("CAN restarts with the driver's bit timing.");
+            return;
+        }
+        const long sp = strtol(a1, nullptr, 10);
+        const long sjw = a2 ? strtol(a2, nullptr, 10) : 0;
+        if (sp < 500 || sp > 950 || sjw < 1 || sjw > 4) {
+            Serial.println("Use: timing <500-950> <1-4> (sample point in permille, SJW) or timing default");
+            return;
+        }
+        tasks::canSetTiming(uint16_t(sp), uint8_t(sjw));
+        Serial.println("CAN restarts with this bit timing until the next restart; 'stats' shows it.");
     } else if (strcasecmp(cmd, "listen") == 0) {
         bool on;
         if (!parseOnOff(a1, on)) { Serial.println("Use: listen on|off"); return; }

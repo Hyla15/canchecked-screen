@@ -50,6 +50,11 @@ bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
         log_e("twai_new_node_onchip failed: %s", esp_err_to_name(err));
         return false;
     }
+    err = twai_diag::setBitTiming(node, bitrate);  // the dashboard's timing (dash::standardBitTiming)
+    if (err != ESP_OK) {
+        twai_node_delete(node);
+        return false;
+    }
     twai_event_callbacks_t cbs = {};
     cbs.on_tx_done = &SimCan::onTxDone;
     cbs.on_error = &SimCan::onError;

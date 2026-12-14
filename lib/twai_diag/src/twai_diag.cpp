@@ -13,6 +13,22 @@ std::atomic<uint8_t> lastCode{dash::kNoErrorCode};
 
 uint8_t lastErrorCode() { return lastCode.load(std::memory_order_relaxed); }
 
+esp_err_t setBitTiming(twai_node_handle_t node, uint32_t bitrate, const dash::BitTiming* timing) {
+    dash::BitTiming standard;
+    if (timing == nullptr) {
+        if (!dash::standardBitTiming(getApbFrequency(), bitrate, standard)) return ESP_OK;
+        timing = &standard;
+    }
+    twai_timing_advanced_config_t t = {};
+    t.brp = timing->brp;
+    t.tseg_1 = timing->tseg1;
+    t.tseg_2 = timing->tseg2;
+    t.sjw = timing->sjw;
+    const esp_err_t err = twai_node_reconfig_timing(node, &t, nullptr);
+    if (err != ESP_OK) log_e("TWAI timing %s refused: %s", timing->text().c_str(), esp_err_to_name(err));
+    return err;
+}
+
 }  // namespace twai_diag
 
 #if CONFIG_TWAI_ISR_IN_IRAM

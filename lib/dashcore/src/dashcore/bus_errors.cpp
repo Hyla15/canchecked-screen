@@ -224,6 +224,26 @@ uint16_t BitTiming::samplePointPermille() const {
     return uint16_t((1000u * (1u + tseg1) + quanta() / 2) / quanta());
 }
 
+bool makeBitTiming(uint32_t clockHz, uint32_t bitrate, uint16_t samplePermille, uint8_t sjw, BitTiming& out) {
+    constexpr uint32_t kQuanta = 20;
+    if (bitrate == 0 || clockHz % (bitrate * kQuanta) != 0) return false;
+    out = BitTiming{};
+    out.clockHz = clockHz;
+    out.brp = clockHz / (bitrate * kQuanta);
+    // The sample point is after the sync quantum and tseg1, (1 + tseg1) / 20: at or before the
+    // one asked for.
+    uint32_t before = samplePermille * kQuanta / 1000;
+    if (before < 2) before = 2;
+    if (before > kQuanta - 1) before = kQuanta - 1;
+    out.tseg1 = uint8_t(before - 1);
+    out.tseg2 = uint8_t(kQuanta - before);
+    uint8_t jump = sjw < 1 ? 1 : sjw;
+    if (jump > out.tseg2) jump = out.tseg2;
+    if (jump > 4) jump = 4;
+    out.sjw = jump;
+    return true;
+}
+
 std::string BitTiming::text() const {
     char line[128];
     const uint16_t sp = samplePointPermille();

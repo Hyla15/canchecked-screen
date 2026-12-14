@@ -43,5 +43,8 @@ CanDiagnostics canDiagnostics();
 // first (dash::ErrorCodeCounts::codesText).
 std::string canErrorCodesText(const char* indent, size_t maxLines);
 void canClearErrorCodes();
+// Until the next restart: CAN with 20 quanta, this sample point and SJW (dash::makeBitTiming)
+// instead of the driver's timing; 0 for the driver's again. Restarts CAN.
+void canSetTiming(uint16_t samplePermille, uint8_t sjw);
 
 }  // namespace tasks

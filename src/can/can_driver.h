@@ -35,7 +35,8 @@ public:
     explicit CanDriver(size_t queueLength = 256);
     ~CanDriver();
 
-    bool start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly);
+    // With dash::standardBitTiming(), or `timing` instead (the console's `timing` command).
+    bool start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, const dash::BitTiming* timing = nullptr);
     void stop();
 
     bool running() const { return node_ != nullptr; }

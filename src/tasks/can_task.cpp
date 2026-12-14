@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 
+#include <atomic>
 #include <cmath>
 #include <memory>
 
@@ -40,6 +41,10 @@ struct BusControl {
     dash::MinuteRate minute;        // frames and errors of the last minute, for the status
 };
 
+// The console's `timing` command: sample point and SJW instead of the driver's (0: its own).
+std::atomic<uint16_t> timingSamplePermille{0};
+std::atomic<uint8_t> timingSjw{0};
+
 void publishMinute(const dash::MinuteRate& m) {
     const dash::MinuteRate::Window w = m.window();
     app::status.minuteFrames.store(w.frames);
@@ -75,7 +80,10 @@ void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     }
 
     const bool listenOnly = cfg.listenOnly || bc.forcedListenOnly;
-    if (!d.start(cfg.txPin, cfg.rxPin, rate, listenOnly)) {
+    dash::BitTiming timing;
+    const bool ownTiming = timingSamplePermille.load() != 0 &&
+                           dash::makeBitTiming(getApbFrequency(), rate, timingSamplePermille.load(), timingSjw.load(), timing);
+    if (!d.start(cfg.txPin, cfg.rxPin, rate, listenOnly, ownTiming ? &timing : nullptr)) {
         app::logf("[can] failed to start TWAI (tx=%d rx=%d)", cfg.txPin, cfg.rxPin);
         setState(app::CanState::Stopped);
         return;
@@ -297,6 +305,12 @@ std::string canErrorCodesText(const char* indent, size_t maxLines) {
 
 void canClearErrorCodes() {
     if (driver) driver->clearErrorCodes();
+}
+
+void canSetTiming(uint16_t samplePermille, uint8_t sjw) {
+    timingSamplePermille.store(samplePermille);
+    timingSjw.store(sjw);
+    app::requests.canRestart.store(true);
 }
 
 }  // namespace tasks

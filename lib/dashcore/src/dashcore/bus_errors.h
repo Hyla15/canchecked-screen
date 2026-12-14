@@ -113,4 +113,19 @@ struct BitTiming {
     std::string text() const;
 };
 
+// A bit timing of 20 quanta for `bitrate`, with the sample point at or before `samplePermille`
+// (at least one quantum after it) and the SJW asked for, at most the quanta after the sample
+// point and 4. False when the clock cannot be divided into 20 quanta at that bitrate.
+bool makeBitTiming(uint32_t clockHz, uint32_t bitrate, uint16_t samplePermille, uint8_t sjw, BitTiming& out);
+
+// The bit timing of the dashboard and the simulator: sample point 80 %, SJW 3, as the
+// TWAI_TIMING_CONFIG_* macros of the older ESP-IDF driver. The node driver of ESP-IDF 5.5
+// picks SJW 1 at 125 and 250 kbit/s itself; at 250 kbit/s that lost 0.3 % of the frames on
+// the bench (docs/simulator.md, "Bus errors").
+constexpr uint16_t kSamplePointPermille = 800;
+constexpr uint8_t kSyncJumpWidth = 3;
+inline bool standardBitTiming(uint32_t clockHz, uint32_t bitrate, BitTiming& out) {
+    return makeBitTiming(clockHz, bitrate, kSamplePointPermille, kSyncJumpWidth, out);
+}
+
 }  // namespace dash

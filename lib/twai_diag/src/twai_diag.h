@@ -9,6 +9,7 @@
 // (linked with -Wl,--wrap=twai_hal_get_events, see platformio.ini) to keep the code.
 
 #include <Arduino.h>
+#include <esp_twai.h>
 #include <sdkconfig.h>
 #include <soc/twai_struct.h>
 
@@ -20,7 +21,11 @@ namespace twai_diag {
 // `on_error` callback, which follows the interrupt that captured it.
 uint8_t lastErrorCode();
 
-// The bit timing the driver chose (BTR0/BTR1; the classic ESP32 can halve the clock first).
+// Sets the bit timing of a node that is not enabled yet: `timing`, or else
+// dash::standardBitTiming() for `bitrate` (the driver's own when that has none).
+esp_err_t setBitTiming(twai_node_handle_t node, uint32_t bitrate, const dash::BitTiming* timing = nullptr);
+
+// The bit timing the controller uses (BTR0/BTR1; the classic ESP32 can halve the clock first).
 inline dash::BitTiming bitTiming() {
     dash::BitTiming t;
     t.clockHz = getApbFrequency();  // TWAI_CLK_SRC_DEFAULT is the APB clock on both chips

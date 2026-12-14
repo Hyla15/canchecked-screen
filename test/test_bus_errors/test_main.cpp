@@ -34,6 +34,35 @@ void test_direction_and_segment() {
     TEST_ASSERT_NULL(errorSegmentName(0x00));
 }
 
+void test_make_bit_timing() {
+    BitTiming t;
+    TEST_ASSERT_TRUE(makeBitTiming(80000000, 250000, 875, 3, t));
+    TEST_ASSERT_EQUAL_STRING("250 kbit/s: 80 MHz / 16 = 20 quanta, sample point 85.0 %, SJW 3", t.text().c_str());
+    TEST_ASSERT_TRUE(makeBitTiming(80000000, 250000, 800, 4, t));
+    TEST_ASSERT_EQUAL(15, t.tseg1);
+    TEST_ASSERT_EQUAL(4, t.tseg2);
+    TEST_ASSERT_EQUAL(4, t.sjw);
+    TEST_ASSERT_TRUE(makeBitTiming(80000000, 1000000, 950, 4, t));  // SJW at most tseg2
+    TEST_ASSERT_EQUAL(18, t.tseg1);
+    TEST_ASSERT_EQUAL(1, t.tseg2);
+    TEST_ASSERT_EQUAL(1, t.sjw);
+    TEST_ASSERT_EQUAL(1000000, t.bitrate());
+    TEST_ASSERT_TRUE(makeBitTiming(80000000, 125000, 100, 0, t));  // at least 2 quanta, SJW 1
+    TEST_ASSERT_EQUAL(1, t.tseg1);
+    TEST_ASSERT_EQUAL(1, t.sjw);
+    TEST_ASSERT_FALSE(makeBitTiming(80000000, 300000, 875, 1, t));  // 80 MHz / 6 MHz
+    TEST_ASSERT_FALSE(makeBitTiming(80000000, 0, 875, 1, t));
+
+    for (uint32_t rate : {125000u, 250000u, 500000u, 1000000u}) {
+        TEST_ASSERT_TRUE(standardBitTiming(80000000, rate, t));
+        TEST_ASSERT_EQUAL(rate, t.bitrate());
+        TEST_ASSERT_EQUAL(800, t.samplePointPermille());
+        TEST_ASSERT_EQUAL(15, t.tseg1);
+        TEST_ASSERT_EQUAL(4, t.tseg2);
+        TEST_ASSERT_EQUAL(3, t.sjw);
+    }
+}
+
 void test_describe() {
     TEST_ASSERT_EQUAL_STRING("0xF8 CRC while receiving, in the CRC delimiter", describeErrorCode(0xF8).c_str());
     TEST_ASSERT_EQUAL_STRING("0xD9 ACK while sending, in the ACK slot", describeErrorCode(0xD9).c_str());
@@ -147,6 +176,7 @@ int main(int, char**) {
     RUN_TEST(test_other_errors_by_segment);
     RUN_TEST(test_direction_and_segment);
     RUN_TEST(test_describe);
+    RUN_TEST(test_make_bit_timing);
     RUN_TEST(test_counts);
     RUN_TEST(test_minute_rate_grows_to_a_minute);
     RUN_TEST(test_minute_rate_keeps_one_snapshot_a_second);
