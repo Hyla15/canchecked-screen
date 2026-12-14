@@ -20,6 +20,7 @@ import { decodeAnimation, encodeAnimation, rgb565 } from '../web/js/model/boot_a
 import {
   ANCHOR_FEET, ANCHOR_HAND, ANCHOR_MID, FRAMES, SPRITE,
 } from '../web/js/model/critter_frames.js';
+import { castRay, outline } from './ellipsoids.mjs';
 import { encodePng } from './png.mjs';
 
 const PPU = 20;              // pixels per world unit
@@ -59,25 +60,9 @@ function render(parts, colors, paint, {
       const cam = [(i + 0.5 - at[0]) / PPU, (at[1] - j - 0.5) / PPU, 20];
       const w = apply(mt, cam);
       const o = [w[0] + pivot[0], w[1] + pivot[1], w[2] + pivot[2]];
-      let best = Infinity;
-      let hit = null;
-      for (const part of parts) {
-        const oc = [0, 1, 2].map((k) => (o[k] - part.c[k]) / part.r[k]);
-        const dd = [0, 1, 2].map((k) => dir[k] / part.r[k]);
-        const a = dd[0] * dd[0] + dd[1] * dd[1] + dd[2] * dd[2];
-        const b = 2 * (oc[0] * dd[0] + oc[1] * dd[1] + oc[2] * dd[2]);
-        const c = oc[0] * oc[0] + oc[1] * oc[1] + oc[2] * oc[2] - 1;
-        const disc = b * b - 4 * a * c;
-        if (disc < 0) continue;
-        const t = (-b - Math.sqrt(disc)) / (2 * a);
-        if (t > 0 && t < best) {
-          best = t;
-          hit = part;
-        }
-      }
-      if (!hit) continue;
-      const p = [0, 1, 2].map((k) => o[k] + dir[k] * best);
-      const n = norm([0, 1, 2].map((k) => (p[k] - hit.c[k]) / (hit.r[k] * hit.r[k])));
+      const ray = castRay(parts, o, dir);
+      if (!ray) continue;
+      const { part: hit, p, n } = ray;
       const name = paint(hit.kind, [p[0] - hit.c[0], p[1] - hit.c[1], p[2] - hit.c[2]], hit.color);
       const d = Math.max(0, n[0] * light[0] + n[1] * light[1] + n[2] * light[2]);
       const shine = hit.kind === 'eye' || hit.kind === 'nose' || hit.kind === 'eyeWide';
@@ -88,29 +73,15 @@ function render(parts, colors, paint, {
         const level = lit < 0.55 ? 0.55 : lit < 0.8 ? 0.78 : 1;
         color[j * N + i] = colors[name].map((x) => Math.round(x * level));
       }
-      depth[j * N + i] = best;
+      depth[j * N + i] = ray.t;
     }
   }
-  return outline(color, depth);
+  return outlined(color, depth);
 }
 
 // A dark outline round the figure, and where a nearer part lies over a farther one.
-function outline(color, depth) {
-  const N = SPRITE;
-  const out = color.slice();
-  for (let j = 0; j < N; j++) {
-    for (let i = 0; i < N; i++) {
-      const k = j * N + i;
-      const around = [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]]
-        .filter(([x, y]) => x >= 0 && y >= 0 && x < N && y < N).map(([x, y]) => y * N + x);
-      if (!color[k]) {
-        if (around.some((m) => color[m])) out[k] = OUTLINE;
-      } else if (around.some((m) => color[m] && depth[m] < depth[k] - 0.22)) {
-        out[k] = color[k].map((x) => Math.round(x * 0.5));
-      }
-    }
-  }
-  return out;
+function outlined(color, depth) {
+  return outline(color, depth, SPRITE, { edge: OUTLINE, step: 0.22, dim: 0.5 });
 }
 
 // ---- building blocks -------------------------------------------------------------------------
@@ -642,7 +613,7 @@ function shape(inside, colorAt) {
       if (inside(x, y)) px[j * SPRITE + i] = colorAt(x, y);
     }
   }
-  return outline(px, new Float64Array(SPRITE * SPRITE));
+  return outlined(px, new Float64Array(SPRITE * SPRITE));
 }
 
 const rot = (x, y, deg) => {
@@ -749,7 +720,7 @@ function glyph(rows, k, color) {
       for (let b = 0; b < k; b++) put(px, ANCHOR_MID[0] - w / 2 + x * k + b, ANCHOR_MID[1] - h / 2 + y * k + a, color);
     }
   }));
-  return outline(px, new Float64Array(SPRITE * SPRITE));
+  return outlined(px, new Float64Array(SPRITE * SPRITE));
 }
 
 const Z = ['#####', '...#.', '..#..', '.#...', '#####'];
