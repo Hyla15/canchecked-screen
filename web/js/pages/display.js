@@ -1,64 +1,32 @@
-// Display: pages and their layouts, which value goes where, the value list (label, unit,
-// decimals, on/off), the shift lights, the startup screen, the colours and page backgrounds
-// (picture, GIF, animal) and the screen (brightness, rotation, refresh speed, pixel shift).
-// Edits stay in a draft until Save; the brightness and rotation apply at once. A page with the
-// layout "Your own" is edited by dragging (pages/layout_editor.js), its gauges' designs too.
+// Display: pages and their layouts, which value goes where, with a preview of the selected page.
+// The other parts of the screen settings each have a card of their own: the value list
+// (display_values.js), the shift lights (display_shift.js), the startup screen
+// (display_startup.js), the colours and page backgrounds (display_look.js) and the screen
+// (display_screen.js). Edits stay in a draft until Save; the brightness and rotation apply at
+// once. A page with the layout "Your own" is edited by dragging (pages/layout_editor.js), its
+// gauges' designs too.
 
-import { api, download } from '../api.js';
-import { decodeAnimation } from '../model/boot_anim.js';
-import { ANIMALS, SECONDS_MAX, SECONDS_MIN, normalizeStartup } from '../model/startup.js';
-import { screenOf } from '../model/startup_upload.js';
-import {
-  animationView, builtSummary, createPictureUpload, kb,
-} from './picture_upload.js';
-import { loadSignals as loadProfileSignals } from '../model/signals.js';
+import { api } from '../api.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
 import { createLayoutEditor } from './layout_editor.js';
 import { gaugeSvg } from './gauge_svg.js';
-import {
-  createBackgroundView, forgetBackgroundFile, loadBackgroundFile, previewCar,
-} from './background_view.js';
+import { screenPreview } from './screen_svg.js';
 import { DEFAULT_LOOK, storedLook } from '../model/gauge_design.js';
-import { carMood } from '../model/critters.js';
+import { STYLES, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
+import { normalizeShiftLight, shiftLightDots } from '../model/shift_light.js';
+import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import {
-  ANIMALS as CRITTER_ANIMALS, ANIMAL_SIZES, BACKGROUND_FILES, BACKGROUND_TYPES, MAX_DARKEN, normalizeBackground,
-  storedBackground, usesFile,
-} from '../model/background.js';
-import {
-  STYLES, gaugeScale, gaugeZones, hasDial,
-} from '../model/gauge.js';
-import {
-  RPM_DEFAULT, RPM_MAX, RPM_MIN, dotColor, normalizeShiftLight, shiftLightDots, stepSummary,
-} from '../model/shift_light.js';
-import {
-  ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow,
-} from '../ui.js';
-import {
-  ALERT_STYLES, MAX_ALERTS, MAX_ALERT_TEXT, addAlert, alertSummary, bitNames, findSignalDef, removeAlert,
-  setAlert,
+  MAX_PAGES, addPage, canonical, clone, commonStyle, movePage, removePage, sameConfig, setAllStyles, setAuto,
+  setSlot, setSlotStyle, slotLabel, slotStyle, switchLayout, themeOf, valueDisplay,
 } from '../model/screen.js';
-import {
-  DEFAULT_THEME, MAX_PAGES, REFRESH_MAX, addPage, addValue, addableValues, canonical, clampRefresh,
-  clone, commonStyle, movePage, moveItem, refreshText, removePage, removeValue, sameConfig, setAllStyles, setAuto,
-  setSlot, setSlotStyle, setValueEnabled, setValueOverride, slotLabel, slotStyle, switchLayout, valueDisplay,
-} from '../model/screen.js';
+import { createLookCard } from './display_look.js';
+import { createScreenCard } from './display_screen.js';
+import { createShiftCard } from './display_shift.js';
+import { createStartupCard } from './display_startup.js';
+import { createValuesCard } from './display_values.js';
 
 const DRAFT_KEY = 'display';
-const BG_GIF_MS = 20000;  // a background GIF runs at most this long before it loops
-const STILL = { enabled: false, speed: 10, rpm: 2500 };  // "Still while driving", as the firmware
-// What the animals do when asked ("Try it"), per animal.
-const TRIES = {
-  raccoon: [['bin', 'Rubbish bin'], ['steal', 'Steal']],
-  cat: [['butterfly', 'Butterfly'], ['laser', 'Laser dot'], ['roll', 'Roll over'], ['sleep', 'Sleep']],
-  monkey: [['banana', 'Banana'], ['flip', 'Somersault'], ['scratch', 'Scratch']],
-};
-// The theme colours shown under "Background and colours". The needle colour of the theme is
-// not among them: a needle's colour is part of the gauge's look (the item panel of "Your own"),
-// where Classic starts from the theme's needle colour.
-const THEME_FIELDS = [
-  ['background', 'Background'], ['value', 'Numbers'], ['label', 'Labels'], ['unit', 'Units'], ['bar', 'Bars'],
-];
 // The page-wide choice above the slots: one style for all of them.
 const PAGE_STYLES = [
   { value: 'number', label: 'Numbers' }, { value: 'gauge', label: 'Gauges' }, { value: 'both', label: 'Both' },
@@ -94,22 +62,20 @@ export async function mount(view, ctx) {
   // The editor of a custom page; kept while it is shown, so selection and undo survive.
   let editor = null;
   let editorFor = null;  // the "custom" object it edits
-  const backdrops = new Map();  // page index -> its background in the previews
-  const bgVersions = new Map(); // background file id -> uploads in this visit (the previews fetch it again)
-  let bgFiles = null;           // GET /api/background, or a promise of it
-  const bgPick = createPictureUpload(() => keepPlace(renderLook));  // a picture or GIF for a page background
-  let bgView = null;            // the background preview in "Background and colours"
 
-  // Page structure
+  // Page structure: the pages and the editor of the selected one, then a card for each of the
+  // rest. The cards draw from `st` and report edits with changed().
   const conflictHost = h('div');
   const pagesHost = h('section', { class: 'card' });
   const editorHost = h('section', { class: 'card' });
-  const valuesHost = h('details', { class: 'card' });
-  const shiftHost = h('details', { class: 'card' });
-  const startupHost = h('details', { class: 'card' });
-  const lookHost = h('details', { class: 'card' });
-  const screenHost = h('details', { class: 'card' });
-  replace(view, conflictHost, pagesHost, editorHost, valuesHost, shiftHost, startupHost, lookHost, screenHost);
+  const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, schedulePreview: () => schedulePreview() };
+  const valuesCard = createValuesCard(shared);
+  const shiftCard = createShiftCard(shared);
+  const startupCard = createStartupCard(shared);
+  const lookCard = createLookCard(shared);
+  const screenCard = createScreenCard(shared);
+  replace(view, conflictHost, pagesHost, editorHost,
+    valuesCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el);
   const saveBar = createSaveBar();
 
   // ---- loading -----------------------------------------------------------------------
@@ -158,11 +124,6 @@ export async function mount(view, ctx) {
     return canonical({ ...a, activePage: 0 }) === canonical({ ...b, activePage: 0 });
   }
 
-  async function loadSignals() {
-    if (!st.signals) st.signals = await loadProfileSignals(st.cat);
-    return st.signals;
-  }
-
   // ---- edits -------------------------------------------------------------------------
 
   // After every edit: keep the draft, update the save bar and redraw what changed, with the
@@ -174,11 +135,11 @@ export async function mount(view, ctx) {
     keepPlace(() => {
       if (pages) renderPages();
       if (editor) renderEditor();
-      if (values) renderValues();
-      if (shift) renderShift();
-      if (startup) renderStartup();
+      if (values) valuesCard.render();
+      if (shift) shiftCard.render();
+      if (startup) startupCard.render();
       // Pages added, moved or removed: the page backgrounds follow.
-      if (look || backgroundsKey() !== lookFor) renderLook();
+      if (look || lookCard.stale()) lookCard.render();
     });
     renderSaveBar();
     schedulePreview();
@@ -227,12 +188,7 @@ export async function mount(view, ctx) {
     if (activePage !== undefined) body.activePage = activePage;
     try {
       const res = await api('PUT', '/api/screen', JSON.stringify(body));
-      const screen = await api('GET', '/api/screen');
-      st.base = screen.config;
-      st.gen = screen.gen;
-      st.draft = clone(screen.config);
-      st.conflict = null;
-      clearDraft(DRAFT_KEY);
+      await takeSaved(true);
       const notes = (res.warnings || []).filter(Boolean);
       toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The screen shows it now.', 'ok', notes.length ? 7000 : 3000);
     } catch (e) {
@@ -241,6 +197,20 @@ export async function mount(view, ctx) {
       st.saving = false;
       renderAll();
       schedulePreview();
+    }
+  }
+
+  // Takes the saved display.json as the dashboard has it now. `asDraft`: the draft becomes it
+  // too (after a save, or "Use theirs"); otherwise the draft stays and overwrites it at the next
+  // save ("Keep mine").
+  async function takeSaved(asDraft) {
+    const screen = await api('GET', '/api/screen');
+    st.base = screen.config;
+    st.gen = screen.gen;
+    st.conflict = null;
+    if (asDraft) {
+      st.draft = clone(screen.config);
+      clearDraft(DRAFT_KEY);
     }
   }
 
@@ -326,36 +296,6 @@ export async function mount(view, ctx) {
     return st.layouts?.screen || { w: 466, h: 466, round: true };
   }
 
-  // A draft's theme colours, the defaults filled in.
-  function themeOf(draft) {
-    return { ...DEFAULT_THEME, ...((draft && draft.theme) || {}) };
-  }
-
-  // What a background view shows for page `index`, the animal finding room between `occupied`.
-  function backgroundSpec(index, occupied) {
-    const page = st.draft && st.draft.pages[index];
-    const b = normalizeBackground(page && page.background);
-    return {
-      screen: screenInfo(), background: page && page.background, occupied,
-      theme: themeOf(st.draft), version: bgVersions.get(b.file) || 0,
-    };
-  }
-
-  // The background of page `index` behind its preview: colour, picture or GIF and the animal,
-  // which looks for room between the `occupied` rectangles (screen pixels).
-  function backdrop(index, occupied) {
-    let view = backdrops.get(index);
-    if (!view) {
-      view = createBackgroundView();
-      backdrops.set(index, view);
-    }
-    if (occupied) view.occupied = occupied;
-    else occupied = view.occupied || [];
-    view.set(backgroundSpec(index, occupied));
-    if (bgView && st.bgPage === index) setBgView();  // the animal there finds room between the same values
-    return view.el;
-  }
-
   // Where a fixed layout's preview has something.
   function occupiedOf(pv) {
     const out = [];
@@ -372,7 +312,7 @@ export async function mount(view, ctx) {
         onChange: () => changed({ pages: true, editor: false }),
         describe: (key) => valueDisplay(key, st.draft, st.cat),
         gauge: (key, own) => gaugeLook(key, own),
-        backdrop: (occupied) => backdrop(st.selected, occupied),
+        backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,
         setDefaultLook: (look) => {
           const stored = storedLook(look);
@@ -410,12 +350,11 @@ export async function mount(view, ctx) {
   function customCard(page, index) {
     const sc = screenInfo();
     const on = page.layout === CUSTOM_ID;
-    const pic = svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, 'aria-hidden': 'true' },
-      screenShape(sc.w, sc.h, sc.round),
+    const pic = screenPreview(sc, [
       svg('rect', { class: 'slot big', x: sc.w * 0.2, y: sc.h * 0.17, width: sc.w * 0.46, height: sc.h * 0.3 }),
       svg('rect', { class: 'slot', x: sc.w * 0.54, y: sc.h * 0.38, width: sc.w * 0.26, height: sc.h * 0.18 }),
       svg('rect', { class: 'slot', x: sc.w * 0.22, y: sc.h * 0.6, width: sc.w * 0.3, height: sc.h * 0.16 }),
-      svg('path', { class: 'drag-arrow', d: `M${sc.w * 0.62} ${sc.h * 0.7} l${sc.w * 0.12} ${sc.h * 0.06} m0 0 l-${sc.w * 0.05} 0 m${sc.w * 0.05} 0 l-${sc.w * 0.02} -${sc.h * 0.045}` }));
+      svg('path', { class: 'drag-arrow', d: `M${sc.w * 0.62} ${sc.h * 0.7} l${sc.w * 0.12} ${sc.h * 0.06} m0 0 l-${sc.w * 0.05} 0 m${sc.w * 0.05} 0 l-${sc.w * 0.02} -${sc.h * 0.045}` })]);
     return h('button', {
       class: `layout-card${on ? ' on' : ''}`, 'aria-pressed': String(on),
       onclick: () => { if (!on) useCustom(page, index); },
@@ -426,11 +365,11 @@ export async function mount(view, ctx) {
     renderConflict();
     renderPages();
     renderEditor();
-    renderValues();
-    renderShift();
-    renderStartup();
-    renderLook();
-    renderScreen();
+    valuesCard.render();
+    shiftCard.render();
+    startupCard.render();
+    lookCard.render();
+    screenCard.render();
     renderSaveBar();
   }
 
@@ -443,20 +382,12 @@ export async function mount(view, ctx) {
       'The screen settings were changed somewhere else (another phone or the serial console) while you were editing.',
       h('div', { class: 'row' },
         h('button', { class: 'small', onclick: async () => {
-          const screen = await api('GET', '/api/screen');
-          st.base = screen.config;
-          st.gen = screen.gen;
-          st.draft = clone(screen.config);
-          st.conflict = null;
-          clearDraft(DRAFT_KEY);
+          await takeSaved(true);
           renderAll();
           schedulePreview();
         } }, 'Use theirs'),
         h('button', { class: 'small', onclick: async () => {
-          const screen = await api('GET', '/api/screen');
-          st.base = screen.config;  // saving now overwrites theirs with yours
-          st.gen = screen.gen;
-          st.conflict = null;
+          await takeSaved(false);  // saving now overwrites theirs with yours
           changed({ values: true, look: true });
           renderConflict();
         } }, 'Keep mine'))));
@@ -525,7 +456,7 @@ export async function mount(view, ctx) {
 
     const parts = [
       pageHeader(page, i),
-      h('div', { class: 'page-preview screen-stack' }, backdrop(i, occupiedOf(pv)), previewSvg(pv, lay)),
+      h('div', { class: 'page-preview screen-stack' }, lookCard.backdrop(i, occupiedOf(pv)), previewSvg(pv, lay)),
     ];
     if (pv && pv.error) parts.push(h('p', { class: 'small muted' }, `Preview not available: ${pv.error}`));
     if (pv && pv.fallback) {
@@ -640,15 +571,9 @@ export async function mount(view, ctx) {
       ...layoutChoice(page, i)));
   }
 
-  function screenShape(w, hgt, round) {
-    return round
-      ? svg('circle', { class: 'screen', cx: w / 2, cy: hgt / 2, r: Math.min(w, hgt) / 2 - 2 })
-      : svg('rect', { class: 'screen', x: 2, y: 2, width: w - 4, height: hgt - 4, rx: 12 });
-  }
-
   function previewSvg(pv, lay) {
     const sc = (pv && pv.screen) || screenInfo();
-    const kids = [screenShape(sc.w, sc.h, sc.round)];
+    const kids = [];
     if (pv && pv.status) kids.push(svg('rect', { class: 'status', x: pv.status.x, y: pv.status.y, width: pv.status.w, height: pv.status.h }));
     const dots = (pv && pv.shiftLights) || [];
     for (const s of (pv && pv.slots) || []) {
@@ -667,7 +592,7 @@ export async function mount(view, ctx) {
     }
     for (const d of dots) kids.push(svg('circle', { class: 'shift-dot', cx: d.x, cy: d.y, r: d.r, fill: d.color }));
     if (!pv && lay) kids.push(svg('text', { x: sc.w / 2, y: sc.h / 2, class: 'unit' }, 'Loading preview…'));
-    return svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, role: 'img', 'aria-label': 'Preview of the page' }, kids);
+    return screenPreview(sc, kids, 'Preview of the page');
   }
 
   // A slot's dial in the preview, or null when it is too small for one (the screen then
@@ -679,713 +604,13 @@ export async function mount(view, ctx) {
   }
 
   function layoutSvg(l) {
-    const sc = screenInfo();
-    const kids = [screenShape(sc.w, sc.h, sc.round)];
+    const kids = [];
     (l.preview || []).forEach((r, i) => {
       if (!r || !r.w) return;
       const big = l.slots[i] && l.slots[i].kind === 'big';
       kids.push(svg('rect', { class: `slot${big ? ' big' : ''}`, x: r.x + 4, y: r.y + 4, width: Math.max(0, r.w - 8), height: Math.max(0, r.h - 8) }));
     });
-    return svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, 'aria-hidden': 'true' }, kids);
-  }
-
-  function renderValues() {
-    const d = st.draft;
-    const open = valuesHost.open;
-    const rows = d.values.map((v, i) => {
-      const disp = valueDisplay(v.key, d, st.cat);
-      const on = v.enabled !== false;
-      const title = h('div', { class: 'title' }, disp.label, disp.available ? null : h('span', { class: 'badge warn' }, 'No data'));
-      const item = h('div', { class: `item${on ? '' : ' off'}` });
-      const toggle = h('input', {
-        type: 'checkbox', role: 'switch', checked: on, 'aria-label': `Show ${disp.label}`,
-        onchange: () => { setValueEnabled(d, i, toggle.checked); changed({ values: true }); },
-      });
-      const head = h('div', { class: 'row' },
-        h('button', {
-          class: 'ghost grow', style: { textAlign: 'left', padding: '0' }, 'aria-expanded': String(st.openValue === v.key),
-          onclick: () => { st.openValue = st.openValue === v.key ? null : v.key; renderValues(); },
-        }, title, h('div', { class: 'sub' }, `${v.key}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`),
-        v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts)}`) : null),
-        h('label', { class: 'switch' }, toggle));
-      item.append(head);
-      if (st.openValue === v.key) {
-        const base = valueDisplay(v.key, { values: [] }, st.cat);
-        const label = h('input', { type: 'text', value: v.label || '', placeholder: base.label, maxLength: 24,
-          oninput: () => { setValueOverride(d, i, 'label', label.value); title.firstChild.textContent = label.value || base.label; changed({ pages: false, editor: false }); } });
-        const unit = h('input', { type: 'text', value: v.unit || '', placeholder: base.unit || '(none)', maxLength: 12,
-          oninput: () => { setValueOverride(d, i, 'unit', unit.value); changed({ pages: false, editor: false }); } });
-        const dec = h('input', { type: 'number', inputMode: 'numeric', min: 0, max: 6, step: 1, value: Number.isFinite(v.decimals) ? String(v.decimals) : '', placeholder: String(base.decimals),
-          oninput: () => { setValueOverride(d, i, 'decimals', dec.value); changed({ pages: false, editor: false }); } });
-        const scale = gaugeScale(v.key, { values: [] }, st.cat);
-        const scaleNote = h('div', { class: 'small muted', style: { marginTop: '4px' } });
-        const showScaleNote = () => {
-          const lo = Number.isFinite(v.gaugeMin) ? v.gaugeMin : scale.min;
-          const hi = Number.isFinite(v.gaugeMax) ? v.gaugeMax : scale.max;
-          scaleNote.textContent = lo < hi
-            ? 'For the gauges of this value. Empty: the usual range. Its alert limits colour the scale.'
-            : 'The end must be above the start; until then the gauge uses the usual range.';
-          scaleNote.classList.toggle('warn-text', !(lo < hi));
-        };
-        const gaugeEnd = (fieldName, base) => h('input', {
-          type: 'text', inputMode: 'decimal', value: Number.isFinite(v[fieldName]) ? String(v[fieldName]) : '', placeholder: String(base),
-          oninput: (e) => { setValueOverride(d, i, fieldName, e.target.value); showScaleNote(); changed({ pages: false, editor: true }); },
-        });
-        showScaleNote();
-        item.append(h('div', { class: 'edit stack' },
-          field('Label', label, 'Empty: the name from the profile.'),
-          field('Unit', unit),
-          field('Decimals', dec),
-          h('div', null, h('div', { class: 'grid2' },
-            field('Gauge from', gaugeEnd('gaugeMin', scale.min)), field('Gauge to', gaugeEnd('gaugeMax', scale.max))), scaleNote),
-          alertsEditor(i, disp.unit),
-          h('div', { class: 'row' },
-            h('button', { class: 'small', disabled: i === 0, onclick: () => { moveItem(d.values, i, -1); changed({ values: true }); } }, '↑ Earlier'),
-            h('button', { class: 'small', disabled: i === d.values.length - 1, onclick: () => { moveItem(d.values, i, 1); changed({ values: true }); } }, '↓ Later'),
-            h('span', { class: 'grow' }),
-            h('button', { class: 'small danger', onclick: () => { removeValue(d, i); st.openValue = null; changed({ values: true }); } }, 'Remove'))));
-      }
-      return item;
-    });
-
-    const addSel = h('select', { 'aria-label': 'Value to add' }, h('option', { value: '' }, 'Add a value…'));
-    const fillAdd = () => {
-      const list = addableValues(d, st.cat, st.signals);
-      replace(addSel, h('option', { value: '' }, 'Add a value…'));
-      const groups = new Map();
-      for (const a of list) {
-        if (!groups.has(a.group)) groups.set(a.group, []);
-        groups.get(a.group).push(a);
-      }
-      for (const [g, items] of groups) {
-        addSel.append(h('optgroup', { label: g }, items.map((a) => h('option', { value: a.key }, a.label))));
-      }
-      if (!st.signals) addSel.append(h('option', { value: '__signals' }, 'Show all signals of the profile…'));
-    };
-    fillAdd();
-    addSel.addEventListener('change', async () => {
-      const key = addSel.value;
-      if (!key) return;
-      if (key === '__signals') {
-        await loadSignals();
-        fillAdd();
-        addSel.focus();
-        return;
-      }
-      const i = addValue(d, key);
-      st.openValue = d.values[i].key;
-      changed({ values: true });
-    });
-
-    replace(valuesHost,
-      h('summary', null, `Values (${d.values.filter((v) => v.enabled !== false).length} on)`),
-      h('p', { class: 'small muted' }, 'The order counts: pages that choose automatically take values from the top. A value that is off is never shown. A value from the DBC starts to show after saving.'),
-      h('div', { class: 'list' }, rows),
-      h('div', { style: { marginTop: '12px' } }, addSel));
-    valuesHost.open = open;
-  }
-
-  // Alert rules of value `i`: above/below a limit, how it shows, which colour.
-  function alertsEditor(i, unit) {
-    const d = st.draft;
-    const box = h('div', { class: 'stack' });
-    const edited = () => changed({ pages: false, editor: false });
-    // Bit names from the DBC (signals.json), for bit masks such as EPS_Ev_Msk.
-    const entry = st.cat?.values?.find((c) => c.key === d.values[i]?.key);
-    let names = {};
-    if (entry && entry.signal) {
-      if (st.signals) names = bitNames(findSignalDef(st.signals, entry));
-      else loadSignals().then(() => { names = bitNames(findSignalDef(st.signals, entry)); draw(); });
-    }
-    const draw = () => {
-      const v = d.values[i];
-      const list = (v && v.alerts) || [];
-      const hasNames = Object.keys(names).length > 0;
-      replace(box,
-        h('h3', null, 'Alerts'),
-        list.length ? null : h('p', { class: 'small muted' }, hasNames
-          ? 'Colour the number, colour the background, or flash the whole screen when one of these bits is on, or when the value is too high or too low.'
-          : 'Colour the number, colour the background, or flash the whole screen when this value is too high or too low.'),
-        list.map((a, j) => {
-          const when = h('select', {
-            'aria-label': 'When',
-            onchange: () => {
-              setAlert(d, i, j, 'when', when.value);
-              // A bit with a name from the DBC: that name is a good alert text.
-              if (when.value === 'bit' && !a.text && names[0]) setAlert(d, i, j, 'text', names[0]);
-              edited();
-              draw();
-            },
-          },
-          h('option', { value: 'above', selected: a.when === 'above' || !a.when }, 'Above'),
-          h('option', { value: 'below', selected: a.when === 'below' }, 'Below'),
-          h('option', { value: 'bit', selected: a.when === 'bit' }, 'Bit is on'));
-          const textInput = h('input', {
-            type: 'text', value: a.text || '', maxLength: MAX_ALERT_TEXT, placeholder: 'Text on the screen (optional)',
-            'aria-label': 'Text on the screen', autocapitalize: 'characters',
-            oninput: () => { setAlert(d, i, j, 'text', textInput.value); edited(); },
-          });
-          let target;
-          if (a.when === 'bit') {
-            target = hasNames
-              ? h('select', {
-                'aria-label': 'Bit',
-                onchange: () => {
-                  const old = names[a.bit];
-                  setAlert(d, i, j, 'bit', target.value);
-                  if (!a.text || a.text === old) { setAlert(d, i, j, 'text', names[a.bit] || ''); textInput.value = a.text || ''; }
-                  edited();
-                },
-              }, Array.from({ length: 32 }, (_, b) => b).filter((b) => names[b] || b === a.bit)
-                .map((b) => h('option', { value: String(b), selected: b === a.bit }, names[b] ? `${b}: ${names[b]}` : `Bit ${b}`)))
-              : h('input', {
-                type: 'number', min: 0, max: 31, step: 1, value: String(a.bit ?? 0), 'aria-label': 'Bit number (0 to 31)',
-                oninput: () => { const ok = setAlert(d, i, j, 'bit', target.value); target.style.outline = ok ? '' : '2px solid var(--danger)'; if (ok) edited(); },
-              });
-          }
-          const limit = a.when === 'bit' ? null : h('input', {
-            type: 'number', step: 'any', value: String(a.limit), 'aria-label': 'Limit',
-            oninput: () => {
-              const ok = setAlert(d, i, j, 'limit', limit.value);
-              limit.style.outline = ok ? '' : '2px solid var(--danger)';
-              if (ok) edited();
-            },
-          });
-          const style = h('select', { 'aria-label': 'How it shows', onchange: () => { setAlert(d, i, j, 'style', style.value); edited(); } },
-            ALERT_STYLES.map((s) => h('option', { value: s.value, selected: s.value === a.style }, s.label)));
-          const color = h('input', { type: 'color', value: (a.color || '#FF0000').toLowerCase(), 'aria-label': 'Alert colour',
-            oninput: () => { setAlert(d, i, j, 'color', color.value); edited(); } });
-          return h('div', { class: 'alert-rule' },
-            a.when === 'bit'
-              ? [h('div', { class: 'row' }, when), h('div', { class: 'row' }, target)]  // bit names need the width
-              : h('div', { class: 'row' }, when, limit, unit ? h('span', { class: 'muted' }, unit) : null),
-            h('div', { class: 'row' }, style),
-            h('div', { class: 'row' }, textInput),
-            h('div', { class: 'row' }, color, h('span', { class: 'grow small muted' }, 'Colour'),
-              h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
-        }),
-        list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
-        list.length ? h('p', { class: 'small muted' }, 'Works on every page, whichever page is shown. An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. When several alerts are on, the strongest wins: flash, then background, then number. A click on the knob (or the middle button on the Live tab) stops the flashing until the alert is over. The text replaces the label while the alert is on.') : null,
-        v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
-    };
-    draw();
-    return box;
-  }
-
-  // The shift lights: on or off, and the RPM to shift at; the rest follows from that.
-  function renderShift() {
-    const d = st.draft;
-    const open = shiftHost.open;
-    const cur = normalizeShiftLight(d.shiftLight);
-    const set = (next) => {
-      d.shiftLight = { ...cur, ...next };
-      changed({ pages: false, editor: true, shift: true });
-    };
-    const rpmChannel = (st.cat?.channels || []).find((c) => c.id === 'rpm');
-    const noRpm = cur.enabled && rpmChannel && !rpmChannel.mapped;
-    const input = h('input', {
-      type: 'number', inputMode: 'numeric', min: RPM_MIN, max: RPM_MAX, step: 50, value: String(cur.rpm),
-      'aria-label': 'Shift at (RPM)',
-      onchange: () => {
-        let v = Math.round(Number(input.value));
-        if (!Number.isFinite(v) || input.value === '') v = RPM_DEFAULT;
-        set({ rpm: Math.max(RPM_MIN, Math.min(RPM_MAX, v)) });
-      },
-    });
-    replace(shiftHost,
-      h('summary', null, `Shift lights${cur.enabled ? `: shift at ${cur.rpm} rpm` : ''}`),
-      h('div', { class: 'stack' },
-        switchRow('Shift lights', cur.enabled, (on) => set({ enabled: on }),
-          'Eleven dots along the top edge of the screen, on every page. They come on from the outside in as the RPM rises, and all of them flash when it is time to shift.'),
-        cur.enabled ? field(`Shift at (${RPM_MIN} to ${RPM_MAX} rpm)`, input) : null,
-        cur.enabled ? shiftLegend(cur.rpm) : null,
-        noRpm ? h('div', { class: 'banner banner-warn' }, 'The active profile has no RPM, so the shift lights stay off.') : null,
-        cur.enabled ? h('p', { class: 'small muted' }, 'A light that is off shows nothing, so the dots only cover what is under them while they are on. Try them with Demo on the Live tab.') : null));
-    shiftHost.open = open;
-  }
-
-  // The startup screen: which animation (or none) and for how long, with a moving preview of
-  // what the dashboard plays. "Your own" converts a picture or GIF here and uploads it.
-  const startupAnims = new Map();  // name -> decoded animation (built-in animals; "custom" as stored)
-  const startupLoads = new Map();  // name -> the request for it
-  const own = createPictureUpload(() => renderStartup());  // "Your own": a picture being chosen
-  function renderStartup() {
-    const d = st.draft;
-    const open = startupHost.open;
-    const cur = normalizeStartup(d.startup);
-    const set = (next) => {
-      d.startup = { ...cur, ...next };
-      changed({ pages: false, editor: false, startup: true });
-    };
-    const on = cur.animation !== 'off';
-    const choices = [...ANIMALS, { value: 'custom', label: 'Your own' }];
-    const chosen = choices.find((a) => a.value === cur.animation);
-    const seconds = h('input', {
-      type: 'range', min: SECONDS_MIN, max: SECONDS_MAX, step: 1, value: String(cur.seconds),
-      'aria-label': 'How long, in seconds',
-      onchange: () => set({ seconds: Number(seconds.value) }),
-    });
-    replace(startupHost,
-      h('summary', null, `Startup screen: ${on ? `${chosen.label.toLowerCase()}, ${cur.seconds} s` : 'off'}`),
-      h('div', { class: 'stack' },
-        segmented([...choices, { value: 'off', label: 'Off' }], cur.animation, (animation) => set({ animation }), { wrap: true }),
-        cur.animation === 'custom' ? renderOwn()
-          : on ? animationView(loadStartup(cur.animation), `The ${chosen.label.toLowerCase()} spinning`, screenOf(st.device)) : null,
-        on ? field(`At most ${cur.seconds} ${cur.seconds === 1 ? 'second' : 'seconds'}`, seconds) : null,
-        h('p', { class: 'small muted' }, on
-          ? 'Plays when the dashboard is switched on, while it connects to the ECU. A click on the knob (or a button on the Live tab) skips it. After a crash or a voltage dip it is left out, so the values come back at once.'
-          : 'The dashboard shows its first page as soon as it is switched on.')));
-    startupHost.open = open;
-  }
-
-  // An animation from the dashboard, fetched once. Resolves to null when there is none
-  // (no picture uploaded yet).
-  function loadStartup(name) {
-    if (!startupLoads.has(name)) {
-      startupLoads.set(name, download(`/api/startup/${name}`).then(decodeAnimation, (e) => {
-        if (e.status === 404 && name === 'custom') return null;
-        startupLoads.delete(name);
-        throw e;
-      }));
-    }
-    return startupLoads.get(name);
-  }
-
-  // Your own: what is on the dashboard now, or the picture just chosen, converted.
-  function renderOwn() {
-    const screen = screenOf(st.device);
-    const box = h('div', { class: 'stack' });
-    if (own.state) {
-      replace(box, ...own.view(screen, () => uploadPicture()));
-      return box;
-    }
-    const pickInput = h('input', {
-      type: 'file', accept: 'image/*,.gif', hidden: true,
-      onchange: () => {
-        if (pickInput.files[0]) own.choose(pickInput.files[0], { screen, fit: 'whole', maxMs: SECONDS_MAX * 1000 });
-      },
-    });
-    const note = h('p', { class: 'small muted' }, 'Looking on the dashboard…');
-    const remove = h('button', { type: 'button', class: 'ghost', hidden: true, onclick: () => removePicture() }, 'Remove');
-    const choose = h('button', { type: 'button', onclick: () => pickInput.click() }, 'Choose a picture or GIF');
-    replace(box, h('div', null), note, h('div', { class: 'row' }, choose, remove, pickInput));
-    loadStartup('custom').then((anim) => {
-      if (!anim) {
-        note.textContent = 'No picture on the dashboard yet. Choose one from your phone: a photo, a logo or an animated GIF. It is made to fit here and then uploaded; the dashboard keeps it, also through updates.';
-        return;
-      }
-      box.firstChild.replaceWith(animationView(anim, 'Your own picture', screen));
-      note.textContent = `On the dashboard: ${builtSummary(anim, screen)}`;
-      choose.textContent = 'Choose another';
-      remove.hidden = false;
-    }, () => { note.textContent = 'The dashboard could not be reached.'; });
-    return box;
-  }
-
-  async function uploadPicture() {
-    if (!(await own.send('/api/startup/custom'))) return;
-    startupLoads.delete('custom');
-    renderStartup();
-    const saved = normalizeStartup(st.base && st.base.startup).animation === 'custom';
-    toast(saved ? 'Uploaded. The dashboard shows it at the next start.' : 'Uploaded. Save to use it at the next start.', 'ok');
-  }
-
-  async function removePicture() {
-    const saved = normalizeStartup(st.base && st.base.startup).animation === 'custom';
-    const yes = await ask({
-      title: 'Remove your picture?',
-      body: saved ? 'It is the startup screen now: until you choose another, the dashboard starts without one.' : 'It is deleted from the dashboard.',
-      ok: 'Remove', danger: true,
-    });
-    if (!yes) return;
-    try {
-      await api('DELETE', '/api/startup/custom');
-    } catch (e) {
-      toast(e.message, 'bad');
-      return;
-    }
-    startupLoads.delete('custom');
-    renderStartup();
-  }
-
-  // The dots in a row with the RPM where each colour comes on.
-  function shiftLegend(rpm) {
-    const steps = stepSummary(rpm);
-    const pic = svg('svg', { class: 'shift-legend', viewBox: '0 0 230 24', 'aria-hidden': 'true' },
-      Array.from({ length: 11 }, (_, i) => svg('circle', { cx: 15 + i * 20, cy: 12, r: 8, fill: dotColor(i) })));
-    const names = { green: 'Green', orange: 'Orange', red: 'Red', flash: 'All flash' };
-    return h('div', { class: 'stack' }, pic,
-      h('div', { class: 'small' }, steps.map((s, i) => h('span', { class: `shift-step ${s.color}` },
-        `${names[s.color]} ${s.color === 'flash' ? 'at' : 'from'} ${s.from}${i < steps.length - 1 ? ' · ' : ' rpm'}`))));
-  }
-
-  // ---- page backgrounds ------------------------------------------------------------------
-
-  function loadBgFiles(force = false) {
-    if (!bgFiles || force) {
-      bgFiles = api('GET', '/api/background').then((r) => {
-        bgFiles = r;
-        keepPlace(renderLook);
-        return r;
-      }, () => {
-        bgFiles = { max: BACKGROUND_FILES.length, files: [], error: true };
-        keepPlace(renderLook);
-      });
-    }
-    return bgFiles;
-  }
-
-  // The file ids other pages use (in the draft and as saved), not counting page `index`.
-  function filesInUse(index) {
-    const used = new Set();
-    for (const cfg of [st.draft, st.base]) {
-      (cfg && cfg.pages || []).forEach((p, j) => {
-        if (cfg === st.draft && j === index) return;
-        const b = normalizeBackground(p.background);
-        if (usesFile(b)) used.add(b.file);
-      });
-    }
-    return used;
-  }
-
-  // Where an upload for page `index` goes: its own file when no other page uses it, else a free
-  // place (an empty one first), else null.
-  function uploadTarget(index) {
-    const used = filesInUse(index);
-    const mine = normalizeBackground(st.draft.pages[index].background).file;
-    if (mine && !used.has(mine)) return mine;
-    const there = new Set(((bgFiles && bgFiles.files) || []).map((f) => f.id));
-    return BACKGROUND_FILES.find((id) => !used.has(id) && !there.has(id))
-      || BACKGROUND_FILES.find((id) => !used.has(id)) || null;
-  }
-
-  // Changes the background of page `index`. `live`: while a slider moves (the previews follow,
-  // the rest is redrawn when it lets go).
-  function setBackground(index, next, live = false) {
-    const page = st.draft.pages[index];
-    if (!page) return;
-    const stored = storedBackground({ ...normalizeBackground(page.background), ...next });
-    if (stored) page.background = stored;
-    else delete page.background;
-    if (live) {
-      showBackground(index);
-      return;
-    }
-    changed({ pages: false, editor: false, look: true });
-    showBackground(index);
-  }
-
-  // The previews of page `index` (the page editor's and the one in "Background and colours")
-  // show its background as it is in the draft now.
-  function showBackground(index) {
-    if (backdrops.has(index)) backdrop(index);
-    if (bgView && st.bgPage === index) setBgView();
-  }
-
-  // The preview in "Background and colours": the page's background with its values' room.
-  function setBgView() {
-    const other = backdrops.get(st.bgPage);
-    bgView.set(backgroundSpec(st.bgPage, (other && other.occupied) || []));
-  }
-
-  // Everything about the background of one page: colour, picture or GIF, and the animal.
-  function backgroundParts(index) {
-    const d = st.draft;
-    const page = d.pages[index];
-    const b = normalizeBackground(page.background);
-    if (!bgView) bgView = createBackgroundView();
-    setBgView();
-    const parts = [];
-    if (d.pages.length > 1) {
-      parts.push(h('div', { 'data-keep': 'bg-page' }, field('Page', segmented(
-        d.pages.map((_, j) => ({ value: j, label: `Page ${j + 1}` })), index,
-        (j) => { st.bgPage = j; bgPick.clear(); keepPlace(renderLook); }, { wrap: true }))));
-    }
-    parts.push(h('div', { class: 'bg-preview' },
-      h('div', { class: 'page-preview screen-stack' }, bgView.el, screenOutline())));
-    // Right under the preview, so what the animal does can be seen.
-    if (b.animal) {
-      parts.push(h('div', { class: 'row wrap-row bg-try', 'data-keep': 'bg-try' }, h('span', { class: 'small muted' }, 'Try it:'),
-        TRIES[b.animal].map(([joke, label]) => h('button', { type: 'button', class: 'small', onclick: () => bgView.joke(joke) }, label)),
-        h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 800 }) }, 'Idling'),
-        h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 7000 }) }, 'High RPM'),
-        h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 7000, flash: true }) }, 'Shift lights')));
-    }
-    parts.push(h('div', { 'data-keep': 'bg-type' }, field('Background', segmented(BACKGROUND_TYPES, b.type,
-      (type) => { bgPick.clear(); setBackground(index, { type }); }, { wrap: true }))));
-    if (b.type === 'theme') {
-      parts.push(h('p', { class: 'small muted' }, 'The page shows the background colour above.'));
-    } else {
-      parts.push(...fileParts(index, b));
-    }
-    const sizeLabel = h('span', null, `Size: ${ANIMAL_SIZES[b.animalSize - 1]}`);
-    const size = h('input', {
-      type: 'range', min: 1, max: ANIMAL_SIZES.length, step: 1, value: String(b.animalSize), 'aria-label': 'Animal size',
-      oninput: () => {
-        sizeLabel.textContent = `Size: ${ANIMAL_SIZES[Number(size.value) - 1]}`;
-        setBackground(index, { animalSize: Number(size.value) }, true);
-      },
-      onchange: () => setBackground(index, { animalSize: Number(size.value) }),
-    });
-    parts.push(h('div', { 'data-keep': 'bg-animal' }, field('Animal', segmented(CRITTER_ANIMALS, b.animal,
-      (animal) => setBackground(index, { animal }), { wrap: true }))));
-    if (b.animal) {
-      parts.push(h('label', { class: 'field', 'data-keep': 'bg-size' }, sizeLabel, size,
-        h('div', { class: 'row between small muted' }, h('span', null, ANIMAL_SIZES[0]), h('span', null, ANIMAL_SIZES[ANIMAL_SIZES.length - 1]))));
-    }
-    parts.push(h('p', { class: 'small muted' }, b.animal
-      ? 'It walks between your values and now and then does something funny; behind a value it goes under it. It dozes when the engine is off or idling, holds on at high RPM and is startled by the shift lights. The values come first: when the screen is busy the animal skips a step, the needle never does.'
-      : 'A raccoon, cat or monkey from the startup screen can live on this page.'));
-    const same = d.pages.every((p) => canonical(p.background || null) === canonical(page.background || null));
-    if (d.pages.length > 1) {
-      parts.push(h('div', { class: 'row' }, h('button', {
-        type: 'button', class: 'small', disabled: same,
-        onclick: () => {
-          for (const p of d.pages) {
-            if (page.background) p.background = clone(page.background);
-            else delete p.background;
-          }
-          changed({ pages: false, editor: true, look: true });
-          toast('Every page has this background now.', 'ok');
-        },
-      }, 'Use this background on every page')));
-    }
-    return parts;
-  }
-
-  // "Still while driving": for every page, shown when a page has something that moves.
-  function stillParts() {
-    const d = st.draft;
-    const moves = d.pages.some((p) => {
-      const b = normalizeBackground(p.background);
-      return b.animal || (b.type === 'gif' && b.file);
-    });
-    if (!moves) return [];
-    const still = { ...STILL, ...(d.stillWhileDriving || {}) };
-    const setStill = (next) => {
-      const v = { ...still, ...next };
-      if (v.enabled === STILL.enabled && v.speed === STILL.speed && v.rpm === STILL.rpm) delete d.stillWhileDriving;
-      else d.stillWhileDriving = v;
-      changed({ pages: false, editor: false, look: true });
-    };
-    const parts = [h('h3', null, 'While driving'),
-      h('div', { 'data-keep': 'bg-still' }, switchRow('Still while driving', still.enabled, (on) => setStill({ enabled: on }),
-        'For every page: above this speed the background stops moving (above this RPM when there is no speed).'))];
-    if (still.enabled) {
-      const num = (label, value, max, k) => {
-        const input = h('input', {
-          type: 'number', inputMode: 'numeric', min: 0, max, step: 1, value: String(value),
-          onchange: () => {
-            const v = Math.round(Number(input.value));
-            if (Number.isFinite(v)) setStill({ [k]: Math.max(0, Math.min(max, v)) });
-            else input.value = String(value);
-          },
-        });
-        return field(label, input);
-      };
-      parts.push(h('div', { class: 'grid2' }, num('Speed (km/h)', still.speed, 300, 'speed'), num('RPM', still.rpm, 20000, 'rpm')));
-    }
-    return parts;
-  }
-
-  // The outline of the screen over a background preview.
-  function screenOutline() {
-    const sc = screenInfo();
-    return svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, 'aria-hidden': 'true' },
-      screenShape(sc.w, sc.h, sc.round));
-  }
-
-  let moodTimer = 0;
-  function tryMood(input) {
-    const mood = { rpm: input.rpm, speed: null, flash: !!input.flash };
-    previewCar(carMood(mood));
-    clearTimeout(moodTimer);
-    moodTimer = setTimeout(() => previewCar(null), 6000);
-  }
-
-  // The picture or GIF of page `i`: what is on the dashboard, upload a new one, darken.
-  function fileParts(i, b) {
-    const gif = b.type === 'gif';
-    const parts = [];
-    const files = bgFiles && !bgFiles.then ? bgFiles : null;
-    if (!files) loadBgFiles();
-    const u = bgPick.state && bgPick.state.page === i && bgPick.state.gif === gif ? bgPick.state : null;
-    const screen = screenOf(st.device);
-    const pickInput = h('input', {
-      type: 'file', accept: gif ? '.gif,image/gif' : 'image/*', hidden: true,
-      onchange: () => {
-        if (!pickInput.files[0]) return;
-        bgPick.choose(pickInput.files[0], { screen, fit: 'fill', maxMs: BG_GIF_MS, still: !gif, tag: { page: i, gif } });
-      },
-    });
-    if (u) {
-      parts.push(...bgPick.view(screen, () => uploadBackground(i)));
-    } else {
-      const list = files ? files.files.filter((f) => (gif ? f.frames > 1 : f.frames === 1) || f.id === b.file) : [];
-      const used = filesInUse(-1);
-      if (files && files.error) parts.push(h('p', { class: 'small warn-text' }, 'The pictures on the dashboard could not be listed.'));
-      if (list.length) {
-        parts.push(h('div', { class: 'bg-files', 'data-keep': 'bg-files' }, list.map((f) => bgFileTile(i, f, f.id === b.file, used.has(f.id)))));
-      }
-      parts.push(h('div', { class: 'row', 'data-keep': 'bg-choose' },
-        h('button', { type: 'button', onclick: () => pickInput.click() }, gif ? 'Choose a GIF' : 'Choose a picture'), pickInput),
-      h('p', { class: 'small muted' }, files
-        ? `${gif ? 'An animated GIF from your phone loops on the screen, as fast as the dashboard can: behind gauges a GIF that changes all over plays slowly, less than a frame a second (one where a small part moves, or a picture with an animal, runs more smoothly).' : 'A photo or logo from your phone.'} It is made to fit here, then uploaded; ${files.files.length} of ${files.max} places on the dashboard are used${files.free !== undefined ? `, ${kb(files.free)} free` : ''}. Pages can share one.`
-        : 'Looking on the dashboard…'));
-    }
-    if (usesFile(b) || u) {
-      const label = h('span', null, `Darken: ${b.darken} %`);
-      const darken = h('input', {
-        type: 'range', min: 0, max: MAX_DARKEN, step: 5, value: String(b.darken), 'aria-label': 'Darken',
-        oninput: () => {
-          label.textContent = `Darken: ${darken.value} %`;
-          setBackground(i, { darken: Number(darken.value) }, true);  // the previews follow at once
-        },
-        onchange: () => setBackground(i, { darken: Number(darken.value) }),
-      });
-      parts.push(h('label', { class: 'field', 'data-keep': 'bg-darken' }, label, darken));
-    }
-    parts.push(h('div', { class: 'banner banner-warn small' },
-      'An AMOLED screen can burn in: a still, bright picture leaves a shadow after many hours. Darken it, keep Pixel shift on (under Screen), or choose a dark picture.'));
-    return parts;
-  }
-
-  function bgFileTile(i, f, on, inUse) {
-    const pic = h('canvas', { class: 'bg-thumb', width: 64, height: 64, 'aria-hidden': 'true' });
-    loadBackgroundFile(f.id, bgVersions.get(f.id) || 0).then((p) => {
-      const c = pic.getContext('2d');
-      c.imageSmoothingEnabled = false;
-      const k = Math.min(64 / p.width, 64 / p.height);
-      c.drawImage(p.frames[0], (64 - p.width * k) / 2, (64 - p.height * k) / 2, p.width * k, p.height * k);
-    }).catch(() => {});
-    return h('div', { class: `bg-file${on ? ' on' : ''}` },
-      h('button', { type: 'button', class: 'bg-pick', 'aria-pressed': String(on), onclick: () => setBackground(i, { file: f.id }) },
-        pic, h('span', { class: 'small' }, f.frames > 1 ? `GIF ${f.id}` : `Picture ${f.id}`)),
-      !on && !inUse ? h('button', { type: 'button', class: 'ghost small', onclick: () => removeBackground(f.id) }, 'Remove') : null);
-  }
-
-  async function removeBackground(id) {
-    const yes = await ask({ title: 'Remove this picture?', body: 'No page uses it. It is deleted from the dashboard.', ok: 'Remove', danger: true });
-    if (!yes) return;
-    try {
-      await api('DELETE', `/api/background/${id}`);
-    } catch (e) {
-      toast(e.message, 'bad');
-      return;
-    }
-    forgetBackgroundFile(id);
-    bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
-    await loadBgFiles(true);
-    showBackground(st.bgPage);
-  }
-
-  async function uploadBackground(index) {
-    await loadBgFiles();
-    const id = uploadTarget(bgPick.state.page);
-    if (!id) {
-      bgPick.fail(`All ${BACKGROUND_FILES.length} places for pictures are used by other pages. Give a page another background first, or let pages share a picture.`);
-      return;
-    }
-    if (!(await bgPick.send(`/api/background/${id}`))) return;
-    forgetBackgroundFile(id);
-    bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
-    await loadBgFiles(true);
-    setBackground(index, { file: id });
-    toast('Uploaded. Save to show it on the screen.', 'ok');
-  }
-
-  // "Background and colours": the colours of every page, and each page's background.
-  let lookFor = '';  // backgroundsKey() when "Background and colours" was drawn
-  function backgroundsKey() {
-    return st.draft.pages.map((p) => canonical(p.background || null)).join('|');
-  }
-
-  function renderLook() {
-    const d = st.draft;
-    const open = lookHost.open;
-    lookFor = backgroundsKey();
-    const theme = themeOf(d);
-    st.bgPage = Math.max(0, Math.min(st.bgPage, d.pages.length - 1));
-    const colorInputs = THEME_FIELDS.map(([key, label]) => {
-      const input = h('input', {
-        type: 'color', value: theme[key].toLowerCase(), 'aria-label': label,
-        oninput: () => {
-          d.theme = { ...theme, ...(d.theme || {}), [key]: input.value.toUpperCase() };
-          changed({ pages: false, editor: false });
-          if (key === 'background') showBackground(st.bgPage);
-        },
-      });
-      return h('label', { class: 'row', style: { gap: '8px' } }, input, h('span', null, label));
-    });
-    replace(lookHost,
-      h('summary', null, 'Background and colours'),
-      h('div', { class: 'stack' },
-        h('h3', null, 'Colours'),
-        h('p', { class: 'small muted' }, 'For every page: the background and the numbers, labels, units and bars of the values. Gauges have their colours in their look: tap a gauge on a "Your own" page.'),
-        h('div', { class: 'row', style: { gap: '14px' } }, colorInputs),
-        h('div', { class: 'row', 'data-keep': 'theme-reset' }, h('button', { class: 'small', onclick: () => { d.theme = { ...DEFAULT_THEME, needle: theme.needle }; changed({ pages: false, editor: true, look: true }); } }, 'Default colours')),
-        h('h3', null, 'Page background'),
-        ...backgroundParts(st.bgPage),
-        ...stillParts()));
-    lookHost.open = open;
-  }
-
-  const sendBrightness = debounce(async (v) => {
-    try {
-      await api('PUT', '/api/device', { brightness: v });
-    } catch (e) {
-      toast(e.message, 'bad');
-    }
-  }, 120);
-
-  function renderScreen() {
-    const d = st.draft;
-    const open = screenHost.open;
-    const dev = st.device || { brightness: 200, rotation: 0 };
-    const pct = (v) => `${Math.round((v / 255) * 100)}%`;
-    const label = h('span', null, `Brightness: ${pct(dev.brightness)}`);
-    const bright = h('input', {
-      type: 'range', min: 8, max: 255, step: 1, value: String(dev.brightness), 'aria-label': 'Brightness',
-      oninput: () => {
-        dev.brightness = Number(bright.value);
-        label.textContent = `Brightness: ${pct(dev.brightness)}`;
-        sendBrightness(dev.brightness);
-      },
-    });
-    const rotation = segmented([0, 1, 2, 3].map((q) => ({ value: q, label: `${q * 90}°` })), dev.rotation, async (q) => {
-      try {
-        const res = await api('PUT', '/api/device', { rotation: q });
-        st.device = res;
-        st.layouts = await api('GET', '/api/layouts');
-        renderAll();
-        schedulePreview();
-      } catch (e) {
-        toast(e.message, 'bad');
-      }
-    });
-    const refresh = clampRefresh(d.refresh ?? 5);
-    const refreshNote = h('div', { class: 'small muted' }, refreshText(refresh));
-    const refreshLabel = h('span', null, `Refresh speed: ${refresh}`);
-    const refreshInput = h('input', {
-      type: 'range', min: 0, max: REFRESH_MAX, step: 1, value: String(refresh), 'aria-label': 'Refresh speed',
-      oninput: () => {
-        d.refresh = clampRefresh(refreshInput.value);
-        refreshLabel.textContent = `Refresh speed: ${d.refresh}`;
-        refreshNote.textContent = refreshText(d.refresh);
-        changed({ pages: false, editor: false });
-      },
-    });
-    replace(screenHost,
-      h('summary', null, 'Screen'),
-      h('div', { class: 'stack' },
-        h('label', { class: 'field' }, label, bright),
-        field('Rotation', rotation, 'Turns the picture in quarter turns, for how the screen is mounted.'),
-        h('p', { class: 'small muted' }, 'Brightness and rotation change at once and are saved by themselves.'),
-        h('label', { class: 'field' }, refreshLabel, refreshInput, refreshNote,
-          h('div', { class: 'small muted' }, '0 is calm (one new number every 2 seconds), 10 shows every change. Averaging keeps values like AFR readable. The big value always runs at full speed.')),
-        h('div', { 'data-keep': 'pixel-shift' }, switchRow('Pixel shift', d.pixelShift !== false, (on) => { d.pixelShift = on; changed({ pages: false, editor: false }); },
-          'Moves the picture a few pixels now and then, so the AMOLED screen does not burn in.'))));
-    screenHost.open = open;
+    return screenPreview(screenInfo(), kids);
   }
 
   function renderSaveBar() {

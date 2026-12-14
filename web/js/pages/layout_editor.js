@@ -15,6 +15,7 @@ import { clockText } from '../model/clock.js';
 import { dotColor } from '../model/shift_light.js';
 import { STYLES, hasDial } from '../model/gauge.js';
 import { gaugeSvg } from './gauge_svg.js';
+import { screenShape } from './screen_svg.js';
 import {
   MAX_ITEMS, clampFree, cell, defaultRect, fitsEasy, freeSpot, gridLines, hasClock, hasProblems, hasStatus,
   lower, minSize, moved, nearestFit, normalizeItem, problems, raise, resized, tidyForEasy,
@@ -415,9 +416,7 @@ export function createLayoutEditor({
   function renderSvg() {
     if (!ticker && hasClock(custom)) ticker = setInterval(tick, 1000);
     const kids = [];
-    kids.push(round
-      ? svg('circle', { class: 'screen', cx: W / 2, cy: H / 2, r: Math.min(W, H) / 2 - 2 })
-      : svg('rect', { class: 'screen', x: 2, y: 2, width: W - 4, height: H - 4, rx: 12 }));
+    kids.push(screenShape(W, H, round));
     if (drag && drag.moved && custom.mode === 'easy') {
       const lines = [];
       gridLines(W).forEach((x, i) => { if (i % 2 === 0) lines.push(svg('line', { x1: x, y1: 0, x2: x, y2: H })); });

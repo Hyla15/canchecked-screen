@@ -15,7 +15,7 @@ import {
 import { conversionFor, unitConversion } from '../profile/units.js';
 import { canonical, clone, parseKey, signalKey } from '../model/screen.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
-import { ask, createSaveBar, field, fmtValue, h, replace, segmented, switchRow } from '../ui.js';
+import { ask, createSaveBar, field, fmtValue, h, replace, segmented } from '../ui.js';
 
 const DRAFT_KEY = 'profile-advanced';
 const SPEEDS = [125000, 250000, 500000, 1000000];

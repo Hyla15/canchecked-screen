@@ -17,6 +17,11 @@ export const DEFAULT_THEME = {
   background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C', needle: '#FF4A1C',
 };
 
+// A config's theme colours, the defaults filled in.
+export function themeOf(cfg) {
+  return { ...DEFAULT_THEME, ...((cfg && cfg.theme) || {}) };
+}
+
 export function clone(v) {
   return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 }
