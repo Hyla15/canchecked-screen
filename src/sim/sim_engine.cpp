@@ -10,6 +10,12 @@
 
 #include "dashcore/ms_time.h"
 #include "generated/sim_ecus.h"
+// ECUs from DBC files that may not be in the repository, for a bench test only:
+// `node tools/make_sim_ecus.mjs --local <dbc>...` writes this file; git ignores it.
+#if __has_include("generated/sim_ecus_local.h")
+#include "generated/sim_ecus_local.h"
+#define SIM_LOCAL_ECUS 1
+#endif
 
 namespace sim {
 
@@ -21,6 +27,22 @@ using dash::sim::SimMessage;
 using dash::sim::SimSignal;
 
 namespace {
+
+// The ECUs the simulator can play: those of the repository, then the local ones.
+size_t ecuCount() {
+#ifdef SIM_LOCAL_ECUS
+    return sim_ecus::kEcuCount + sim_ecus_local::kEcuCount;
+#else
+    return sim_ecus::kEcuCount;
+#endif
+}
+
+const SimEcu& ecuAt(size_t i) {
+#ifdef SIM_LOCAL_ECUS
+    if (i >= sim_ecus::kEcuCount) return sim_ecus_local::kEcus[i - sim_ecus::kEcuCount];
+#endif
+    return sim_ecus::kEcus[i];
+}
 
 std::string format(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 std::string format(const char* fmt, ...) {
@@ -77,7 +99,7 @@ void Engine::begin(const Settings& s, uint32_t nowMs) {
     std::lock_guard<std::mutex> lock(mu_);
     settings_ = s;
     std::string why;
-    if (settings_.ecu >= sim_ecus::kEcuCount) settings_.ecu = 0;
+    if (settings_.ecu >= ecuCount()) settings_.ecu = 0;
     if (settings_.scenario >= dash::sim::kScenarioCount) settings_.scenario = uint8_t(Scenario::Drive);
     if (settings_.skipCount > Settings::kMaxSkip) settings_.skipCount = 0;
     if (!pinUsable(settings_.txPin, true, why) || !pinUsable(settings_.rxPin, false, why) ||
@@ -103,7 +125,7 @@ void Engine::startCanLocked() {
 }
 
 void Engine::useEcuLocked(uint8_t index, uint32_t nowMs) {
-    ecu_ = &sim_ecus::kEcus[index];
+    ecu_ = &ecuAt(index);
     builder_.setEcu(ecu_);
     periods_.assign(ecu_->messageCount, 0);
     for (uint16_t i = 0; i < ecu_->messageCount; ++i) periods_[i] = ecu_->messages[i].periodMs;
@@ -181,8 +203,8 @@ void Engine::tick(uint32_t nowMs) {
 }
 
 bool Engine::setEcu(const char* id, std::string& why) {
-    for (size_t i = 0; i < sim_ecus::kEcuCount; ++i) {
-        if (strcasecmp(id, sim_ecus::kEcus[i].id) != 0) continue;
+    for (size_t i = 0; i < ecuCount(); ++i) {
+        if (strcasecmp(id, ecuAt(i).id) != 0) continue;
         std::lock_guard<std::mutex> lock(mu_);
         settings_.ecu = uint8_t(i);
         useEcuLocked(settings_.ecu, millis());
@@ -410,9 +432,9 @@ double Engine::busLoadLocked() const {
 
 std::string Engine::ecuList() {
     std::string out;
-    for (size_t i = 0; i < sim_ecus::kEcuCount; ++i) {
+    for (size_t i = 0; i < ecuCount(); ++i) {
         if (i) out += ", ";
-        out += sim_ecus::kEcus[i].id;
+        out += ecuAt(i).id;
     }
     return out;
 }

@@ -43,3 +43,8 @@ desktop.ini
 *.swp
 *~
 .idea/
+
+# Third-party DBC files tested on the bench only, and the simulator ECUs made from them:
+# their licenses do not allow them in this repository (docs/simulator.md, "Extra DBC files").
+test/fixtures/local/
+src/sim/generated/sim_ecus_local.h
