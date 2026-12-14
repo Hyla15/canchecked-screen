@@ -114,6 +114,37 @@ not yet tested there.
   phone (placed on the round screen, 256 colours, as sharp as fits in 1 MB) and kept on the
   dashboard.
 
+## Gauge designs and page backgrounds (asked 2026-12-12)
+
+- **Gauge designs:** Classic (the gauge as it was, pixel for pixel), Sport, Ring, Segments
+  and Vintage, each with its own colours and options (arc, scale numbers, minor ticks,
+  needle or band thickness). Adding a value to a "Your own" page asks how to show it
+  (Number or one of the designs as small previews; the last choice is ready); tapping a
+  gauge shows its design and colours, and "Make this the default look" sets the look of
+  every gauge without one of its own, also on the fixed layouts. Alert zones keep the alert
+  colours.
+- **Page backgrounds** (Display tab, "Background and colours"): the theme colour, a picture
+  or a GIF from the phone (converted in the browser, kept on the dashboard, up to 4 files
+  of 1 MB, darken 0–90 %), and optionally a raccoon, cat or monkey in five sizes that lives
+  between the values: jokes every 20–60 s, dozes when idling, holds on at high RPM, startled
+  by the shift lights. "Try it" plays them in the preview. "Still while driving" stops the
+  background above a speed (or RPM). A warning about burn-in comes with every picture.
+- **The values come first:** the background is one PSRAM buffer; each update draws the
+  values, then sends what changed in bands while they fit in 8 ms and in the frame (at least
+  one band every two updates). Everything that used the background colour draws its piece
+  of the buffer. The `stats` console command shows how the screen keeps up.
+- **Overlapping items** (a gauge under the shift lights) redraw only where something
+  changed, and keep their dials when no gauge lies over another item; large dial faces are
+  drawn with fillSmoothCircle. Measured on the board with demo values: Sport went from
+  about 10 to 30 updates a second, Vintage from about 5 to 30.
+- **Measured on the board** (demo values, three gauges and a number apart, 20 s): the screen
+  keeps 30 updates a second with every background; without a background 7 % of them take
+  longer than 33 ms (at most 50 ms), with numbers only 13 %, with an animal 9–27 % (at most
+  about 67 ms). The animal then moves 1–8 steps a second instead of 10 (the larger, the
+  slower). A GIF that changes all over plays well under one frame a second behind gauges.
+  Gauges that overlap each other cannot keep their dials and are slow (half the updates or
+  more take longer than a frame).
+
 ## Next: simulator
 
 Planned 2026-12-10, see [simulator.md](simulator.md). All five phases of the spec are
