@@ -38,6 +38,8 @@ void test_describe() {
     TEST_ASSERT_EQUAL_STRING("0xF8 CRC while receiving, in the CRC delimiter", describeErrorCode(0xF8).c_str());
     TEST_ASSERT_EQUAL_STRING("0xD9 ACK while sending, in the ACK slot", describeErrorCode(0xD9).c_str());
     TEST_ASSERT_EQUAL_STRING("0xA0 stuff while receiving, in the segment 0x00", describeErrorCode(0xA0).c_str());
+    TEST_ASSERT_EQUAL_STRING("0x00 no code captured", describeErrorCode(kNoErrorCode).c_str());
+    TEST_ASSERT_EQUAL(int(BusErrorKind::Other), int(busErrorKind(kNoErrorCode)));
 }
 
 void test_counts() {

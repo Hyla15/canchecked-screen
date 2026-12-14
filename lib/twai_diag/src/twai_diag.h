@@ -1,8 +1,12 @@
 #pragma once
 
 // What the ESP-IDF 5.5 TWAI node driver does not report, read from the controller's registers
-// (classic ESP32 and ESP32-S3, one controller each): the error code capture (ECC) of the last
-// bus error and the bit timing. Used by the dashboard (src/can) and the simulator (src/sim).
+// (classic ESP32 and ESP32-S3, one controller each): the error code capture (ECC) of each bus
+// error and the bit timing. Used by the dashboard (src/can) and the simulator (src/sim).
+//
+// The ECC needs a hook into the driver: its interrupt handler reads the register through the
+// HAL, which clears it, keeps four flags and drops the rest. twai_diag.cpp wraps that HAL call
+// (linked with -Wl,--wrap=twai_hal_get_events, see platformio.ini) to keep the code.
 
 #include <Arduino.h>
 #include <sdkconfig.h>
@@ -12,9 +16,9 @@
 
 namespace twai_diag {
 
-// The ECC byte of the last bus error. Read it in the driver's `on_error` callback: the driver
-// has just read the register to re-arm the interrupt, and the value stays until the next error.
-inline uint8_t lastErrorCode() { return uint8_t(TWAI.error_code_capture_reg.val & 0xFF); }
+// The ECC byte of the last bus error, or dash::kNoErrorCode. Read it in the driver's
+// `on_error` callback, which follows the interrupt that captured it.
+uint8_t lastErrorCode();
 
 // The bit timing the driver chose (BTR0/BTR1; the classic ESP32 can halve the clock first).
 inline dash::BitTiming bitTiming() {

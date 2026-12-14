@@ -28,8 +28,11 @@ std::string busErrorKindsText(const uint32_t (&kinds)[kBusErrorKinds]);
 inline uint8_t errorCodeSegment(uint8_t ecc) { return ecc & 0x1F; }
 inline bool errorCodeWhileReceiving(uint8_t ecc) { return (ecc & 0x20) != 0; }
 
+// No code: the register had nothing captured when it was read (segment 0 does not exist).
+constexpr uint8_t kNoErrorCode = 0x00;
+
 // The kind of error: bit, form and stuff by their type; an "other" error in the CRC or just
-// after it is a CRC error, in the ACK slot an ACK error.
+// after it is a CRC error, in the ACK slot an ACK error. kNoErrorCode is "other".
 BusErrorKind busErrorKind(uint8_t ecc);
 
 // Where in the frame: "data field", "CRC delimiter", "ACK slot", ...; "segment 0x.." when the
@@ -37,6 +40,7 @@ BusErrorKind busErrorKind(uint8_t ecc);
 const char* errorSegmentName(uint8_t segment);
 
 // One line about a code: "0xF8 CRC while receiving, in the CRC delimiter".
+// kNoErrorCode: "0x00 no code captured".
 std::string describeErrorCode(uint8_t ecc);
 
 // How often each code was seen. add() may be called from an interrupt.

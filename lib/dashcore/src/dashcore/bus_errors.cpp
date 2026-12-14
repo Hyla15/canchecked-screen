@@ -46,6 +46,7 @@ std::string busErrorKindsText(const uint32_t (&kinds)[kBusErrorKinds]) {
 }
 
 BusErrorKind busErrorKind(uint8_t ecc) {
+    if (ecc == kNoErrorCode) return BusErrorKind::Other;
     switch (ecc >> 6) {
         case kTypeBit: return BusErrorKind::Bit;
         case kTypeForm: return BusErrorKind::Form;
@@ -95,6 +96,7 @@ const char* errorSegmentName(uint8_t segment) {
 }
 
 std::string describeErrorCode(uint8_t ecc) {
+    if (ecc == kNoErrorCode) return "0x00 no code captured";
     char line[96];
     const char* where = errorSegmentName(errorCodeSegment(ecc));
     char other[16];

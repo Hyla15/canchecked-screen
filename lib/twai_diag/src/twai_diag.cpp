@@ -1,0 +1,55 @@
+#include "twai_diag.h"
+
+#include <atomic>
+
+#include <esp_attr.h>
+#include <hal/twai_hal.h>
+
+namespace twai_diag {
+
+namespace {
+std::atomic<uint8_t> lastCode{dash::kNoErrorCode};
+}  // namespace
+
+uint8_t lastErrorCode() { return lastCode.load(std::memory_order_relaxed); }
+
+}  // namespace twai_diag
+
+#if CONFIG_TWAI_ISR_IN_IRAM
+#define TWAI_DIAG_ISR_ATTR IRAM_ATTR
+#else
+#define TWAI_DIAG_ISR_ATTR
+#endif
+
+// The driver's interrupt handler starts with twai_hal_get_events(). For a bus error that reads
+// the ECC register, which clears it and re-arms the capture, turns the type into the bit, form,
+// stuff and ACK flags of hal->errors and forgets the rest. This wrapper reads the register
+// first and keeps it, then sets what the HAL would have set from it, because the HAL now reads
+// an empty register. That is, in ESP-IDF 5.5 (hal/twai_hal_v1.c, checked in the disassembly of
+// pioarduino 55.03.313 for both chips):
+// - the flags: bit, form and stuff by the type, ACK for an "other" error in the ACK slot;
+// - classic ESP32 only, errata "RX frame invalid": a receive error in the data field, the CRC
+//   sequence, or an "other" error in the ACK delimiter asks the driver to reset the controller.
+// When the register was still empty (the error came between the two reads) the HAL had the
+// code and set the flags itself; the code is then lost: kNoErrorCode.
+extern "C" uint32_t __real_twai_hal_get_events(twai_hal_context_t* hal);
+
+extern "C" TWAI_DIAG_ISR_ATTR uint32_t __wrap_twai_hal_get_events(twai_hal_context_t* hal) {
+    const uint8_t ecc = uint8_t(TWAI.error_code_capture_reg.val & 0xFF);
+    uint32_t events = __real_twai_hal_get_events(hal);
+    if ((events & TWAI_HAL_EVENT_BUS_ERR) == 0) return events;
+    twai_diag::lastCode.store(ecc, std::memory_order_relaxed);
+    if (ecc == dash::kNoErrorCode) return events;
+    const uint8_t type = ecc >> 6;
+    const uint8_t segment = dash::errorCodeSegment(ecc);
+    hal->errors.bit_err = type == 0;
+    hal->errors.form_err = type == 1;
+    hal->errors.stuff_err = type == 2;
+    hal->errors.ack_err = type == 3 && segment == 0x19;
+#if CONFIG_IDF_TARGET_ESP32 && CONFIG_TWAI_ERRATA_FIX_RX_FRAME_INVALID
+    if (dash::errorCodeWhileReceiving(ecc) && ((segment & 0x1D) == 0x08 || (segment == 0x1B && type == 3))) {
+        events |= TWAI_HAL_EVENT_NEED_PERIPH_RESET;
+    }
+#endif
+    return events;
+}
