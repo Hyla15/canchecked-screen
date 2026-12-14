@@ -6,6 +6,9 @@
 //   node tools/bench_profile.mjs --host 192.168.178.26 make test/fixtures/emu_black.dbc "Bench EMU"
 //        [--bitrate 500 [--fixed]] [--no-frames]       prints the mapping it made as JSON
 //   node tools/bench_profile.mjs --host ... list | activate <id> | delete <id>
+//   node tools/bench_profile.mjs --host ... decode   the active profile's channels, read by
+//        the web page's decoder from the frames in /api/frames: a check of the dashboard's
+//        own decoder that does not go through it (tools/bench.py compare)
 //
 // The page also adds the new channels to the screen's value list; this tool does not, so a
 // bench run leaves the screen alone.
@@ -14,6 +17,8 @@ import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { toJsonText } from '../web/js/profile/build.js';
 import { newProfileFiles, readDbc } from '../web/js/profile/files.js';
+import { decodeSignal, hexToBytes } from '../web/js/dbc/decode.js';
+import { effectiveSignal } from '../web/js/profile/mapping.js';
 
 function option(name, fallback = null) {
   const i = process.argv.indexOf(`--${name}`);
@@ -90,15 +95,31 @@ async function make(dbcPath, name) {
   };
 }
 
+async function decode() {
+  const { active } = await call('GET', '/api/profiles');
+  const file = (name) => call('GET', `/api/profiles/file?id=${encodeURIComponent(active)}&name=${name}`);
+  const [signals, mapping, { frames }] = await Promise.all([file('signals.json'), file('mapping.json'), call('GET', '/api/frames')]);
+  const values = {};
+  for (const [channel, ref] of Object.entries(mapping.channels || {})) {
+    const eff = effectiveSignal(signals, mapping, ref);
+    const f = eff && frames.find((x) => x.id === eff.msg && !!x.ext === eff.ext && x.n > 0);
+    let v = f ? decodeSignal(hexToBytes(f.data), f.dlc, eff.sig) : null;
+    if (v !== null && ref.convert) v = v * ref.convert.scale + ref.convert.offset;
+    values[channel] = v;
+  }
+  return { profile: active, values };
+}
+
 async function main() {
   const [cmd, a1, a2] = positional;
   let out;
   if (cmd === 'make' && a1) out = await make(a1, a2 || basename(a1).replace(/\.dbc$/i, ''));
   else if (cmd === 'list') out = await call('GET', '/api/profiles');
+  else if (cmd === 'decode') out = await decode();
   else if (cmd === 'activate' && a1) out = await call('POST', '/api/profiles/active', JSON.stringify({ id: a1 }), { timeout: 60000 });
   else if (cmd === 'delete' && a1) out = await call('DELETE', `/api/profiles?id=${encodeURIComponent(a1)}`);
   else {
-    console.error('Use: make <dbc> [name] | list | activate <id> | delete <id>  (see the top of this file)');
+    console.error('Use: make <dbc> [name] | list | activate <id> | delete <id> | decode  (see the top of this file)');
     process.exit(2);
   }
   console.log(JSON.stringify(out, null, 2));

@@ -32,6 +32,7 @@ import os
 import re
 import socket
 import struct
+import subprocess
 import sys
 import time
 import urllib.request
@@ -511,28 +512,42 @@ def cmd_compare(bench, args):
     elif args.scenario:
         bench.sim("scenario " + args.scenario)
     time.sleep(1.0)
-    moving = args.scenario in ("drive", "sweep", "warmup", "alerts", "limits", "dropout") and not args.set
+    # The simulator's values just before and just after the dashboard's: a value that moves
+    # (every scenario moves, idle a little, and the channels `--set` leaves alone) may be
+    # anywhere between the two. A fixed value is the same in both, so it must match exactly.
     sv = sim_values(bench)
     live = bench.dash.live()
-    sv2 = sim_values(bench) if moving else sv
+    frames = frames_decoded(bench)
+    sv2 = sim_values(bench)
     ok_all = True
-    print("  %-16s %12s %12s %10s" % ("channel", "simulator", "dashboard", "tolerance"))
+    print("  %-16s %12s %12s %12s %10s" % ("channel", "simulator", "dashboard", "web decoder", "tolerance"))
     for key in channel_keys(bench):
         dv = live["values"].get(key)
+        fv = frames.get(key)
         s1, s2 = sv.get(key), sv2.get(key)
         if s1 is None and dv is None:
-            print("  %-16s %12s %12s  (neither)" % (key, "--", "--"))
+            print("  %-16s %12s %12s %12s  (neither)" % (key, "--", "--", fv))
             continue
         tol = tolerance(bench, key)
-        if moving and s1 is not None and s2 is not None:
+        if s1 is not None and s2 is not None:
             tol += abs(s2 - s1)  # the value moved between the two readings
-        ok = s1 is not None and dv is not None and abs(dv - s1) <= tol
-        if not ok and moving and s2 is not None and dv is not None:
-            ok = abs(dv - s2) <= tol
+        def near(v):
+            return v is not None and ((s1 is not None and abs(v - s1) <= tol) or (s2 is not None and abs(v - s2) <= tol))
+        ok = near(dv) and near(fv)
         ok_all &= ok
-        print("  %-16s %12s %12s %10.4g  %s" % (key, s1, dv, tol, "" if ok else "<-- differs"))
+        print("  %-16s %12s %12s %12s %10.4g  %s" % (key, s1, dv, None if fv is None else round(fv, 4), tol,
+                                                      "" if ok else "<-- differs"))
     report(ok_all, "compare (%s): every channel the same on both sides" % (args.set or args.scenario or "as it is"))
     return ok_all
+
+
+def frames_decoded(bench):
+    """The active profile's channels, decoded by the web page's decoder from /api/frames."""
+    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench_profile.mjs")
+    out = subprocess.run(["node", tool, "--host", bench.dash.host, "decode"], capture_output=True, text=True, timeout=30)
+    if out.returncode != 0:
+        sys.exit("bench_profile.mjs decode: " + out.stderr.strip())
+    return json.loads(out.stdout)["values"]
 
 
 def wait_value(bench, key, want, tol, timeout=2.0):
