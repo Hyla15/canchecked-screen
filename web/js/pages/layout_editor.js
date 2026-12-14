@@ -2,11 +2,15 @@
 //  - Drag an item to move it, a corner of the selected item to resize it.
 //  - Drag a value (or the CAN status or the clock) from the list below onto the screen to
 //    add it (or tap it), and an item off the screen to remove it.
+//  - A value added is asked "Show as": the number or one of the five gauge designs (the last
+//    choice is preselected; tapping beside the question gives the number).
 //  - Easy mode snaps to a grid and keeps items apart and on the screen; Advanced places
 //    freely and lets items overlap (later ones on top).
 // It edits `custom` (a page's "custom" in the draft) in place and calls onChange().
 
 import { ask, field, h, replace, segmented, svg, switchRow } from '../ui.js';
+import { designTiles, lookPanel } from './look_editor.js';
+import { DESIGNS, normalizeLook, sameLook } from '../model/gauge_design.js';
 import { clockText } from '../model/clock.js';
 import { dotColor } from '../model/shift_light.js';
 import { STYLES, hasDial } from '../model/gauge.js';
@@ -17,13 +21,35 @@ import {
 } from '../model/custom_layout.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
+const CHOICE_KEY = 'canchecked.showAs';  // the last "Show as" choice for a value added
+
+function lastChoice() {
+  try {
+    const v = localStorage.getItem(CHOICE_KEY);
+    return v === 'number' || DESIGNS.some((d) => d.value === v) ? v : 'number';
+  } catch {
+    return 'number';
+  }
+}
+
+function rememberChoice(v) {
+  try {
+    localStorage.setItem(CHOICE_KEY, v);
+  } catch {
+    // storage blocked: the number is preselected next time
+  }
+}
 const TAP_PX = 4;      // canvas pixels a pointer may move and still count as a tap
 const UNDO_MAX = 30;
 
-// `clockStatus()`: a promise of GET /api/time, for the clock's panel. `gauge(key)`: the
-// scale, zones and needle colour of a value's dial ({ scale, zones, needle }).
+// `clockStatus()`: a promise of GET /api/time, for the clock's panel. `gauge(key, look)`: the
+// scale, zones, theme and look of a value's dial. `backdrop(occupied)`: the page's background
+// (an element to put behind the items; occupied: where the items are, in screen pixels).
+// `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
+// every gauge without a look of its own, on every page.
 export function createLayoutEditor({
   screen, toast, onChange, describe, values, clockStatus, shiftLights = () => null, gauge = () => null,
+  backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
   // scales them to the screen it has.
@@ -35,6 +61,8 @@ export function createLayoutEditor({
   let drag = null;        // a move, resize or new item in progress
   let undo = [];
   let afterDrag = null;   // a render the page asked for during a drag
+  let lookOpen = false;   // the colours and options of the selected gauge are shown
+  let picking = false;    // a colour is being picked (one undo step for the whole pick)
 
   const svgEl = svg('svg', { class: 'preview editor', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Your page: drag to move, drag a corner to resize' });
   const outsideNote = h('div', { class: 'drop-out', hidden: true }, 'Release to remove');
@@ -248,18 +276,57 @@ export function createLayoutEditor({
     d.ghost.remove();
     if (d.chip.hasPointerCapture(e.pointerId)) d.chip.releasePointerCapture(e.pointerId);
     if (!cancelled) {
-      if (!d.moved) {
-        const rect = placeFor(d.item);
-        if (rect) addItem(d.item, rect);
-        else toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
-      } else if (d.over && d.rect) {
-        const rect = d.valid ? d.rect : placeFor(d.item, { x: d.rect.x + d.rect.w / 2, y: d.rect.y + d.rect.h / 2 });
-        if (rect) addItem(d.item, rect);
-        else toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
-      }
+      if (!d.moved) place(d.item, null, null);
+      else if (d.over && d.rect) place(d.item, d.valid ? d.rect : null, { x: d.rect.x + d.rect.w / 2, y: d.rect.y + d.rect.h / 2 });
     }
     renderAll();
     runAfterDrag();
+  }
+
+  // Adds `item` at `rect` (a valid place for a number) or where there is room near `near`.
+  // A value is asked first how it is shown.
+  async function place(item, rect, near) {
+    let it = item;
+    if (item.type === 'value') {
+      const choice = await chooseShow(item);
+      if (choice !== 'number') {
+        it = { ...item, style: 'both' };
+        // The design of the default look: the gauge follows the default look (and its colours).
+        if (choice !== normalizeLook(defaultLook()).design) it.look = { design: choice };
+        rect = null;  // a gauge gets a square place
+      }
+    }
+    const at = rect || placeFor(it, near);
+    if (at) addItem(it, at);
+    else toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
+  }
+
+  // "Show as": the number or a gauge design. Resolves to "number" or a design id; tapping
+  // beside it (or Escape) is the number.
+  function chooseShow(item) {
+    const last = lastChoice();
+    const sample = { ...gauge(item.key, null), label: describe(item.key).label, unit: describe(item.key).unit, decimals: describe(item.key).decimals };
+    return new Promise((resolve) => {
+      const before = document.activeElement;
+      const done = (v) => {
+        overlay.remove();
+        document.removeEventListener('keydown', onKey);
+        if (before && before.isConnected) before.focus();
+        rememberChoice(v);
+        resolve(v);
+      };
+      const onKey = (e) => { if (e.key === 'Escape') done('number'); };
+      const tiles = designTiles(last, sample, done, { number: true });
+      const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done('number'); } },
+        h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Show ${sample.label} as` },
+          h('h2', null, `Show ${sample.label} as`),
+          tiles,
+          h('p', { class: 'small muted' }, 'A number, or a gauge in one of five designs. You can change it later under "Show as", and its colours under "Colours and options".')));
+      document.addEventListener('keydown', onKey);
+      document.body.append(overlay);
+      const on = tiles.querySelector('.on') || tiles.firstChild;
+      on.focus();
+    });
   }
 
   function runAfterDrag() {
@@ -319,7 +386,7 @@ export function createLayoutEditor({
       kids.push(svg('text', { class: 'clock-text', 'data-clock': i, x: r.x + r.w / 2, y: r.y + r.h / 2, style: `font-size:${size}px` }, text));
     } else {
       const d = describe(it.key);
-      const look = hasDial(it.style) ? gauge(it.key) : null;
+      const look = hasDial(it.style) ? gauge(it.key, it.look) : null;
       const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals }) : null;
       kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available ? '' : ' missing'}${dial ? ' dial' : ''} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
       if (dial) return svg('g', { 'data-item': i, class: 'item' }, kids, dial);
@@ -399,6 +466,13 @@ export function createLayoutEditor({
     }
     replace(svgEl, ...kids);
     outsideNote.hidden = !(drag && drag.outside);
+    // The page's background behind it all, with the items as the places to keep clear.
+    const sx = screen.w / W;
+    const sy = screen.h / H;
+    const bd = backdrop(custom.items.map((it) => ({ x: it.x * sx, y: it.y * sy, w: it.w * sx, h: it.h * sy })));
+    for (const c of [...stage.children]) if (c.classList.contains('screen-bg') && c !== bd) c.remove();
+    if (bd && stage.firstChild !== bd) stage.prepend(bd);
+    stage.classList.toggle('screen-stack', !!bd);
   }
 
   function renderWarnings() {
@@ -439,9 +513,7 @@ export function createLayoutEditor({
         chip.addEventListener('keydown', (e) => {
           if (e.key !== 'Enter' && e.key !== ' ') return;
           e.preventDefault();
-          const rect = placeFor(item);
-          if (rect) addItem(item, rect);
-          else toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
+          place(item, null, null);
         });
         return chip;
       })),
@@ -488,6 +560,67 @@ export function createLayoutEditor({
     return out;
   }
 
+  // The design and look of gauge `it`: its own look, or the default look.
+  function lookParts(it, edit) {
+    const own = !!it.look;
+    const look = own ? it.look : defaultLook();
+    const d = describe(it.key);
+    const sample = { ...gauge(it.key, null), label: d.label, unit: d.unit, decimals: d.decimals };
+    const design = normalizeLook(look).design;
+    const setLook = (next) => edit(() => {
+      it.look = next;
+      picking = false;
+    });
+    const live = (next) => {
+      if (!picking) remember();
+      picking = true;
+      it.look = next;
+      onChange();
+      renderSvg();
+    };
+    const tiles = designTiles(design, sample, (v) => {
+      if (v === design) return;
+      setLook({ design: v });
+    }, { style: it.style });
+    const details = h('details', { class: 'look-details' },
+      h('summary', null, 'Colours and options'),
+      lookPanel(look, sample.theme || {}, { onInput: live, onChange: setLook }));
+    details.open = lookOpen;
+    details.addEventListener('toggle', () => { lookOpen = details.open; });
+    const usesDefault = !own || sameLook(it.look, defaultLook());
+    const gauges = custom.items.filter((x) => x.type === 'value' && hasDial(x.style || 'number'));
+    return [
+      h('div', { class: 'field' }, h('span', null, 'Design'), tiles,
+        h('div', { class: 'small muted', style: { marginTop: '4px' } }, own
+          ? `Its own look: ${DESIGNS.find((x) => x.value === design).label}${usesDefault ? ', the same as the default look' : ''}.`
+          : `The default look (${DESIGNS.find((x) => x.value === design).label}), which every gauge without a look of its own has, on every page. A change below gives this gauge its own look; "Make this the default look" then makes it the default.`)),
+      details,
+      h('div', { class: 'row wrap-row' },
+        h('button', { class: 'small', onclick: () => setLook({ design }) }, 'Reset to design defaults'),
+        own ? h('button', { class: 'small', onclick: () => edit(() => { delete it.look; }) }, 'Use the default look') : null,
+        gauges.length > 1 ? h('button', {
+          class: 'small',
+          onclick: () => edit(() => {
+            for (const x of gauges) {
+              if (own) x.look = JSON.parse(JSON.stringify(it.look));
+              else delete x.look;
+            }
+            toast(`All ${gauges.length} gauges on this page have this look now.`, 'ok');
+          }),
+        }, 'Use this look for all gauges on this page') : null,
+        own && !usesDefault ? h('button', {
+          class: 'small',
+          onclick: () => edit(() => {
+            setDefaultLook(JSON.parse(JSON.stringify(it.look)));
+            // Gauges with this very look now follow the default look.
+            for (const p of custom.items) if (p.look && sameLook(p.look, it.look) && p !== it) delete p.look;
+            delete it.look;
+            toast('This is the default look now: every gauge without its own look uses it, also on the other pages.', 'ok', 5000);
+          }),
+        }, 'Make this the default look') : null),
+    ];
+  }
+
   function renderPanel() {
     if (selected < 0 || selected >= custom.items.length) {
       replace(panel, custom.items.length ? h('p', { class: 'small muted' }, 'Tap an item on the screen to change it.') : null);
@@ -514,7 +647,8 @@ export function createLayoutEditor({
       parts.push(h('div', { class: 'field' }, h('span', null, 'Show as'),
         segmented(STYLES, style, (v) => edit(() => { if (v === 'number') delete it.style; else it.style = v; })),
         hasDial(style) ? h('div', { class: 'small muted', style: { marginTop: '4px' } },
-          `An analog gauge with a needle${style === 'both' ? ' and the number in it' : ''}. Its scale is set per value in the value list below; alert limits colour it. Too small for a dial, the screen shows the number.`) : null));
+          `A gauge${style === 'both' ? ' with the number in it' : ''}. Its scale is set per value in the value list below; alert limits colour it. Too small for a dial, the screen shows the number.`) : null));
+      if (hasDial(style)) parts.push(...lookParts(it, edit));
       if (style !== 'gauge') {
         parts.push(switchRow('Big number', it.big, (on) => edit(() => { it.big = on; }), 'Larger digits, never slowed down by the refresh speed.'));
       }
