@@ -147,6 +147,8 @@ void Engine::tick(uint32_t nowMs) {
         rateAckErrors_ = c.ackErrors;
         rateBusErrors_ = c.busErrors;
         rateSinceMs_ = nowMs;
+        minuteFailed_.sample(nowMs, c.sent, c.failed);
+        minuteErrors_.sample(nowMs, c.sent, c.busErrors);
     }
     if (!settings_.running || !can_.running() || ecu_ == nullptr) return;
 
@@ -452,12 +454,18 @@ std::string Engine::statusText() {
     const SimCan::Counters c = can_.counters();
     out += format("Frames:   %lu sent, %lu failed, %lu not queued (queue full)\n", (unsigned long)c.sent,
                   (unsigned long)c.failed, (unsigned long)c.queueFull);
+    const dash::MinuteRate::Window failed = minuteFailed_.window();
+    const dash::MinuteRate::Window errors = minuteErrors_.window();
+    out += format("          last %lu s: %lu sent, %lu failed (%.3f %%), %lu bus errors\n",
+                  (unsigned long)(failed.ms / 1000), (unsigned long)failed.frames, (unsigned long)failed.errors,
+                  failed.percent(), (unsigned long)errors.errors);
     uint16_t tec = 0, rec = 0;
     const bool counters = can_.errorCounters(tec, rec);
     out += format("Bus:      %s", stateName(can_.state()));
     if (counters) out += format(" (TEC %u, REC %u)", unsigned(tec), unsigned(rec));
-    out += format("; errors %lu, of which ACK %lu; bus-off %lu times\n", (unsigned long)c.busErrors,
-                  (unsigned long)c.ackErrors, (unsigned long)c.busOffs);
+    out += format("; errors %lu (%s); bus-off %lu times\n", (unsigned long)c.busErrors,
+                  dash::busErrorKindsText(c.kinds).c_str(), (unsigned long)c.busOffs);
+    if (can_.running()) out += "Timing:   " + can_.bitTiming().text() + "\n";
     if (ackErrorsPerSecond_ > 0 && settings_.running) {
         out += "          ACK errors now: no node acknowledges. Is the dashboard on the bus, at this bitrate?\n";
     }
@@ -483,6 +491,14 @@ std::string Engine::statusText() {
     out += settings_.ledPin >= 0 ? format("LED:      GPIO%d\n", settings_.ledPin) : std::string("LED:      off\n");
     return out;
 }
+
+std::string Engine::errorsText() {
+    const std::string codes = can_.errorCodes().codesText("  ", 0);
+    return codes.empty() ? "No bus errors since the start or 'errors clear'.\n"
+                         : "Bus errors by code (count, code, kind, sending or receiving, where):\n" + codes;
+}
+
+void Engine::clearErrors() { can_.clearErrorCodes(); }
 
 std::string Engine::valuesText() {
     std::lock_guard<std::mutex> lock(mu_);

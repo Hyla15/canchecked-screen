@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "dashcore/ms_time.h"
+#include "twai_diag.h"
 
 namespace sim {
 namespace {
@@ -148,7 +149,12 @@ SimCan::Counters SimCan::counters() const {
     c.ackErrors = ackErrors_.load();
     c.busErrors = busErrors_.load();
     c.busOffs = busOffs_.load();
+    codes_.kinds(c.kinds);
     return c;
+}
+
+dash::BitTiming SimCan::bitTiming() const {
+    return node_ != nullptr ? twai_diag::bitTiming() : dash::BitTiming{};
 }
 
 // --- ISR callbacks ------------------------------------------------------------------------
@@ -172,10 +178,12 @@ bool SimCan::onTxDone(twai_node_handle_t, const twai_tx_done_event_data_t* e, vo
     return false;
 }
 
-bool SimCan::onError(twai_node_handle_t, const twai_error_event_data_t* e, void* ctx) {
+bool SimCan::onError(twai_node_handle_t, const twai_error_event_data_t*, void* ctx) {
     auto* self = static_cast<SimCan*>(ctx);
+    const uint8_t code = twai_diag::lastErrorCode();
+    self->codes_.add(code);
     self->busErrors_.fetch_add(1, std::memory_order_relaxed);
-    if (e->err_flags.ack_err) self->ackErrors_.fetch_add(1, std::memory_order_relaxed);
+    if (dash::busErrorKind(code) == dash::BusErrorKind::Ack) self->ackErrors_.fetch_add(1, std::memory_order_relaxed);
     return false;
 }
 

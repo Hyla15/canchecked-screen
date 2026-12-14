@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "dashcore/bus_errors.h"
 #include "dashcore/can_frame.h"
 
 namespace sim {
@@ -24,6 +25,9 @@ public:
         uint32_t ackErrors = 0;
         uint32_t busErrors = 0;  // every error the controller reported, ACK errors included
         uint32_t busOffs = 0;
+        // By dash::BusErrorKind, from the error code capture, since the start or the last
+        // clearErrorCodes().
+        uint32_t kinds[dash::kBusErrorKinds] = {};
     };
 
     // `selfTest`: frames need no ACK (the controller's self-test mode), as on a car bus
@@ -42,6 +46,10 @@ public:
     State state() const;
     bool errorCounters(uint16_t& tec, uint16_t& rec) const;
     Counters counters() const;
+    // Every bus error's code (type, sending or receiving, where in the frame).
+    const dash::ErrorCodeCounts& errorCodes() const { return codes_; }
+    void clearErrorCodes() { codes_.reset(); }
+    dash::BitTiming bitTiming() const;  // as the driver set the registers (when running)
     uint32_t lastTxMs() const { return lastTxMs_.load(); }  // millis() of the last frame sent
 
 private:
@@ -74,6 +82,7 @@ private:
     std::atomic<uint32_t> ackErrors_{0};
     std::atomic<uint32_t> busErrors_{0};
     std::atomic<uint32_t> busOffs_{0};
+    dash::ErrorCodeCounts codes_;
 };
 
 const char* stateName(SimCan::State s);

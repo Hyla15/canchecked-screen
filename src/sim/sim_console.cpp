@@ -44,6 +44,13 @@ void handle(Engine& engine, char* line) {
         printHelp();
     } else if (strcasecmp(cmd, "status") == 0) {
         Serial.print(engine.statusText().c_str());
+    } else if (strcasecmp(cmd, "errors") == 0) {
+        if (a1 != nullptr && strcasecmp(a1, "clear") == 0) {
+            engine.clearErrors();
+            Serial.println("Error codes cleared.");
+        } else {
+            Serial.print(engine.errorsText().c_str());
+        }
     } else if (strcasecmp(cmd, "values") == 0) {
         Serial.print(engine.valuesText().c_str());
     } else if (strcasecmp(cmd, "ecu") == 0) {
@@ -135,6 +142,7 @@ void printHelp() {
         "Commands:\n"
         "  help                      this list\n"
         "  status                    ECU, scenario, bus, frames sent, errors, bus load, faults\n"
+        "  errors [clear]            every bus error by its code / clear the list\n"
         "  values                    the scenario's values now and the signals that carry them\n"
         "  ecu [me442|emu|haltech]   the ECU whose messages are sent\n"
         "  scenario [name]           idle, sweep, drive, warmup, alerts, flags, limits, dropout, fixed\n"

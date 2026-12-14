@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "dashcore/bus_errors.h"
 #include "dashcore/channels.h"
 #include "dashcore/sim_ecu.h"
 #include "dashcore/sim_frames.h"
@@ -43,6 +44,8 @@ public:
     void setRunning(bool on);
 
     std::string statusText();
+    std::string errorsText();  // every bus error by its code
+    void clearErrors();
     std::string valuesText();
     std::string ratesText();
     std::string ecuList();
@@ -83,6 +86,8 @@ private:
     uint32_t framesPerSecond_ = 0;
     uint32_t ackErrorsPerSecond_ = 0;
     uint32_t busErrorsPerSecond_ = 0;
+    dash::MinuteRate minuteFailed_;  // frames sent and failed in the last minute
+    dash::MinuteRate minuteErrors_;  // frames sent and bus errors in the last minute
 };
 
 }  // namespace sim
