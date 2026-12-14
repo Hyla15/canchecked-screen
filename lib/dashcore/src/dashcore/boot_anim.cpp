@@ -122,4 +122,18 @@ bool checkBootAnimFrames(const BootAnim& anim, std::string& err) {
     return true;
 }
 
+bool checkUploadedAnim(const uint8_t* data, size_t size, int screenW, int screenH, BootAnim& anim,
+                       std::string& err) {
+    if (size > kMaxUploadedAnimBytes) {
+        err = "larger than " + std::to_string(kMaxUploadedAnimBytes / (1024 * 1024)) + " MB";
+        return false;
+    }
+    if (!parseBootAnim(data, size, anim, err) || !checkBootAnimFrames(anim, err)) return false;
+    if (anim.width > screenW || anim.height > screenH) {
+        err = "larger than the screen (" + std::to_string(screenW) + " x " + std::to_string(screenH) + ")";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace dash

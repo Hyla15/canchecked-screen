@@ -11,6 +11,7 @@
 #include <atomic>
 
 #include "app/app_state.h"
+#include "dashcore/ms_time.h"
 #include "storage/fs_util.h"
 
 namespace net {
@@ -21,6 +22,7 @@ constexpr uint32_t kConnectTimeoutMs = 20000;
 constexpr uint32_t kReconnectAfterLossMs = 5000;
 constexpr uint32_t kStatusPeriodMs = 500;
 constexpr uint32_t kScanKeepMs = 60000;
+constexpr uint8_t kLoginFailuresForPassword = 2;
 
 SemaphoreHandle_t mutex = nullptr;  // guards everything below that other tasks read
 dash::WifiConfig settings;          // saved settings
@@ -41,6 +43,7 @@ StaState sta = StaState::Off;
 uint32_t staTryStartMs = 0;
 uint32_t staNextTryMs = 0;
 uint8_t staFailures = 0;
+uint8_t staLoginFailures = 0;  // failed logins in a row
 std::string staProblem;
 uint32_t lastStatusMs = 0;
 
@@ -58,15 +61,24 @@ struct Lock {
 
 IPAddress apIp() { return IPAddress(kApIp[0], kApIp[1], kApIp[2], kApIp[3]); }
 
-std::string reasonText(int reason) {
+// A failed login: a wrong password, but just as well a weak signal or a busy router.
+bool loginFailed(int reason) {
+    return reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+           reason == WIFI_REASON_HANDSHAKE_TIMEOUT;
+}
+
+// `loginFailures`: failed logins in a row, this one included. Only a repeated one points
+// at the password.
+std::string reasonText(int reason, uint8_t loginFailures) {
+    if (loginFailed(reason)) {
+        return loginFailures >= kLoginFailuresForPassword
+                   ? "The network refused the login " + std::to_string(loginFailures) + " times. Check the password."
+                   : "The login to the network did not finish; trying again.";
+    }
     switch (reason) {
         case WIFI_REASON_NO_AP_FOUND:
         case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
             return "Network not found. Is it switched on and in range?";
-        case WIFI_REASON_AUTH_FAIL:
-        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
-        case WIFI_REASON_HANDSHAKE_TIMEOUT:
-            return "The network refused the connection. Check the password.";
         case 0: return "No answer from the network.";
         default: return "Could not connect (reason " + std::to_string(reason) + ").";
     }
@@ -146,6 +158,7 @@ void stopSta() {
     if (sta != StaState::Off) WiFi.disconnect(false, false);
     sta = StaState::Off;
     staFailures = 0;
+    staLoginFailures = 0;
     staProblem.clear();
 }
 
@@ -181,6 +194,7 @@ void handleSta(uint32_t now) {
     if (evGotIp.exchange(false)) {
         sta = StaState::Connected;
         staFailures = 0;
+        staLoginFailures = 0;
         staProblem.clear();
         app::logf("[wifi] joined '%s' as %s", applied.staSsid.c_str(), WiFi.localIP().toString().c_str());
     }
@@ -193,25 +207,27 @@ void handleSta(uint32_t now) {
             staProblem = "Connection lost; reconnecting.";
         } else if (sta == StaState::Connecting && reason != WIFI_REASON_ASSOC_LEAVE) {
             ++staFailures;
-            staProblem = reasonText(reason);
+            staLoginFailures = loginFailed(reason) ? uint8_t(staLoginFailures + 1) : 0;
+            staProblem = reasonText(reason, staLoginFailures);
             sta = StaState::Waiting;
             staNextTryMs = now + retryDelayMs(staFailures);
             app::logf("[wifi] '%s': %s", applied.staSsid.c_str(), staProblem.c_str());
         }
     }
-    if (sta == StaState::Connecting && now - staTryStartMs > kConnectTimeoutMs) {
+    if (sta == StaState::Connecting && dash::msElapsed(now, staTryStartMs, kConnectTimeoutMs)) {
         WiFi.disconnect(false, false);
         ++staFailures;
-        staProblem = reasonText(0);
+        staLoginFailures = 0;
+        staProblem = reasonText(0, 0);
         sta = StaState::Waiting;
         staNextTryMs = now + retryDelayMs(staFailures);
     }
-    if (sta == StaState::Waiting && int32_t(now - staNextTryMs) >= 0) startSta(now);
+    if (sta == StaState::Waiting && dash::msReached(now, staNextTryMs)) startSta(now);
 }
 
 void handleApTimeout(uint32_t now) {
     if (!apOn || applied.apMode != dash::ApMode::Timeout) return;
-    if (now - bootMs < uint32_t(applied.apMinutes) * 60000u) return;
+    if (!dash::msElapsed(now, bootMs, uint32_t(applied.apMinutes) * 60000u)) return;
     if (WiFi.softAPgetStationNum() > 0) return;  // someone is using it: keep it
     stopAp();
     setMode(false, applied.staEnabled);
@@ -268,7 +284,7 @@ void updateStatus(uint32_t now) {
     s.apClients = apOn ? WiFi.softAPgetStationNum() : 0;
     if (apOn && applied.apMode == dash::ApMode::Timeout) {
         const uint32_t end = uint32_t(applied.apMinutes) * 60000u;
-        const uint32_t up = now - bootMs;
+        const uint32_t up = dash::msAge(now, bootMs);
         s.apOffInS = up < end ? (end - up + 999) / 1000 : 1;
     }
     s.apDefaultPassword = applied.apPassword == dash::kDefaultApPassword;
@@ -282,12 +298,30 @@ void updateStatus(uint32_t now) {
     s.channel = uint8_t(WiFi.channel());
     s.staProblem = staProblem;
     if (sta == StaState::Waiting) {
-        const int32_t left = int32_t(staNextTryMs - now);
+        const int32_t left = dash::msUntil(now, staNextTryMs);
         s.staRetryInS = left > 0 ? uint32_t(left + 999) / 1000 : 0;
     }
     s.hostname = applied.hostname;
     Lock l;
     cachedStatus = s;
+}
+
+// Saves `next` and makes it the settings in use (the net task applies them).
+bool useSettings(const dash::WifiConfig& next, std::string& err) {
+    if (mutex == nullptr) {
+        err = "Wi-Fi is not running.";
+        return false;
+    }
+    if (!saveSettings(next)) {
+        err = "The settings could not be saved.";
+        return false;
+    }
+    {
+        Lock l;
+        settings = next;
+    }
+    changed.store(true);
+    return true;
 }
 
 }  // namespace
@@ -313,6 +347,10 @@ void begin() {
     bootMs = millis();
     WiFi.persistent(false);  // settings live in wifi.json, not in the Wi-Fi NVS
     WiFi.setAutoReconnect(false);
+    // No modem sleep: the dashboard runs on the car's power, and asleep the radio only hears
+    // the router at each beacon, which adds delay to every answer and on a weak signal makes
+    // downloads and the web page stall. Applied when the station starts.
+    WiFi.setSleep(false);
     WiFi.setHostname(cfg.hostname.c_str());
     WiFi.onEvent(onEvent);
     apply(cfg, bootMs, true);
@@ -333,7 +371,7 @@ void loop(uint32_t now) {
     handleSta(now);
     handleApTimeout(now);
     handleScan(now);
-    if (now - lastStatusMs >= kStatusPeriodMs) {
+    if (dash::msElapsed(now, lastStatusMs, kStatusPeriodMs)) {
         lastStatusMs = now;
         updateStatus(now);
     }
@@ -352,41 +390,11 @@ dash::WifiConfig config() {
 }
 
 bool change(const char* json, size_t len, std::string& err) {
-    if (mutex == nullptr) {
-        err = "Wi-Fi is not running.";
-        return false;
-    }
     dash::WifiConfig next = config();
-    if (!dash::applyWifiChange(next, json, len, err)) return false;
-    if (!saveSettings(next)) {
-        err = "The settings could not be saved.";
-        return false;
-    }
-    {
-        Lock l;
-        settings = next;
-    }
-    changed.store(true);
-    return true;
+    return dash::applyWifiChange(next, json, len, err) && useSettings(next, err);
 }
 
-bool resetToDefaults(std::string& err) {
-    if (mutex == nullptr) {
-        err = "Wi-Fi is not running.";
-        return false;
-    }
-    const dash::WifiConfig next;
-    if (!saveSettings(next)) {
-        err = "The settings could not be saved.";
-        return false;
-    }
-    {
-        Lock l;
-        settings = next;
-    }
-    changed.store(true);
-    return true;
-}
+bool resetToDefaults(std::string& err) { return useSettings(dash::WifiConfig{}, err); }
 
 void requestScan() { scanRequested.store(true); }
 
@@ -398,7 +406,7 @@ std::vector<ScanEntry> scanResults(bool& running, uint32_t& ageMs) {
     }
     Lock l;
     running = scanRunning;
-    const uint32_t age = millis() - scanDoneMs;
+    const uint32_t age = dash::msAge(millis(), scanDoneMs);
     ageMs = scanDoneMs == 0 ? 0 : age;
     if (scanDoneMs != 0 && age > kScanKeepMs) return {};
     return scanList;

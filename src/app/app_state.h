@@ -37,6 +37,14 @@ struct Status {
     std::atomic<bool> anyFrame{false};
     std::atomic<uint32_t> framesRx{0};
     std::atomic<uint32_t> logDrops{0};
+    // The display task, for "stats": how long its updates take and how the page background
+    // keeps up (the values come first; the animation waits when the time is used up).
+    std::atomic<uint32_t> displayLoops{0};
+    std::atomic<uint32_t> displayOver{0};   // updates longer than one frame (33 ms)
+    std::atomic<uint32_t> displayMaxUs{0};  // longest update since the last "stats"
+    std::atomic<uint32_t> bgBytes{0};       // PSRAM of the page background (0: a plain colour)
+    std::atomic<uint32_t> bgSteps{0};       // animation steps (GIF frames, animal moves) shown
+    std::atomic<uint32_t> bgBehind{0};      // updates that left part of a step for the next one
 };
 
 struct Requests {
@@ -46,6 +54,7 @@ struct Requests {
     std::atomic<int16_t> brightness{-1};  // >=0: apply to the panel, then reset to -1
     std::atomic<int8_t> rotation{-1};     // >=0: quarter turns to use now, then reset to -1
     std::atomic<uint32_t> restartAtMs{0}; // !=0: restart at this millis() (after an update)
+    std::atomic<uint32_t> backgrounds{0}; // counts changes to the background files (reload them)
 };
 
 extern dash::ValueTable values;

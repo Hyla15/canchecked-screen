@@ -1,5 +1,7 @@
 #include "bitrate_detect.h"
 
+#include "dashcore/ms_time.h"
+
 namespace bitrate {
 
 Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs, uint32_t minFrames) {
@@ -15,7 +17,7 @@ Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs, uint32
 
         const uint32_t t0 = millis();
         dash::CanFrame f;
-        while (millis() - t0 < windowMs) {
+        while (!dash::msElapsed(millis(), t0, windowMs)) {
             if (driver.receive(f, pdMS_TO_TICKS(10))) ++p.frames;
             // Stop early once the evidence is clear either way.
             const CanDriver::Counters c = driver.counters();
@@ -34,19 +36,21 @@ Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs, uint32
     return r;
 }
 
-void print(const Result& r, Print& out) {
-    for (size_t i = 0; i < r.probeCount; ++i) {
-        const Probe& p = r.probes[i];
-        if (!p.started) {
-            out.printf("  %4lu kbit/s: driver start failed\n", (unsigned long)(p.bitrate / 1000));
-            continue;
-        }
-        out.printf("  %4lu kbit/s: %lu frames, %lu errors (bit %lu, stuff %lu, form %lu, ack %lu)\n",
-                   (unsigned long)(p.bitrate / 1000), (unsigned long)p.frames,
-                   (unsigned long)p.counters.busErrors, (unsigned long)p.counters.bitErrors,
-                   (unsigned long)p.counters.stuffErrors, (unsigned long)p.counters.formErrors,
-                   (unsigned long)p.counters.ackErrors);
+std::string describe(const Probe& p) {
+    char line[112];
+    if (!p.started) {
+        snprintf(line, sizeof line, "%4lu kbit/s: driver start failed", (unsigned long)(p.bitrate / 1000));
+    } else {
+        snprintf(line, sizeof line, "%4lu kbit/s: %lu frames, %lu errors (bit %lu, stuff %lu, form %lu, ack %lu)",
+                 (unsigned long)(p.bitrate / 1000), (unsigned long)p.frames, (unsigned long)p.counters.busErrors,
+                 (unsigned long)p.counters.bitErrors, (unsigned long)p.counters.stuffErrors,
+                 (unsigned long)p.counters.formErrors, (unsigned long)p.counters.ackErrors);
     }
+    return line;
+}
+
+void print(const Result& r, Print& out) {
+    for (size_t i = 0; i < r.probeCount; ++i) out.printf("  %s\n", describe(r.probes[i]).c_str());
     if (r.found) {
         out.printf("  -> detected %lu kbit/s\n", (unsigned long)(r.bitrate / 1000));
     } else {

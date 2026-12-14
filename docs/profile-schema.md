@@ -271,25 +271,30 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "schema": 1,
   "values": [
     { "key": "rpm" },
-    { "key": "clt", "label": "Water" },
+    { "key": "clt", "label": "Water", "gaugeMin": 40, "gaugeMax": 130 },
     { "key": "774:Knock_Evs_Cnt", "label": "Knock", "enabled": false, "decimals": 0 }
   ],
   "pages": [
-    { "layout": "big1small4", "assign": "auto", "settings": { "bigBar": 1, "barMax": 7500 } },
+    { "layout": "big1small4", "assign": "auto", "settings": { "bigBar": 1, "barMax": 7500 },
+      "styles": ["both", "gauge"] },
     { "layout": "grid6", "assign": ["rpm", "clt", "", "774:Knock_Evs_Cnt"], "settings": {} }
   ],
   "activePage": 0,
   "pixelShift": true,
   "refresh": 5,
   "theme": { "background": "#000000", "value": "#FFFFFF", "label": "#808080",
-             "unit": "#BDBDBD", "bar": "#9C9C9C" },
+             "unit": "#BDBDBD", "bar": "#9C9C9C", "needle": "#FF4A1C" },
   "shiftLight": { "enabled": true, "rpm": 6500 },
-  "startup": { "animation": "raccoon", "seconds": 3 }
+  "startup": { "animation": "raccoon", "seconds": 3 },
+  "gaugeLook": { "design": "sport", "colors": { "rim": "#1E6BFF" } },
+  "stillWhileDriving": { "enabled": true, "speed": 10, "rpm": 2500 }
 }
 ```
 
+A page may also have a `"background"` (see [Page backgrounds](#page-backgrounds)).
+
 A page can also hold `"saved"`, the setup of layouts it used before. It has the same
-`assign` and `settings` per layout id, for example
+`assign`, `settings` and `styles` per layout id, for example
 `"saved": { "grid6": { "assign": "auto", "settings": {} } }`. Switching back to that
 layout restores it.
 
@@ -306,8 +311,9 @@ dragging; see [Layouts](#your-own-layout).
     "items": [
       { "type": "value", "key": "rpm", "x": 78, "y": 70, "w": 310, "h": 160,
         "big": true, "bar": true, "barMin": 0, "barMax": 7500 },
-      { "type": "value", "key": "clt", "x": 78, "y": 240, "w": 150, "h": 74,
-        "big": false, "bar": false, "barMin": 0, "barMax": 7500 },
+      { "type": "value", "key": "clt", "x": 78, "y": 240, "w": 150, "h": 150,
+        "big": false, "bar": false, "barMin": 0, "barMax": 7500, "style": "both",
+        "look": { "design": "ring", "colors": { "fill": "#FF8A1F" } } },
       { "type": "status", "x": 108, "y": 394, "w": 250, "h": 30 },
       { "type": "clock", "x": 174, "y": 20, "w": 118, "h": 44, "seconds": false, "hour12": false }
     ]
@@ -329,7 +335,12 @@ dragging; see [Layouts](#your-own-layout).
   - `key`: the value key. A value that is off in `values`, or that the profile cannot
     decode, shows `--`.
   - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
-  - `bar`: a bar along the bottom from `barMin` to `barMax`.
+  - `bar`: a bar along the bottom from `barMin` to `barMax`. Only with the style `number`.
+  - `style`: `number` (default), `gauge` or `both`, as in a page's `styles` (see
+    [Analog gauges](#analog-gauges)). Unknown: `number`.
+  - `look` (optional): the gauge's own design and colours (see
+    [Gauge designs](#gauge-designs)). Without it the item uses the default look
+    `gaugeLook`.
   - `seconds` (clock): `14:05:09` instead of `14:05`. `hour12` (clock): `2:05 PM` instead
     of `14:05`. While the dashboard does not know the time, the clock shows `--:--`.
 - Unknown item types, values without a key, items that are too small and a second status
@@ -339,13 +350,182 @@ dragging; see [Layouts](#your-own-layout).
   page with the first layout that fits instead. It keeps `custom` in the file only until it
   saves the configuration itself.
 
+### Analog gauges
+
+Every value on the screen can be a number, an analog gauge or both.
+
+- **`styles`** (page, optional): one entry per slot, in slot order: `"number"`, `"gauge"`
+  or `"both"` (a gauge with the number in it). Missing entries, unknown names and slots
+  past the end are `number`; at most 16 entries are read. Only written when a slot is not
+  `number`. In the layout `custom` each item has its own `style` instead.
+- **Scale:** from `gaugeMin` to `gaugeMax` of the value (both optional, finite, at most
+  10^9 in size). The defaults per channel:
+
+  | Channel | Scale | Channel | Scale |
+  |---|---|---|---|
+  | `rpm` | 0–8000 | `batt` | 10–16 V |
+  | `tps` | 0–100 % | `ign_adv` | −10–50° |
+  | `map` | 0–200 kPa | `oil_press` | 0–700 kPa |
+  | `clt` | 40–120 °C | `oil_temp` | 40–160 °C |
+  | `iat` | 0–80 °C | `fuel_press` | 0–600 kPa |
+  | `afr`, `afr_target` | 10–20 | `egt1` | 0–1000 °C |
+  | `lambda`, `lambda_target` | 0.7–1.3 | `gear` | 0–6 |
+  | `speed` | 0–200 km/h | | |
+
+  Other values use the plausible range of their channel, otherwise 0–100. A scale whose end
+  is not above its start uses the default; when both ends are in the file, with a warning.
+  A value outside the scale puts the needle at the nearest end.
+- **Shape:** a 270° dial where the place is about square, a half-round 180° dial where it
+  is clearly wider than high. Major ticks with numbers at round steps (1, 2, 2.5 or 5
+  times a power of ten), minor ticks between them. Scales from 2000 on count in thousands,
+  marked `x1000`. A small gauge leaves out the numbers; a place too small for a dial with
+  a radius of 24 pixels shows the number instead.
+- **Colours:** the alerts of the value with `above` or `below` colour the part of the scale
+  beyond their limit in the alert's colour. An alert that colours the number also colours
+  the needle and shows its text in place of the label; one that colours the background
+  colours the gauge's background. Without a fresh value the needle rests at the start of
+  the scale, in the stale colour.
+- **Speed:** the needle follows every reading, never the averaged one (see `refresh`). The
+  digits of `both` are averaged like other small values, unless `big` is on. The dial is
+  drawn once into a PSRAM cache; each change only redraws and sends the strip around the
+  old and new needle.
+- **Bars:** a gauge has no bar. `bigBar` of `big1small4` only draws when its big slot is a
+  number.
+
+### Gauge designs
+
+A gauge has one of five designs, with colours and options of its own. The root
+`gaugeLook` is the default look: the fixed layouts use it for every gauge, and so does an
+item of `custom` without its own `look`. Both have the same format. On the web page a
+gauge's look is chosen in the item panel of a "Your own" page (Display tab): a design,
+its colours and options, and "Make this the default look" for `gaugeLook`.
+
+```json
+{ "design": "vintage", "arc": "240", "scaleNumbers": true, "minorTicks": false,
+  "needle": "thin", "band": "normal", "colors": { "needle": "#112233", "face": "none" } }
+```
+
+- **`design`:**
+  - `classic` (default): the gauge as it was before the designs, in the theme colours.
+    The old styles `gauge` and `both` without a look are Classic, pixel for pixel.
+  - `sport`: black dial, thick coloured rim, big ticks and numbers, bright alert zones, a
+    long slender needle with a glowing tip.
+  - `ring`: no needle. A thick arc with round ends fills up to the value; the empty part
+    is dimmed (`track`).
+  - `segments`: an LED bargraph. Blocks light up to the value (`fill`), the others are
+    dimmed (`track`). The number of blocks follows the size (10 to 48).
+  - `vintage`: cream dial, dark serif numbers, many fine minor ticks, a thin dark needle
+    with a counterweight, and a two-tone metal rim.
+  - Unknown: `classic`.
+- **`arc`:** `auto` (default: about square gives 270°, clearly wider than high gives a
+  half circle), `"270"`, `"240"` or `"180"`. A number is read too.
+- **`scaleNumbers`** (default `true`) and **`minorTicks`** (default on for Classic, Sport
+  and Vintage, off for Ring and Segments).
+- **`needle`** (Classic, Sport, Vintage) and **`band`** (the arc or blocks of Ring and
+  Segments): `thin`, `normal` (default) or `thick`.
+- **`colors`:** `#RRGGBB` per part: `face` (the dial; also `"none"`, see-through), `rim`,
+  `track` (empty arc, unlit blocks), `fill` (filled arc, lit blocks), `major` and `minor`
+  (ticks), `numbers` (scale), `needle`, `tip`, `hub`, `digits`, `label`, `unit`. Each
+  design uses some of them; the rest are ignored, as are unknown names and colours that are
+  not `#RRGGBB`. The defaults of Classic are the theme colours (`needle` for needle and hub,
+  `label` and `unit` for rim, ticks and numbers, `value` for the digits); the other designs
+  have fixed defaults that read well on black (the table is `kDefaults` in
+  `lib/dashcore/src/dashcore/gauge_design.cpp`, the same as `DESIGN_DEFAULTS` in
+  `web/js/model/gauge_design.js`).
+- **Alerts** keep their colours: the alert zones on the scale (and the blocks of Segments
+  in a zone) take the colour of the alert rule. An alert that colours the number also
+  colours the needle, the filled arc or the lit blocks.
+- **Written:** the design, and only what differs from its defaults. `gaugeLook` is left out
+  when it is Classic with every default. An item's `look` is kept even when it equals
+  Classic: that item does not follow `gaugeLook`.
+- **Size:** each design has its smallest dial, a radius of 24 pixels (Classic, Ring) or 32
+  pixels (Sport, Segments, Vintage). A smaller place shows the number.
+- **Drawing:** the dial (with the piece of page background behind it) is drawn once into a
+  PSRAM cache. A change redraws only the strip around the old and new needle (Classic,
+  Sport, Vintage) or the part of the arc between the old and new value (Ring, Segments),
+  with the needle or value on top.
+
+### Page backgrounds
+
+Each page can have its own background:
+
+```json
+"background": { "type": "gif", "file": "2", "darken": 35, "animal": "cat", "animalSize": 4 }
+```
+
+On the web page: Display tab, "Background and colours", per page (with "Use this
+background on every page"), with a preview in which the animal's jokes and moods can be
+tried.
+
+- **`type`:** `theme` (default: the theme's `background` colour; "Colour" on the web
+  page), `picture` or `gif` (`file`). Unknown: `theme`, with a warning.
+- **`file`:** `"1"` to `"4"` (a number is read too): the picture or GIF uploaded with
+  `PUT /api/background/<id>` (see [web-api.md](web-api.md)) and kept in
+  `/bg/<id>.anim`. Pages may share a file. Without the file the page shows its colour.
+- **`darken`** (0–90 %, default 0): darkens the whole background, colour included.
+- **`animal`:** `raccoon`, `cat` or `monkey`: the pixel art of the startup screen as small
+  figures that live on the page; none by default. Unknown: none, with a warning.
+  - **`animalSize`** (1–5, default 3, written only with an animal and when it is not 3):
+    the sprites of 48 × 48 pixels are 1, 1.5, 2, 2.5 or 3 times enlarged ("Tiny" to
+    "Huge"). The animal's whole world grows with it (its steps, jumps, the rubbish bin and
+    the vine), so it behaves the same at every size. Outside 1–5: the nearest.
+  - The raccoon sneaks along the bottom edge, the cat walks along it, the monkey swings on
+    a vine across the top. They prefer the free room between the items; behind an item
+    they are drawn under it.
+  - Every 20 to 60 seconds a joke, calm in between. Raccoon: dives into a rubbish bin,
+    throws out a can and a fish bone, peeks, steals. Cat: hunts a butterfly or a laser dot
+    and misses, rolls over, washes itself, sleeps with zzz. Monkey: eats a banana and
+    throws the peel, does a somersault, scratches its head.
+  - The car: with the engine off or idling (no RPM, or under 1200 RPM without rolling) it
+    dozes off; from 6000 RPM it runs or holds on tight; when the shift lights flash it is
+    startled. A profile without `rpm` and `speed`: just the calm life.
+  - The rules live in `lib/dashcore` (`critters.cpp`) and, the same, in
+    `web/js/model/critters.js`; the sprites are built into the firmware
+    (`assets/critters/<animal>.anim`, made by `tools/make_critters.mjs`).
+- **Files:** DBA1 animations as for the startup screen (`/config/startup.anim`): at most
+  1 MB each, at most the screen size, at most 255 frames, all equally long, 256 colours.
+  The Display tab converts a picture (one frame) or a GIF (at most 20 s, then it loops)
+  in the browser, as for the startup screen: whole, larger or filling the screen, less
+  sharp (2, 3 or 4 screen pixels per pixel) when it would be over 1 MB. On the screen it is
+  enlarged by whole pixels and centred.
+- **Drawing:** one full-screen buffer in PSRAM (466 × 466 × 2 = 425 KB) holds the
+  background, plus a strip of 48 rows to send it. Everything that used the background
+  colour draws its piece of the buffer: numbers, gauges (their cached dial includes it),
+  the status line, the clock, the shift lights, overlapping items and the edges outside
+  the circle. The pixel shift moves the background with the rest.
+  - A GIF plays with its own timing; an animal moves 10 steps a second. Only the parts
+    that changed are drawn again and sent; an item over a changed part is drawn again on
+    top of it.
+  - The values come first: each update of the screen (every 33 ms) draws the values, then
+    sends the background's changes in bands (48 rows; 16 where values lie over it, which
+    are drawn again there), at most 8 ms of them, and a band only if it should end within
+    30 ms of the update's start (by what bands have taken lately). What does not fit is
+    sent in the next update, at least one band every two updates; the animation slows
+    down or skips a step rather than holding up a needle. CAN is read by its own task with
+    a higher priority.
+  - A GIF that changes all over is heavy behind gauges: every band redraws the dials over
+    the new frame, and unpacking a full-screen frame takes about 75 ms. It then plays less
+    than a frame a second. A GIF where a small part moves, or a picture with an animal,
+    costs far less.
+  - An alert with the style `background` colours its value's area over the background.
+    `flash` flashes the whole screen in the alert colour; the animation pauses and the
+    background comes back after the flash.
+  - Without the PSRAM for the buffer the page shows its colour (logged).
+- **`stillWhileDriving`** (root, for every page): `enabled` (default `false`), `speed`
+  (0–300 km/h, default 10) and `rpm` (0–20000, default 2500). When enabled, the background
+  stands still while the `speed` channel reads above `speed`, or, without a fresh speed
+  reading, while the RPM is above `rpm`.
+- AMOLED screens burn in: a still, bright picture leaves a shadow after many hours. Darken
+  it and keep `pixelShift` on.
+
 If the file is missing, the defaults apply.
 
 - **Defaults:** every channel in the order `rpm, clt, afr, batt, oil_temp, oil_press, iat,
   map, tps, speed, gear, ign_adv, afr_target, fuel_press, egt1, lambda`, and the pages
   `big1small4` and `grid6`.
 - **`values`:** the values that may be shown, in order of importance. `label`, `unit` and
-  `decimals` override the defaults. A channel that the active profile does not provide is
+  `decimals` override the defaults. `gaugeMin` and `gaugeMax` set the scale of its gauges
+  (see [Analog gauges](#analog-gauges)). A channel that the active profile does not provide is
   allowed: it is skipped, or shows `--` when it is assigned explicitly.
 - **`assign`:**
   - `"auto"`: each layout slot first gets its preferred channel. The remaining slots are
@@ -362,7 +542,10 @@ If the file is missing, the defaults apply.
   - 10 shows every reading, as before phase 3.
   - A value that goes missing, or comes back, is shown at once.
   - The big value is never averaged.
-- **`theme`:** colours as `#RRGGBB` (shown as RGB565 on the screen).
+- **`theme`:** colours as `#RRGGBB` (shown as RGB565 on the screen). `needle` (default
+  `#FF4A1C`) is the needle colour of the Classic design. The web page shows the other
+  theme colours under "Background and colours" and a needle's colour with the gauge's
+  look (a look's `needle` colour wins), so it is set in one place.
 - **`shiftLight`:** eleven dots along the top edge of the screen, on every page, driven by
   the `rpm` channel.
   - `enabled` (default `false`): `true`/`false`, or 1/0.
@@ -427,7 +610,14 @@ If the file is missing, the defaults apply.
     alerts that are on. They stay visible as a coloured background until they end; an
     alert that comes back later flashes again.
 - **Pages:** at most 8; more are ignored with a warning.
-- **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight` and `startup` are optional and the schema stays 1.
+- **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight`, `startup`,
+  `styles`, `style`, `gaugeMin`, `gaugeMax`, `needle`, `gaugeLook`, `look`, `background`
+  and `stillWhileDriving` are optional and the schema stays 1.
+  Firmware before the gauge designs draws every gauge as Classic and every page on the
+  theme colour, and drops `gaugeLook`, `look`, `background` and `stillWhileDriving` when it
+  saves the file itself.
+  Firmware before the analog gauges shows every value as a number and drops the gauge
+  fields when it saves the file itself.
   Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file;
   firmware before the startup screen does the same with `startup`.
   Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
@@ -461,8 +651,9 @@ The file holds the passwords in plain text. The API never sends them back.
 
 ## Layouts
 
-A layout only decides geometry. The shared widgets draw the values, show `--` for missing
-or stale data, and redraw only what changed. A new layout is one file in
+A layout only decides geometry. The shared widgets draw the values, as a number or an
+analog gauge (see [Analog gauges](#analog-gauges)), show `--` for missing or stale data,
+and redraw only what changed. A new layout is one file in
 `lib/dashcore/src/dashcore/layouts/` with `DASH_REGISTER_LAYOUT`.
 
 | id | Name | Slots (preferred channels) | Settings |
@@ -499,11 +690,16 @@ The layout `custom` (format above) has no slots: each item has its own rectangle
 - Switching from Advanced to Easy moves only the items that do not fit, to the nearest
   free place (smaller if needed), after asking.
 - **Drawing overlap:** items that overlap, directly or through others, share one sprite
-  (their bounding box). When one of them changes, the sprite is cleared to the background
-  and all of them are drawn in item order, then pushed at once, so nothing flickers.
-  Backgrounds are see-through, except an alert background. Items that overlap nothing
-  draw on their own, as in the other layouts. If PSRAM runs out for a shared sprite, its
-  items draw on their own.
+  (their bounding box; the shift-light dots count as items). When one of them changes, the
+  changed part (a needle where it was and is, digits, a dot, a piece of an animated
+  background) is cleared to the background and all of them are drawn there in item order,
+  then pushed at once, so nothing flickers. When no gauge has an earlier item under it
+  (a gauge under the shift lights, a number over a gauge), the group keeps a second sprite
+  with the background and the dials, so a change copies that and draws only needles,
+  digits and dots. Backgrounds are see-through, except an alert background: the page
+  background (colour, picture or animal) shows through. Items that overlap nothing draw on
+  their own, as in the other layouts. If PSRAM runs out for a shared sprite, its items draw
+  on their own.
 
 ## Numbers
 

@@ -9,6 +9,8 @@ records those decisions, so the spec stays the original assignment.
 - Internet is **optional**. The dashboard works fully on its own Wi-Fi access point. A home
   network or phone hotspot can be added on the Network tab; nothing depends on it.
 - The dashboard's own access point stays available when it is connected to another network.
+- **No touch** (decided 2026-12-10): the screen is built into the car's dashboard, out of
+  reach. A rotary/push knob is the only physical input.
 
 ## Phase 3A: web interface
 
@@ -29,7 +31,7 @@ Status (2026-12-09):
   it can boot; a new version confirms itself once it runs, otherwise the board goes back to
   the previous one.
 - **Input layer** for navigation: left, right, up, down, click. The web interface sends these
-  now; a rotary/push knob (to be ordered) and touch will use the same actions later.
+  now; a rotary/push knob (to be ordered) will use the same actions later.
 
 ## Phase 3B: alerts, sniffer, GitHub updates
 
@@ -114,10 +116,46 @@ not yet tested there.
   phone (placed on the round screen, 256 colours, as sharp as fits in 1 MB) and kept on the
   dashboard.
 
+## Gauge designs and page backgrounds (asked 2026-12-12)
+
+- **Gauge designs:** Classic (the gauge as it was, pixel for pixel), Sport, Ring, Segments
+  and Vintage, each with its own colours and options (arc, scale numbers, minor ticks,
+  needle or band thickness). Adding a value to a "Your own" page asks how to show it
+  (Number or one of the designs as small previews; the last choice is ready); tapping a
+  gauge shows its design and colours, and "Make this the default look" sets the look of
+  every gauge without one of its own, also on the fixed layouts. Alert zones keep the alert
+  colours.
+- **Page backgrounds** (Display tab, "Background and colours"): the theme colour, a picture
+  or a GIF from the phone (converted in the browser, kept on the dashboard, up to 4 files
+  of 1 MB, darken 0–90 %), and optionally a raccoon, cat or monkey in five sizes that lives
+  between the values: jokes every 20–60 s, dozes when idling, holds on at high RPM, startled
+  by the shift lights. "Try it" plays them in the preview. "Still while driving" stops the
+  background above a speed (or RPM). A warning about burn-in comes with every picture.
+- **The values come first:** the background is one PSRAM buffer; each update draws the
+  values, then sends what changed in bands while they fit in 8 ms and in the frame (at least
+  one band every two updates). Everything that used the background colour draws its piece
+  of the buffer. The `stats` console command shows how the screen keeps up.
+- **Overlapping items** (a gauge under the shift lights) redraw only where something
+  changed, and keep their dials when no gauge lies over another item; large dial faces are
+  drawn with fillSmoothCircle. Measured on the board with demo values: Sport went from
+  about 10 to 30 updates a second, Vintage from about 5 to 30.
+- **Measured on the board** (demo values, three gauges and a number apart, 20 s): the screen
+  keeps 30 updates a second with every background; without a background 7 % of them take
+  longer than 33 ms (at most 50 ms), with numbers only 13 %, with an animal 9–27 % (at most
+  about 67 ms). The animal then moves 1–8 steps a second instead of 10 (the larger, the
+  slower). Every 3 minutes the pixel shift rebuilds the screen: about 0.3–0.4 s with a
+  picture, GIF or animal. A GIF that changes all over plays well under one frame a second behind gauges.
+  Gauges that overlap each other cannot keep their dials and are slow (half the updates or
+  more take longer than a frame).
+- **Code review** (2026-12-14): shared code in one place in the firmware, the web page and the
+  tools (widgets on one canvas base, one picture upload, one dialog and save bar, the Display
+  tab in one module per card), with the C++/JS pairs kept on purpose. Measured A/B on the board
+  before and after, same script: no difference in how the screen keeps up.
+
 ## Simulator
 
 Planned 2026-12-10, built 2026-12-11, see [simulator.md](simulator.md). All five phases of
-the spec are built; most of it has only run against the mock server. A second ESP32
+the spec are built; the screen and the web interface run on the board. A second ESP32
 (classic ESP32 "ESP32 Mini" with a Waveshare SN65HVD230) sends the frames of the ME442,
 ECUMaster EMU or Haltech DBC, with scenarios and faults, so everything that needs a real
 CAN bus is tested on the bench first and in the car after that.
@@ -127,7 +165,6 @@ list); fixes in the dashboard as separate commits.
 
 ## Later
 
-- Switching pages by touch (swipe/tap).
-- Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6, 7 (and 16 when no
-  buzzer is used). A rotary encoder with push needs 3 pins, a 5-way switch 5; an I2C
+- Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 (and 16 when no
+  buzzer is used; not 7, the touch interrupt, see [hardware.md](hardware.md)). A rotary encoder with push needs 3 pins, a 5-way switch 5; an I2C
   version shares the touch bus (GPIO47/48) and needs no extra pins.

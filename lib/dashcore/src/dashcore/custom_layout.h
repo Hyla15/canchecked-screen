@@ -4,7 +4,9 @@
 #include <string>
 #include <vector>
 
+#include "gauge_look.h"
 #include "viewport.h"
+#include "widget_style.h"
 
 // A page the user lays out by hand (layout id "custom"): values, the CAN status line and
 // a clock placed anywhere, in any size. The web page edits it in two modes:
@@ -27,7 +29,10 @@ struct CustomItem {
     std::string key;         // Value: what it shows ("rpm", "768:RPM", ...)
     Rect rect;               // in the canvas of the CustomLayout
     bool big = false;        // big-number style: larger digits, never slowed down
-    bool bar = false;        // bar along the bottom, from barMin to barMax
+    WidgetStyle style = WidgetStyle::Number;  // Value: digits, a gauge, or both
+    bool hasLook = false;    // Value: the gauge has a look of its own ("look"); else the default look
+    GaugeLook look;
+    bool bar = false;        // bar along the bottom, from barMin to barMax (Number style only)
     float barMin = 0.0f;
     float barMax = 7500.0f;
     bool seconds = false;    // Clock: "14:05:09" instead of "14:05"
@@ -35,7 +40,8 @@ struct CustomItem {
 
     bool operator==(const CustomItem& o) const {
         return type == o.type && key == o.key && rect.x == o.rect.x && rect.y == o.rect.y &&
-               rect.w == o.rect.w && rect.h == o.rect.h && big == o.big && bar == o.bar &&
+               rect.w == o.rect.w && rect.h == o.rect.h && big == o.big && style == o.style &&
+               hasLook == o.hasLook && (!hasLook || look == o.look) && bar == o.bar &&
                barMin == o.barMin && barMax == o.barMax && seconds == o.seconds && hour12 == o.hour12;
     }
 };
@@ -55,14 +61,6 @@ struct CustomLayout {
 // screen (room for the pixel shift) and even-aligned. One rect per item, in item order;
 // an empty rect for an item that has no room left.
 std::vector<Rect> arrangeCustom(const CustomLayout& layout, const Viewport& vp, int16_t margin);
-
-inline bool intersects(const Rect& a, const Rect& b) {
-    return !a.empty() && !b.empty() && a.x < b.right() && b.x < a.right() && a.y < b.bottom() &&
-           b.y < a.bottom();
-}
-
-// Smallest rect that holds both (an empty one counts as nothing).
-Rect unite(const Rect& a, const Rect& b);
 
 // Items that overlap, directly or through others: each group lists item indexes in
 // drawing order. Items that overlap nothing are groups of one. Empty rects are left out.

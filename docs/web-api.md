@@ -9,9 +9,32 @@ The server is ESP-IDF's `esp_http_server` (`src/web/`), at most 10 connections a
 Any request for another host gets a redirect to `http://192.168.4.1/` (captive portal), so
 a phone that joins the dashboard Wi-Fi opens the page by itself.
 
+## Security
+
+There is no login: whoever is on the dashboard Wi-Fi (or on the home network it joined) can
+use the page, so the Wi-Fi password is the lock (the Network tab warns while it is still the
+default). What the API does refuse is a change sent by **another website** through the
+phone's browser (`lib/dashcore/src/dashcore/request_guard.h`, checked for every request that
+is not a `GET`):
+
+- **Content type** `application/json` or `application/octet-stream` (uploads), also for a
+  request without a body; otherwise `415`. A form or a "simple" `fetch` of another site can
+  only send the types of a form or none; the two above need a CORS preflight, which the
+  dashboard never allows.
+- **Host** an IP address, `<hostname>`, `<hostname>.local` or `<hostname>.<anything>` (a
+  router's name for it, such as `mx5dash.fritz.box`); otherwise `403`. This stops DNS
+  rebinding, where a site points its own name at the dashboard's address.
+
+`web/js/api.js` sends `Content-Type: application/json` with every change. Still open: the
+WebSocket (`/ws`) cannot check where a page comes from (ESP-IDF calls no handler during the
+handshake), so another site could read the live values and send `nav` actions (the same as
+the knob: switch pages, change brightness).
+
 ## Live: WebSocket `/ws`
 
-The dashboard sends every 100 ms while a page is connected:
+The dashboard sends every 100 ms while a page is connected, every second while firmware is
+being written (an upload or an online update; on a weak Wi-Fi the download needs the
+airtime):
 
 ```json
 {"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845,
@@ -30,20 +53,41 @@ The dashboard sends every 100 ms while a page is connected:
 
 The page may send `{"t": "nav", "a": "left|right|up|down|click"}`, the same as the knob.
 The page reconnects by itself: 0.5 s, 1 s, 2 s, then every 4 s, and at once when the phone
-screen turns on again. Three seconds without a message count as a lost connection.
+screen turns on again. Eight seconds without a message count as a lost connection (on a weak
+Wi-Fi, TCP itself waits seconds before it sends a lost packet again).
+
+A client that does not keep up (its socket has less than half of its send buffer free,
+lwIP's `select()` says not writable) gets no live message until it has caught up: an old
+snapshot is not worth sending late, and a send into a full socket would stall the server and
+then close the connection. Each message sent counts as traffic for the server's
+least-recently-used purge (`httpd_sess_update_lru_counter`): the page never sends on the
+WebSocket, and without it a new connection while all sockets are taken would close the live
+connection first.
+
+Pages that poll (`/api/update`, `/api/wifi`) wait for each answer before the next request
+(`repeat` in `web/js/api.js`), so requests do not pile up on a slow link.
+
+The server handles one request at a time. A long one (a firmware or profile upload, a large
+download) sends the live messages itself between its chunks (`web::liveDuringRequest`), so
+the Live tab keeps running meanwhile.
 
 ## Screen
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, the plausible range `min`/`max` of a channel, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
+| `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, the plausible range `min`/`max` of a channel, the default gauge scale `gaugeMin`/`gaugeMax`, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
 | `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). |
 | `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
-| `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`), `status` rect. For a page with its own layout (`custom`): one slot per value item (`name` `item1`…, `item` its index, `kind` `big` or `value`, `rect` as drawn, without `rect` when it is off the screen), and the `status` and `clock` rects when it has them. With the shift lights on: `shiftLights`, the 11 dots left to right (`x`, `y` centre, `r`, `color` `#RRGGBB`). |
+| `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`, `style` `number`, `gauge` or `both`), `status` rect. For a page with its own layout (`custom`): one slot per value item (`name` `item1`…, `item` its index, `kind` `big` or `value`, `rect` as drawn, without `rect` when it is off the screen), and the `status` and `clock` rects when it has them. With the shift lights on: `shiftLights`, the 11 dots left to right (`x`, `y` centre, `r`, `color` `#RRGGBB`). |
 | `GET /api/startup/<name>` | A startup animation as the display plays it: built in (`raccoon`, `cat`, `monkey`) or your own (`custom`; 404 when none was uploaded) (`application/octet-stream`, format "DBA1": see `lib/dashcore/src/dashcore/boot_anim.h`). The Display tab shows it. |
 | `PUT /api/startup/custom` | Body: your own startup animation ("DBA1", at most 1 MB), made by the Display tab. Every frame is checked, and that it is no larger than the screen; then it replaces the stored one. Answer `{ok, size, width, height, frames, frameMs}`; 400 with the reason when it cannot be played, 413 over 1 MB, 507 without room. Chosen with `"startup": {"animation": "custom"}` in `display.json`. |
 | `DELETE /api/startup/custom` | Removes your own startup animation. |
+| `GET /api/background` | The page backgrounds on the dashboard: `{max, maxBytes, free, files}`. `max` places (ids `"1"` to `"4"`), at most `maxBytes` (1 MB) each, `free` bytes left in LittleFS; per file `id`, `size`, `width`, `height`, `frames`, `frameMs`. |
+| `GET /api/background/<id>` | A page background as stored ("DBA1", `application/octet-stream`); 404 when none was uploaded there. The Display tab shows it in its previews. |
+| `PUT /api/background/<id>` | Body: a picture or GIF made by the Display tab ("DBA1", at most 1 MB). Checked as the startup animation (every frame, no larger than the screen), written to a temporary file and then moved over `/bg/<id>.anim`, so a broken upload changes nothing. Answer `{ok, id, size, width, height, frames, frameMs}`; 400 with the reason, 413 over 1 MB, 507 without room (the file plus 64 KB must fit). A page shows it with `"background": {"type": "picture" or "gif", "file": "<id>"}` in `display.json`; the screen loads the new file at once. |
+| `DELETE /api/background/<id>` | Removes a page background. Pages that still name it show their colour. |
+| `GET /api/critters/<animal>` | The sprites of a background animal (`raccoon`, `cat`, `monkey`), built into the firmware ("DBA1", 48 × 48 frames, black is see-through). The previews draw the animals with them. |
 | `GET /api/layouts` | `screen` and every layout: `id`, `name`, `description`, `fits`, `slots` (`name`, `kind`, `preferred`), `settings` (`key`, `label`, `type`, `default`, `min`, `max`), `preview` rects with all slots used. |
 | `POST /api/page` | `{"index": 1}`: show that page. Saved after 2 s without further changes. |
 | `POST /api/nav` | `{"action": "right"}`: same as the knob. |
@@ -83,7 +127,7 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `hostname`) and `status`. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
@@ -130,11 +174,21 @@ Only when the dashboard has internet through a home network or phone hotspot (Ne
 - `online` in `GET /api/update`: `repo`, `internet`, `state` (`idle`, `checking`,
   `upToDate`, `available`, `noRelease`, `downloading`, `installed`, `failed`),
   `checkedAgoS`, `message`, `latest` (`version`, `name`, `notes`, `published`, `size`,
-  `sha256`, `newer`), and during the download `received` / `total`.
+  `sha256`, `newer`; `notes` not during the download), and during the download `received` /
+  `total`, `resumes` (how often it continued after a break) and `retrying` (true while it
+  waits to continue).
 - The install asks twice on the page, like a file. The dashboard then downloads over HTTPS
   (certificates from ESP-IDF's bundle) in a task of its own, so the screen and the web page
   keep working, and writes through the same checks as an upload. If GitHub lists a SHA-256
   for the file (`digest`), the download must match it. Then the same restart and rollback.
+- A download that breaks off (a weak Wi-Fi, a read that waits 15 s) continues where it
+  stopped: after 2, 4, 8, then 15 s, and once the dashboard is back on its network, it asks
+  `browser_download_url` again with `Range: bytes=<received>-` (GitHub's download server
+  answers `206` with a `Content-Range`; a server that sends the whole file again is read past
+  what is already written). The SHA-256 and the checks go on with the bytes that follow. Six
+  requests in a row that bring nothing end the download; nothing is changed then.
+- Wi-Fi modem sleep is off: the dashboard runs on the car's power, and a sleeping radio only
+  hears the router at each beacon, which slows every answer and stalls a weak link.
 - `.github/workflows/release.yml` builds a release for every tag `v*`: tests, firmware with
   the version from the tag (`FW_VERSION`, see `tools/embed_assets.py`), and `firmware.bin`
   as the release asset. A tag with a suffix (`v0.4.0-rc1`) becomes a pre-release.

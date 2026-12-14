@@ -1,5 +1,7 @@
 #include "value_smoother.h"
 
+#include "ms_time.h"
+
 namespace dash {
 
 void ValueSmoother::setInterval(uint32_t ms) {
@@ -47,7 +49,7 @@ bool ValueSmoother::feed(const ValueReading& in, uint32_t nowMs) {
         return true;
     }
 
-    if (nowMs - lastEmitMs_ < intervalMs_) return false;
+    if (!msElapsed(nowMs, lastEmitMs_, intervalMs_)) return false;
 
     shown_.state = ValueState::Fresh;
     shown_.value = float(sum_ / double(count_));

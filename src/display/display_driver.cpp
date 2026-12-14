@@ -23,14 +23,6 @@ constexpr int kPixelWrite = int((0x32u << 24) | (0x2Cu << 8));
 
 // --- Controller ID, bit-banged on D0 like the vendor's read_lcd_id() -----------------------
 
-void outputPin(int pin) {
-    gpio_config_t c = {};
-    c.pin_bit_mask = 1ULL << pin;
-    c.mode = GPIO_MODE_OUTPUT;
-    c.pull_up_en = GPIO_PULLUP_ENABLE;
-    gpio_config(&c);
-}
-
 void gpioMode(int pin, gpio_mode_t mode) {
     gpio_config_t c = {};
     c.pin_bit_mask = 1ULL << pin;
@@ -66,7 +58,7 @@ uint8_t bbRead(const DisplayConfig& c) {
 // not answer, so D0 stays high (0xFF).
 uint8_t readChipId(const DisplayConfig& c) {
     for (int pin : {c.pinCs, c.pinSclk, c.pinIo0, c.pinIo1, c.pinIo2, c.pinIo3, c.pinRst}) {
-        if (pin >= 0) outputPin(pin);
+        if (pin >= 0) gpioMode(pin, GPIO_MODE_OUTPUT);
     }
     if (c.pinCs >= 0) gpio_set_level(gpio_num_t(c.pinCs), 0);
     if (c.pinRst >= 0) {
@@ -98,7 +90,7 @@ bool IRAM_ATTR DisplayDriver::onColorDone(esp_lcd_panel_io_handle_t, esp_lcd_pan
 
 bool DisplayDriver::begin(const DisplayConfig& cfg) {
     if (cfg.pinEnable >= 0) {
-        outputPin(cfg.pinEnable);
+        gpioMode(cfg.pinEnable, GPIO_MODE_OUTPUT);
         gpio_set_level(gpio_num_t(cfg.pinEnable), 1);
         delay(10);
     }
@@ -158,7 +150,7 @@ bool DisplayDriver::begin(const DisplayConfig& cfg) {
 
     // Hardware reset as in esp_lcd_sh8601: low 10 ms, then 150 ms to come up.
     if (cfg.pinRst >= 0) {
-        outputPin(cfg.pinRst);
+        gpioMode(cfg.pinRst, GPIO_MODE_OUTPUT);
         gpio_set_level(gpio_num_t(cfg.pinRst), 0);
         delay(10);
         gpio_set_level(gpio_num_t(cfg.pinRst), 1);
@@ -265,6 +257,33 @@ void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area) {
         const int16_t rows = int16_t(pr.h - row < rowsPerBand ? pr.h - row : rowsPerBand);
         std::memcpy(bounce_, src + size_t(row) * rowBytes, size_t(rows) * rowBytes);
         if (!sendBand(pr.x, int16_t(pr.y + row), pr.w, rows)) return;
+    }
+}
+
+void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area, const Rect& part) {
+    if (!ready_ || area.empty() || part.empty()) return;
+    const Rect pr = dash::rotateToPanel(area, rotation_, panelW_, panelH_);
+    // The sprite's buffer is pr.w x pr.h in the panel's orientation; `part` maps into it
+    // the way the area maps onto the panel.
+    const Rect br = dash::rotateToPanel(part, rotation_, pr.w, pr.h);
+    const auto* src = static_cast<const uint8_t*>(s.getBuffer());
+    if (src == nullptr || br.x < 0 || br.y < 0 || br.x + br.w > pr.w || br.y + br.h > pr.h) return;
+    const int16_t dx = int16_t(pr.x + br.x);
+    const int16_t dy = int16_t(pr.y + br.y);
+    if (dx < 0 || dy < 0 || dx + br.w > panelW_ || dy + br.h > panelH_) return;
+
+    const size_t stride = size_t(pr.w) * 2;
+    const size_t rowBytes = size_t(br.w) * 2;
+    int16_t rowsPerBand = int16_t(bounceBytes_ / rowBytes);
+    if (rowsPerBand > 1) rowsPerBand = int16_t(rowsPerBand & ~1);
+    if (rowsPerBand < 1) return;
+    for (int16_t row = 0; row < br.h; row = int16_t(row + rowsPerBand)) {
+        const int16_t rows = int16_t(br.h - row < rowsPerBand ? br.h - row : rowsPerBand);
+        for (int16_t r = 0; r < rows; ++r) {
+            std::memcpy(bounce_ + size_t(r) * rowBytes, src + size_t(br.y + row + r) * stride + size_t(br.x) * 2,
+                        rowBytes);
+        }
+        if (!sendBand(dx, int16_t(dy + row), br.w, rows)) return;
     }
 }
 

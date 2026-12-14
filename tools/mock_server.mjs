@@ -17,9 +17,12 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
 import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
+import { GAUGE_DEFAULTS, normalizeStyle } from '../web/js/model/gauge.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
 import { decodeAnimation } from '../web/js/model/boot_anim.js';
+import { BACKGROUND_FILES } from '../web/js/model/background.js';
+import { ANIMAL_IDS as CRITTERS } from '../web/js/model/critter_frames.js';
 import { ANIMALS, normalizeStartup } from '../web/js/model/startup.js';
 import { MAX_UPLOAD_BYTES, screenOf } from '../web/js/model/startup_upload.js';
 import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
@@ -151,12 +154,13 @@ const state = {
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
   device: { brightness: 200, rotation: 0, width: 466, height: 466, round: true, panel: 'co5300' },
   startupCustom: null,  // your own startup animation, once uploaded
+  backgrounds: new Map(),  // page background files: id -> bytes
   screen: {
     schema: 1,
     values: CHANNELS.filter((c) => c.id !== 'protection_flags').map((c) => ({ key: c.id })),
     pages: [{ layout: 'big1small4', assign: 'auto', settings: {} }, { layout: 'grid6', assign: 'auto', settings: {} }],
     activePage: 0, pixelShift: true, refresh: 5,
-    theme: { background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C' },
+    theme: { background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C', needle: '#FF4A1C' },
     shiftLight: { enabled: false, rpm: 6500 },
     startup: { animation: 'raccoon', seconds: 3 },
   },
@@ -178,9 +182,10 @@ function catalog() {
     const m = p.mapping.channels[c.id];
     if (!m) continue;
     const e = effectiveSignal(p.signals, p.mapping, m);
+    const [gaugeMin, gaugeMax] = GAUGE_DEFAULTS[c.id] || [c.min, c.max];
     values.push({
       key: c.id, label: c.label, unit: c.unit, decimals: c.decimals, available: !!e, channel: true,
-      min: c.min, max: c.max, msg: m.msg, ext: !!m.ext, signal: m.signal,
+      min: c.min, max: c.max, gaugeMin, gaugeMax, msg: m.msg, ext: !!m.ext, signal: m.signal,
     });
   }
   for (const v of state.screen.values) {
@@ -190,7 +195,7 @@ function catalog() {
     const e = effectiveSignal(p.signals, p.mapping, ref);
     values.push({
       key: v.key, label: ref.signal, unit: e ? e.sig.unit || '' : '', decimals: e && Math.abs(e.sig.factor) < 1 ? 1 : 0,
-      available: !!e, channel: false, msg: ref.msg, ext: ref.ext, signal: ref.signal,
+      available: !!e, channel: false, gaugeMin: 0, gaugeMax: 100, msg: ref.msg, ext: ref.ext, signal: ref.signal,
     });
   }
   return values;
@@ -236,7 +241,7 @@ function customPreview(cfg, page) {
     }
     const entry = cat.find((e) => e.key === it.key);
     const ov = cfg.values.find((v) => v.key === it.key) || {};
-    const o = { name: `item${i + 1}`, item: i, kind: it.big ? 'big' : 'value', key: it.key };
+    const o = { name: `item${i + 1}`, item: i, kind: it.big ? 'big' : 'value', style: normalizeStyle(it.style), key: it.key };
     if (r) o.rect = r;
     o.label = ov.label || (entry ? entry.label : it.key);
     o.unit = ov.unit ?? (entry ? entry.unit : '');
@@ -264,7 +269,7 @@ function preview(cfg, index) {
   return {
     screen: screenInfo(), fallback: layout.id !== page.layout, layout: layout.id, shiftLights: shiftLights(cfg),
     slots: layout.slots.map(([name, kind], i) => {
-      const o = { name, kind };
+      const o = { name, kind, style: normalizeStyle((page.styles || [])[i]) };
       if (keys[i]) {
         const entry = cat.find((c) => c.key === keys[i]);
         const ov = cfg.values.find((v) => v.key === keys[i]) || {};
@@ -385,7 +390,18 @@ function wifiStatus() {
 
 const MOCK_RELEASE = {
   version: '0.4.0', name: 'Sniffer, bit alerts and online updates', published: '2026-12-10T20:15:00Z', size: 1619271, sha256: true,
-  notes: '## What is new\n- CAN sniffer on the new CAN tab\n- Alerts on single bits, such as the protection flags\n- Updates from GitHub',
+  // As GitHub's generated notes (release.yml: --generate-notes) arrive: Markdown, CRLF.
+  notes: [
+    '<!-- Release notes generated using configuration in .github/release.yml at v0.4.0 -->',
+    '',
+    "## What's Changed",
+    '* CAN sniffer on the new CAN tab by @Hyla15 in https://github.com/Hyla15/canchecked-screen/pull/2',
+    '* Alerts on single bits, such as the `protection_flags`',
+    '* Updates from GitHub, see [the Update tab](https://github.com/Hyla15/canchecked-screen#readme)',
+    '',
+    '',
+    '**Full Changelog**: https://github.com/Hyla15/canchecked-screen/compare/v0.3.0...v0.4.0',
+  ].join('\r\n'),
 };
 
 function hasInternet() {
@@ -403,8 +419,16 @@ function onlineState() {
     else o.state = compareVersions(release.version, state.update.version) > 0 ? 'available' : 'upToDate';
   }
   if (o.state === 'downloading') {
-    o.received = Math.min(MOCK_RELEASE.size, Math.round((now - o.started) / 6000 * MOCK_RELEASE.size));
-    if (o.received >= MOCK_RELEASE.size && now - o.started > 7000) {
+    // Like a weak Wi-Fi: the connection to GitHub drops at 40 %, and after a pause the
+    // download continues where it stopped (src/ota/online_update.cpp).
+    const t = now - o.started;
+    const breakAt = 0.4 * 6000;
+    const pause = 2500;
+    o.retrying = t >= breakAt && t < breakAt + pause;
+    o.resumes = t >= breakAt + pause ? 1 : 0;
+    const active = t < breakAt ? t : Math.max(breakAt, t - pause);
+    o.received = Math.min(MOCK_RELEASE.size, Math.round(active / 6000 * MOCK_RELEASE.size));
+    if (o.received >= MOCK_RELEASE.size && t > 7000 + pause) {
       o.state = 'installed';
       const from = state.update.version;
       state.update = { ...state.update, from, version: MOCK_RELEASE.version, pendingUntil: now + 3000 + 9000, last: null };
@@ -418,7 +442,10 @@ function onlineState() {
   if (release && (o.state === 'available' || o.state === 'upToDate' || o.state === 'downloading' || o.state === 'installed')) {
     out.latest = { ...release, newer: compareVersions(release.version, state.update.version) > 0 };
   }
-  if (o.state === 'downloading' || o.state === 'installed') Object.assign(out, { received: o.received, total: MOCK_RELEASE.size });
+  if (o.state === 'downloading' || o.state === 'installed') {
+    if (out.latest) delete out.latest.notes;  // the firmware leaves them out while it downloads
+    Object.assign(out, { received: o.received, total: MOCK_RELEASE.size, resumes: o.resumes || 0, ...(o.retrying ? { retrying: true } : {}) });
+  }
   return out;
 }
 
@@ -443,6 +470,51 @@ function send(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 const fail = (res, status, error) => send(res, status, { ok: false, error });
+
+function isApiContentType(header) {
+  const type = String(header || '').split(';')[0].trim().toLowerCase();
+  return type === 'application/json' || type === 'application/octet-stream';
+}
+
+// An uploaded animation (startup picture, page background), checked as the firmware does
+// (src/web/animation_upload.cpp); `store(data)` keeps it. `what` names it in the messages,
+// `replaced` is the file it replaces (its room is free again).
+async function receiveAnimation(req, what, replaced, store) {
+  let data;
+  try {
+    data = await body(req, MAX_UPLOAD_BYTES);
+  } catch (e) {
+    return [413, { ok: false, error: `The ${what} is larger than 1 MB, too large for the dashboard.` }];
+  }
+  if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
+  const free = backgroundRoom() + (replaced ? replaced.length : 0);
+  if (data.length + 65536 > free) {
+    return [507, { ok: false, error: noRoom(free) }];
+  }
+  let anim;
+  try {
+    anim = decodeAnimation(new Uint8Array(data));
+    for (let i = 0; i < anim.frameCount; i++) anim.frame(i);
+    const screen = screenOf(state.device);
+    if (anim.width > screen.w || anim.height > screen.h) throw new Error(`larger than the screen (${screen.w} x ${screen.h})`);
+  } catch (e) {
+    return [400, { ok: false, error: `The dashboard cannot show this file: ${e.message}.` }];
+  }
+  store(data);
+  return { ok: true, size: data.length, width: anim.width, height: anim.height, frames: anim.frameCount, frameMs: anim.frameMs };
+}
+
+// As the firmware says it (src/web/http.cpp checkUpload).
+function noRoom(free) {
+  return `Not enough room on the dashboard (${Math.floor(free / 1024)} KB free). Delete a background or a profile you no longer use.`;
+}
+
+// What is free for pictures: LittleFS is about 9.9 MB on the board; the profiles and the rest
+// take some.
+function backgroundRoom() {
+  return 9 * 1024 * 1024 - [...state.backgrounds.values()].reduce((a, d) => a + d.length, 0)
+    - (state.startupCustom ? state.startupCustom.length : 0);
+}
 
 async function body(req, limit = 4 * 1024 * 1024) {
   const chunks = [];
@@ -487,28 +559,28 @@ function profileList() {
 // As profiles::commit() on the dashboard: the profile as it will be must load.
 function commitProfile(id, names) {
   for (const n of names) {
-    if (!PROFILE_FILES.includes(n)) throw new Error(`'${n}' is not a profile file`);
-    if (!staged.has(`${id}/${n}`)) throw new Error(`${n} was not uploaded (or the upload broke off); try again`);
+    if (!PROFILE_FILES.includes(n)) throw new Error(`'${n}' is not a profile file.`);
+    if (!staged.has(`${id}/${n}`)) throw new Error(`${n} was not uploaded (or the upload broke off). Try again.`);
   }
   const known = store.has(id);
-  if (!known && !names.length) throw new Error(`unknown profile '${id}'`);
+  if (!known && !names.length) throw new Error(`There is no profile '${id}'.`);
   const files = new Map(store.get(id) || []);
   for (const n of names) files.set(n, staged.get(`${id}/${n}`));
   const read = (n) => {
-    if (!files.has(n)) throw new Error(`the profile cannot be used: ${n} is missing`);
+    if (!files.has(n)) throw new Error(`The profile has no ${n}.`);
     try {
       return jsonOf(files.get(n));
     } catch (e) {
-      throw new Error(`the profile cannot be used: ${n}: ${e.message}`);
+      throw new Error(`The profile cannot be used (${n}: ${e.message}).`);
     }
   };
   const profile = read('profile.json');
   const mapping = normalizeMapping(read('mapping.json'));
   const signals = read('signals.json');
-  if (profile.schema !== 1 || mapping.schema !== 1) throw new Error('the profile cannot be used: unsupported schema');
-  if (profile.id !== id) throw new Error(`the profile cannot be used: profile.json belongs to profile '${profile.id}', not '${id}'`);
-  if (Buffer.byteLength(profile.name || '') > 64) throw new Error('the profile cannot be used: the profile name is longer than 64 bytes');
-  if (!Array.isArray(signals.messages)) throw new Error('the profile cannot be used: signals.json: no messages');
+  if (profile.schema !== 1 || mapping.schema !== 1) throw new Error('The profile cannot be used (unsupported schema).');
+  if (profile.id !== id) throw new Error(`This profile.json is for profile '${profile.id}', not '${id}'.`);
+  if (Buffer.byteLength(profile.name || '') > 64) throw new Error('The profile name is longer than 64 bytes.');
+  if (!Array.isArray(signals.messages)) throw new Error('The profile cannot be used (signals.json: no messages).');
   for (const n of [...staged.keys()].filter((k) => k.startsWith(`${id}/`))) staged.delete(n);
   store.set(id, files);
   if (!known) index.order.push(id);
@@ -539,7 +611,7 @@ const routes = {
   }),
   'POST /api/profiles/active': async (req) => {
     const { id } = await json(req);
-    if (!store.has(id)) return [400, { ok: false, error: `unknown profile '${id}'` }];
+    if (!store.has(id)) return [400, { ok: false, error: `There is no profile '${id}'.` }];
     index.active = id;
     profileChanged();
     return { ok: true, gen: state.gen, pg: state.pg, loaded: loadedInfo() };
@@ -554,7 +626,8 @@ const routes = {
       return [413, { ok: false, error: 'The file is larger than 4 MB, too large for the dashboard.' }];
     }
     if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
-    if (fsUsed() + data.length + 65536 > FS_TOTAL) return [507, { ok: false, error: 'Not enough room on the dashboard. Delete a profile you no longer use.' }];
+    const free = FS_TOTAL - fsUsed();
+    if (data.length + 65536 > free) return [507, { ok: false, error: noRoom(free) }];
     staged.set(`${f.id}/${f.name}`, data);
     return { ok: true, size: data.length };
   },
@@ -567,7 +640,7 @@ const routes = {
   },
   'POST /api/profiles/commit': async (req) => {
     const { id, files = [], activate = false } = await json(req);
-    if (!VALID_ID.test(id || '')) return [400, { ok: false, error: `invalid profile id '${id}'` }];
+    if (!VALID_ID.test(id || '')) return [400, { ok: false, error: 'A profile id uses a to z, 0 to 9, _ and -, at most 32 characters.' }];
     let result;
     try {
       result = commitProfile(id, files);
@@ -580,8 +653,8 @@ const routes = {
   },
   'DELETE /api/profiles': (req, url) => {
     const id = url.searchParams.get('id') || '';
-    if (!store.has(id)) return [400, { ok: false, error: `unknown profile '${id}'` }];
-    if (id === index.active) return [400, { ok: false, error: 'this is the active profile; switch to another profile first' }];
+    if (!store.has(id)) return [400, { ok: false, error: `There is no profile '${id}'.` }];
+    if (id === index.active) return [400, { ok: false, error: 'This is the active profile. Switch to another profile first.' }];
     store.delete(id);
     index.order = index.order.filter((x) => x !== id);
     return { ok: true };
@@ -598,30 +671,37 @@ const routes = {
   'GET /api/startup/custom': () => (state.startupCustom
     ? { raw: state.startupCustom, type: 'application/octet-stream' }
     : [404, { ok: false, error: 'No picture has been uploaded.' }]),
-  'PUT /api/startup/custom': async (req) => {
-    let data;
-    try {
-      data = await body(req, MAX_UPLOAD_BYTES);
-    } catch (e) {
-      return [413, { ok: false, error: 'The animation is larger than 1 MB, too large for the dashboard.' }];
-    }
-    if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
-    let anim;
-    try {
-      anim = decodeAnimation(new Uint8Array(data));
-      for (let i = 0; i < anim.frameCount; i++) anim.frame(i);
-      const screen = screenOf(state.device);
-      if (anim.width > screen.w || anim.height > screen.h) throw new Error(`larger than the screen (${screen.w} x ${screen.h})`);
-    } catch (e) {
-      return [400, { ok: false, error: `The dashboard cannot play this file: ${e.message}.` }];
-    }
+  'PUT /api/startup/custom': (req) => receiveAnimation(req, 'animation', state.startupCustom, (data) => {
     state.startupCustom = data;
-    return { ok: true, size: data.length, width: anim.width, height: anim.height, frames: anim.frameCount, frameMs: anim.frameMs };
-  },
+  }),
   'DELETE /api/startup/custom': () => {
     state.startupCustom = null;
     return { ok: true };
   },
+  // The animals of the page backgrounds (built into the firmware).
+  ...Object.fromEntries(CRITTERS.map((animal) => [`GET /api/critters/${animal}`,
+    () => readFile(join(ROOT, `assets/critters/${animal}.anim`)).then((raw) => ({ raw, type: 'application/octet-stream' }))])),
+  // Page backgrounds: pictures and GIFs, checked as the firmware does.
+  'GET /api/background': () => ({
+    max: BACKGROUND_FILES.length, maxBytes: MAX_UPLOAD_BYTES, free: backgroundRoom(),
+    files: [...state.backgrounds.entries()].map(([id, data]) => {
+      const a = decodeAnimation(new Uint8Array(data));
+      return { id, size: data.length, width: a.width, height: a.height, frames: a.frameCount, frameMs: a.frameMs };
+    }),
+  }),
+  ...Object.fromEntries(BACKGROUND_FILES.flatMap((id) => [
+    [`GET /api/background/${id}`, () => (state.backgrounds.has(id)
+      ? { raw: state.backgrounds.get(id), type: 'application/octet-stream' }
+      : [404, { ok: false, error: 'No picture has been uploaded here.' }])],
+    [`PUT /api/background/${id}`, async (req) => {
+      const answer = await receiveAnimation(req, 'picture', state.backgrounds.get(id), (data) => state.backgrounds.set(id, data));
+      return answer.ok ? { ...answer, id } : answer;
+    }],
+    [`DELETE /api/background/${id}`, () => {
+      state.backgrounds.delete(id);
+      return { ok: true };
+    }],
+  ])),
   'GET /api/screen': () => ({ gen: state.gen, config: state.screen, warnings: [] }),
   'PUT /api/screen': async (req) => {
     const cfg = await json(req);
@@ -677,7 +757,7 @@ const routes = {
   },
   'GET /api/info': () => ({
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
-    device: { chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), heapFree: 214000, heapMin: 188000, psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL },
+    device: { chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), reset: 'powerOn', heapFree: 214000, heapMin: 188000, psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL },
     demo: state.demo, wifi: wifiStatus(),
   }),
   'GET /api/wifi': () => ({
@@ -786,6 +866,10 @@ const server = createServer(async (req, res) => {
     return;
   }
   const handler = routes[`${req.method} ${url.pathname}`];
+  if (handler && req.method !== 'GET' && !isApiContentType(req.headers['content-type'])) {
+    // As the dashboard (dashcore/request_guard): changes only from the page itself.
+    return fail(res, 415, 'The dashboard only accepts changes sent by its own page (as application/json or application/octet-stream).');
+  }
   if (handler) {
     try {
       const out = await handler(req, url);
@@ -800,7 +884,13 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith('/api/')) return fail(res, 404, 'Not found.');
-  const path = normalize(join(WEB, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)));
+  let name;
+  try {
+    name = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname);
+  } catch (e) {
+    return fail(res, 400, 'Bad request.');  // a broken %-escape; uncaught it stopped the mock
+  }
+  const path = normalize(join(WEB, name));
   if (!path.startsWith(WEB + sep)) return fail(res, 404, 'Not found.');
   try {
     const data = await readFile(path);
@@ -858,6 +948,7 @@ function frame(text) {
   return Buffer.concat([head, data]);
 }
 
+let liveTick = 0;
 setInterval(() => {
   if (Date.now() < state.downUntil) {
     for (const s of sockets) s.destroy();
@@ -865,6 +956,8 @@ setInterval(() => {
     return;
   }
   if (SILENT) return;
+  // Every second while firmware is being written, like web/server.cpp.
+  if (state.online.state === 'downloading' && liveTick++ % 10 !== 0) return;
   const f = frame(live());
   for (const s of sockets) s.write(f);
 }, 100);

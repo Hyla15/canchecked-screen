@@ -1,5 +1,7 @@
 #include "firmware_check.h"
 
+#include "ms_time.h"
+
 namespace dash {
 namespace {
 
@@ -35,7 +37,7 @@ bool parseFirmwareId(const std::string& text, FirmwareId& out) {
 
 bool firmwareProven(uint32_t nowMs, uint32_t startedMs, uint32_t afterMs) {
     if (startedMs == 0) return false;
-    return int32_t(nowMs - startedMs) >= int32_t(afterMs);
+    return msElapsed(nowMs, startedMs, afterMs);
 }
 
 std::string chipName(uint16_t chipId) {

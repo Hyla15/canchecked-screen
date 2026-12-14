@@ -3,23 +3,12 @@
 // is lib/dashcore encoder.h (the bench simulator); test/fixtures/encode_vectors.json keeps
 // the two writing the same bytes.
 
-/** Bit positions of a signal, LSB first (as decode.js reads them). Null if invalid. */
+import { bitPositions } from '../web/js/dbc/decode.js';
+
+/** Bit positions of a signal, LSB first. Null if invalid. */
 function bitPositionsLsbFirst(sig) {
-  const { start, len, order } = sig;
-  if (!(len >= 1 && len <= 64) || !(start >= 0 && start < 64)) return null;
-  const out = [];
-  if (order === 'intel') {
-    if (start + len - 1 >= 64) return null;
-    for (let k = 0; k < len; k++) out.push(start + k);
-    return out;
-  }
-  let pos = start;  // Motorola: start is the MSB
-  for (let k = 0; k < len; k++) {
-    if (pos < 0 || pos >= 64) return null;
-    out.push(pos);
-    pos = pos % 8 === 0 ? pos + 15 : pos - 1;
-  }
-  return out.reverse();
+  const pos = bitPositions(sig);  // Motorola: MSB first
+  return pos && sig.order !== 'intel' ? pos.reverse() : pos;
 }
 
 /**

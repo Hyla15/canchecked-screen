@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "channels.h"
+#include "gauge.h"
 #include "screen_config.h"
 #include "value_catalog.h"
 #include "viewport.h"
@@ -78,6 +79,9 @@ public:
     static const Layout* find(const std::string& id);
     static std::vector<const Layout*> all();  // by order, then id
     static std::vector<const Layout*> compatible(const Viewport& vp);
+    // The layout `id` if it fits `vp`; otherwise (`fallback` true) the first that does, or
+    // nullptr when none fits.
+    static const Layout* forScreen(const std::string& id, const Viewport& vp, bool& fallback);
 };
 
 // Registers a layout class at start-up. dashcore is linked without an archive
@@ -104,6 +108,15 @@ struct AssignedValue {
 std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig& page,
                                         const ScreenConfig& screen, const ValueCatalog& catalog);
 
+// A page with a fixed layout as it is shown: the value of each slot and where the slots are
+// (a slot without a value gives its room to the others).
+struct PagePlan {
+    std::vector<AssignedValue> assigned;  // one per LayoutMeta::slots entry
+    LayoutPlacement placement;
+};
+PagePlan planPage(const Layout& layout, const PageConfig& page, const ScreenConfig& screen,
+                  const ValueCatalog& catalog, const Viewport& vp);
+
 // Values of a custom page, one per item; a status item, or a value the profile does not
 // know, gets slot -1.
 std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const ScreenConfig& screen,
@@ -114,10 +127,11 @@ struct ValueDisplay {
     std::string unit;
     uint8_t decimals = 0;
     std::string sample;  // widest text the widget must fit, e.g. "-188" or "88.8"
+    GaugeScale scale;    // of its gauges
 };
 
-// Label, unit and decimals for an assigned value: catalog defaults with the screen
-// config's overrides applied.
+// Label, unit, decimals and gauge scale for an assigned value: catalog defaults with the
+// screen config's overrides applied.
 ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
                         const ValueCatalog& catalog);
 

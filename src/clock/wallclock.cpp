@@ -12,6 +12,7 @@
 
 #include "app/app_state.h"
 #include "dashcore/clock_util.h"
+#include "dashcore/ms_time.h"
 
 namespace wallclock {
 namespace {
@@ -206,7 +207,8 @@ bool setFromPhone(int64_t epochMs, const std::string& tz, const std::string& zon
         return false;
     }
 
-    const bool internetFresh = Source(source.load()) == Source::Internet && millis() - setAtMs.load() < kInternetTrustMs;
+    const bool internetFresh = Source(source.load()) == Source::Internet &&
+                               !dash::msElapsed(millis(), setAtMs.load(), kInternetTrustMs);
     if (!timeValid.load() || !internetFresh) {
         const int64_t diff = epochMs - nowEpochMs();
         if (!timeValid.load() || diff > kPhoneToleranceMs || diff < -kPhoneToleranceMs) {
@@ -240,7 +242,7 @@ Status status() {
     s.valid = timeValid.load();
     s.source = Source(source.load());
     s.epochMs = s.valid ? nowEpochMs() : 0;
-    s.setAgoS = s.source == Source::None ? 0 : (millis() - setAtMs.load()) / 1000;
+    s.setAgoS = s.source == Source::None ? 0 : dash::msAge(millis(), setAtMs.load()) / 1000;
     xSemaphoreTake(tzMutex, portMAX_DELAY);
     s.tz = tzWanted;
     s.zone = zoneName;

@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "app/app_state.h"
+#include "dashcore/ms_time.h"
 #include "http.h"
 #include "server.h"
 
@@ -59,7 +60,7 @@ esp_err_t getFrames(httpd_req_t* req) {
         o["data"] = hex;
         o["hz"] = serialized(String(e.rateHz, 1));
         o["n"] = e.total;
-        o["age"] = now - e.lastMs;
+        o["age"] = dash::msAge(now, e.lastMs);
     }
     return sendJson(req, doc);
 }

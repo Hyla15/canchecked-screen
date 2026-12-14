@@ -7,6 +7,16 @@ export class ApiError extends Error {
   }
 }
 
+// The fetch options of an API call. Every request that changes something says
+// application/json, also without a body: the dashboard refuses changes of any other type,
+// the kind another website could send through this browser (docs/web-api.md, Security).
+export function requestInit(method, body, signal) {
+  const init = { method, signal, cache: 'no-store', headers: {} };
+  if (method !== 'GET' && method !== 'HEAD') init.headers['Content-Type'] = 'application/json';
+  if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body);
+  return init;
+}
+
 // Calls the API. Throws ApiError with the dashboard's own message when it answers with an
 // error, or a "not reachable" message when it does not answer at all.
 export async function api(method, path, body, { timeout = 8000 } = {}) {
@@ -14,12 +24,7 @@ export async function api(method, path, body, { timeout = 8000 } = {}) {
   const timer = setTimeout(() => ctrl.abort(), timeout);
   let res;
   try {
-    const init = { method, signal: ctrl.signal, cache: 'no-store', headers: {} };
-    if (body !== undefined) {
-      init.headers['Content-Type'] = 'application/json';
-      init.body = typeof body === 'string' ? body : JSON.stringify(body);
-    }
-    res = await fetch(path, init);
+    res = await fetch(path, requestInit(method, body, ctrl.signal));
   } catch (e) {
     throw new ApiError('The dashboard is not reachable. Check the Wi-Fi connection.', 0);
   } finally {
@@ -77,6 +82,30 @@ export async function download(path, { as = 'bytes', timeout = 20000 } = {}) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Calls `fn` (async) every `ms`, counted from the end of the previous call, until the
+// returned function is called (also from inside `fn`). Unlike setInterval, requests never
+// pile up on a slow link: each one waiting there holds a connection to the dashboard, and
+// it has only a few. Errors are `fn`'s own business; a throw does not stop the polling.
+export function repeat(fn, ms, { now = false } = {}) {
+  let stopped = false;
+  let timer = null;
+  const run = async () => {
+    timer = null;
+    try {
+      await fn();
+    } catch (e) {
+      // fn reports its own errors
+    }
+    if (!stopped) timer = setTimeout(run, ms);
+  };
+  if (now) run();
+  else timer = setTimeout(run, ms);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
 }
 
 // Waits until the dashboard answers again (after a restart).

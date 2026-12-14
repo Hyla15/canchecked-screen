@@ -11,6 +11,7 @@
 #include "app/runtime.h"
 #include "can/bitrate_detect.h"
 #include "can/can_driver.h"
+#include "dashcore/ms_time.h"
 #include "tasks.h"
 
 namespace tasks {
@@ -51,14 +52,7 @@ void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     if (bc.autoBitrate && allowAuto) {
         setState(app::CanState::Detecting);
         bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin);
-        for (size_t i = 0; i < r.probeCount; ++i) {
-            const bitrate::Probe& p = r.probes[i];
-            app::logf("[can] probe %lu kbit/s: %lu frames, %lu errors (bit %lu stuff %lu form %lu ack %lu)",
-                      (unsigned long)(p.bitrate / 1000), (unsigned long)p.frames,
-                      (unsigned long)p.counters.busErrors, (unsigned long)p.counters.bitErrors,
-                      (unsigned long)p.counters.stuffErrors, (unsigned long)p.counters.formErrors,
-                      (unsigned long)p.counters.ackErrors);
-        }
+        for (size_t i = 0; i < r.probeCount; ++i) app::logf("[can] probe %s", bitrate::describe(r.probes[i]).c_str());
         if (r.found) {
             // Clean frames mean another node ACKs at this bitrate: normal mode is safe.
             rate = r.bitrate;
@@ -157,7 +151,7 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
         return;
     }
 
-    if (now - bc.windowStartMs < kWatchdogWindowMs) return;
+    if (!dash::msElapsed(now, bc.windowStartMs, kWatchdogWindowMs)) return;
     const CanDriver::Counters c = d.counters();
     const uint32_t frames = c.rxFrames - bc.windowFrames;
     const uint32_t errors = c.busErrors - bc.windowErrors;
@@ -184,7 +178,7 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
                       (unsigned long)(d.bitrate() / 1000));
             bc.forcedListenOnly = false;
             startBus(d, bc, /*allowAuto=*/false);
-        } else if (bc.autoBitrate && now - bc.lastRedetectMs >= kRedetectIntervalMs) {
+        } else if (bc.autoBitrate && dash::msElapsed(now, bc.lastRedetectMs, kRedetectIntervalMs)) {
             bc.lastRedetectMs = now;
             startBus(d, bc, /*allowAuto=*/true);
             if (d.running() && d.listenOnly() && !app::getConfig().can.listenOnly) {
@@ -243,11 +237,11 @@ void canTask(void*) {
         }
 
         const uint32_t now = millis();
-        if (demo && now - lastDemo >= 20) {
+        if (demo && dash::msElapsed(now, lastDemo, 20)) {
             lastDemo = now;
             updateDemo(*rt, now);
         }
-        if (now - lastTick >= 100) {
+        if (dash::msElapsed(now, lastTick, 100)) {
             lastTick = now;
             if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
                 app::frameStats.tick(now);

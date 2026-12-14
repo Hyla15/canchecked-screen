@@ -1,0 +1,373 @@
+// The Display tab's "Background and colours" card: the theme colours of every page and each
+// page's background (colour, picture or GIF, and an animal), with "Still while driving". It also
+// keeps the background behind the page previews (`backdrop`), so the page editor and this card
+// show the same picture and animal.
+
+import { api } from '../api.js';
+import { screenOf } from '../model/startup_upload.js';
+import { createPictureUpload, kb } from './picture_upload.js';
+import { screenPreview } from './screen_svg.js';
+import {
+  createBackgroundView, forgetBackgroundFile, loadBackgroundFile, previewCar,
+} from './background_view.js';
+import { carMood } from '../model/critters.js';
+import {
+  ANIMALS as CRITTER_ANIMALS, ANIMAL_SIZES, BACKGROUND_FILES, BACKGROUND_TYPES, MAX_DARKEN,
+  normalizeBackground, storedBackground, usesFile,
+} from '../model/background.js';
+import { ask, field, h, replace, segmented, switchRow } from '../ui.js';
+import { DEFAULT_THEME, canonical, clone, themeOf } from '../model/screen.js';
+
+const BG_GIF_MS = 20000;  // a background GIF runs at most this long before it loops
+const STILL = { enabled: false, speed: 10, rpm: 2500 };  // "Still while driving", as the firmware
+// What the animals do when asked ("Try it"), per animal.
+const TRIES = {
+  raccoon: [['bin', 'Rubbish bin'], ['steal', 'Steal']],
+  cat: [['butterfly', 'Butterfly'], ['laser', 'Laser dot'], ['roll', 'Roll over'], ['sleep', 'Sleep']],
+  monkey: [['banana', 'Banana'], ['flip', 'Somersault'], ['scratch', 'Scratch']],
+};
+// The theme colours shown under "Background and colours". The needle colour of the theme is
+// not among them: a needle's colour is part of the gauge's look (the item panel of "Your own"),
+// where Classic starts from the theme's needle colour.
+const THEME_FIELDS = [
+  ['background', 'Background'], ['value', 'Numbers'], ['label', 'Labels'], ['unit', 'Units'], ['bar', 'Bars'],
+];
+
+export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
+  const el = h('details', { class: 'card' });
+
+  const backdrops = new Map();  // page index -> its background in the previews
+  const bgVersions = new Map(); // background file id -> uploads in this visit (the previews fetch it again)
+  let bgFiles = null;           // GET /api/background, or a promise of it
+  const bgPick = createPictureUpload(() => keepPlace(render));  // a picture or GIF for a page background
+  let bgView = null;            // the background preview in "Background and colours"
+
+  // What a background view shows for page `index`, the animal finding room between `occupied`.
+  function backgroundSpec(index, occupied) {
+    const page = st.draft && st.draft.pages[index];
+    const b = normalizeBackground(page && page.background);
+    return {
+      screen: screenInfo(), background: page && page.background, occupied,
+      theme: themeOf(st.draft), version: bgVersions.get(b.file) || 0,
+    };
+  }
+
+  // The background of page `index` behind its preview: colour, picture or GIF and the animal,
+  // which looks for room between the `occupied` rectangles (screen pixels).
+  function backdrop(index, occupied) {
+    let view = backdrops.get(index);
+    if (!view) {
+      view = createBackgroundView();
+      backdrops.set(index, view);
+    }
+    if (occupied) view.occupied = occupied;
+    else occupied = view.occupied || [];
+    view.set(backgroundSpec(index, occupied));
+    if (bgView && st.bgPage === index) setBgView();  // the animal there finds room between the same values
+    return view.el;
+  }
+
+  function loadBgFiles(force = false) {
+    if (!bgFiles || force) {
+      bgFiles = api('GET', '/api/background').then((r) => {
+        bgFiles = r;
+        keepPlace(render);
+        return r;
+      }, () => {
+        bgFiles = { max: BACKGROUND_FILES.length, files: [], error: true };
+        keepPlace(render);
+      });
+    }
+    return bgFiles;
+  }
+
+  // The file ids other pages use (in the draft and as saved), not counting page `index`.
+  function filesInUse(index) {
+    const used = new Set();
+    for (const cfg of [st.draft, st.base]) {
+      (cfg && cfg.pages || []).forEach((p, j) => {
+        if (cfg === st.draft && j === index) return;
+        const b = normalizeBackground(p.background);
+        if (usesFile(b)) used.add(b.file);
+      });
+    }
+    return used;
+  }
+
+  // Where an upload for page `index` goes: its own file when no other page uses it, else a free
+  // place (an empty one first), else null.
+  function uploadTarget(index) {
+    const used = filesInUse(index);
+    const mine = normalizeBackground(st.draft.pages[index].background).file;
+    if (mine && !used.has(mine)) return mine;
+    const there = new Set(((bgFiles && bgFiles.files) || []).map((f) => f.id));
+    return BACKGROUND_FILES.find((id) => !used.has(id) && !there.has(id))
+      || BACKGROUND_FILES.find((id) => !used.has(id)) || null;
+  }
+
+  // Changes the background of page `index`. `live`: while a slider moves (the previews follow,
+  // the rest is redrawn when it lets go).
+  function setBackground(index, next, live = false) {
+    const page = st.draft.pages[index];
+    if (!page) return;
+    const stored = storedBackground({ ...normalizeBackground(page.background), ...next });
+    if (stored) page.background = stored;
+    else delete page.background;
+    if (live) {
+      showBackground(index);
+      return;
+    }
+    changed({ pages: false, editor: false, look: true });
+    showBackground(index);
+  }
+
+  // The previews of page `index` (the page editor's and the one in "Background and colours")
+  // show its background as it is in the draft now.
+  function showBackground(index) {
+    if (backdrops.has(index)) backdrop(index);
+    if (bgView && st.bgPage === index) setBgView();
+  }
+
+  // The preview in "Background and colours": the page's background with its values' room.
+  function setBgView() {
+    const other = backdrops.get(st.bgPage);
+    bgView.set(backgroundSpec(st.bgPage, (other && other.occupied) || []));
+  }
+
+  // Everything about the background of one page: colour, picture or GIF, and the animal.
+  function backgroundParts(index) {
+    const d = st.draft;
+    const page = d.pages[index];
+    const b = normalizeBackground(page.background);
+    if (!bgView) bgView = createBackgroundView();
+    setBgView();
+    const parts = [];
+    if (d.pages.length > 1) {
+      parts.push(h('div', { 'data-keep': 'bg-page' }, field('Page', segmented(
+        d.pages.map((_, j) => ({ value: j, label: `Page ${j + 1}` })), index,
+        (j) => { st.bgPage = j; bgPick.clear(); keepPlace(render); }, { wrap: true }))));
+    }
+    parts.push(h('div', { class: 'bg-preview' },
+      h('div', { class: 'page-preview screen-stack' }, bgView.el, screenPreview(screenInfo()))));
+    // Right under the preview, so what the animal does can be seen.
+    if (b.animal) {
+      parts.push(h('div', { class: 'row wrap-row bg-try', 'data-keep': 'bg-try' }, h('span', { class: 'small muted' }, 'Try it:'),
+        TRIES[b.animal].map(([joke, label]) => h('button', { type: 'button', class: 'small', onclick: () => bgView.joke(joke) }, label)),
+        h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 800 }) }, 'Idling'),
+        h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 7000 }) }, 'High RPM'),
+        h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 7000, flash: true }) }, 'Shift lights')));
+    }
+    parts.push(h('div', { 'data-keep': 'bg-type' }, field('Background', segmented(BACKGROUND_TYPES, b.type,
+      (type) => { bgPick.clear(); setBackground(index, { type }); }, { wrap: true }))));
+    if (b.type === 'theme') {
+      parts.push(h('p', { class: 'small muted' }, 'The page shows the background colour above.'));
+    } else {
+      parts.push(...fileParts(index, b));
+    }
+    const sizeLabel = h('span', null, `Size: ${ANIMAL_SIZES[b.animalSize - 1]}`);
+    const size = h('input', {
+      type: 'range', min: 1, max: ANIMAL_SIZES.length, step: 1, value: String(b.animalSize), 'aria-label': 'Animal size',
+      oninput: () => {
+        sizeLabel.textContent = `Size: ${ANIMAL_SIZES[Number(size.value) - 1]}`;
+        setBackground(index, { animalSize: Number(size.value) }, true);
+      },
+      onchange: () => setBackground(index, { animalSize: Number(size.value) }),
+    });
+    parts.push(h('div', { 'data-keep': 'bg-animal' }, field('Animal', segmented(CRITTER_ANIMALS, b.animal,
+      (animal) => setBackground(index, { animal }), { wrap: true }))));
+    if (b.animal) {
+      parts.push(h('label', { class: 'field', 'data-keep': 'bg-size' }, sizeLabel, size,
+        h('div', { class: 'row between small muted' }, h('span', null, ANIMAL_SIZES[0]), h('span', null, ANIMAL_SIZES[ANIMAL_SIZES.length - 1]))));
+    }
+    parts.push(h('p', { class: 'small muted' }, b.animal
+      ? 'It walks between your values and now and then does something funny; behind a value it goes under it. It dozes when the engine is off or idling, holds on at high RPM and is startled by the shift lights. The values come first: when the screen is busy the animal skips a step, the needle never does.'
+      : 'A raccoon, cat or monkey from the startup screen can live on this page.'));
+    const same = d.pages.every((p) => canonical(p.background || null) === canonical(page.background || null));
+    if (d.pages.length > 1) {
+      parts.push(h('div', { class: 'row' }, h('button', {
+        type: 'button', class: 'small', disabled: same,
+        onclick: () => {
+          for (const p of d.pages) {
+            if (page.background) p.background = clone(page.background);
+            else delete p.background;
+          }
+          changed({ pages: false, editor: true, look: true });
+          toast('Every page has this background now.', 'ok');
+        },
+      }, 'Use this background on every page')));
+    }
+    return parts;
+  }
+
+  // "Still while driving": for every page, shown when a page has something that moves.
+  function stillParts() {
+    const d = st.draft;
+    const moves = d.pages.some((p) => {
+      const b = normalizeBackground(p.background);
+      return b.animal || (b.type === 'gif' && b.file);
+    });
+    if (!moves) return [];
+    const still = { ...STILL, ...(d.stillWhileDriving || {}) };
+    const setStill = (next) => {
+      const v = { ...still, ...next };
+      if (v.enabled === STILL.enabled && v.speed === STILL.speed && v.rpm === STILL.rpm) delete d.stillWhileDriving;
+      else d.stillWhileDriving = v;
+      changed({ pages: false, editor: false, look: true });
+    };
+    const parts = [h('h3', null, 'While driving'),
+      h('div', { 'data-keep': 'bg-still' }, switchRow('Still while driving', still.enabled, (on) => setStill({ enabled: on }),
+        'For every page: above this speed the background stops moving (above this RPM when there is no speed).'))];
+    if (still.enabled) {
+      const num = (label, value, max, k) => {
+        const input = h('input', {
+          type: 'number', inputMode: 'numeric', min: 0, max, step: 1, value: String(value),
+          onchange: () => {
+            const v = Math.round(Number(input.value));
+            if (Number.isFinite(v)) setStill({ [k]: Math.max(0, Math.min(max, v)) });
+            else input.value = String(value);
+          },
+        });
+        return field(label, input);
+      };
+      parts.push(h('div', { class: 'grid2' }, num('Speed (km/h)', still.speed, 300, 'speed'), num('RPM', still.rpm, 20000, 'rpm')));
+    }
+    return parts;
+  }
+
+  let moodTimer = 0;
+  function tryMood(input) {
+    const mood = { rpm: input.rpm, speed: null, flash: !!input.flash };
+    previewCar(carMood(mood));
+    clearTimeout(moodTimer);
+    moodTimer = setTimeout(() => previewCar(null), 6000);
+  }
+
+  // The picture or GIF of page `i`: what is on the dashboard, upload a new one, darken.
+  function fileParts(i, b) {
+    const gif = b.type === 'gif';
+    const parts = [];
+    const files = bgFiles && !bgFiles.then ? bgFiles : null;
+    if (!files) loadBgFiles();
+    const u = bgPick.state && bgPick.state.page === i && bgPick.state.gif === gif ? bgPick.state : null;
+    const screen = screenOf(st.device);
+    const pickInput = h('input', {
+      type: 'file', accept: gif ? '.gif,image/gif' : 'image/*', hidden: true,
+      onchange: () => {
+        if (!pickInput.files[0]) return;
+        bgPick.choose(pickInput.files[0], { screen, fit: 'fill', maxMs: BG_GIF_MS, still: !gif, tag: { page: i, gif } });
+      },
+    });
+    if (u) {
+      parts.push(...bgPick.view(screen, () => uploadBackground(i)));
+    } else {
+      const list = files ? files.files.filter((f) => (gif ? f.frames > 1 : f.frames === 1) || f.id === b.file) : [];
+      const used = filesInUse(-1);
+      if (files && files.error) parts.push(h('p', { class: 'small warn-text' }, 'The pictures on the dashboard could not be listed.'));
+      if (list.length) {
+        parts.push(h('div', { class: 'bg-files', 'data-keep': 'bg-files' }, list.map((f) => bgFileTile(i, f, f.id === b.file, used.has(f.id)))));
+      }
+      parts.push(h('div', { class: 'row', 'data-keep': 'bg-choose' },
+        h('button', { type: 'button', onclick: () => pickInput.click() }, gif ? 'Choose a GIF' : 'Choose a picture'), pickInput),
+      h('p', { class: 'small muted' }, files
+        ? `${gif ? 'An animated GIF from your phone loops on the screen, as fast as the dashboard can: behind gauges a GIF that changes all over plays slowly, less than a frame a second (one where a small part moves, or a picture with an animal, runs more smoothly).' : 'A photo or logo from your phone.'} It is made to fit here, then uploaded; ${files.files.length} of ${files.max} places on the dashboard are used${files.free !== undefined ? `, ${kb(files.free)} free` : ''}. Pages can share one.`
+        : 'Looking on the dashboard…'));
+    }
+    if (usesFile(b) || u) {
+      const label = h('span', null, `Darken: ${b.darken} %`);
+      const darken = h('input', {
+        type: 'range', min: 0, max: MAX_DARKEN, step: 5, value: String(b.darken), 'aria-label': 'Darken',
+        oninput: () => {
+          label.textContent = `Darken: ${darken.value} %`;
+          setBackground(i, { darken: Number(darken.value) }, true);  // the previews follow at once
+        },
+        onchange: () => setBackground(i, { darken: Number(darken.value) }),
+      });
+      parts.push(h('label', { class: 'field', 'data-keep': 'bg-darken' }, label, darken));
+    }
+    parts.push(h('div', { class: 'banner banner-warn small' },
+      'An AMOLED screen can burn in: a still, bright picture leaves a shadow after many hours. Darken it, keep Pixel shift on (under Screen), or choose a dark picture.'));
+    return parts;
+  }
+
+  function bgFileTile(i, f, on, inUse) {
+    const pic = h('canvas', { class: 'bg-thumb', width: 64, height: 64, 'aria-hidden': 'true' });
+    loadBackgroundFile(f.id, bgVersions.get(f.id) || 0).then((p) => {
+      const c = pic.getContext('2d');
+      c.imageSmoothingEnabled = false;
+      const k = Math.min(64 / p.width, 64 / p.height);
+      c.drawImage(p.frames[0], (64 - p.width * k) / 2, (64 - p.height * k) / 2, p.width * k, p.height * k);
+    }).catch(() => {});
+    return h('div', { class: `bg-file${on ? ' on' : ''}` },
+      h('button', { type: 'button', class: 'bg-pick', 'aria-pressed': String(on), onclick: () => setBackground(i, { file: f.id }) },
+        pic, h('span', { class: 'small' }, f.frames > 1 ? `GIF ${f.id}` : `Picture ${f.id}`)),
+      !on && !inUse ? h('button', { type: 'button', class: 'ghost small', onclick: () => removeBackground(f.id) }, 'Remove') : null);
+  }
+
+  async function removeBackground(id) {
+    const yes = await ask({ title: 'Remove this picture?', body: 'No page uses it. It is deleted from the dashboard.', ok: 'Remove', danger: true });
+    if (!yes) return;
+    try {
+      await api('DELETE', `/api/background/${id}`);
+    } catch (e) {
+      toast(e.message, 'bad');
+      return;
+    }
+    forgetBackgroundFile(id);
+    bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
+    await loadBgFiles(true);
+    showBackground(st.bgPage);
+  }
+
+  async function uploadBackground(index) {
+    await loadBgFiles();
+    const id = uploadTarget(bgPick.state.page);
+    if (!id) {
+      bgPick.fail(`All ${BACKGROUND_FILES.length} places for pictures are used by other pages. Give a page another background first, or let pages share a picture.`);
+      return;
+    }
+    if (!(await bgPick.send(`/api/background/${id}`))) return;
+    forgetBackgroundFile(id);
+    bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
+    await loadBgFiles(true);
+    setBackground(index, { file: id });
+    toast('Uploaded. Save to show it on the screen.', 'ok');
+  }
+
+  // "Background and colours": the colours of every page, and each page's background.
+  let drawnFor = '';  // backgroundsKey() when the card was drawn
+  function backgroundsKey() {
+    return st.draft.pages.map((p) => canonical(p.background || null)).join('|');
+  }
+
+  function render() {
+    const d = st.draft;
+    const open = el.open;
+    drawnFor = backgroundsKey();
+    const theme = themeOf(d);
+    st.bgPage = Math.max(0, Math.min(st.bgPage, d.pages.length - 1));
+    const colorInputs = THEME_FIELDS.map(([key, label]) => {
+      const input = h('input', {
+        type: 'color', value: theme[key].toLowerCase(), 'aria-label': label,
+        oninput: () => {
+          d.theme = { ...theme, ...(d.theme || {}), [key]: input.value.toUpperCase() };
+          changed({ pages: false, editor: false });
+          if (key === 'background') showBackground(st.bgPage);
+        },
+      });
+      return h('label', { class: 'row', style: { gap: '8px' } }, input, h('span', null, label));
+    });
+    replace(el,
+      h('summary', null, 'Background and colours'),
+      h('div', { class: 'stack' },
+        h('h3', null, 'Colours'),
+        h('p', { class: 'small muted' }, 'For every page: the background and the numbers, labels, units and bars of the values. Gauges have their colours in their look: tap a gauge on a "Your own" page.'),
+        h('div', { class: 'row', style: { gap: '14px' } }, colorInputs),
+        h('div', { class: 'row', 'data-keep': 'theme-reset' }, h('button', { class: 'small', onclick: () => { d.theme = { ...DEFAULT_THEME, needle: theme.needle }; changed({ pages: false, editor: true, look: true }); } }, 'Default colours')),
+        h('h3', null, 'Page background'),
+        ...backgroundParts(st.bgPage),
+        ...stillParts()));
+    el.open = open;
+  }
+
+  return { el, render, backdrop, stale: () => backgroundsKey() !== drawnFor };
+}

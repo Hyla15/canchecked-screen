@@ -42,6 +42,9 @@ constexpr size_t kBootAnimHeaderBytes = 16;
 constexpr uint16_t kBootAnimMaxSide = 1024;
 constexpr uint16_t kBootAnimMaxFrames = 255;
 constexpr uint16_t kBootAnimMaxPalette = 256;
+// An uploaded animation (your own startup picture, a page background), as the web page's
+// MAX_UPLOAD_BYTES (web/js/model/startup_upload.js).
+constexpr uint32_t kMaxUploadedAnimBytes = 1048576;
 
 struct BootAnim {
     const uint8_t* data = nullptr;  // the whole file; must outlive this
@@ -67,5 +70,11 @@ bool decodeBootAnimFrame(const BootAnim& anim, uint16_t index, BootAnimRun run, 
 // Decodes every frame (for an uploaded file, before it is stored). False with `err` when one
 // is broken.
 bool checkBootAnimFrames(const BootAnim& anim, std::string& err);
+
+// Checks an uploaded animation completely before it is stored: its size, the format, every
+// frame, and that it fits on a screen of `screenW` x `screenH` (logical, after rotation).
+// False with `err` ("larger than the screen (466 x 466)") otherwise.
+bool checkUploadedAnim(const uint8_t* data, size_t size, int screenW, int screenH, BootAnim& anim,
+                       std::string& err);
 
 }  // namespace dash

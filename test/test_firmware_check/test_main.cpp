@@ -194,6 +194,48 @@ void test_parse_release_problems() {
     TEST_ASSERT_TRUE(r.notes.size() <= dash::kMaxReleaseNotes + 3);
 }
 
+void test_parse_content_range() {
+    uint64_t first = 0, last = 0, total = 0;
+    TEST_ASSERT_TRUE(dash::parseContentRange("bytes 1000-1999/2000", first, last, total));
+    TEST_ASSERT_EQUAL_UINT64(1000, first);
+    TEST_ASSERT_EQUAL_UINT64(1999, last);
+    TEST_ASSERT_EQUAL_UINT64(2000, total);
+    TEST_ASSERT_TRUE(dash::parseContentRange("  Bytes 0-0/1 ", first, last, total));
+    TEST_ASSERT_EQUAL_UINT64(0, first);
+    TEST_ASSERT_EQUAL_UINT64(1, total);
+    TEST_ASSERT_FALSE(dash::parseContentRange("", first, last, total));
+    TEST_ASSERT_FALSE(dash::parseContentRange("bytes 0-99/*", first, last, total));     // no total
+    TEST_ASSERT_FALSE(dash::parseContentRange("bytes */2000", first, last, total));     // a 416 answer
+    TEST_ASSERT_FALSE(dash::parseContentRange("bytes 5-4/10", first, last, total));     // backwards
+    TEST_ASSERT_FALSE(dash::parseContentRange("bytes 0-10/10", first, last, total));    // past the end
+    TEST_ASSERT_FALSE(dash::parseContentRange("bytes 0-9/10x", first, last, total));
+    TEST_ASSERT_FALSE(dash::parseContentRange("bytes0-9/10", first, last, total));
+    TEST_ASSERT_FALSE(dash::parseContentRange("items 0-9/10", first, last, total));
+    TEST_ASSERT_FALSE(dash::parseContentRange("bytes 0-9/99999999999999999999999", first, last, total));
+}
+
+void test_resume_skip() {
+    const uint64_t total = 1988512;
+    // The first request: the whole file.
+    TEST_ASSERT_EQUAL_INT64(0, dash::resumeSkip(200, int64_t(total), "", 0, total));
+    TEST_ASSERT_EQUAL_INT64(0, dash::resumeSkip(200, 0, "", 0, total));  // length unknown
+    TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(200, 1000, "", 0, total));  // another file
+    // The rest from 733184 on, as GitHub's download server answers.
+    TEST_ASSERT_EQUAL_INT64(0, dash::resumeSkip(206, int64_t(total - 733184), "bytes 733184-1988511/1988512", 733184, total));
+    TEST_ASSERT_EQUAL_INT64(0, dash::resumeSkip(206, 0, "bytes 733184-1988511/1988512", 733184, total));
+    // A server that ignores Range sends everything again: skip what is already here.
+    TEST_ASSERT_EQUAL_INT64(733184, dash::resumeSkip(200, int64_t(total), "", 733184, total));
+    // Another part, another size or no Content-Range: unusable.
+    TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(206, -1, "bytes 0-1988511/1988512", 733184, total));
+    TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(206, -1, "bytes 733184-1000000/1988512", 733184, total));
+    TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(206, -1, "bytes 733184-1988512/1988513", 733184, total));
+    TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(206, 5, "bytes 733184-1988511/1988512", 733184, total));
+    TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(206, -1, "", 733184, total));
+    TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(416, -1, "bytes */1988512", 733184, total));
+    TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(404, -1, "", 0, total));
+    TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(200, int64_t(total), "", total, total));  // nothing left
+}
+
 void test_firmware_proven_only_after_the_wait() {
     const uint32_t wait = 8000;
     TEST_ASSERT_FALSE(firmwareProven(5000, 0, wait));          // web server not started
@@ -219,6 +261,8 @@ int main(int, char**) {
     RUN_TEST(test_compare_versions);
     RUN_TEST(test_parse_release);
     RUN_TEST(test_parse_release_problems);
+    RUN_TEST(test_parse_content_range);
+    RUN_TEST(test_resume_skip);
     RUN_TEST(test_firmware_proven_only_after_the_wait);
     return UNITY_END();
 }

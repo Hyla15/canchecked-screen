@@ -3,16 +3,15 @@
 // rotation.
 
 #include <Arduino.h>
-#include <LittleFS.h>
-#include <esp_heap_caps.h>
 
-#include <memory>
 #include <string>
 #include <vector>
 
+#include "animation_upload.h"
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "dashcore/channels.h"
+#include "dashcore/gauge.h"
 #include "dashcore/layout.h"
 #include "dashcore/nav.h"
 #include "dashcore/shift_light.h"
@@ -21,6 +20,7 @@
 #include "input/nav_input.h"
 #include "server.h"
 #include "storage/fs_util.h"
+#include "storage/profile_store.h"
 
 namespace web {
 namespace {
@@ -69,16 +69,6 @@ void putShiftLights(JsonDocument& doc, const dash::ScreenConfig& cfg, const dash
 }
 
 // The layout used for a page: the configured one, or the first that fits (as the screen does).
-const dash::Layout* layoutFor(const std::string& id, const dash::Viewport& vp, bool& fallback) {
-    const dash::Layout* l = dash::LayoutRegistry::find(id);
-    fallback = l == nullptr || !l->supports(vp);
-    if (fallback) {
-        const auto ok = dash::LayoutRegistry::compatible(vp);
-        l = ok.empty() ? nullptr : ok.front();
-    }
-    return l;
-}
-
 esp_err_t getCatalog(httpd_req_t* req) {
     const auto rt = app::runtime();
     JsonDocument doc;
@@ -109,6 +99,9 @@ esp_err_t getCatalog(httpd_req_t* req) {
             o["min"] = e.rangeMin;
             o["max"] = e.rangeMax;
         }
+        const dash::GaugeScale scale = dash::defaultGaugeScale(e);  // before display.json's overrides
+        o["gaugeMin"] = scale.min;
+        o["gaugeMax"] = scale.max;
         if (!e.signal.signal.empty()) {  // lets the page find bit names in signals.json
             o["msg"] = e.signal.msg;
             o["ext"] = e.signal.ext;
@@ -132,22 +125,8 @@ esp_err_t getCatalog(httpd_req_t* req) {
 // signals.json of the active profile, streamed as it is (the browser lists free signals).
 esp_err_t getSignals(httpd_req_t* req) {
     const auto rt = app::runtime();
-    const std::string path = "/profiles/" + rt->profile.meta.id + "/signals.json";
-    File f = LittleFS.open(path.c_str(), "r");
-    if (!f || f.isDirectory()) return sendError(req, "404 Not Found", "The profile has no signal list.");
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    char buf[1024];
-    for (;;) {
-        const size_t n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof buf);
-        if (n == 0) break;
-        if (httpd_resp_send_chunk(req, buf, n) != ESP_OK) {
-            f.close();
-            return ESP_FAIL;
-        }
-    }
-    f.close();
-    return httpd_resp_send_chunk(req, nullptr, 0);
+    return sendFile(req, profiles::filePath(rt->profile.meta.id, "signals.json").c_str(), "application/json",
+                    "The profile has no signal list.");
 }
 
 esp_err_t getScreen(httpd_req_t* req) {
@@ -162,15 +141,23 @@ esp_err_t getScreen(httpd_req_t* req) {
     return sendJson(req, doc);
 }
 
-esp_err_t putScreen(httpd_req_t* req) {
+// The body as a display.json. On failure an error response has been sent.
+bool readScreenConfig(httpd_req_t* req, dash::ScreenConfig& cfg, std::vector<std::string>& warnings) {
     std::string body;
-    if (!readBody(req, body, kMaxScreenJson)) return ESP_OK;
-    dash::ScreenConfig cfg;
-    std::vector<std::string> warnings;
+    if (!readBody(req, body, kMaxScreenJson)) return false;
     std::string err;
     if (!dash::parseScreenConfig(body.data(), body.size(), cfg, warnings, err)) {
-        return sendError(req, "400 Bad Request", err);
+        sendError(req, "400 Bad Request", err);
+        return false;
     }
+    return true;
+}
+
+esp_err_t putScreen(httpd_req_t* req) {
+    dash::ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    if (!readScreenConfig(req, cfg, warnings)) return ESP_OK;
+    std::string err;
     std::vector<std::string> after;
     if (!app::saveScreen(cfg, err, &after)) return sendError(req, "500 Internal Server Error", err);
     warnings.insert(warnings.end(), after.begin(), after.end());
@@ -208,6 +195,7 @@ JsonDocument customPreview(const dash::PageConfig& page, const dash::ScreenConfi
         o["name"] = "item" + std::to_string(i + 1);
         o["item"] = i;
         o["kind"] = item.big ? "big" : "value";
+        o["style"] = dash::widgetStyleName(item.style);
         if (!rects[i].empty()) putRect(o["rect"].to<JsonObject>(), rects[i]);
         o["key"] = item.key;
         if (assigned[i].slot >= 0) {
@@ -226,14 +214,9 @@ JsonDocument customPreview(const dash::PageConfig& page, const dash::ScreenConfi
 
 // POST /api/preview?page=N, body: a display.json (unsaved edits). Where each value would go.
 esp_err_t postPreview(httpd_req_t* req) {
-    std::string body;
-    if (!readBody(req, body, kMaxScreenJson)) return ESP_OK;
     dash::ScreenConfig cfg;
     std::vector<std::string> warnings;
-    std::string err;
-    if (!dash::parseScreenConfig(body.data(), body.size(), cfg, warnings, err)) {
-        return sendError(req, "400 Bad Request", err);
-    }
+    if (!readScreenConfig(req, cfg, warnings)) return ESP_OK;
     std::string pageText;
     size_t index = cfg.activePage;
     if (queryValue(req, "page", pageText)) index = size_t(strtoul(pageText.c_str(), nullptr, 10));
@@ -244,7 +227,7 @@ esp_err_t postPreview(httpd_req_t* req) {
     const dash::Viewport vp = screenViewport();
     if (page.isCustom()) return sendJson(req, customPreview(page, cfg, vp, *rt));
     bool fallback = false;
-    const dash::Layout* layout = layoutFor(page.layout, vp, fallback);
+    const dash::Layout* layout = dash::LayoutRegistry::forScreen(page.layout, vp, fallback);
     JsonDocument doc;
     putViewport(doc, vp);
     doc["fallback"] = fallback;
@@ -253,16 +236,16 @@ esp_err_t postPreview(httpd_req_t* req) {
     const dash::LayoutMeta& meta = layout->meta();
     doc["layout"] = meta.id;
 
-    const auto assigned = dash::assignValues(meta, page, cfg, rt->profile.catalog);
-    std::vector<bool> used(assigned.size());
-    for (size_t i = 0; i < assigned.size(); ++i) used[i] = assigned[i].slot >= 0;
-    const dash::LayoutPlacement p = layout->arrange(vp, page.settings, used);
+    const dash::PagePlan plan = dash::planPage(*layout, page, cfg, rt->profile.catalog, vp);
+    const std::vector<dash::AssignedValue>& assigned = plan.assigned;
+    const dash::LayoutPlacement& p = plan.placement;
 
     JsonArray slots = doc["slots"].to<JsonArray>();
     for (size_t i = 0; i < meta.slots.size(); ++i) {
         JsonObject o = slots.add<JsonObject>();
         o["name"] = meta.slots[i].name;
         o["kind"] = kindName(meta.slots[i].kind);
+        o["style"] = dash::widgetStyleName(page.styleOf(i));
         if (i < p.slots.size() && !p.slots[i].empty()) putRect(o["rect"].to<JsonObject>(), p.slots[i]);
         if (i < assigned.size() && assigned[i].slot >= 0) {
             const dash::ValueDisplay d = dash::displayFor(assigned[i], cfg, rt->profile.catalog);
@@ -356,90 +339,24 @@ void putDeviceJson(JsonDocument& doc) {
 // A startup animation as the display plays it ("DBA1", see dashcore/boot_anim.h), so the
 // Display tab can show it: /api/startup/raccoon, cat, monkey (built in) or custom (uploaded).
 esp_err_t getStartupAnimation(httpd_req_t* req) {
-    static const char kPrefix[] = "/api/startup/";
-    std::string name = req->uri + sizeof kPrefix - 1;
-    const size_t query = name.find('?');
-    if (query != std::string::npos) name.resize(query);
+    const std::string name = uriTail(req, "/api/startup/");
     dash::StartupAnimation which;
     if (!dash::startupAnimationFromName(name.c_str(), which)) return sendError(req, "404 Not Found", "No such animation.");
     if (which == dash::StartupAnimation::Custom) {
-        File f = LittleFS.open(bootscreen::kCustomPath, "r");
-        if (!f || f.isDirectory()) return sendError(req, "404 Not Found", "No picture has been uploaded.");
-        httpd_resp_set_type(req, "application/octet-stream");
-        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-        std::unique_ptr<char[]> buf(new (std::nothrow) char[4096]);
-        if (!buf) {
-            f.close();
-            return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
-        }
-        for (;;) {
-            const size_t n = f.read(reinterpret_cast<uint8_t*>(buf.get()), 4096);
-            if (n == 0) break;
-            if (httpd_resp_send_chunk(req, buf.get(), n) != ESP_OK) {
-                f.close();
-                return ESP_FAIL;
-            }
-        }
-        f.close();
-        return httpd_resp_send_chunk(req, nullptr, 0);
+        return sendFile(req, bootscreen::kCustomPath, "application/octet-stream", "No picture has been uploaded.");
     }
     size_t size = 0;
     const uint8_t* data = bootscreen::animationData(which, size);
     if (data == nullptr) return sendError(req, "404 Not Found", "No such animation.");
-    httpd_resp_set_type(req, "application/octet-stream");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    return httpd_resp_send(req, reinterpret_cast<const char*>(data), ssize_t(size));
+    return sendBytes(req, data, size);
 }
 
-struct PsramFree {
-    void operator()(uint8_t* p) const { heap_caps_free(p); }
-};
-
 // PUT /api/startup/custom, body: your own startup animation, converted by the Display tab
-// ("DBA1"). Checked completely (every frame, and that it fits the screen) before it replaces
-// the one stored; display.json "startup" then chooses it with "custom".
+// ("DBA1"). Checked completely (animation_upload.h) before it replaces the one stored;
+// display.json "startup" then chooses it with "custom".
 esp_err_t putStartupCustom(httpd_req_t* req) {
-    constexpr size_t kSpareBytes = 64 * 1024;  // kept free on LittleFS for settings and journals
-    constexpr int kMaxRecvTimeouts = 6;        // x recv_wait_timeout (5 s)
-    const size_t len = req->content_len;
-    if (len == 0) return sendError(req, "400 Bad Request", "The file is empty.");
-    if (len > bootscreen::kCustomMaxBytes) {
-        return sendError(req, "413 Payload Too Large", "The animation is larger than 1 MB, too large for the dashboard.");
-    }
-    if (len + kSpareBytes > storage::freeBytes()) {
-        return sendError(req, "507 Insufficient Storage",
-                         "Not enough room on the dashboard (" + std::to_string(storage::freeBytes() / 1024) +
-                             " KB free). Delete a profile you no longer use.");
-    }
-    std::unique_ptr<uint8_t, PsramFree> buf(static_cast<uint8_t*>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM)));
-    if (!buf) return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
-    size_t got = 0;
-    int timeouts = 0;
-    while (got < len) {
-        const int n = httpd_req_recv(req, reinterpret_cast<char*>(buf.get()) + got, len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < kMaxRecvTimeouts) continue;
-        if (n <= 0) return sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
-        timeouts = 0;
-        got += size_t(n);
-    }
-    const dash::Viewport vp = screenViewport();
-    dash::BootAnim anim;
-    std::string err;
-    if (!bootscreen::checkCustom(buf.get(), len, vp.width(), vp.height(), anim, err)) {
-        return sendError(req, "400 Bad Request", "The dashboard cannot play this file: " + err + ".");
-    }
-    if (!storage::writeFileAtomic(bootscreen::kCustomPath, buf.get(), len)) {
-        return sendError(req, "500 Internal Server Error", "The animation could not be saved.");
-    }
-    app::logf("[web] startup picture stored: %ux%u, %u frames, %u bytes", unsigned(anim.width),
-              unsigned(anim.height), unsigned(anim.frameCount), unsigned(len));
     JsonDocument doc;
-    doc["ok"] = true;
-    doc["size"] = len;
-    doc["width"] = anim.width;
-    doc["height"] = anim.height;
-    doc["frames"] = anim.frameCount;
-    doc["frameMs"] = anim.frameMs;
+    if (!storeAnimation(req, bootscreen::kCustomPath, "animation", "startup picture", doc)) return ESP_OK;
     return sendJson(req, doc);
 }
 

@@ -11,38 +11,15 @@
 #include <string>
 #include <vector>
 
+#include "../support/repo_file.h"
 #include "dashcore/decoder.h"
 #include "dashcore/encoder.h"
 #include "dashcore/json_number.h"
 
 using namespace dash;
+using testsupport::readRepoFile;
 
 namespace {
-
-std::string dirOf(const std::string& path) {
-    size_t p = path.find_last_of("/\\");
-    return p == std::string::npos ? std::string(".") : path.substr(0, p);
-}
-
-// Reads a file relative to the repository root, whatever the working directory is.
-std::string readRepoFile(const char* rel) {
-    const std::string here = dirOf(__FILE__);
-    const std::string candidates[] = {rel, std::string("../") + rel, std::string("../../") + rel,
-                                      here + "/../../" + rel};
-    for (const std::string& path : candidates) {
-        FILE* f = std::fopen(path.c_str(), "rb");
-        if (f == nullptr) continue;
-        std::string out;
-        char buf[4096];
-        size_t n;
-        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
-        std::fclose(f);
-        return out;
-    }
-    std::string msg = std::string("cannot open ") + rel;
-    TEST_FAIL_MESSAGE(msg.c_str());
-    return {};
-}
 
 std::vector<uint8_t> hexToBytes(const char* hex) {
     std::vector<uint8_t> out;

@@ -8,7 +8,9 @@
 #include <vector>
 
 #include <dashcore/alerts.h>
+#include <dashcore/background.h>
 #include <dashcore/custom_layout.h>
+#include <dashcore/gauge_design.h>
 #include <dashcore/layout.h>
 #include <dashcore/nav.h>
 #include <dashcore/screen_config.h>
@@ -70,13 +72,7 @@ ValueCatalog catalogWith(const std::vector<Channel>& channels) {
         CatalogEntry e;
         e.source = ValueSource::ofChannel(ch);
         e.available = true;
-        const ChannelInfo& info = channelInfo(ch);
-        e.label = info.label;
-        e.unit = info.unit;
-        e.decimals = info.decimals;
-        e.hasRange = true;
-        e.rangeMin = info.plausibleMin;
-        e.rangeMax = info.plausibleMax;
+        describeChannel(e, ch);
         c.mutableEntries().push_back(e);
     }
     return c;
@@ -88,6 +84,12 @@ const std::vector<Channel> kMe442Channels = {
     Channel::OilTemp, Channel::FuelPress, Channel::Egt1, Channel::Gear,   Channel::Speed,
     Channel::ProtectionFlags,
 };
+
+size_t countOf(const std::string& text, const std::string& what) {
+    size_t n = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+    return n;
+}
 
 std::vector<std::string> assignedKeys(const std::vector<AssignedValue>& a, const ValueCatalog& c) {
     std::vector<std::string> out;
@@ -109,6 +111,16 @@ void test_registry_has_both_layouts() {
     TEST_ASSERT_NULL(LayoutRegistry::find("nope"));
     TEST_ASSERT_EQUAL(2, LayoutRegistry::compatible(Viewport(466, 466, true)).size());
     TEST_ASSERT_EQUAL(0, LayoutRegistry::compatible(Viewport(128, 64, false)).size());
+
+    // A page's layout on a screen: its own, else the first that fits.
+    bool fallback = true;
+    TEST_ASSERT_EQUAL_PTR(LayoutRegistry::find("grid6"), LayoutRegistry::forScreen("grid6", Viewport(466, 466, true), fallback));
+    TEST_ASSERT_FALSE(fallback);
+    TEST_ASSERT_EQUAL_PTR(LayoutRegistry::compatible(Viewport(466, 466, true)).front(),
+                          LayoutRegistry::forScreen("nope", Viewport(466, 466, true), fallback));
+    TEST_ASSERT_TRUE(fallback);
+    TEST_ASSERT_NULL(LayoutRegistry::forScreen("grid6", Viewport(128, 64, false), fallback));
+    TEST_ASSERT_TRUE(fallback);
 }
 
 // Every layout on every screen with every combination of used slots: used slots get a
@@ -416,6 +428,79 @@ void test_screen_config_new_fields_tolerant() {
     TEST_ASSERT_EQUAL(3, warnings.size());  // two colours, too many pages
 }
 
+// Gauges: a style per layout slot (kept per layout when switching), per custom item, a
+// scale per value and the needle colour; all optional, and missing means as before.
+void test_styles_scales_needle_round_trip() {
+    ScreenConfig cfg = defaultScreenConfig();
+    cfg.pages[0].styles = {WidgetStyle::Both, WidgetStyle::Number, WidgetStyle::Gauge, WidgetStyle::Number};
+    cfg.values[0].hasGaugeMax = true;
+    cfg.values[0].gaugeMax = 9000;
+    cfg.values[1].hasGaugeMin = true;
+    cfg.values[1].gaugeMin = 50;
+    cfg.theme.needle = 0x00FF00;
+
+    const std::string text = serializeScreenConfig(cfg);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, text.find(R"("both",)"));
+    ScreenConfig back;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(text.data(), text.size(), back, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(0, warnings.size());
+    TEST_ASSERT_EQUAL(3, back.pages[0].styles.size());  // the trailing number is left out
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(0) == WidgetStyle::Both);
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(1) == WidgetStyle::Number);
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(2) == WidgetStyle::Gauge);
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(7) == WidgetStyle::Number);
+    TEST_ASSERT_TRUE(back.pages[1].styles.empty());
+    TEST_ASSERT_TRUE(back.values[0].hasGaugeMax);
+    TEST_ASSERT_FALSE(back.values[0].hasGaugeMin);
+    TEST_ASSERT_EQUAL_FLOAT(9000, back.values[0].gaugeMax);
+    TEST_ASSERT_EQUAL_FLOAT(50, back.values[1].gaugeMin);
+    TEST_ASSERT_EQUAL_HEX32(0x00FF00, back.theme.needle);
+    TEST_ASSERT_EQUAL_STRING(text.c_str(), serializeScreenConfig(back).c_str());
+
+    // Defaults: no "styles", no gauge scale; the needle colour is part of the theme.
+    const std::string def = serializeScreenConfig(defaultScreenConfig());
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("\"styles\""));
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("gaugeM"));
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, def.find(R"("needle": "#FF4A1C")"));
+
+    // Each layout keeps its own styles on a page.
+    PageConfig page;
+    page.styles = {WidgetStyle::Gauge};
+    page.switchLayout("grid6");
+    TEST_ASSERT_TRUE(page.styles.empty());
+    page.styles = {WidgetStyle::Number, WidgetStyle::Both};
+    page.switchLayout("big1small4");
+    TEST_ASSERT_TRUE(page.styleOf(0) == WidgetStyle::Gauge);
+    page.switchLayout("grid6");
+    TEST_ASSERT_TRUE(page.styleOf(1) == WidgetStyle::Both);
+
+    // Unknown styles draw as numbers; a scale that ends below its start is dropped.
+    const std::string odd =
+        R"({"values":[{"key":"rpm","gaugeMin":5000,"gaugeMax":1000},{"key":"clt","gaugeMax":"x"}],
+            "pages":[{"layout":"grid6","styles":["dial","gauge",7],
+                      "saved":{"big1small4":{"assign":"auto","styles":["both"]}}}]})";
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(odd.data(), odd.size(), back, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(1, warnings.size());
+    TEST_ASSERT_FALSE(back.values[0].hasGaugeMin || back.values[0].hasGaugeMax);
+    TEST_ASSERT_FALSE(back.values[1].hasGaugeMax);
+    TEST_ASSERT_EQUAL(2, back.pages[0].styles.size());
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(0) == WidgetStyle::Number);
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(1) == WidgetStyle::Gauge);
+    back.pages[0].switchLayout("big1small4");
+    TEST_ASSERT_TRUE(back.pages[0].styleOf(0) == WidgetStyle::Both);
+
+    // The scale reaches the widgets through displayFor().
+    ValueCatalog catalog = catalogWith(kMe442Channels);
+    AssignedValue a;
+    a.slot = catalog.findChannel(Channel::Rpm);
+    a.screenValue = 0;
+    TEST_ASSERT_EQUAL_FLOAT(9000, displayFor(a, cfg, catalog).scale.max);
+    a.screenValue = -1;
+    TEST_ASSERT_EQUAL_FLOAT(8000, displayFor(a, cfg, catalog).scale.max);
+}
+
 // --- Custom pages ---------------------------------------------------------------------
 
 const char* const kCustomScreen = R"({
@@ -424,7 +509,7 @@ const char* const kCustomScreen = R"({
     {"layout":"custom","assign":"auto","settings":{},
      "custom":{"mode":"free","w":466,"h":466,"items":[
        {"type":"value","key":"rpm","x":60,"y":80,"w":346,"h":150,"big":true,"bar":true,"barMin":0,"barMax":7000},
-       {"type":"value","key":"772:CLT","x":100,"y":200,"w":120,"h":80},
+       {"type":"value","key":"772:CLT","x":100,"y":200,"w":120,"h":80,"style":"gauge"},
        {"type":"status","x":180,"y":400,"w":106,"h":24},
        {"type":"clock","x":150,"y":20,"w":166,"h":56,"seconds":true,"hour12":false}]}},
     {"layout":"grid6","custom":{"mode":"easy","w":466,"h":466,"items":[{"type":"value","key":"773:Speed","x":0,"y":0,"w":80,"h":80}]}}
@@ -445,6 +530,8 @@ void test_custom_page_round_trip() {
     TEST_ASSERT_TRUE(p.custom.items[0].bar);
     TEST_ASSERT_EQUAL_FLOAT(7000.0f, p.custom.items[0].barMax);
     TEST_ASSERT_EQUAL(346, p.custom.items[0].rect.w);
+    TEST_ASSERT_TRUE(p.custom.items[0].style == WidgetStyle::Number);
+    TEST_ASSERT_TRUE(p.custom.items[1].style == WidgetStyle::Gauge);
     TEST_ASSERT_TRUE(p.custom.items[2].type == CustomItemType::Status);
     TEST_ASSERT_TRUE(p.custom.items[3].type == CustomItemType::Clock);
     TEST_ASSERT_TRUE(p.custom.items[3].seconds);
@@ -464,6 +551,7 @@ void test_custom_page_round_trip() {
         TEST_ASSERT_EQUAL(cfg.pages[pg].custom.freeMode, again.pages[pg].custom.freeMode);
     }
     TEST_ASSERT_EQUAL_STRING(text.c_str(), serializeScreenConfig(again).c_str());
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"style\""));  // only where it is not a number
 
     // Values of the custom page are decoded; those of a custom layout not in use are not.
     bool clt = false, speed = false;
@@ -826,6 +914,124 @@ void test_alert_bits_text_and_acknowledge() {
     TEST_ASSERT_EQUAL_HEX32(0x00FF00, color);
 }
 
+// --- Gauge designs and page backgrounds -------------------------------------------------
+
+const char* const kDesignScreen = R"({
+  "values": [{"key":"rpm"}],
+  "gaugeLook": {"design":"vintage","arc":240,"minorTicks":false,"needle":"thin","colors":{"needle":"#112233","face":"#EEE4CC"}},
+  "stillWhileDriving": {"enabled":true,"speed":25,"rpm":99999},
+  "pages": [
+    {"layout":"custom","background":{"type":"gif","file":"2","darken":35,"animal":"cat"},
+     "custom":{"mode":"free","w":466,"h":466,"items":[
+       {"type":"value","key":"rpm","x":60,"y":80,"w":300,"h":300,"style":"both",
+        "look":{"design":"ring","band":"thick","scaleNumbers":false,"colors":{"fill":"#FFB000","face":"none"}}},
+       {"type":"value","key":"rpm","x":0,"y":0,"w":100,"h":100,"style":"gauge","look":{"design":"classic"}}]}},
+    {"layout":"grid6","background":{"animal":"monkey","animalSize":5}},
+    {"layout":"grid6","background":{"type":"picture","file":4,"darken":500,"animalSize":2}},
+    {"layout":"grid6","background":{"type":"hologram","animal":"dragon"}},
+    {"layout":"grid6","background":{"animal":"raccoon","animalSize":-3}}
+  ]})";
+
+void test_designs_and_backgrounds_round_trip() {
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(kDesignScreen, std::strlen(kDesignScreen), cfg, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(2, warnings.size());  // the hologram and the dragon
+
+    // The default look; colours equal to the design's defaults are not kept.
+    TEST_ASSERT_TRUE(cfg.gaugeLook.design == GaugeDesign::Vintage);
+    TEST_ASSERT_TRUE(cfg.gaugeLook.arc == GaugeArc::A240);
+    TEST_ASSERT_FALSE(cfg.gaugeLook.minorTicks);
+    TEST_ASSERT_TRUE(cfg.gaugeLook.needle == GaugeThickness::Thin);
+    TEST_ASSERT_TRUE(cfg.gaugeLook.hasOwn(LookRole::Needle));
+    TEST_ASSERT_FALSE(cfg.gaugeLook.hasOwn(LookRole::Face));  // #EEE4CC is Vintage's own
+    TEST_ASSERT_EQUAL_HEX32(0x112233, cfg.gaugeLook.colors[size_t(LookRole::Needle)]);
+    TEST_ASSERT_TRUE(cfg.stillWhileDriving.enabled);
+    TEST_ASSERT_EQUAL(25, cfg.stillWhileDriving.speed);
+    TEST_ASSERT_EQUAL(kStillRpmMax, cfg.stillWhileDriving.rpm);  // clamped
+
+    // An item's own look; "look": {"design":"classic"} is kept: the item does not follow the
+    // default look.
+    const CustomItem& ring = cfg.pages[0].custom.items[0];
+    TEST_ASSERT_TRUE(ring.hasLook);
+    TEST_ASSERT_TRUE(ring.look.design == GaugeDesign::Ring);
+    TEST_ASSERT_TRUE(ring.look.band == GaugeThickness::Thick);
+    TEST_ASSERT_FALSE(ring.look.scaleNumbers);
+    TEST_ASSERT_TRUE(ring.look.hasOwn(LookRole::Fill));
+    TEST_ASSERT_FALSE(ring.look.hasOwn(LookRole::Face));  // none is Ring's default
+    TEST_ASSERT_TRUE(cfg.pages[0].custom.items[1].hasLook);
+    TEST_ASSERT_TRUE(isDefaultLook(cfg.pages[0].custom.items[1].look));
+
+    // Backgrounds.
+    const PageBackground& gif = cfg.pages[0].background;
+    TEST_ASSERT_TRUE(gif.type == BackgroundType::Gif);
+    TEST_ASSERT_EQUAL(2, gif.file);
+    TEST_ASSERT_EQUAL(35, gif.darken);
+    TEST_ASSERT_TRUE(gif.animal == Animal::Cat);
+    TEST_ASSERT_EQUAL(kCritterDefaultSize, gif.animalSize);
+    TEST_ASSERT_TRUE(cfg.pages[1].background.type == BackgroundType::Theme);
+    TEST_ASSERT_TRUE(cfg.pages[1].background.animal == Animal::Monkey);
+    TEST_ASSERT_EQUAL(5, cfg.pages[1].background.animalSize);
+    TEST_ASSERT_EQUAL(4, cfg.pages[2].background.file);       // a number is read too
+    TEST_ASSERT_EQUAL(kMaxDarken, cfg.pages[2].background.darken);  // clamped
+    TEST_ASSERT_TRUE(cfg.pages[3].background.isDefault());     // what it does not know: the theme
+    TEST_ASSERT_EQUAL(1, cfg.pages[4].background.animalSize);  // clamped
+
+    // Written and read again: the same, and only what differs from the defaults.
+    const std::string text = serializeScreenConfig(cfg);
+    ScreenConfig back;
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_TRUE(back.gaugeLook == cfg.gaugeLook);
+    TEST_ASSERT_TRUE(back.stillWhileDriving == cfg.stillWhileDriving);
+    for (size_t i = 0; i < cfg.pages.size(); ++i) TEST_ASSERT_TRUE(back.pages[i].background == cfg.pages[i].background);
+    TEST_ASSERT_TRUE(back.pages[0].custom.items[0] == ring);
+    TEST_ASSERT_EQUAL_STRING(text.c_str(), serializeScreenConfig(back).c_str());
+    TEST_ASSERT_EQUAL(5, countOf(text, "\"background\""));  // the theme's and 4 pages (not the one that fell back)
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"file\": \"2\""));  // ids are written as text
+    // The size only with an animal and when it is not the default.
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"animalSize\""));
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"animalSize\": 5"));
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"animalSize\": 1"));
+    TEST_ASSERT_EQUAL(0, countOf(text, "#EEE4CC"));
+    TEST_ASSERT_EQUAL(std::string::npos, text.find("\"face\""));  // both faces are their design's default
+
+    // The defaults write nothing new: older firmware reads the file as before.
+    const std::string def = serializeScreenConfig(defaultScreenConfig());
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("gaugeLook"));
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("stillWhileDriving"));
+    TEST_ASSERT_EQUAL(1, countOf(def, "\"background\""));  // the theme's only
+    TEST_ASSERT_EQUAL(std::string::npos, def.find("\"look\""));
+}
+
+// A file from before there were designs and backgrounds reads and writes exactly as before.
+void test_old_files_unchanged() {
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(kCustomScreen, std::strlen(kCustomScreen), cfg, warnings, err));
+    TEST_ASSERT_TRUE(isDefaultLook(cfg.gaugeLook));
+    for (const PageConfig& p : cfg.pages) TEST_ASSERT_TRUE(p.background.isDefault());
+    for (const CustomItem& it : cfg.pages[0].custom.items) TEST_ASSERT_FALSE(it.hasLook);
+    const std::string text = serializeScreenConfig(cfg);
+    TEST_ASSERT_EQUAL(std::string::npos, text.find("look"));
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"background\""));  // the theme's only
+    TEST_ASSERT_EQUAL(std::string::npos, text.find("stillWhileDriving"));
+    TEST_ASSERT_TRUE(text.find("\"schema\": 1") != std::string::npos);
+}
+
+// The animation holds still while driving, when asked: by the speed, or the RPM without one.
+void test_still_while_driving() {
+    StillWhileDriving s;
+    TEST_ASSERT_FALSE(backgroundStill(s, true, 100, true, 6000));  // off by default
+    s.enabled = true;
+    TEST_ASSERT_TRUE(backgroundStill(s, true, 11, true, 900));      // above the speed
+    TEST_ASSERT_FALSE(backgroundStill(s, true, 10, true, 6000));    // the speed decides
+    TEST_ASSERT_TRUE(backgroundStill(s, false, 0, true, 2600));     // no speed: the RPM
+    TEST_ASSERT_FALSE(backgroundStill(s, false, 0, true, 2500));
+    TEST_ASSERT_FALSE(backgroundStill(s, false, 0, false, 0));      // nothing known: moves
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_registry_has_both_layouts);
@@ -843,6 +1049,7 @@ int main(int, char**) {
     RUN_TEST(test_switch_layout_keeps_each_layouts_setup);
     RUN_TEST(test_screen_config_saved_theme_refresh_round_trip);
     RUN_TEST(test_screen_config_new_fields_tolerant);
+    RUN_TEST(test_styles_scales_needle_round_trip);
     RUN_TEST(test_custom_page_round_trip);
     RUN_TEST(test_custom_page_tolerant);
     RUN_TEST(test_custom_arrange_and_groups);
@@ -852,5 +1059,8 @@ int main(int, char**) {
     RUN_TEST(test_alert_rules_round_trip_and_tolerance);
     RUN_TEST(test_alert_evaluator);
     RUN_TEST(test_alert_bits_text_and_acknowledge);
+    RUN_TEST(test_designs_and_backgrounds_round_trip);
+    RUN_TEST(test_old_files_unchanged);
+    RUN_TEST(test_still_while_driving);
     return UNITY_END();
 }

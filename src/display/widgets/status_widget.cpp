@@ -3,45 +3,16 @@
 #include <cstring>
 
 void StatusWidget::setup(DisplayDriver* display, Rect area, const lgfx::IFont* font) {
-    display_ = display;
-    area_ = alignEvenInward(area);
+    place(display, area);
     font_ = font;
-    drawnOnce_ = false;
-    allocated_ = false;
-    shared_ = false;
-    target_ = nullptr;
-    if (area_.empty()) sprite_.deleteSprite();
 }
 
-void StatusWidget::computeScale() {
+void StatusWidget::targetChanged() {
     lgfx::LGFX_Sprite& s = *target_;
     s.setFont(font_);
     s.setTextSize(1.0f);
     const float fh = float(s.fontHeight());
     scale_ = fh > 0 ? float(area_.h) * 0.75f / fh : 1.0f;
-}
-
-bool StatusWidget::allocate() {
-    if (display_ == nullptr || area_.empty()) return false;
-    allocated_ = display_->createSprite(sprite_, area_.w, area_.h, false);
-    shared_ = false;
-    target_ = &sprite_;
-    ox_ = 0;
-    oy_ = 0;
-    if (allocated_) computeScale();
-    return allocated_;
-}
-
-bool StatusWidget::attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy) {
-    if (canvas == nullptr || area_.empty()) return false;
-    sprite_.deleteSprite();
-    shared_ = true;
-    target_ = canvas;
-    ox_ = ox;
-    oy_ = oy;
-    allocated_ = true;
-    computeScale();
-    return true;
 }
 
 bool StatusWidget::refresh(const char* text, uint16_t dotColor, uint16_t textColor, bool force) {
@@ -57,14 +28,10 @@ bool StatusWidget::refresh(const char* text, uint16_t dotColor, uint16_t textCol
     return true;
 }
 
-void StatusWidget::draw(uint16_t canvasBackground) {
+void StatusWidget::draw(const Fill& canvas, bool push) {
     if (!allocated_ || target_ == nullptr) return;
     lgfx::LGFX_Sprite& s = *target_;
-    if (!shared_) {
-        s.fillSprite(background_);
-    } else if (background_ != canvasBackground) {
-        s.fillRect(ox_, oy_, area_.w, area_.h, background_);
-    }
+    paintBackground(s, canvas);
     s.setFont(font_);
     s.setTextSize(scale_);
     const int16_t textW = int16_t(s.textWidth(shown_));
@@ -78,7 +45,7 @@ void StatusWidget::draw(uint16_t canvasBackground) {
     s.setTextColor(shownText_);
     s.setTextDatum(lgfx::textdatum_t::middle_left);
     s.drawString(shown_, x0 + 2 * r + gap, cy);
-    if (!shared_) display_->push(sprite_, area_);
+    pushOwn(push);
 }
 
 bool StatusWidget::update(const char* text, uint16_t dotColor, uint16_t textColor, bool force) {

@@ -62,6 +62,24 @@ std::vector<const Layout*> LayoutRegistry::compatible(const Viewport& vp) {
     return out;
 }
 
+const Layout* LayoutRegistry::forScreen(const std::string& id, const Viewport& vp, bool& fallback) {
+    const Layout* l = find(id);
+    fallback = l == nullptr || !l->supports(vp);
+    if (!fallback) return l;
+    const std::vector<const Layout*> ok = compatible(vp);
+    return ok.empty() ? nullptr : ok.front();
+}
+
+PagePlan planPage(const Layout& layout, const PageConfig& page, const ScreenConfig& screen,
+                  const ValueCatalog& catalog, const Viewport& vp) {
+    PagePlan plan;
+    plan.assigned = assignValues(layout.meta(), page, screen, catalog);
+    std::vector<bool> used(plan.assigned.size());
+    for (size_t i = 0; i < used.size(); ++i) used[i] = plan.assigned[i].slot >= 0;
+    plan.placement = layout.arrange(vp, page.settings, used);
+    return plan;
+}
+
 std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig& page,
                                         const ScreenConfig& screen, const ValueCatalog& catalog) {
     std::vector<AssignedValue> out(meta.slots.size());
@@ -181,13 +199,15 @@ ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
     d.label = e.label;
     d.unit = e.unit;
     d.decimals = e.decimals;
+    const ScreenValue* v = nullptr;
     if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
-        const ScreenValue& v = screen.values[size_t(a.screenValue)];
-        if (!v.label.empty()) d.label = v.label;
-        if (!v.unit.empty()) d.unit = v.unit;
-        if (v.decimals >= 0) d.decimals = uint8_t(v.decimals);
+        v = &screen.values[size_t(a.screenValue)];
+        if (!v->label.empty()) d.label = v->label;
+        if (!v->unit.empty()) d.unit = v->unit;
+        if (v->decimals >= 0) d.decimals = uint8_t(v->decimals);
     }
     d.sample = makeSample(e, d.decimals);
+    d.scale = gaugeScaleFor(e, v);
     return d;
 }
 

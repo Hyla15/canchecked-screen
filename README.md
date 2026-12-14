@@ -6,8 +6,11 @@ of another ECU and the dashboard maps its signals automatically.
 
 The firmware **never transmits application frames** and controls nothing in the car.
 
-Status: **phase 4** (profiles and DBC upload). The ME442 profile (built from `ME1_4.dbc`)
-is built in; more profiles come from DBC files uploaded on the Profiles tab. Frames are
+Status: **all phases of the spec are built** (see [docs/roadmap.md](docs/roadmap.md)); the
+screen and the web interface run on the board, and the bench simulator comes next, to test the
+CAN side without the car. The ME442
+profile (built from `ME1_4.dbc`) is built in; more profiles come from DBC files uploaded on
+the Profiles tab. Frames are
 decoded through the active profile's decode table into logical channels. The screen shows
 one of up to 8 pages, each in a layout ("One big + four small" or "Grid"). A phone sets it
 all up over the dashboard's own Wi-Fi, and installs firmware updates the same way.
@@ -32,7 +35,7 @@ Nothing needs internet: the page is built into the firmware.
 | Tab | What it does |
 |---|---|
 | **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob, CAN status, demo values. A value that stays outside what its channel can plausibly be is marked: usually a wrong signal or unit in the profile. |
-| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. The value list (on/off, label, unit, decimals, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC); number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click skips it. Refresh speed 0–10, colours, pixel shift, brightness, rotation. Edits stay a draft until Save, also across a reload. |
+| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Each place shows its value as a number, an analog gauge with a needle, or a gauge with the number in it; mix them on one page. Gauges come in five designs (Classic, Sport, Ring, Segments, Vintage), each with its own colours and options, chosen per gauge on your own layout; one look is the default for the rest. The gauge scale is set per value, and its alert limits colour the scale. Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. The value list (on/off, label, unit, decimals, gauge scale, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC); number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click skips it. Background and colours: the colours, and per page a picture or GIF from the phone (darkened if you like) and a pixel-art raccoon, cat or monkey in five sizes that lives between the values and reacts to the car; the values always come first. Screen: brightness, rotation, refresh speed 0–10, pixel shift. Edits stay a draft until Save, also across a reload. |
 | **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
 | **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
 | **Network** | Optional home network or phone hotspot, for updates from the internet. Settings of the dashboard's own Wi-Fi. |
@@ -72,17 +75,30 @@ node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the b
 node tools/make_profile.mjs     # regenerate profiles/me442 from the DBC
 node tools/make_sim_ecus.mjs    # regenerate the simulator's ECU tables (src/sim/generated/) from the DBCs
 node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/
+node tools/make_critters.mjs    # regenerate the background animals in assets/critters/
 ```
 
 **Releases:** push a version tag, e.g. `git tag v0.4.0 && git push origin v0.4.0`. GitHub
 Actions (`.github/workflows/release.yml`) runs the tests, builds the firmware with that
 version and publishes `firmware.bin` as a release; dashboards with internet offer it on the
-Update tab. Online updates need the repository to be public.
+Update tab. Online updates need the repository to be public. A build of your own is named
+after the latest tag in git (after `v0.6.0` it is `0.6.1-dev`), so a dashboard running it
+only offers a release that is really newer.
 
-The firmware build embeds `profiles/`, the gzipped `web/` and the startup animations in `assets/boot/` via `tools/embed_assets.py`
-(generated into `src/generated/`, not in git). The C++ and JS decoders are both checked against the
-hand-computed vectors in `test/fixtures/decode_vectors.json`, the C++ and JS encoders (used by
-the simulator and the mock server) against `test/fixtures/encode_vectors.json`.
+The firmware build embeds `profiles/`, the gzipped `web/`, the startup animations in
+`assets/boot/` and the background animals in `assets/critters/` via `tools/embed_assets.py`
+(generated into `src/generated/`, not in git).
+
+Some rules exist twice on purpose: in C++ for the screen and in JS for the web page's previews.
+Tests keep each pair the same:
+- the decoders, against the hand-computed vectors in `test/fixtures/decode_vectors.json`;
+- the encoders (used by the simulator and the mock server), against
+  `test/fixtures/encode_vectors.json`;
+- the gauge designs, against `test/fixtures/gauge_designs.json` (`tools/gauge_trace.mjs`);
+- the animals, against a recorded run in `test/fixtures/critter_trace.json`
+  (`tools/critter_trace.mjs`).
+
+A change to one side needs the same change on the other, and the trace written again.
 
 **Windows:** the ESP32 libraries contain paths longer than 260 characters. Either enable
 long paths in Windows, or point PlatformIO to a short folder, e.g. set the user environment
@@ -123,22 +139,36 @@ firmware updates.
 ```
 lib/dashcore/   platform-independent core, unit-tested on the host: decoder, profile loading
                 (streaming signals.json), decode table, value catalog and table, channels,
-                screen config, layout registry and layouts (layouts/)
+                alerts, screen config, layout registry and layouts (layouts/), your own
+                layouts, gauges and their designs, shift lights, page backgrounds and their
+                animals, startup animations, request guard; for the simulator the
+                encoder, ECU scenarios and message schedule
 src/app/        shared state; runtime = active profile + screen config, swapped atomically
 src/can/        TWAI driver wrapper (ESP-IDF 5.5 node API), bitrate detection
-src/display/    LovyanGFX device from runtime config, layout engine, shared widgets
+src/clock/      the time of day, kept in the board's RTC
+src/display/    LovyanGFX device from runtime config, layout engine, page background
+                (backdrop), startup screen; widgets/: value (number or gauge), clock and
+                status line on one canvas base
 src/storage/    profiles on LittleFS, seed profiles, file helpers
 src/tasks/      FreeRTOS tasks: CAN (high priority), display, serial log, console, net
 src/config/     device configuration on LittleFS
 src/net/        Wi-Fi: access point with captive DNS, optional home network, mDNS
-src/web/        HTTP server, WebSocket live data, JSON API
-src/ota/        firmware upload with checks, rollback bookkeeping
-src/input/      navigation actions (web page now, knob and touch later)
+src/web/        HTTP server, WebSocket live data, JSON API, uploads of pictures and animations
+src/ota/        firmware upload with checks, rollback bookkeeping, updates from GitHub
+src/input/      navigation actions (the web page now, a knob later)
+src/hwtest/     display bring-up test (pio run -e disptest)
+src/sim/        bench simulator firmware (pio run -e sim, a second ESP32); generated/: its
+                ECU tables (tools/make_sim_ecus.mjs)
 web/            the web interface: index.html, css/, js/ (pages/, model/, dbc/, profile/)
 profiles/       seed profiles built into the firmware (generated by tools/make_profile.mjs)
 assets/boot/    the startup animations (generated by tools/make_boot_animals.mjs)
-tools/          profile and animation generators, firmware asset embedding, mock server for the web interface
+assets/critters/ the background animals (generated by tools/make_critters.mjs)
+tools/          profile, animation and simulator table generators, firmware asset embedding,
+                mock server for the web interface, traces that tie the C++ and JS gauges and
+                animals together
 partitions/     16 MB layout: 2 × 3 MB OTA slots, ~9.9 MB LittleFS, coredump
-test/           native C++ tests, JS tests (test/js), DBC fixtures, shared decode vectors
-docs/           specification, hardware notes, profile schema
+test/           native C++ tests (support/: shared helpers), JS tests (test/js), DBC fixtures,
+                shared decode and encode vectors and traces
+docs/           the original assignment (spec), roadmap, hardware notes, file formats, web API,
+                the simulator's manual
 ```

@@ -5,10 +5,13 @@
 #include <utility>
 #include <vector>
 
+#include "background.h"
 #include "boot_anim.h"
 #include "custom_layout.h"
+#include "gauge_look.h"
 #include "shift_light.h"
 #include "value_catalog.h"
+#include "widget_style.h"
 
 // What the screen shows: /config/display.json (see docs/profile-schema.md).
 // Independent of the ECU: values refer to logical channels where possible, so a profile
@@ -63,6 +66,12 @@ struct ScreenValue {
     std::string unit;   // empty: default unit
     int8_t decimals = -1;  // -1: default
     std::vector<AlertRule> alerts;
+    // Scale of the value's gauges (JSON "gaugeMin", "gaugeMax"); unset: the default for
+    // the channel (dash::defaultGaugeScale), or its plausible range.
+    bool hasGaugeMin = false;
+    bool hasGaugeMax = false;
+    float gaugeMin = 0.0f;
+    float gaugeMax = 0.0f;
 };
 
 // Layout settings: numbers by key (booleans as 0/1). Unknown keys are kept, so a setting
@@ -84,6 +93,7 @@ struct LayoutState {
     bool autoAssign = true;
     std::vector<std::string> assign;  // explicit: value key per layout slot ("" = empty)
     LayoutSettings settings;
+    std::vector<WidgetStyle> styles;  // per layout slot; missing: Number
 };
 
 struct PageConfig {
@@ -91,16 +101,23 @@ struct PageConfig {
     bool autoAssign = true;
     std::vector<std::string> assign;  // explicit: value key per layout slot ("" = empty)
     LayoutSettings settings;
+    // How each layout slot draws its value (JSON "styles"), whatever value it gets. Shorter
+    // than the slots: the rest are Number.
+    std::vector<WidgetStyle> styles;
     // Layouts this page used before, with their assignment and settings, so switching back
     // restores them (JSON "saved"). Never holds the current layout.
     std::vector<LayoutState> saved;
     // The page's own layout (layout "custom"). Kept while another layout is used, so
     // switching back brings it back.
     CustomLayout custom;
+    // What is behind the values (JSON "background"): the theme colour, a colour, a picture or a
+    // GIF, maybe with an animal.
+    PageBackground background;
 
     bool isCustom() const { return layout == kCustomLayoutId; }
+    WidgetStyle styleOf(size_t slot) const { return slot < styles.size() ? styles[slot] : WidgetStyle::Number; }
 
-    // Makes `id` the page's layout. The current assignment and settings go to `saved`;
+    // Makes `id` the page's layout. The current assignment, settings and styles go to `saved`;
     // those saved earlier for `id` come back, otherwise it starts with automatic assignment.
     void switchLayout(const std::string& id);
 };
@@ -112,6 +129,7 @@ struct Theme {
     uint32_t label = 0x808080;
     uint32_t unit = 0xBDBDBD;
     uint32_t bar = 0x9C9C9C;
+    uint32_t needle = 0xFF4A1C;  // gauge needles
 };
 
 // 0xRRGGBB to the panel's RGB565.
@@ -137,6 +155,10 @@ struct ScreenConfig {
     Theme theme;
     ShiftLightConfig shiftLight;  // on every page, driven by the RPM channel
     StartupConfig startup;        // the animation while the dashboard starts
+    // The look of every gauge without one of its own (JSON "gaugeLook"): the gauges of the
+    // fixed layouts and custom items without "look".
+    GaugeLook gaugeLook;
+    StillWhileDriving stillWhileDriving;  // animated backgrounds stand still while driving
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }

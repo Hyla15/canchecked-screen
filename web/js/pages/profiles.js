@@ -114,24 +114,31 @@ export async function mount(view, ctx) {
   function loadedLines(res) {
     const out = [];
     const l = res && res.loaded;
-    if (l && (l.fromSeed || l.problem)) out.push(`The dashboard could not load the profile and uses its built-in one: ${l.problem}`);
+    if (l && (l.fromSeed || l.problem)) out.push(`The dashboard could not load the profile and uses its built-in one. ${l.problem || ''}`.trim());
     for (const w of (res && res.warnings) || []) out.push(w);
     return out;
   }
 
   // ---- actions -----------------------------------------------------------------------
 
-  async function newFromDbc() {
+  // A DBC file chosen on the phone and read: { file, bytes, parsed }, or null (none chosen, or
+  // it could not be read: then the page says why).
+  async function pickDbc() {
     const file = await pickFile('.dbc,.DBC');
-    if (!file) return;
+    if (!file) return null;
     const bytes = new Uint8Array(await file.arrayBuffer());
-    let parsed;
     try {
-      parsed = readDbc(bytes);
+      return { file, bytes, parsed: readDbc(bytes) };
     } catch (e) {
       toast(e.message, 'bad', 7000);
-      return;
+      return null;
     }
+  }
+
+  async function newFromDbc() {
+    const dbc = await pickDbc();
+    if (!dbc) return;
+    const { file, bytes, parsed } = dbc;
     const count = parsed.signals.messages.reduce((n, m) => n + m.signals.length, 0);
     const name = await askText({
       title: 'New profile', label: 'Name', value: uniqueName(nameFromFile(file.name), names()), ok: 'Make the profile',
@@ -211,16 +218,9 @@ export async function mount(view, ctx) {
     if (p.active && isDirty() && !(await ask({
       title: 'Discard your changes in Advanced?', body: 'A new DBC replaces the mapping you are editing.', ok: 'Discard', danger: true,
     }))) return;
-    const file = await pickFile('.dbc,.DBC');
-    if (!file) return;
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let parsed;
-    try {
-      parsed = readDbc(bytes);
-    } catch (e) {
-      toast(e.message, 'bad', 7000);
-      return;
-    }
+    const dbc = await pickDbc();
+    if (!dbc) return;
+    const { file, bytes, parsed } = dbc;
     await run(`Reading "${p.name}"…`, async (progress) => {
       const [profile, oldMapping, oldSignals] = await Promise.all([
         readJsonFile(p.id, 'profile.json'), readJsonFile(p.id, 'mapping.json'), readJsonFile(p.id, 'signals.json'),
@@ -397,7 +397,7 @@ export async function mount(view, ctx) {
 
   function profileSub(p) {
     const parts = [];
-    if (p.problem) parts.push(`Cannot be read: ${p.problem}`);
+    if (p.problem) parts.push(p.problem);  // a sentence: "Its profile.json is missing."
     else if (p.hasDbc) parts.push([p.fileName, cleanVersion(p.version) ? `version ${cleanVersion(p.version)}` : '', fmtBytes(p.size)].filter(Boolean).join(' · '));
     else parts.push('No DBC: own signals only');
     if (p.updatedAt) parts.push(`changed ${p.updatedAt.slice(0, 10)}`);

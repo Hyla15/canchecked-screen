@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include "app/app_state.h"
+#include "dashcore/ms_time.h"
 #include "storage/fs_util.h"
 #include "storage/profile_store.h"
 
@@ -64,7 +65,7 @@ bool reloadLocked(std::string& err) {
     rt->profileProblem = lr.problem;
     rt->profileGeneration = ++profileGeneration;
 
-    if (lr.fromSeed) logf("[profile] %s; using the built-in copy", lr.problem.c_str());
+    if (lr.fromSeed) logf("[profile] %s Using the built-in copy.", lr.problem.c_str());
     for (const std::string& w : rt->screenWarnings) logf("[screen] %s", w.c_str());
     for (const std::string& w : rt->profile.warnings) logf("[profile] %s", w.c_str());
     logf("[profile] %s: %u values, %u signals in %u messages, CAN %lu kbit/s %s",
@@ -127,7 +128,7 @@ bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std
     xSemaphoreTake(reloadMutex(), portMAX_DELAY);
     bool ok = writeScreen(cfg);
     if (!ok) {
-        err = "cannot write /config/display.json";
+        err = "The screen settings could not be saved (/config/display.json).";
     } else {
         pagePending.store(false);  // the active page is in the file now
         const std::shared_ptr<const Runtime> cur = runtime();
@@ -171,7 +172,7 @@ bool showPage(uint8_t index) {
 
 void flushPendingSaves(uint32_t nowMs) {
     flushConfig(nowMs);
-    if (!pagePending.load() || nowMs - pageChangedMs.load() < kQuietBeforeSaveMs) return;
+    if (!pagePending.load() || !dash::msElapsed(nowMs, pageChangedMs.load(), kQuietBeforeSaveMs)) return;
     if (xSemaphoreTake(reloadMutex(), 0) != pdTRUE) return;  // busy: next time
     if (pagePending.exchange(false)) {
         const std::shared_ptr<const Runtime> rt = runtime();

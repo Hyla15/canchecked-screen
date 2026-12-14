@@ -1,7 +1,7 @@
 // Network: the dashboard's own Wi-Fi (access point) and, optionally, a home network or
 // phone hotspot for internet. Internet is never needed for the dashboard itself.
 
-import { api } from '../api.js';
+import { api, repeat } from '../api.js';
 import { ask, field, h, passwordInput, replace, segmented, switchRow } from '../ui.js';
 
 const STA_TEXT = {
@@ -211,6 +211,6 @@ export async function mount(view, ctx) {
   }
 
   await refresh();
-  timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 3000);
-  return () => clearInterval(timer);
+  timer = repeat(() => (document.visibilityState === 'visible' ? refresh() : null), 3000);
+  return () => timer();
 }

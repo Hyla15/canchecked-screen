@@ -6,8 +6,11 @@ export function reconnectDelay(attempt) {
   return Math.min(4000, 500 * 2 ** Math.max(0, attempt));
 }
 
-// The dashboard sends every 100 ms; this long without a message means the link is dead.
-export const SILENCE_MS = 3000;
+// The dashboard sends every 100 ms (every second while it installs an update, and less to a
+// client that cannot keep up); this long without a message means the link is dead. Not
+// shorter: on a weak Wi-Fi, TCP waits seconds before it sends a lost packet again, and a
+// new connection over that link takes longer than waiting for the old one.
+export const SILENCE_MS = 8000;
 
 export class LiveConnection {
   constructor(url) {

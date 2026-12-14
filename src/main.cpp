@@ -13,6 +13,7 @@
 #include "app/runtime.h"
 #include "clock/wallclock.h"
 #include "config/device_config.h"
+#include "dashcore/ms_time.h"
 #include "input/nav_input.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
@@ -80,7 +81,7 @@ void setup() {
     // USB frames arrive, isPlugged() is false and the dashboard starts at once.
     if (Serial.isPlugged()) {
         const uint32_t t0 = millis();
-        while (!Serial && millis() - t0 < 1500) delay(10);
+        while (!Serial && !dash::msElapsed(millis(), t0, 1500)) delay(10);
     }
 
     const bool fsOk = config::mountFs();

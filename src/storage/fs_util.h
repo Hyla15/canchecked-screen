@@ -5,12 +5,17 @@
 #include <string>
 #include <vector>
 
+#include "app/psram.h"
 #include "dashcore/json_scan.h"
 
 namespace storage {
 
 // Reads a whole (small) file. Returns false if it does not exist or cannot be read.
 bool readFile(const char* path, std::string& out);
+
+// Reads a whole file of 1 to `maxBytes` bytes into PSRAM (a picture, an animation). Empty when
+// it cannot: `why` then says so ("has not been uploaded", "has a bad size (N bytes)", ...).
+psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& size, std::string& why);
 
 // Writes atomically: to "<path>.tmp" first, then renames over the old file, so a power
 // loss never leaves a half-written file behind.

@@ -58,40 +58,59 @@ export function toast(message, kind = 'info', ms = 3500) {
   setTimeout(() => t.remove(), ms);
 }
 
-// A modal question. Resolves to true (ok) or false.
-export function ask({ title, body, ok = 'OK', cancel = 'Cancel', danger = false }) {
+// Dialogs name themselves by their title, so a screen reader reads it when one opens.
+let dialogCount = 0;
+function dialog(title, ...children) {
+  const titleId = `dialog-title-${++dialogCount}`;
+  return h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+    h('h2', { id: titleId }, title), ...children);
+}
+
+// A modal dialog. `content(done)` returns { body: [elements], focus() (puts the keyboard in it),
+// onKey(event) (optional) }. Resolves to what done() is called with; Escape or a tap beside the
+// dialog give `dismissed`. The keyboard goes back where it was.
+export function modal(title, dismissed, content) {
   return new Promise((resolve) => {
+    const before = document.activeElement;
     const done = (v) => {
       overlay.remove();
       document.removeEventListener('keydown', onKey);
+      if (before && before.isConnected) before.focus();
       resolve(v);
     };
-    const onKey = (e) => { if (e.key === 'Escape') done(false); };
-    const okBtn = h('button', { class: danger ? 'danger' : 'primary', onclick: () => done(true) }, ok);
-    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(false); } },
-      h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' },
-        h('h2', null, title),
-        typeof body === 'string' ? h('p', { class: 'muted' }, body) : body,
-        h('div', { class: 'row' },
-          cancel ? h('button', { onclick: () => done(false) }, cancel) : null,
-          okBtn)));
+    const c = content(done);
+    const onKey = (e) => {
+      if (e.key === 'Escape') done(dismissed);
+      else if (c.onKey) c.onKey(e);
+    };
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(dismissed); } },
+      dialog(title, ...c.body));
     document.addEventListener('keydown', onKey);
     document.body.append(overlay);
-    okBtn.focus();
+    c.focus();
+  });
+}
+
+// A modal question. Resolves to true (ok) or false.
+export function ask({ title, body, ok = 'OK', cancel = 'Cancel', danger = false }) {
+  return modal(title, false, (done) => {
+    const okBtn = h('button', { class: danger ? 'danger' : 'primary', onclick: () => done(true) }, ok);
+    return {
+      body: [
+        typeof body === 'string' ? h('p', { class: 'muted' }, body) : body,
+        h('div', { class: 'row' }, cancel ? h('button', { onclick: () => done(false) }, cancel) : null, okBtn),
+      ],
+      focus: () => okBtn.focus(),
+    };
   });
 }
 
 // A modal question with a text field. Resolves to the text, or null. `check(text)` returns
 // a message that keeps the dialog open, or ''.
 export function askText({ title, label, value = '', ok = 'OK', hint = '', check = () => '' }) {
-  return new Promise((resolve) => {
+  return modal(title, null, (done) => {
     const input = h('input', { type: 'text', value, autocapitalize: 'off', spellcheck: false });
     const msg = h('p', { class: 'small', style: { color: 'var(--danger)' }, hidden: true });
-    const done = (v) => {
-      overlay.remove();
-      document.removeEventListener('keydown', onKey);
-      resolve(v);
-    };
     const submit = () => {
       const why = check(input.value);
       if (why) {
@@ -102,23 +121,44 @@ export function askText({ title, label, value = '', ok = 'OK', hint = '', check 
       }
       done(input.value.trim());
     };
-    const onKey = (e) => {
-      if (e.key === 'Escape') done(null);
-      else if (e.key === 'Enter' && document.activeElement === input) submit();
-    };
-    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(null); } },
-      h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' },
-        h('h2', null, title),
+    return {
+      body: [
         field(label, input, hint || null),
         msg,
         h('div', { class: 'row' },
           h('button', { onclick: () => done(null) }, 'Cancel'),
-          h('button', { class: 'primary', onclick: submit }, ok))));
-    document.addEventListener('keydown', onKey);
-    document.body.append(overlay);
-    input.focus();
-    input.select();
+          h('button', { class: 'primary', onclick: submit }, ok)),
+      ],
+      focus: () => {
+        input.focus();
+        input.select();
+      },
+      onKey: (e) => { if (e.key === 'Enter' && document.activeElement === input) submit(); },
+    };
   });
+}
+
+// The bar at the bottom of the window while a page has unsaved changes. update() shows or hides
+// it; remove() when the page goes.
+export function createSaveBar() {
+  const bar = h('div', { class: 'savebar', hidden: true });
+  document.body.append(bar);
+  return {
+    // `text` ("Unsaved changes"); the buttons are off while `busy`; "Saving…" while `saving`.
+    update(show, { text, busy, saving, onDiscard, onSave }) {
+      bar.hidden = !show;
+      document.body.classList.toggle('has-savebar', show);
+      if (!show) return;
+      replace(bar,
+        h('div', { class: 'grow' }, text),
+        h('button', { disabled: busy, onclick: onDiscard }, 'Discard'),
+        h('button', { class: 'primary', disabled: busy, onclick: onSave }, saving ? 'Saving…' : 'Save'));
+    },
+    remove() {
+      bar.remove();
+      document.body.classList.remove('has-savebar');
+    },
+  };
 }
 
 export function switchRow(label, checked, onchange, hint) {
@@ -146,15 +186,16 @@ export function passwordInput(props) {
   return { el: h('div', { class: 'pw' }, input, btn), input };
 }
 
-export function segmented(options, current, onpick) {
-  const wrap = h('div', { class: 'segmented', role: 'group' });
+// Choices side by side, `current` pressed. `wrap`: onto more lines on a narrow screen.
+export function segmented(options, current, onpick, { wrap = false } = {}) {
+  const group = h('div', { class: wrap ? 'segmented wrap' : 'segmented', role: 'group' });
   for (const o of options) {
-    wrap.append(h('button', {
+    group.append(h('button', {
       type: 'button', class: o.value === current ? 'on' : '', 'aria-pressed': String(o.value === current),
       onclick: () => onpick(o.value),
     }, o.label));
   }
-  return wrap;
+  return group;
 }
 
 export function fmtValue(v, decimals) {

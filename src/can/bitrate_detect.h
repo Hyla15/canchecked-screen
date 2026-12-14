@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+#include <string>
+
 #include "can_driver.h"
 
 // Automatic bitrate detection: try each candidate bitrate briefly in listen-only mode
@@ -34,6 +36,9 @@ struct Result {
 // frames and zero bus errors. Leaves the driver stopped.
 Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs = 300,
               uint32_t minFrames = 5);
+
+// One probe as a line of text ("500 kbit/s: 12 frames, 0 errors (bit 0, ...)").
+std::string describe(const Probe& p);
 
 void print(const Result& r, Print& out);
 

@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "ms_time.h"
+
 namespace dash {
 namespace {
 
@@ -68,7 +70,7 @@ void FrameStats::tick(uint32_t nowMs) {
         windowStarted_ = true;
         return;
     }
-    const uint32_t elapsed = nowMs - windowStartMs_;
+    const uint32_t elapsed = msAge(nowMs, windowStartMs_);
     if (elapsed < windowMs_) return;
     for (size_t i = 0; i < capacity_; ++i) {
         Slot& s = slots_[i];
