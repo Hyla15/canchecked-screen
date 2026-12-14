@@ -46,6 +46,14 @@ export function unitKey(unit) {
   return String(unit || '').trim().toLowerCase().replace(/\s+/g, '').replace(/º/g, '°');
 }
 
+// The table's entries for a unit key. Some DBCs (MaxxECU) put the quantity in front of the
+// unit, "pressure:kPa" or "temperature:C": then the part after the last ":" is the unit.
+function unitEntries(key) {
+  const entries = UNITS.get(key);
+  if (entries || !key.includes(':')) return entries;
+  return UNITS.get(key.slice(key.lastIndexOf(':') + 1));
+}
+
 /**
  * How a signal with `unit` converts to a channel of `quantity`.
  * Returns { ok, scale, offset, note } where note is '' (unit matches), 'unitless' (no unit
@@ -55,7 +63,7 @@ export function unitKey(unit) {
 export function unitConversion(unit, quantity) {
   const key = unitKey(unit);
   if (!key) return { ok: true, scale: 1, offset: 0, note: 'unitless' };
-  const entries = UNITS.get(key);
+  const entries = unitEntries(key);
   if (!entries) return { ok: true, scale: 1, offset: 0, note: 'unknown' };
   const same = entries.find((e) => e.quantity === quantity);
   if (same) {

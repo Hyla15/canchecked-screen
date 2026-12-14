@@ -94,6 +94,43 @@ test('units: conversions to the channel unit', () => {
   assert.equal(unitConversion('furlongs', 'temperature').note, 'unknown');
   assert.equal(unitConversion('L', 'lambda').ok, true);  // EMU: "L" is lambda here
   assert.equal(unitConversion('ms', 'percent').ok, false);
+  // MaxxECU: the quantity before the unit
+  assert.equal(unitConversion('pressure:kPa', 'pressure').note, '');
+  near(conv('pressure:psi', 'oil_press', 1), 6.894757293168);
+  near(conv('temperature:F', 'clt', 212), 100);
+  assert.equal(unitConversion('time:ms', 'percent').ok, false);
+  assert.equal(unitConversion('afr:1', 'afr').note, '');  // a known unit with a ":" stays as it is
+});
+
+test('names that rusEFI, MaxxECU and Megasquirt DBCs use', () => {
+  const sig = (name, start, unit, extra = {}) => ({
+    name, start, len: 16, order: 'intel', signed: false, type: 'int', factor: 0.1, offset: 0, unit, min: null, max: null, ...extra,
+  });
+  const layer = {
+    schema: 1,
+    messages: [
+      { id: 0x200, ext: false, name: 'Base', dlc: 8, signals: [
+        sig('IntakeTemp', 0, 'deg C'), sig('FpLow', 16, 'kPa'), sig('VSS1', 32, 'm/s'), sig('adv_deg', 48, 'deg BTDC'),
+      ] },
+      { id: 0x201, ext: false, name: 'Status', dlc: 8, signals: [
+        sig('Lambda_Average', 0, 'afr:LA', { factor: 0.001 }), sig('ECU_BatteryVoltage', 16, 'voltage:V'),
+        sig('GearPosn', 32, ''), sig('ExhaustTemp1', 48, 'temperature:C'),
+      ] },
+      { id: 0x202, ext: false, name: 'More', dlc: 8, signals: [sig('afrtgt1', 0, 'AFR'), sig('fuel_press1', 16, 'kPa')] },
+    ],
+  };
+  const r = autoMap(layer);
+  assert.deepEqual(table(r), {
+    iat: '512:IntakeTemp', fuel_press: '514:fuel_press1', speed: '512:VSS1', ign_adv: '512:adv_deg',
+    lambda: '513:Lambda_Average', batt: '513:ECU_BatteryVoltage', gear: '513:GearPosn', egt1: '513:ExhaustTemp1',
+    afr_target: '514:afrtgt1',
+  });
+  assert.deepEqual(r.channels.speed.convert, { from: 'm/s', to: 'km/h', scale: 3.6, offset: 0 });
+  // rusEFI's "FpLow" only when no clearer name is there
+  const fuel = (names) => autoMap({ schema: 1, messages: [{ id: 0x300, ext: false, name: 'Fuel', dlc: 8,
+    signals: names.map((n, i) => sig(n, i * 16, 'kPa')) }] }).channels.fuel_press?.signal;
+  assert.equal(fuel(['FpLow']), 'FpLow');
+  assert.equal(fuel(['FpLow', 'Fuel_Pressure_1']), 'Fuel_Pressure_1');
 });
 
 test('ME1_4: automatic mapping equals the hand-made ME442 table', () => {

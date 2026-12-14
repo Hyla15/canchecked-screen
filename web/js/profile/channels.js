@@ -27,7 +27,8 @@ export const CHANNELS = [
   {
     id: 'iat', label: 'IAT', unit: '°C', quantity: 'temperature', decimals: 0, min: -40, max: 120,
     aliases: ['iat', 'intakeairtemperature', 'intakeairtemp', 'airtemperature', 'airtemp', 'mat',
-      'manifoldairtemp', 'manifoldairtemperature', 'inletairtemp', 'inletairtemperature', 'act', 'iat1'],
+      'manifoldairtemp', 'manifoldairtemperature', 'inletairtemp', 'inletairtemperature', 'act', 'iat1',
+      'intaketemp', 'intaketemperature'],
   },
   {
     id: 'afr', label: 'AFR', unit: '', quantity: 'afr', decimals: 1, min: 6, max: 25,
@@ -36,11 +37,11 @@ export const CHANNELS = [
   {
     id: 'lambda', label: 'Lambda', unit: 'λ', quantity: 'lambda', decimals: 2, min: 0.4, max: 1.7,
     aliases: ['lambda', 'lambda1', 'lambdaactual', 'widebandoverall', 'widebandsensor1', 'wideband1',
-      'lambdacurr1', 'lam', 'lam1', 'wblambda'],
+      'lambdacurr1', 'lam', 'lam1', 'wblambda', 'lambdaaverage', 'lambdaavg', 'lambdaa'],
   },
   {
     id: 'afr_target', label: 'AFR tgt', unit: '', quantity: 'afr', decimals: 1, min: 6, max: 25,
-    aliases: ['afrtarget', 'targetafr', 'afrtgt', 'afrtarget1', 'afrtarg'],
+    aliases: ['afrtarget', 'targetafr', 'afrtgt', 'afrtarget1', 'afrtarg', 'afrtgt1'],
   },
   {
     id: 'lambda_target', label: 'Lam tgt', unit: 'λ', quantity: 'lambda', decimals: 2, min: 0.4, max: 1.7,
@@ -49,12 +50,12 @@ export const CHANNELS = [
   {
     id: 'batt', label: 'Batt', unit: 'V', quantity: 'voltage', decimals: 1, min: 6, max: 18,
     aliases: ['batt', 'vbat', 'batteryvoltage', 'battvolt', 'battvoltage', 'battery', 'vbatt', 'batvolt',
-      'ubat', 'supplyvoltage'],
+      'ubat', 'supplyvoltage', 'ecubatteryvoltage'],
   },
   {
     id: 'ign_adv', label: 'Ign', unit: '°', quantity: 'angle', decimals: 1, min: -30, max: 60,
     aliases: ['ignadvangle', 'ignitionangle', 'ignang', 'ignadv', 'ignitionadvance', 'ignitiontiming',
-      'ignangle', 'sparkadvance', 'sparkadv', 'timing', 'ign'],
+      'ignangle', 'sparkadvance', 'sparkadv', 'timing', 'ign', 'advdeg'],
   },
   {
     id: 'oil_press', label: 'Oil P', unit: 'kPa', quantity: 'pressure', decimals: 0, min: 0, max: 1200,
@@ -66,20 +67,23 @@ export const CHANNELS = [
   },
   {
     id: 'fuel_press', label: 'Fuel P', unit: 'kPa', quantity: 'pressure', decimals: 0, min: 0, max: 1000,
-    aliases: ['fuelp', 'fuelpressure', 'fuelpress', 'frp', 'fuelrailpressure'],
+    aliases: ['fuelp', 'fuelpressure', 'fuelpress', 'frp', 'fuelrailpressure', 'fuelpressure1', 'fuelpress1',
+      'fplow'],
   },
   {
     id: 'egt1', label: 'EGT', unit: '°C', quantity: 'temperature', decimals: 0, min: -40, max: 1250,
     aliases: ['egt1', 'egt', 'exhaustgastemperature', 'exhaustgastemp', 'exhausttemperature', 'exhausttemp',
-      'egttemp1', 'egt1temp'],
+      'egttemp1', 'egt1temp', 'exhausttemp1'],
   },
   {
     id: 'gear', label: 'Gear', unit: '', quantity: 'count', decimals: 0, min: 0, max: 8,
-    aliases: ['gear', 'gearpos', 'gearposition', 'currentgear', 'curgear', 'gearengaged', 'selectedgear'],
+    aliases: ['gear', 'gearpos', 'gearposition', 'currentgear', 'curgear', 'gearengaged', 'selectedgear',
+      'gearposn'],
   },
   {
     id: 'speed', label: 'Speed', unit: 'km/h', quantity: 'vehicleSpeed', decimals: 0, min: 0, max: 300,
-    aliases: ['vehiclespeed', 'vss', 'vspd', 'speed', 'vehspeed', 'groundspeed', 'roadspeed', 'vehiclespd'],
+    aliases: ['vehiclespeed', 'vss', 'vspd', 'speed', 'vehspeed', 'groundspeed', 'roadspeed', 'vehiclespd',
+      'vss1'],
   },
   {
     id: 'protection_flags', label: 'Prot', unit: '', quantity: 'bitmask', decimals: 0, min: 0, max: 65535,
