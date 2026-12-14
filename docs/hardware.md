@@ -109,7 +109,7 @@ Connect its ground to the same ground as the ECU CAN ground.
   This is required when the dashboard and the ECU are the only two nodes; without an ACK
   the ECU reports CAN errors.
 - `listen on` switches to listen-only (no ACK, no error frames).
-- **Bitrate auto-detection** (`bitrate auto`, default) tries 500k, 1M and 250k in listen-only
+- **Bitrate auto-detection** (`bitrate auto`, default) tries 500k, 1M, 250k and 125k in listen-only
   mode and picks the first one with error-free frames. In a two-node setup nobody ACKs during
   that probe, so detection cannot succeed. The profile's bitrate (500k for the ME442) is then used
   in normal mode. If that produces only bus errors and no valid frames for a second, the

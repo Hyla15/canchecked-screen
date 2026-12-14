@@ -187,7 +187,7 @@ placeholder that CANdb++ writes.
 
 The CAN bitrate belongs to the ECU, so it is stored in the profile.
 
-- `bitrateMode: "auto"` probes 500k, 1M and 250k in listen-only mode at start. If that
+- `bitrateMode: "auto"` probes 500k, 1M, 250k and 125k in listen-only mode at start. If that
   fails, it falls back to `bitrate`.
 - `"fixed"` always uses `bitrate`.
 - The console command `bitrate` and the Profiles tab (Advanced, CAN speed) change it.
