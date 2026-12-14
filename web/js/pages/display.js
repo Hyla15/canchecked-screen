@@ -4,13 +4,13 @@
 // Edits stay in a draft until Save; the brightness and rotation apply at once. A page with the
 // layout "Your own" is edited by dragging (pages/layout_editor.js), its gauges' designs too.
 
-import { api, download, upload } from '../api.js';
-import { decodeAnimation, rgbFrom565 } from '../model/boot_anim.js';
-import { decodeGif } from '../model/gif.js';
+import { api, download } from '../api.js';
+import { decodeAnimation } from '../model/boot_anim.js';
 import { ANIMALS, SECONDS_MAX, SECONDS_MIN, normalizeStartup } from '../model/startup.js';
+import { screenOf } from '../model/startup_upload.js';
 import {
-  FITS, MAX_UPLOAD_BYTES, buildStartupAnimation, screenOf,
-} from '../model/startup_upload.js';
+  animationView, builtSummary, createPictureUpload, kb,
+} from './picture_upload.js';
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
@@ -32,7 +32,7 @@ import {
   RPM_DEFAULT, RPM_MAX, RPM_MIN, dotColor, normalizeShiftLight, shiftLightDots, stepSummary,
 } from '../model/shift_light.js';
 import {
-  ask, debounce, field, h, replace, segmented, svg, switchRow,
+  ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow,
 } from '../ui.js';
 import {
   ALERT_STYLES, MAX_ALERTS, MAX_ALERT_TEXT, addAlert, alertSummary, bitNames, findSignalDef, removeAlert,
@@ -97,7 +97,7 @@ export async function mount(view, ctx) {
   const backdrops = new Map();  // page index -> its background in the previews
   const bgVersions = new Map(); // background file id -> uploads in this visit (the previews fetch it again)
   let bgFiles = null;           // GET /api/background, or a promise of it
-  let bgUpload = null;          // a picture or GIF chosen for a page background, being converted or uploaded
+  const bgPick = createPictureUpload(() => keepPlace(renderLook));  // a picture or GIF for a page background
   let bgView = null;            // the background preview in "Background and colours"
 
   // Page structure
@@ -109,9 +109,8 @@ export async function mount(view, ctx) {
   const startupHost = h('details', { class: 'card' });
   const lookHost = h('details', { class: 'card' });
   const screenHost = h('details', { class: 'card' });
-  const saveBar = h('div', { class: 'savebar', hidden: true });
   replace(view, conflictHost, pagesHost, editorHost, valuesHost, shiftHost, startupHost, lookHost, screenHost);
-  document.body.append(saveBar);
+  const saveBar = createSaveBar();
 
   // ---- loading -----------------------------------------------------------------------
 
@@ -301,7 +300,7 @@ export async function mount(view, ctx) {
     const scale = gaugeScale(key, st.draft, st.cat);
     const v = st.draft.values.find((x) => x.key === key);
     return {
-      scale, zones: gaugeZones(v && v.alerts, scale), theme: { ...DEFAULT_THEME, ...(st.draft.theme || {}) },
+      scale, zones: gaugeZones(v && v.alerts, scale), theme: themeOf(st.draft),
       look: own || st.draft.gaugeLook || DEFAULT_LOOK,
     };
   }
@@ -322,8 +321,24 @@ export async function mount(view, ctx) {
     return layoutById(id)?.name || id;
   }
 
+  // The screen the layouts are for (466 x 466, round, until the dashboard has said).
   function screenInfo() {
     return st.layouts?.screen || { w: 466, h: 466, round: true };
+  }
+
+  // A draft's theme colours, the defaults filled in.
+  function themeOf(draft) {
+    return { ...DEFAULT_THEME, ...((draft && draft.theme) || {}) };
+  }
+
+  // What a background view shows for page `index`, the animal finding room between `occupied`.
+  function backgroundSpec(index, occupied) {
+    const page = st.draft && st.draft.pages[index];
+    const b = normalizeBackground(page && page.background);
+    return {
+      screen: screenInfo(), background: page && page.background, occupied,
+      theme: themeOf(st.draft), version: bgVersions.get(b.file) || 0,
+    };
   }
 
   // The background of page `index` behind its preview: colour, picture or GIF and the animal,
@@ -336,12 +351,7 @@ export async function mount(view, ctx) {
     }
     if (occupied) view.occupied = occupied;
     else occupied = view.occupied || [];
-    const page = st.draft && st.draft.pages[index];
-    const b = normalizeBackground(page && page.background);
-    view.set({
-      screen: screenInfo(), background: page && page.background, occupied,
-      theme: { ...DEFAULT_THEME, ...((st.draft && st.draft.theme) || {}) }, version: bgVersions.get(b.file) || 0,
-    });
+    view.set(backgroundSpec(index, occupied));
     if (bgView && st.bgPage === index) setBgView();  // the animal there finds room between the same values
     return view.el;
   }
@@ -401,8 +411,7 @@ export async function mount(view, ctx) {
     const sc = screenInfo();
     const on = page.layout === CUSTOM_ID;
     const pic = svg('svg', { class: 'preview', viewBox: `0 0 ${sc.w} ${sc.h}`, 'aria-hidden': 'true' },
-      sc.round ? svg('circle', { class: 'screen', cx: sc.w / 2, cy: sc.h / 2, r: Math.min(sc.w, sc.h) / 2 - 2 })
-        : svg('rect', { class: 'screen', x: 2, y: 2, width: sc.w - 4, height: sc.h - 4, rx: 12 }),
+      screenShape(sc.w, sc.h, sc.round),
       svg('rect', { class: 'slot big', x: sc.w * 0.2, y: sc.h * 0.17, width: sc.w * 0.46, height: sc.h * 0.3 }),
       svg('rect', { class: 'slot', x: sc.w * 0.54, y: sc.h * 0.38, width: sc.w * 0.26, height: sc.h * 0.18 }),
       svg('rect', { class: 'slot', x: sc.w * 0.22, y: sc.h * 0.6, width: sc.w * 0.3, height: sc.h * 0.16 }),
@@ -638,7 +647,7 @@ export async function mount(view, ctx) {
   }
 
   function previewSvg(pv, lay) {
-    const sc = (pv && pv.screen) || st.layouts?.screen || { w: 466, h: 466, round: true };
+    const sc = (pv && pv.screen) || screenInfo();
     const kids = [screenShape(sc.w, sc.h, sc.round)];
     if (pv && pv.status) kids.push(svg('rect', { class: 'status', x: pv.status.x, y: pv.status.y, width: pv.status.w, height: pv.status.h }));
     const dots = (pv && pv.shiftLights) || [];
@@ -670,7 +679,7 @@ export async function mount(view, ctx) {
   }
 
   function layoutSvg(l) {
-    const sc = st.layouts?.screen || { w: 466, h: 466, round: true };
+    const sc = screenInfo();
     const kids = [screenShape(sc.w, sc.h, sc.round)];
     (l.preview || []).forEach((r, i) => {
       if (!r || !r.w) return;
@@ -899,7 +908,7 @@ export async function mount(view, ctx) {
   // what the dashboard plays. "Your own" converts a picture or GIF here and uploads it.
   const startupAnims = new Map();  // name -> decoded animation (built-in animals; "custom" as stored)
   const startupLoads = new Map();  // name -> the request for it
-  let ownUpload = null;            // a chosen picture: { name, source, fit, built, error, busy, progress }
+  const own = createPictureUpload(() => renderStartup());  // "Your own": a picture being chosen
   function renderStartup() {
     const d = st.draft;
     const open = startupHost.open;
@@ -919,9 +928,9 @@ export async function mount(view, ctx) {
     replace(startupHost,
       h('summary', null, `Startup screen: ${on ? `${chosen.label.toLowerCase()}, ${cur.seconds} s` : 'off'}`),
       h('div', { class: 'stack' },
-        wrapped(segmented([...choices, { value: 'off', label: 'Off' }], cur.animation, (animation) => set({ animation }))),
+        segmented([...choices, { value: 'off', label: 'Off' }], cur.animation, (animation) => set({ animation }), { wrap: true }),
         cur.animation === 'custom' ? renderOwn()
-          : on ? animationView(loadStartup(cur.animation), `The ${chosen.label.toLowerCase()} spinning`) : null,
+          : on ? animationView(loadStartup(cur.animation), `The ${chosen.label.toLowerCase()} spinning`, screenOf(st.device)) : null,
         on ? field(`At most ${cur.seconds} ${cur.seconds === 1 ? 'second' : 'seconds'}`, seconds) : null,
         h('p', { class: 'small muted' }, on
           ? 'Plays when the dashboard is switched on, while it connects to the ECU. A click on the knob (or a button on the Live tab) skips it. After a crash or a voltage dip it is left out, so the values come back at once.'
@@ -946,134 +955,35 @@ export async function mount(view, ctx) {
   function renderOwn() {
     const screen = screenOf(st.device);
     const box = h('div', { class: 'stack' });
-    const pickInput = h('input', {
-      type: 'file', accept: 'image/*,.gif', hidden: true,
-      onchange: () => { if (pickInput.files[0]) choosePicture(pickInput.files[0]); },
-    });
-    const pick = (label) => h('button', { type: 'button', onclick: () => pickInput.click() }, label);
-    const u = ownUpload;
-    if (u) {
-      const fits = segmented(FITS, u.fit, (fit) => { if (!u.busy && fit !== u.fit) convertPicture({ ...u, fit }); });
-      const info = u.error ? h('p', { class: 'small warn-text' }, u.error)
-        : u.built ? h('p', { class: 'small muted' }, `${builtSummary(u.built, screen)} · ${kb(u.built.bytes.length)} of ${kb(MAX_UPLOAD_BYTES)}`)
-          : h('p', { class: 'small muted' }, 'Converting…');
-      const send = h('button', {
-        type: 'button', class: 'primary', disabled: !u.built || u.busy, onclick: () => uploadPicture(),
-      }, u.progress !== undefined ? `Uploading… ${Math.round(u.progress * 100)} %` : 'Upload to the dashboard');
-      const cancel = h('button', { type: 'button', class: 'ghost', disabled: u.busy, onclick: () => { ownUpload = null; renderStartup(); } }, 'Cancel');
-      replace(box,
-        h('div', { class: 'small' }, `New: ${u.name}`),
-        u.built ? animationView(decodeAnimation(u.built.bytes), `${u.name}, as the dashboard will show it`) : null,
-        fits, info, h('div', { class: 'row' }, send, cancel));
+    if (own.state) {
+      replace(box, ...own.view(screen, () => uploadPicture()));
       return box;
     }
+    const pickInput = h('input', {
+      type: 'file', accept: 'image/*,.gif', hidden: true,
+      onchange: () => {
+        if (pickInput.files[0]) own.choose(pickInput.files[0], { screen, fit: 'whole', maxMs: SECONDS_MAX * 1000 });
+      },
+    });
     const note = h('p', { class: 'small muted' }, 'Looking on the dashboard…');
     const remove = h('button', { type: 'button', class: 'ghost', hidden: true, onclick: () => removePicture() }, 'Remove');
-    const choose = pick('Choose a picture or GIF');
+    const choose = h('button', { type: 'button', onclick: () => pickInput.click() }, 'Choose a picture or GIF');
     replace(box, h('div', null), note, h('div', { class: 'row' }, choose, remove, pickInput));
     loadStartup('custom').then((anim) => {
       if (!anim) {
         note.textContent = 'No picture on the dashboard yet. Choose one from your phone: a photo, a logo or an animated GIF. It is made to fit here and then uploaded; the dashboard keeps it, also through updates.';
         return;
       }
-      box.firstChild.replaceWith(animationView(anim, 'Your own picture'));
-      note.textContent = `On the dashboard: ${builtSummary({ width: anim.width, height: anim.height, frameCount: anim.frameCount, frameMs: anim.frameMs }, screen)}`;
+      box.firstChild.replaceWith(animationView(anim, 'Your own picture', screen));
+      note.textContent = `On the dashboard: ${builtSummary(anim, screen)}`;
       choose.textContent = 'Choose another';
       remove.hidden = false;
     }, () => { note.textContent = 'The dashboard could not be reached.'; });
     return box;
   }
 
-  function wrapped(el) {
-    el.classList.add('wrap');
-    return el;
-  }
-
-  function kb(bytes) {
-    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  }
-
-  function builtSummary(b, screen) {
-    const scale = Math.min(Math.floor(screen.w / b.width), Math.floor(screen.h / b.height));
-    const sharp = scale <= 1 ? 'full sharpness' : `${scale} × ${scale} screen pixels per pixel`;
-    const motion = b.frameCount > 1 ? `${b.frameCount} frames, ${((b.frameCount * b.frameMs) / 1000).toFixed(1)} s, then again` : 'a still picture';
-    return `${b.width} × ${b.height}, ${sharp}, ${motion}`;
-  }
-
-  // Reads the chosen file: a GIF by our own reader (all its frames), anything else by the
-  // browser (one picture), at most twice the screen size.
-  async function readPicture(file, gifMs = SECONDS_MAX * 1000) {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.length >= 6 && String.fromCharCode(...bytes.subarray(0, 3)) === 'GIF') {
-      return decodeGif(bytes, { maxMs: gifMs || 1 });
-    }
-    let bitmap;
-    try {
-      bitmap = await createImageBitmap(file);
-    } catch (e) {
-      throw new Error('This file is not a picture the browser can read. Use a JPG, PNG, WebP or GIF.');
-    }
-    const screen = screenOf(st.device);
-    const limit = 2 * Math.max(screen.w, screen.h);
-    const s = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
-    const w = Math.max(1, Math.round(bitmap.width * s));
-    const hgt = Math.max(1, Math.round(bitmap.height * s));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = hgt;
-    const c2d = canvas.getContext('2d');
-    c2d.imageSmoothingQuality = 'high';
-    c2d.drawImage(bitmap, 0, 0, w, hgt);
-    if (bitmap.close) bitmap.close();
-    return { width: w, height: hgt, frames: [{ rgba: c2d.getImageData(0, 0, w, hgt).data, delayMs: 1000 }] };
-  }
-
-  async function choosePicture(file) {
-    ownUpload = { name: file.name, fit: 'whole', busy: true };
-    renderStartup();
-    try {
-      ownUpload.source = await readPicture(file);
-    } catch (e) {
-      ownUpload = { ...ownUpload, busy: false, error: e.message };
-      renderStartup();
-      return;
-    }
-    convertPicture(ownUpload);
-  }
-
-  // Makes the animation (may take a moment for a long GIF; the page shows "Converting…").
-  function convertPicture(u) {
-    ownUpload = { ...u, built: null, error: null, busy: true };
-    renderStartup();
-    setTimeout(() => {
-      if (ownUpload.source !== u.source) return;  // another picture was chosen meanwhile
-      try {
-        const built = buildStartupAnimation(u.source, { fit: u.fit, screen: screenOf(st.device) });
-        ownUpload = { ...ownUpload, built, busy: false };
-      } catch (e) {
-        ownUpload = { ...ownUpload, error: e.message, busy: false };
-      }
-      renderStartup();
-    }, 30);
-  }
-
   async function uploadPicture() {
-    const u = ownUpload;
-    ownUpload = { ...u, busy: true, progress: 0 };
-    renderStartup();
-    try {
-      await upload('/api/startup/custom', new Blob([u.built.bytes]), (p) => {
-        if (ownUpload && ownUpload.busy) {
-          ownUpload.progress = p;
-          renderStartup();
-        }
-      }, { method: 'PUT' });
-    } catch (e) {
-      ownUpload = { ...u, busy: false, error: e.message };
-      renderStartup();
-      return;
-    }
-    ownUpload = null;
+    if (!(await own.send('/api/startup/custom'))) return;
     startupLoads.delete('custom');
     renderStartup();
     const saved = normalizeStartup(st.base && st.base.startup).animation === 'custom';
@@ -1098,54 +1008,6 @@ export async function mount(view, ctx) {
     renderStartup();
   }
 
-  // A round black screen with an animation, as large as it is on the dashboard (scaled down).
-  // `anim` is a decoded animation or a promise of one.
-  function animationView(anim, label) {
-    const screen = screenOf(st.device);
-    const canvas = h('canvas', { class: 'startup-preview', width: 1, height: 1, 'aria-label': label });
-    const note = h('div', { class: 'small muted' });
-    const box = h('div', { class: 'startup-box' }, h('div', { class: 'startup-screen' }, canvas), note);
-    const show = (a) => {
-      // The dashboard enlarges it by whole pixels; the preview circle is 200 px for the screen.
-      const scale = Math.max(1, Math.min(Math.floor(screen.w / a.width), Math.floor(screen.h / a.height)));
-      canvas.style.width = `${(a.width * scale * 200) / Math.max(screen.w, screen.h)}px`;
-      canvas.style.height = `${(a.height * scale * 200) / Math.max(screen.w, screen.h)}px`;
-      canvas.style.imageRendering = scale > 1 ? 'pixelated' : 'auto';
-      canvas.width = a.width;
-      canvas.height = a.height;
-      const c2d = canvas.getContext('2d');
-      const frames = Array.from({ length: a.frameCount }, (_, i) => {
-        const img = c2d.createImageData(a.width, a.height);
-        a.frame(i).forEach((c, k) => {
-          const [r, g, b] = rgbFrom565(c);
-          img.data[k * 4] = r;
-          img.data[k * 4 + 1] = g;
-          img.data[k * 4 + 2] = b;
-          img.data[k * 4 + 3] = 255;
-        });
-        return img;
-      });
-      let i = 0;
-      const tick = () => {
-        if (!canvas.isConnected) return;  // the card was drawn again
-        c2d.putImageData(frames[i], 0, 0);
-        i = (i + 1) % frames.length;
-        if (frames.length > 1) setTimeout(tick, a.frameMs);
-      };
-      setTimeout(tick, 0);  // once the canvas is on the page
-    };
-    if (anim && typeof anim.then === 'function') {
-      note.textContent = 'Loading the animation…';
-      anim.then((a) => {
-        note.textContent = '';
-        if (a) show(a);
-      }, () => { note.textContent = 'The animation could not be loaded from the dashboard.'; });
-    } else if (anim) {
-      show(anim);
-    }
-    return box;
-  }
-
   // The dots in a row with the RPM where each colour comes on.
   function shiftLegend(rpm) {
     const steps = stepSummary(rpm);
@@ -1157,9 +1019,6 @@ export async function mount(view, ctx) {
         `${names[s.color]} ${s.color === 'flash' ? 'at' : 'from'} ${s.from}${i < steps.length - 1 ? ' · ' : ' rpm'}`))));
   }
 
-  // ---- gauges: the default look ----------------------------------------------------------
-
-  // A value to show the look with: the first one with a gauge, else the RPM, else the first.
   // ---- page backgrounds ------------------------------------------------------------------
 
   function loadBgFiles(force = false) {
@@ -1223,15 +1082,10 @@ export async function mount(view, ctx) {
     if (bgView && st.bgPage === index) setBgView();
   }
 
+  // The preview in "Background and colours": the page's background with its values' room.
   function setBgView() {
-    const index = st.bgPage;
-    const page = st.draft.pages[index];
-    const b = normalizeBackground(page && page.background);
-    const other = backdrops.get(index);
-    bgView.set({
-      screen: screenInfo(), background: page && page.background, occupied: (other && other.occupied) || [],
-      theme: { ...DEFAULT_THEME, ...(st.draft.theme || {}) }, version: bgVersions.get(b.file) || 0,
-    });
+    const other = backdrops.get(st.bgPage);
+    bgView.set(backgroundSpec(st.bgPage, (other && other.occupied) || []));
   }
 
   // Everything about the background of one page: colour, picture or GIF, and the animal.
@@ -1243,9 +1097,9 @@ export async function mount(view, ctx) {
     setBgView();
     const parts = [];
     if (d.pages.length > 1) {
-      parts.push(h('div', { 'data-keep': 'bg-page' }, field('Page', wrapped(segmented(
+      parts.push(h('div', { 'data-keep': 'bg-page' }, field('Page', segmented(
         d.pages.map((_, j) => ({ value: j, label: `Page ${j + 1}` })), index,
-        (j) => { st.bgPage = j; bgUpload = null; keepPlace(renderLook); })))));
+        (j) => { st.bgPage = j; bgPick.clear(); keepPlace(renderLook); }, { wrap: true }))));
     }
     parts.push(h('div', { class: 'bg-preview' },
       h('div', { class: 'page-preview screen-stack' }, bgView.el, screenOutline())));
@@ -1257,8 +1111,8 @@ export async function mount(view, ctx) {
         h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 7000 }) }, 'High RPM'),
         h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 7000, flash: true }) }, 'Shift lights')));
     }
-    parts.push(h('div', { 'data-keep': 'bg-type' }, field('Background', wrapped(segmented(BACKGROUND_TYPES, b.type,
-      (type) => { bgUpload = null; setBackground(index, { type }); })))));
+    parts.push(h('div', { 'data-keep': 'bg-type' }, field('Background', segmented(BACKGROUND_TYPES, b.type,
+      (type) => { bgPick.clear(); setBackground(index, { type }); }, { wrap: true }))));
     if (b.type === 'theme') {
       parts.push(h('p', { class: 'small muted' }, 'The page shows the background colour above.'));
     } else {
@@ -1273,8 +1127,8 @@ export async function mount(view, ctx) {
       },
       onchange: () => setBackground(index, { animalSize: Number(size.value) }),
     });
-    parts.push(h('div', { 'data-keep': 'bg-animal' }, field('Animal', wrapped(segmented(CRITTER_ANIMALS, b.animal,
-      (animal) => setBackground(index, { animal }))))));
+    parts.push(h('div', { 'data-keep': 'bg-animal' }, field('Animal', segmented(CRITTER_ANIMALS, b.animal,
+      (animal) => setBackground(index, { animal }), { wrap: true }))));
     if (b.animal) {
       parts.push(h('label', { class: 'field', 'data-keep': 'bg-size' }, sizeLabel, size,
         h('div', { class: 'row between small muted' }, h('span', null, ANIMAL_SIZES[0]), h('span', null, ANIMAL_SIZES[ANIMAL_SIZES.length - 1]))));
@@ -1355,24 +1209,17 @@ export async function mount(view, ctx) {
     const parts = [];
     const files = bgFiles && !bgFiles.then ? bgFiles : null;
     if (!files) loadBgFiles();
-    const u = bgUpload && bgUpload.page === i && bgUpload.gif === gif ? bgUpload : null;
+    const u = bgPick.state && bgPick.state.page === i && bgPick.state.gif === gif ? bgPick.state : null;
+    const screen = screenOf(st.device);
     const pickInput = h('input', {
       type: 'file', accept: gif ? '.gif,image/gif' : 'image/*', hidden: true,
-      onchange: () => { if (pickInput.files[0]) chooseBackground(i, gif, pickInput.files[0]); },
+      onchange: () => {
+        if (!pickInput.files[0]) return;
+        bgPick.choose(pickInput.files[0], { screen, fit: 'fill', maxMs: BG_GIF_MS, still: !gif, tag: { page: i, gif } });
+      },
     });
     if (u) {
-      const screen = screenOf(st.device);
-      const info = u.error ? h('p', { class: 'small warn-text' }, u.error)
-        : u.built ? h('p', { class: 'small muted' }, `${builtSummary(u.built, screen)} · ${kb(u.built.bytes.length)} of ${kb(MAX_UPLOAD_BYTES)}`)
-          : h('p', { class: 'small muted' }, 'Converting…');
-      parts.push(h('div', { class: 'small' }, `New: ${u.name}`),
-        u.built ? animationView(decodeAnimation(u.built.bytes), `${u.name}, as the dashboard will show it`) : null,
-        wrapped(segmented(FITS, u.fit, (fit) => { if (!u.busy && fit !== u.fit) convertBackground({ ...u, fit }); })),
-        info,
-        h('div', { class: 'row' },
-          h('button', { type: 'button', class: 'primary', disabled: !u.built || u.busy, onclick: () => uploadBackground(i) },
-            u.progress !== undefined ? `Uploading… ${Math.round(u.progress * 100)} %` : 'Upload to the dashboard'),
-          h('button', { type: 'button', class: 'ghost', disabled: u.busy, onclick: () => { bgUpload = null; keepPlace(renderLook); } }, 'Cancel')));
+      parts.push(...bgPick.view(screen, () => uploadBackground(i)));
     } else {
       const list = files ? files.files.filter((f) => (gif ? f.frames > 1 : f.frames === 1) || f.id === b.file) : [];
       const used = filesInUse(-1);
@@ -1432,59 +1279,14 @@ export async function mount(view, ctx) {
     showBackground(st.bgPage);
   }
 
-  async function chooseBackground(page, gif, file) {
-    bgUpload = { page, gif, name: file.name, fit: 'fill', busy: true };
-    keepPlace(renderLook);
-    try {
-      const src = await readPicture(file, gif ? BG_GIF_MS : 0);
-      bgUpload.source = gif ? src : { ...src, frames: [src.frames[0]] };
-    } catch (e) {
-      bgUpload = { ...bgUpload, busy: false, error: e.message };
-      keepPlace(renderLook);
-      return;
-    }
-    convertBackground(bgUpload);
-  }
-
-  function convertBackground(u) {
-    bgUpload = { ...u, built: null, error: null, busy: true };
-    keepPlace(renderLook);
-    setTimeout(() => {
-      if (!bgUpload || bgUpload.source !== u.source) return;
-      try {
-        const built = buildStartupAnimation(u.source, { fit: u.fit, screen: screenOf(st.device), maxMs: BG_GIF_MS });
-        bgUpload = { ...bgUpload, built, busy: false };
-      } catch (e) {
-        bgUpload = { ...bgUpload, error: e.message, busy: false };
-      }
-      keepPlace(renderLook);
-    }, 30);
-  }
-
   async function uploadBackground(index) {
-    const u = bgUpload;
     await loadBgFiles();
-    const id = uploadTarget(u.page);
+    const id = uploadTarget(bgPick.state.page);
     if (!id) {
-      bgUpload = { ...u, error: `All ${BACKGROUND_FILES.length} places for pictures are used by other pages. Give a page another background first, or let pages share a picture.` };
-      keepPlace(renderLook);
+      bgPick.fail(`All ${BACKGROUND_FILES.length} places for pictures are used by other pages. Give a page another background first, or let pages share a picture.`);
       return;
     }
-    bgUpload = { ...u, busy: true, progress: 0 };
-    keepPlace(renderLook);
-    try {
-      await upload(`/api/background/${id}`, new Blob([u.built.bytes]), (p) => {
-        if (bgUpload && bgUpload.busy) {
-          bgUpload.progress = p;
-          keepPlace(renderLook);
-        }
-      }, { method: 'PUT' });
-    } catch (e) {
-      bgUpload = { ...u, busy: false, error: e.message };
-      keepPlace(renderLook);
-      return;
-    }
-    bgUpload = null;
+    if (!(await bgPick.send(`/api/background/${id}`))) return;
     forgetBackgroundFile(id);
     bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
     await loadBgFiles(true);
@@ -1502,7 +1304,7 @@ export async function mount(view, ctx) {
     const d = st.draft;
     const open = lookHost.open;
     lookFor = backgroundsKey();
-    const theme = { ...DEFAULT_THEME, ...(d.theme || {}) };
+    const theme = themeOf(d);
     st.bgPage = Math.max(0, Math.min(st.bgPage, d.pages.length - 1));
     const colorInputs = THEME_FIELDS.map(([key, label]) => {
       const input = h('input', {
@@ -1587,14 +1389,9 @@ export async function mount(view, ctx) {
   }
 
   function renderSaveBar() {
-    const show = dirty();
-    saveBar.hidden = !show;
-    document.body.classList.toggle('has-savebar', show);
-    if (!show) return;
-    replace(saveBar,
-      h('div', { class: 'grow' }, 'Unsaved changes'),
-      h('button', { disabled: st.saving, onclick: discard }, 'Discard'),
-      h('button', { class: 'primary', disabled: st.saving, onclick: () => save() }, st.saving ? 'Saving…' : 'Save'));
+    saveBar.update(dirty(), {
+      text: 'Unsaved changes', busy: st.saving, saving: st.saving, onDiscard: discard, onSave: () => save(),
+    });
   }
 
   // ---- start -------------------------------------------------------------------------
@@ -1615,7 +1412,6 @@ export async function mount(view, ctx) {
     off();
     document.removeEventListener('visibilitychange', onVisible);
     saveBar.remove();
-    document.body.classList.remove('has-savebar');
     schedulePreview.flush = () => {};
     dirtyNow = () => false;
   };

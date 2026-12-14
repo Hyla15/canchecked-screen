@@ -15,7 +15,7 @@ import {
 import { conversionFor, unitConversion } from '../profile/units.js';
 import { canonical, clone, parseKey, signalKey } from '../model/screen.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
-import { ask, field, fmtValue, h, replace, segmented, switchRow } from '../ui.js';
+import { ask, createSaveBar, field, fmtValue, h, replace, segmented, switchRow } from '../ui.js';
 
 const DRAFT_KEY = 'profile-advanced';
 const SPEEDS = [125000, 250000, 500000, 1000000];
@@ -47,8 +47,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
   let catKeys = [];
   let catPg = null;
 
-  const saveBar = h('div', { class: 'savebar', hidden: true });
-  document.body.append(saveBar);
+  const saveBar = createSaveBar();
 
   const dirty = () => !!st.draft && !!st.loaded
     && canonical(st.draft) !== canonical({ mapping: st.loaded.base, can: st.loaded.baseCan });
@@ -571,14 +570,9 @@ export function createAdvanced(host, ctx, { onSaved }) {
   }
 
   function renderSaveBar() {
-    const show = dirty();
-    saveBar.hidden = !show;
-    document.body.classList.toggle('has-savebar', show);
-    if (!show) return;
-    replace(saveBar,
-      h('div', { class: 'grow' }, 'Unsaved changes to the profile'),
-      h('button', { disabled: st.saving || st.busy, onclick: discardDraft }, 'Discard'),
-      h('button', { class: 'primary', disabled: st.saving || st.busy, onclick: save }, st.saving ? 'Saving…' : 'Save'));
+    saveBar.update(dirty(), {
+      text: 'Unsaved changes to the profile', busy: st.saving || st.busy, saving: st.saving, onDiscard: discardDraft, onSave: save,
+    });
   }
 
   // ---- drawing -----------------------------------------------------------------------
@@ -650,7 +644,6 @@ export function createAdvanced(host, ctx, { onSaved }) {
     destroy() {
       off();
       saveBar.remove();
-      document.body.classList.remove('has-savebar');
     },
   };
 }

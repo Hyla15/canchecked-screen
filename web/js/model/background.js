@@ -4,6 +4,7 @@
 // firmware that does not know it skips it. Tested with node: test/js/background.test.mjs.
 
 import { ANIMAL_IDS, DEFAULT_SIZE, SIZE_SCALES } from './critter_frames.js';
+import { ANIMALS as STARTUP_ANIMALS } from './startup.js';
 
 export const BACKGROUND_TYPES = [
   { value: 'theme', label: 'Colour' },
@@ -11,12 +12,7 @@ export const BACKGROUND_TYPES = [
   { value: 'gif', label: 'GIF' },
 ];
 export const ANIMAL_SIZES = ['Tiny', 'Small', 'Medium', 'Large', 'Huge'];  // animalSize 1 .. 5
-export const ANIMALS = [
-  { value: '', label: 'None' },
-  { value: 'raccoon', label: 'Raccoon' },
-  { value: 'cat', label: 'Cat' },
-  { value: 'monkey', label: 'Monkey' },
-];
+export const ANIMALS = [{ value: '', label: 'None' }, ...STARTUP_ANIMALS];  // the animals of the startup screen
 export const MAX_DARKEN = 90;        // percent
 export const BACKGROUND_FILES = ['1', '2', '3', '4'];
 export const DEFAULT_COLOR = '#000000';
@@ -39,9 +35,11 @@ export function normalizeBackground(b) {
 export function storedBackground(b) {
   const n = normalizeBackground(b);
   const out = {};
-  if (n.type !== 'theme') out.type = n.type;
-  if ((n.type === 'picture' || n.type === 'gif') && n.file) out.file = n.file;
-  if ((n.type === 'picture' || n.type === 'gif') && n.darken) out.darken = n.darken;
+  if (n.type !== 'theme') {  // a picture or GIF
+    out.type = n.type;
+    if (n.file) out.file = n.file;
+    if (n.darken) out.darken = n.darken;
+  }
   if (n.animal) out.animal = n.animal;
   if (n.animal && n.animalSize !== DEFAULT_SIZE) out.animalSize = n.animalSize;
   return Object.keys(out).length ? out : undefined;
@@ -56,5 +54,5 @@ export function baseColor(theme) {
 // A picture or GIF file is shown (when one is chosen).
 export function usesFile(b) {
   const n = normalizeBackground(b);
-  return (n.type === 'picture' || n.type === 'gif') && !!n.file;
+  return n.type !== 'theme' && !!n.file;
 }

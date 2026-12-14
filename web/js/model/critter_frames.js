@@ -10,6 +10,25 @@
 // curled-up somersault and the props have their middle at ANCHOR_MID.
 
 export const SPRITE = 48;
+
+// The tight box [x0, y0, x1, y1] (x1, y1 past the last pixel) of a frame's drawn pixels (not 0);
+// all zero for an empty frame. The firmware takes the same boxes (display/backdrop.cpp).
+export function spriteBox(px) {
+  let x0 = SPRITE;
+  let y0 = SPRITE;
+  let x1 = 0;
+  let y1 = 0;
+  for (let y = 0; y < SPRITE; y++) {
+    for (let x = 0; x < SPRITE; x++) {
+      if (!px[y * SPRITE + x]) continue;
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x + 1);
+      y1 = Math.max(y1, y + 1);
+    }
+  }
+  return x1 > x0 ? [x0, y0, x1, y1] : [0, 0, 0, 0];
+}
 export const SCALE = 2;
 // The sizes of an animal (background "animalSize" 1 to 5): its sprites this many times
 // enlarged; the default (3) is SCALE. As the firmware (critters.cpp critterScale).

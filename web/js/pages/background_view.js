@@ -5,7 +5,7 @@
 
 import { decodeAnimation, rgbFrom565 } from '../model/boot_anim.js';
 import { baseColor, normalizeBackground, usesFile } from '../model/background.js';
-import { SPRITE } from '../model/critter_frames.js';
+import { spriteBox } from '../model/critter_frames.js';
 import {
   TICK_MS, createCritter, critterDecor, critterSprites, setOccupied, startJoke, stepCritter,
 } from '../model/critters.js';
@@ -15,7 +15,8 @@ const sheets = new Map();  // animal -> promise of { frames: [canvas], boxes }
 let carPreview = null;     // carMood() to try in the previews, or null
 const files = new Map();   // "<id>@<version>" -> promise of { width, height, frameMs, frames: [canvas] }
 
-function toCanvas(px, w, h, transparentBlack) {
+// One frame (RGB565 pixels) as a canvas; `transparentBlack`: colour 0 is see-through.
+export function frameCanvas(px, w, h, transparentBlack = false) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -45,21 +46,8 @@ export function loadCritterSheet(animal) {
       const boxes = [];
       for (let i = 0; i < anim.frameCount; i++) {
         const px = anim.frame(i);
-        let x0 = SPRITE;
-        let y0 = SPRITE;
-        let x1 = 0;
-        let y1 = 0;
-        for (let y = 0; y < SPRITE; y++) {
-          for (let x = 0; x < SPRITE; x++) {
-            if (!px[y * SPRITE + x]) continue;
-            x0 = Math.min(x0, x);
-            y0 = Math.min(y0, y);
-            x1 = Math.max(x1, x + 1);
-            y1 = Math.max(y1, y + 1);
-          }
-        }
-        boxes.push(x1 > x0 ? [x0, y0, x1, y1] : [0, 0, 0, 0]);
-        frames.push(toCanvas(px, anim.width, anim.height, true));
+        boxes.push(spriteBox(px));
+        frames.push(frameCanvas(px, anim.width, anim.height, true));
       }
       return { frames, boxes };
     }).catch((e) => {
@@ -77,7 +65,7 @@ export function loadBackgroundFile(id, version = 0) {
     files.set(key, fetchBytes(`/api/background/${id}`).then((bytes) => {
       const anim = decodeAnimation(bytes);
       const frames = [];
-      for (let i = 0; i < anim.frameCount; i++) frames.push(toCanvas(anim.frame(i), anim.width, anim.height, false));
+      for (let i = 0; i < anim.frameCount; i++) frames.push(frameCanvas(anim.frame(i), anim.width, anim.height, false));
       return { width: anim.width, height: anim.height, frameMs: anim.frameMs, frames };
     }).catch((e) => {
       files.delete(key);

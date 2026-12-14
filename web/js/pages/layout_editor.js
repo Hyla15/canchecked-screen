@@ -8,7 +8,7 @@
 //    freely and lets items overlap (later ones on top).
 // It edits `custom` (a page's "custom" in the draft) in place and calls onChange().
 
-import { ask, field, h, replace, segmented, svg, switchRow } from '../ui.js';
+import { ask, field, h, modal, replace, segmented, svg, switchRow } from '../ui.js';
 import { designTiles, lookPanel } from './look_editor.js';
 import { DESIGNS, normalizeLook, sameLook } from '../model/gauge_design.js';
 import { clockText } from '../model/clock.js';
@@ -306,26 +306,15 @@ export function createLayoutEditor({
   function chooseShow(item) {
     const last = lastChoice();
     const sample = { ...gauge(item.key, null), label: describe(item.key).label, unit: describe(item.key).unit, decimals: describe(item.key).decimals };
-    return new Promise((resolve) => {
-      const before = document.activeElement;
-      const done = (v) => {
-        overlay.remove();
-        document.removeEventListener('keydown', onKey);
-        if (before && before.isConnected) before.focus();
-        rememberChoice(v);
-        resolve(v);
-      };
-      const onKey = (e) => { if (e.key === 'Escape') done('number'); };
+    return modal(`Show ${sample.label} as`, 'number', (done) => {
       const tiles = designTiles(last, sample, done, { number: true });
-      const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done('number'); } },
-        h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Show ${sample.label} as` },
-          h('h2', null, `Show ${sample.label} as`),
-          tiles,
-          h('p', { class: 'small muted' }, 'A number, or a gauge in one of five designs. You can change it later under "Show as", and its colours under "Colours and options".')));
-      document.addEventListener('keydown', onKey);
-      document.body.append(overlay);
-      const on = tiles.querySelector('.on') || tiles.firstChild;
-      on.focus();
+      return {
+        body: [tiles, h('p', { class: 'small muted' }, 'A number, or a gauge in one of five designs. You can change it later under "Show as", and its colours under "Colours and options".')],
+        focus: () => (tiles.querySelector('.on') || tiles.firstChild).focus(),
+      };
+    }).then((v) => {
+      rememberChoice(v);
+      return v;
     });
   }
 

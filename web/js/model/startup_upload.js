@@ -6,7 +6,7 @@
 import { encodeAnimation, rgb565, rgbFrom565 } from './boot_anim.js';
 import { SECONDS_MAX } from './startup.js';
 
-export const MAX_UPLOAD_BYTES = 1024 * 1024;  // as the firmware (src/display/boot_screen.h)
+export const MAX_UPLOAD_BYTES = 1024 * 1024;  // as the firmware (dashcore/boot_anim.h kMaxUploadedAnimBytes)
 export const SCALES = [1, 2, 3, 4];           // tried in this order until the file fits
 export const MIN_FRAME_MS = 20;
 export const MAX_FRAME_MS = 1000;
