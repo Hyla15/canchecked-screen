@@ -1,0 +1,857 @@
+#!/usr/bin/env python3
+"""Bench tests of the dashboard with the bench simulator (docs/simulator.md, "Bench test list").
+
+Drives both serial consoles (found by their USB vendor id, opened without resetting the boards)
+and reads the dashboard's web API and live WebSocket on the network. Run it with PlatformIO's
+Python, which has pyserial:
+
+    C:\\pio\\penv\\Scripts\\python.exe tools/bench.py <command> [options]
+
+Commands (each prints PASS or FAIL lines and exits 1 when something failed):
+    status                 both consoles' status
+    errors                 bus errors on both sides while the simulator sends, per interval
+    compare                the simulator's values against the dashboard's live values
+    edges                  each channel at the ends of its signal's range, and beyond (clamped)
+    flags                  every bit of the bit-mask channels
+    skip                   each message left out: its values go stale, and come back
+    noise                  IDs that are not in the DBC show up in the sniffer
+    bitrate                a wrong fixed bitrate, and auto-detection (needs a bench_* profile)
+    boot                   restart the dashboard while the simulator sends: what the bus sees
+    soak                   a long run: counters, memory and restarts once a minute, as CSV
+    all                    compare, edges, flags, skip and noise for the ECU on the bus
+
+The simulator must play the ECU of the dashboard's active profile, at its bitrate.
+"""
+
+import argparse
+import base64
+import csv
+import json
+import math
+import os
+import re
+import socket
+import struct
+import sys
+import time
+import urllib.request
+
+import serial
+from serial.tools import list_ports
+
+DASH_VID = 0x303A  # ESP32-S3 native USB
+SIM_VID = 0x1A86   # CH9102 on the ESP32 Mini
+
+FAILURES = []
+
+
+def report(ok, text):
+    print(("PASS  " if ok else "FAIL  ") + text)
+    if not ok:
+        FAILURES.append(text)
+    return ok
+
+
+# --- serial consoles -------------------------------------------------------------------------
+
+def find_port(vid):
+    for p in list_ports.comports():
+        if p.vid == vid:
+            return p.device
+    return None
+
+
+class Console:
+    """A board's console. Opened with DTR and RTS low, so opening it does not reset the board."""
+
+    def __init__(self, port, name):
+        self.port = port
+        self.name = name
+        self.ser = None
+        self.open()
+
+    def open(self, attempts=1):
+        for i in range(attempts):
+            try:
+                s = serial.Serial()
+                s.port = self.port
+                s.baudrate = 115200
+                s.timeout = 0.05
+                s.dtr = False
+                s.rts = False
+                s.open()
+                self.ser = s
+                return True
+            except (serial.SerialException, OSError):
+                if i + 1 == attempts:
+                    raise
+                time.sleep(0.5)
+        return False
+
+    def close(self):
+        if self.ser:
+            try:
+                self.ser.close()
+            except (serial.SerialException, OSError):
+                pass
+        self.ser = None
+
+    def cmd(self, line, timeout=4.0, quiet=0.3):
+        """Sends one command; returns its answer without the echo and without log lines."""
+        self.ser.reset_input_buffer()
+        self.ser.write((line + "\n").encode())
+        buf = b""
+        start = time.time()
+        last = start
+        while time.time() - start < timeout:
+            chunk = self.ser.read(4096)
+            if chunk:
+                buf += chunk
+                last = time.time()
+            elif buf and time.time() - last > quiet:
+                break
+        text = buf.decode("utf-8", "replace").replace("\r", "")
+        out = []
+        echoed = False
+        for ln in text.split("\n"):
+            if not echoed:
+                if ln.strip() == "> " + line:
+                    echoed = True
+                continue
+            if ln.startswith("["):  # asynchronous log lines such as "[can] ..."
+                continue
+            out.append(ln)
+        return "\n".join(out).strip("\n")
+
+
+# --- dashboard web API -------------------------------------------------------------------------
+
+class Dash:
+    def __init__(self, host):
+        self.host = host
+        self.catalog = None
+
+    def call(self, method, path, body=None, timeout=20):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request("http://%s%s" % (self.host, path), data=data, method=method)
+        if method != "GET":
+            req.add_header("Content-Type", "application/json")  # the dashboard refuses others
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+        return json.loads(raw) if raw else None
+
+    def get(self, path):
+        return self.call("GET", path)
+
+    def load_catalog(self):
+        self.catalog = self.get("/api/catalog")
+        self.signals = self.get("/api/signals")
+        pid = self.catalog["profile"]["id"]
+        try:
+            self.mapping = self.get("/api/profiles/file?id=%s&name=mapping.json" % pid)
+        except Exception:
+            self.mapping = {"channels": {}}
+        return self.catalog
+
+    def entry(self, key):
+        for e in self.catalog["values"]:
+            if e["key"] == key:
+                return e
+        return None
+
+    def signal_of(self, key):
+        """The signal behind a catalog value and its unit conversion: (message, signal, convert)."""
+        e = self.entry(key)
+        if not e or "msg" not in e:
+            return None, None, None
+        for m in self.signals.get("messages", []):
+            if m["id"] == e["msg"] and bool(m.get("ext")) == bool(e.get("ext")):
+                for s in m["signals"]:
+                    if s["name"] == e["signal"]:
+                        conv = (self.mapping.get("channels", {}).get(key) or {}).get("convert")
+                        return m, s, conv
+        return None, None, None
+
+    def live(self, timeout=5.0):
+        """One live message from the WebSocket (docs/web-api.md), with the values by key."""
+        msg = ws_live(self.host, timeout)
+        if self.catalog is None or msg.get("pg") != self.catalog.get("pg"):
+            self.load_catalog()
+        keys = [e["key"] for e in self.catalog["values"]]
+        msg["values"] = dict(zip(keys, msg.get("v", [])))
+        return msg
+
+
+def ws_live(host, timeout=5.0):
+    """A minimal WebSocket client: connects to /ws and returns the first live message."""
+    sock = socket.create_connection((host, 80), timeout=timeout)
+    try:
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall(("GET /ws HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (host, key)).encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise IOError("the WebSocket handshake failed")
+            buf += chunk
+        head, buf = buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise IOError("no WebSocket: " + head.split(b"\r\n")[0].decode())
+
+        def take(n):
+            nonlocal buf
+            while len(buf) < n:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise IOError("the WebSocket closed")
+                buf += chunk
+            out, buf = buf[:n], buf[n:]
+            return out
+
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            b0, b1 = take(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", take(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", take(8))[0]
+            mask = take(4) if b1 & 0x80 else None
+            payload = take(n)
+            if mask:
+                payload = bytes(c ^ mask[i % 4] for i, c in enumerate(payload))
+            if b0 & 0x0F == 1:
+                msg = json.loads(payload)
+                if msg.get("t") == "live":
+                    return msg
+            elif b0 & 0x0F == 8:
+                raise IOError("the WebSocket closed")
+        raise IOError("no live message in %.0f s" % timeout)
+    finally:
+        sock.close()
+
+
+# --- parsing the consoles ----------------------------------------------------------------------
+
+KINDS = ["bit", "stuff", "form", "CRC", "ACK", "other"]
+
+
+def num(pattern, text, default=None, cast=int):
+    m = re.search(pattern, text, re.M)
+    return cast(m.group(1)) if m else default
+
+
+def kinds(text):
+    return {k: num(r"\b%s (\d+)" % k, text, 0) for k in KINDS}
+
+
+def parse_dash_stats(text):
+    errors_line = re.search(r"^Errors:.*$", text, re.M)
+    return {
+        "uptime": num(r"^Uptime:\s+([\d.]+) s", text, 0.0, float),
+        "state": num(r"^CAN:\s+(\w[\w-]*)", text, "?", str),
+        "kbps": num(r"^CAN:\s+[\w-]+, (\d+) kbit/s", text, 0),
+        "listen_only": bool(re.search(r"^CAN:.*listen-only", text, re.M)),
+        "controller": num(r"controller ([\w-]+)", text, "?", str),
+        "rx": num(r"^Frames:\s+(\d+) received", text, 0),
+        "drops": num(r"(\d+) dropped \(RX queue full\)", text, 0),
+        "errors": num(r"^Errors:\s+(\d+)", text, 0),
+        "kinds": kinds(errors_line.group(0)) if errors_line else {k: 0 for k in KINDS},
+        "tec": num(r"TEC (\d+)", text, 0),
+        "rec": num(r"REC (\d+)", text, 0),
+        "timing": num(r"^Bus:.*?; (.*)$", text, "", str),
+        "heap": num(r"internal (\d+) free", text, 0),
+        "heap_min": num(r"internal \d+ free \(min (\d+)\)", text, 0),
+    }
+
+
+def parse_sim_status(text):
+    bus_line = re.search(r"^Bus:.*$", text, re.M)
+    return {
+        "sending": bool(re.search(r"^Sending:\s+\d+ frames/s", text, re.M)),
+        "fps": num(r"^Sending:\s+(\d+) frames/s", text, 0),
+        "load": num(r"bus load up to (\d+) %", text, 0),
+        "kbps": num(r"^CAN:\s+(\d+) kbit/s", text, 0),
+        "sent": num(r"^Frames:\s+(\d+) sent", text, 0),
+        "failed": num(r"(\d+) failed, \d+ not queued", text, 0),
+        "queue_full": num(r"(\d+) not queued", text, 0),
+        "state": num(r"^Bus:\s+([\w-]+)", text, "?", str),
+        "tec": num(r"TEC (\d+)", text, 0),
+        "rec": num(r"REC (\d+)", text, 0),
+        "errors": num(r"; errors (\d+)", text, 0),
+        "kinds": kinds(bus_line.group(0)) if bus_line else {k: 0 for k in KINDS},
+        "bus_offs": num(r"bus-off (\d+) times", text, 0),
+        "ecu": num(r"^ECU:\s+(\S+)", text, "?", str),
+        "scenario": num(r"^Scenario:\s+(\w+)", text, "?", str),
+        "timing": num(r"^Timing:\s+(.*)$", text, "", str),
+    }
+
+
+def parse_codes(text):
+    """The `errors` list of either console: {code: (count, description)}."""
+    return {int(m.group(2), 16): (int(m.group(1)), "0x" + m.group(2) + m.group(3))
+            for m in re.finditer(r"^\s+(\d+)\s+0x([0-9A-F]{2})(.*)$", text, re.M)}
+
+
+def codes_delta(before, after):
+    """The codes counted between two `errors` lists, most frequent first: [(count, description)]."""
+    out = [(n - before.get(c, (0, ""))[0], text) for c, (n, text) in after.items()]
+    return sorted([x for x in out if x[0] > 0], key=lambda x: -x[0])
+
+
+def parse_sim_values(text):
+    out = {}
+    for m in re.finditer(r"^  (\S+)\s+(--|0x[0-9A-Fa-f]+|-?\d+(?:\.\d+)?)", text, re.M):
+        v = m.group(2)
+        out[m.group(1)] = None if v == "--" else int(v, 16) if v.startswith("0x") else float(v)
+    return out
+
+
+# --- the bench --------------------------------------------------------------------------------
+
+class Bench:
+    def __init__(self, args):
+        dash_port = args.dash or find_port(DASH_VID)
+        sim_port = args.sim or find_port(SIM_VID)
+        if not dash_port or not sim_port:
+            sys.exit("Boards not found (dashboard VID 303A: %s, simulator VID 1A86: %s)" % (dash_port, sim_port))
+        self.dash_con = Console(dash_port, "dashboard")
+        self.sim_con = Console(sim_port, "simulator")
+        self.dash_con.cmd("log off")  # the per-second summary would mix with the answers
+        host = args.host
+        deadline = time.time() + 20  # just after a restart the dashboard is still connecting
+        while not host and time.time() < deadline:
+            host = num(r"^Network:.* connected (\d+\.\d+\.\d+\.\d+)", self.dash_con.cmd("wifi"), None, str)
+            if not host:
+                time.sleep(2)
+        if not host:
+            sys.exit("The dashboard is not on a network ('wifi' shows no address); give --host")
+        self.dash = Dash(host)
+
+    def close(self):
+        try:
+            self.dash_con.cmd("log summary")
+        except Exception:
+            pass
+        self.dash_con.close()
+        self.sim_con.close()
+
+    def sim(self, line, **kw):
+        return self.sim_con.cmd(line, **kw)
+
+    def dcmd(self, line, **kw):
+        return self.dash_con.cmd(line, **kw)
+
+    def sim_status(self):
+        return parse_sim_status(self.sim("status"))
+
+    def dash_stats(self):
+        return parse_dash_stats(self.dcmd("stats"))
+
+    def ensure_sending(self):
+        if not self.sim_status()["sending"]:
+            self.sim("start")
+            time.sleep(1.0)
+
+    def expect_profile_matches_sim(self):
+        cat = self.dash.load_catalog()
+        st = self.sim_status()
+        kbps = cat["profile"]["bitrate"] // 1000
+        print("Dashboard profile %s (%s, %d kbit/s %s); simulator ECU %s at %d kbit/s, scenario %s" % (
+            cat["profile"]["id"], cat["profile"]["name"], kbps, "auto" if cat["profile"]["autoBitrate"] else "fixed",
+            st["ecu"], st["kbps"], st["scenario"]))
+        if st["kbps"] != kbps:
+            print("NOTE  the bitrates differ")
+
+
+# --- tolerances --------------------------------------------------------------------------------
+
+def resolution(sig, conv):
+    """The smallest step of a signal in the dashboard's unit."""
+    if sig is None or sig.get("type", "int") != "int":
+        return 0.0
+    return abs(sig["factor"] * (conv["scale"] if conv else 1.0))
+
+
+def tolerance(bench, key, extra=0.0):
+    e = bench.dash.entry(key)
+    _, sig, conv = bench.dash.signal_of(key)
+    printed = 10 ** -(e["decimals"] + 1) if e else 0.01  # both sides print decimals + 1
+    return resolution(sig, conv) / 2 + printed + 1e-6 + extra
+
+
+def physical_range(sig, conv):
+    """The lowest and highest value a signal can carry, in the dashboard's unit."""
+    n = sig["len"]
+    if sig.get("signed"):
+        lo, hi = -(1 << (n - 1)), (1 << (n - 1)) - 1
+    else:
+        lo, hi = 0, (1 << n) - 1
+    a, b = lo * sig["factor"] + sig["offset"], hi * sig["factor"] + sig["offset"]
+    if conv:
+        a, b = a * conv["scale"] + conv["offset"], b * conv["scale"] + conv["offset"]
+    return min(a, b), max(a, b)
+
+
+def quantize(sig, conv, value):
+    """What the simulator's encoder sends for `value` (dashboard unit), as the dashboard decodes it."""
+    if sig is None or sig.get("type", "int") != "int":
+        return value
+    scale, off = (conv["scale"], conv["offset"]) if conv else (1.0, 0.0)
+    dbc = (value - off) / scale
+    raw = math.floor((dbc - sig["offset"]) / sig["factor"] + 0.5)  # rounded, halves up
+    n = sig["len"]
+    lo, hi = (-(1 << (n - 1)), (1 << (n - 1)) - 1) if sig.get("signed") else (0, (1 << n) - 1)
+    raw = min(max(raw, lo), hi)
+    return (raw * sig["factor"] + sig["offset"]) * scale + off
+
+
+def channel_keys(bench):
+    """Catalog values that are channels with a signal behind them."""
+    return [e["key"] for e in bench.dash.catalog["values"] if e.get("channel") and e.get("available") and "msg" in e]
+
+
+# --- commands -------------------------------------------------------------------------------------
+
+def cmd_status(bench, args):
+    print("--- simulator\n" + bench.sim("status"))
+    print("--- dashboard\n" + bench.dcmd("stats"))
+
+
+def cmd_errors(bench, args):
+    """Counts the bus errors on both sides while the simulator sends, per interval."""
+    bench.expect_profile_matches_sim()
+    sim_codes0 = parse_codes(bench.sim("errors"))
+    dash_codes0 = parse_codes(bench.dcmd("errors"))
+    writer = None
+    if args.csv:
+        f = open(args.csv, "w", newline="")
+        writer = csv.writer(f)
+        writer.writerow(["t", "phase", "sim_sent", "sim_failed", "sim_errors"] + ["sim_" + k for k in KINDS] +
+                        ["sim_tec", "sim_state", "dash_rx", "dash_drops", "dash_errors"] + ["dash_" + k for k in KINDS] +
+                        ["dash_tec", "dash_rec"])
+    started = False
+    s_first, d_first = bench.sim_status(), bench.dash_stats()
+    if not s_first["sending"] and not args.no_start:
+        bench.sim("start")
+        started = True
+    t0 = time.time()
+    s_prev, d_prev = bench.sim_status(), bench.dash_stats()
+    steady = {"sent": 0, "failed": 0, "sim_err": 0, "rx": 0, "dash_err": 0, "secs": 0.0}
+    phase = "start" if started else "steady"
+    print("     t  phase   sim: sent failed errors (kinds)            dashboard: rx errors (kinds)              TEC/REC")
+    while time.time() - t0 < args.seconds:
+        time.sleep(args.interval)
+        t = time.time() - t0
+        s, d = bench.sim_status(), bench.dash_stats()
+        if d["rx"] < d_prev["rx"] or d["uptime"] < d_prev["uptime"]:
+            print("NOTE  the dashboard's counters started again (CAN restart or reboot)")
+            d_prev = {**d, "rx": 0, "errors": 0, "drops": 0, "kinds": {k: 0 for k in KINDS}}
+        ds = {k: s[k] - s_prev[k] for k in ("sent", "failed", "errors")}
+        dk = {k: s["kinds"][k] - s_prev["kinds"][k] for k in KINDS}
+        dd = {k: d[k] - d_prev[k] for k in ("rx", "errors", "drops")}
+        ddk = {k: d["kinds"][k] - d_prev["kinds"][k] for k in KINDS}
+        print("%6.1f  %-6s  %5d %4d %4d (%s)  %6d %4d (%s)  %d/%d %s" % (
+            t, phase, ds["sent"], ds["failed"], ds["errors"], " ".join("%s%d" % (k[0], v) for k, v in dk.items() if v),
+            dd["rx"], dd["errors"], " ".join("%s%d" % (k[0:2], v) for k, v in ddk.items() if v),
+            s["tec"], d["rec"], s["state"]))
+        if writer:
+            writer.writerow([round(t, 1), phase, ds["sent"], ds["failed"], ds["errors"]] + [dk[k] for k in KINDS] +
+                            [s["tec"], s["state"], dd["rx"], dd["drops"], dd["errors"]] + [ddk[k] for k in KINDS] +
+                            [d["tec"], d["rec"]])
+        if phase == "steady":
+            steady["sent"] += ds["sent"]
+            steady["failed"] += ds["failed"]
+            steady["sim_err"] += ds["errors"]
+            steady["rx"] += dd["rx"]
+            steady["dash_err"] += dd["errors"]
+            steady["secs"] += args.interval
+        phase = "steady"
+        s_prev, d_prev = s, d
+    if started and not args.keep:
+        bench.sim("stop")
+        time.sleep(1.0)
+        s, d = bench.sim_status(), bench.dash_stats()
+        print("after stop: sim %+d errors, %+d failed; dashboard %+d errors" % (
+            s["errors"] - s_prev["errors"], s["failed"] - s_prev["failed"], d["errors"] - d_prev["errors"]))
+        # With the simulator stopped both counters stand still: every frame it sent must be there.
+        # One more is fine: the frame on the wire when `stop` deleted the simulator's node, which
+        # it did not count as sent.
+        if d["rx"] >= d_first["rx"]:
+            sent, rx = s["sent"] - s_first["sent"], d["rx"] - d_first["rx"]
+            report(sent <= rx <= sent + 1, "the dashboard received every frame the simulator sent (%d of %d)" % (rx, sent))
+    for name, before, after in (("simulator", sim_codes0, parse_codes(bench.sim("errors"))),
+                                ("dashboard", dash_codes0, parse_codes(bench.dcmd("errors")))):
+        delta = codes_delta(before, after)
+        print("%s error codes in this run:%s" % (name, "".join("\n  %6d  %s" % x for x in delta) or " none"))
+    attempts = steady["sent"] + steady["failed"]
+    pct = 100.0 * steady["failed"] / attempts if attempts else 0.0
+    per_min = 60.0 / steady["secs"] if steady["secs"] else 0.0
+    print("steady %.0f s: %d sent, %d failed (%.3f %%), sim errors %d; dashboard rx %d, errors %d (%.1f per minute)" % (
+        steady["secs"], steady["sent"], steady["failed"], pct, steady["sim_err"], steady["rx"], steady["dash_err"],
+        steady["dash_err"] * per_min))
+    report(steady["failed"] == 0 and steady["dash_err"] == 0 and steady["sim_err"] == 0,
+           "no bus errors while sending (sim %d, dashboard %d)" % (steady["sim_err"], steady["dash_err"]))
+
+
+def sim_values(bench):
+    return parse_sim_values(bench.sim("values"))
+
+
+def cmd_compare(bench, args):
+    """The simulator's value of every channel against the dashboard's live value."""
+    bench.ensure_sending()
+    bench.expect_profile_matches_sim()
+    if args.set:
+        bench.sim("set off")
+        for pair in args.set.split(","):
+            k, v = pair.split("=")
+            bench.sim("set %s %s" % (k, v))
+    elif args.scenario:
+        bench.sim("scenario " + args.scenario)
+    time.sleep(1.0)
+    moving = args.scenario in ("drive", "sweep", "warmup", "alerts", "limits", "dropout") and not args.set
+    sv = sim_values(bench)
+    live = bench.dash.live()
+    sv2 = sim_values(bench) if moving else sv
+    ok_all = True
+    print("  %-16s %12s %12s %10s" % ("channel", "simulator", "dashboard", "tolerance"))
+    for key in channel_keys(bench):
+        dv = live["values"].get(key)
+        s1, s2 = sv.get(key), sv2.get(key)
+        if s1 is None and dv is None:
+            print("  %-16s %12s %12s  (neither)" % (key, "--", "--"))
+            continue
+        tol = tolerance(bench, key)
+        if moving and s1 is not None and s2 is not None:
+            tol += abs(s2 - s1)  # the value moved between the two readings
+        ok = s1 is not None and dv is not None and abs(dv - s1) <= tol
+        if not ok and moving and s2 is not None and dv is not None:
+            ok = abs(dv - s2) <= tol
+        ok_all &= ok
+        print("  %-16s %12s %12s %10.4g  %s" % (key, s1, dv, tol, "" if ok else "<-- differs"))
+    report(ok_all, "compare (%s): every channel the same on both sides" % (args.set or args.scenario or "as it is"))
+    return ok_all
+
+
+def wait_value(bench, key, want, tol, timeout=2.0):
+    end = time.time() + timeout
+    v = None
+    while time.time() < end:
+        v = bench.dash.live()["values"].get(key)
+        if v is not None and abs(v - want) <= tol:
+            return True, v
+        time.sleep(0.15)
+    return False, v
+
+
+def cmd_edges(bench, args):
+    """Every channel at the ends of its signal's range, in the middle, and beyond (clamped)."""
+    bench.ensure_sending()
+    bench.expect_profile_matches_sim()
+    bench.sim("set off")
+    keys = [k for k in channel_keys(bench) if k != "protection_flags"]
+    for key in keys:
+        _, sig, conv = bench.dash.signal_of(key)
+        if sig is None:
+            report(False, "%s: no signal in the profile" % key)
+            continue
+        tol = tolerance(bench, key)
+        if sig.get("type", "int") != "int":
+            tests = [0.0, 1.5, -1.5, 12345.25]
+        else:
+            lo, hi = physical_range(sig, conv)
+            step = resolution(sig, conv)
+            tests = [lo, hi, (lo + hi) / 2, lo + step, hi - step, lo - 10 * step - 1, hi + 10 * step + 1]
+        bad = []
+        for v in tests:
+            want = quantize(sig, conv, v)
+            bench.sim("set %s %r" % (key, v))
+            ok, got = wait_value(bench, key, want, tol)
+            if not ok:
+                bad.append("set %r: want %r, dashboard %r" % (v, want, got))
+        report(not bad, "edges %s (%s, %d bits%s): %s" % (key, sig["name"], sig["len"], " signed" if sig.get("signed") else "",
+                                                          "; ".join(bad) if bad else "%d values" % len(tests)))
+    bench.sim("set off")
+
+
+def cmd_flags(bench, args):
+    """Every bit of the bit-mask channel, one at a time and all together."""
+    bench.ensure_sending()
+    bench.dash.load_catalog()
+    key = "protection_flags"
+    _, sig, conv = bench.dash.signal_of(key)
+    if sig is None:
+        print("SKIP  flags: the profile has no %s" % key)
+        return
+    named = sorted(int(b) for b in (sig.get("bits") or {}).keys())
+    bits = named or list(range(min(sig["len"], 16)))
+    bench.sim("set off")
+    bad = []
+    for b in bits:
+        bench.sim("set %s %d" % (key, 1 << b))
+        ok, got = wait_value(bench, key, float(1 << b), 0.01)
+        if not ok:
+            bad.append("bit %d: dashboard %r" % (b, got))
+    every = sum(1 << b for b in bits)
+    bench.sim("set %s %d" % (key, every))
+    ok, got = wait_value(bench, key, float(every), 0.01)
+    if not ok:
+        bad.append("all bits 0x%X: dashboard %r" % (every, got))
+    bench.sim("set off")
+    report(not bad, "flags %s (%s, bits %s): %s" % (key, sig["name"], bits, "; ".join(bad) if bad else "all bits arrive"))
+    # The scenario that walks through the named bits: the simulator and the dashboard agree.
+    bench.sim("scenario flags")
+    agree = 0
+    for _ in range(6):
+        time.sleep(0.7)
+        sv = sim_values(bench).get(key)
+        dv = bench.dash.live()["values"].get(key)
+        agree += sv is not None and dv is not None and int(round(dv)) == sv
+    report(agree >= 4, "scenario flags: the dashboard shows the simulator's pattern (%d of 6 readings)" % agree)
+    bench.sim("set off")
+
+
+def cmd_skip(bench, args):
+    """Each message left out in turn: its channels go stale (--), the others stay, and come back."""
+    bench.ensure_sending()
+    bench.expect_profile_matches_sim()
+    bench.sim("set off")
+    by_msg = {}
+    for key in channel_keys(bench):
+        e = bench.dash.entry(key)
+        by_msg.setdefault((e["msg"], bool(e.get("ext"))), []).append(key)
+    for (mid, ext), keys in sorted(by_msg.items()):
+        idt = "0x%X" % mid
+        bench.sim("skip " + idt)
+        time.sleep(1.0)  # values are stale after 500 ms
+        live = bench.dash.live()["values"]
+        gone = [k for k in keys if live.get(k) is None]
+        others = [k for k in channel_keys(bench) if k not in keys and live.get(k) is None]
+        bench.sim("skip none")
+        time.sleep(0.6)
+        back = bench.dash.live()["values"]
+        returned = [k for k in keys if back.get(k) is not None]
+        report(len(gone) == len(keys) and len(returned) == len(keys) and not others,
+               "skip %s (%s): stale %s; back %s%s" % (idt, ", ".join(keys), len(gone) == len(keys), len(returned) == len(keys),
+                                                    "; also stale: " + ", ".join(others) if others else ""))
+
+
+def cmd_noise(bench, args):
+    """IDs that are not in the DBC show up in the sniffer, and go away again."""
+    bench.ensure_sending()
+    known = {(m["id"], bool(m.get("ext"))) for m in bench.dash.get("/api/signals").get("messages", [])}
+    bench.dash.call("POST", "/api/frames/reset")
+    bench.sim("noise on")
+    time.sleep(3.0)
+    frames = bench.dash.get("/api/frames")["frames"]
+    unknown = [f for f in frames if (f["id"], bool(f["ext"])) not in known and f["age"] < 1000]
+    bench.sim("noise off")
+    rates = ", ".join("0x%X%s %.0f Hz" % (f["id"], " ext" if f["ext"] else "", f["hz"]) for f in unknown)
+    report(len(unknown) >= 3 and all(3 <= f["hz"] <= 7 for f in unknown), "noise: unknown IDs in the sniffer: " + rates)
+    time.sleep(2.0)
+    frames = bench.dash.get("/api/frames")["frames"]
+    stale = [f for f in frames if (f["id"], bool(f["ext"])) not in known and f["age"] > 1500]
+    report(len(stale) == len(unknown), "noise off: the unknown IDs stop (%d of %d)" % (len(stale), len(unknown)))
+
+
+def wait_dash(bench, pred, timeout):
+    end = time.time() + timeout
+    st = bench.dash_stats()
+    while time.time() < end and not pred(st):
+        time.sleep(0.5)
+        st = bench.dash_stats()
+    return pred(st), st
+
+
+def cmd_bitrate(bench, args):
+    """A wrong fixed bitrate (the dashboard goes listen-only), and auto-detection with `ack off`."""
+    cat = bench.dash.load_catalog()
+    pid = cat["profile"]["id"]
+    if not pid.startswith("bench"):
+        sys.exit("bitrate changes the active profile's CAN speed: switch to a bench_* profile first (now %s)" % pid)
+    keep_rate, keep_auto = cat["profile"]["bitrate"] // 1000, cat["profile"]["autoBitrate"]
+    sim_rate = bench.sim_status()["kbps"]
+    bench.sim("ack on")
+    bench.ensure_sending()
+    try:
+        # 1. Wrong fixed bitrate: the dashboard stops disturbing the bus and says why.
+        wrong = 500 if sim_rate != 500 else 250
+        bench.dcmd("bitrate %d" % wrong)
+        ok, st = wait_dash(bench, lambda s: s["listen_only"], 8)
+        report(ok, "profile %d fixed, bus at %d: dashboard goes listen-only (state %s)" % (wrong, sim_rate, st["state"]))
+        # While it listens at the wrong bitrate, does it still disturb the bus (ESP32-S3 errata:
+        # listen-only can send dominant bits on errors)? The simulator needs no ACK now.
+        bench.sim("ack off")
+        time.sleep(1.0)
+        s0 = bench.sim_status()
+        time.sleep(5.0)
+        s1 = bench.sim_status()
+        report(s1["errors"] == s0["errors"], "listen-only at the wrong bitrate does not disturb the bus (%d sim errors in 5 s)" %
+               (s1["errors"] - s0["errors"]))
+        # 2. Auto-detection at each bitrate (nobody else ACKs, so the simulator needs no ACK).
+        bench.dcmd("bitrate auto")
+        for rate in args.rates:
+            bench.sim("bitrate %d" % rate)
+            bench.sim("ack off")
+            time.sleep(0.5)
+            bench.dcmd("bitrate auto")  # starts the detection again
+            ok, st = wait_dash(bench, lambda s: s["kbps"] == rate and not s["listen_only"] and s["state"] == "running", 12)
+            report(ok, "auto-detection finds %d kbit/s (dashboard: %d kbit/s, %s%s)" % (
+                rate, st["kbps"], st["state"], ", listen-only" if st["listen_only"] else ""))
+    finally:
+        bench.sim("bitrate %d" % sim_rate)
+        bench.sim("ack on")
+        bench.dcmd("bitrate %d" % keep_rate)
+        if keep_auto:
+            bench.dcmd("bitrate auto")
+
+
+def cmd_boot(bench, args):
+    """Restarts the dashboard while the simulator sends, and measures what the bus sees."""
+    bench.ensure_sending()
+    rows = []
+    for i in range(args.count):
+        s0 = bench.sim_status()
+        if args.how == "api":
+            bench.dash.call("POST", "/api/restart")
+        else:
+            bench.dash_con.ser.write(b"reboot\n")
+        bench.dash_con.close()
+        t0 = time.time()
+        peak_tec, states, worst = 0, set(), s0
+        while time.time() - t0 < args.watch:
+            s = bench.sim_status()
+            peak_tec = max(peak_tec, s["tec"])
+            states.add(s["state"])
+            worst = s
+            time.sleep(0.25)
+        bench.dash_con.open(attempts=20)
+        bench.dcmd("log off")
+        d1 = bench.dash.get("/api/info")
+        st = bench.dash_stats()
+        row = {
+            "sim_errors": worst["errors"] - s0["errors"], "sim_failed": worst["failed"] - s0["failed"],
+            "bus_offs": worst["bus_offs"] - s0["bus_offs"], "peak_tec": peak_tec, "states": "/".join(sorted(states)),
+            "dash_up": d1["device"]["uptimeS"], "reset": d1["device"]["reset"],
+            "dash_errors_after": st["errors"], "dash_rx_after": st["rx"],
+        }
+        rows.append(row)
+        print("restart %d (%s): simulator %d bus errors, %d failed frames, TEC up to %d, bus-off %d, states %s; "
+              "dashboard up %d s (reset %s), %d frames and %d errors since its CAN start" % (
+                  i + 1, args.how, row["sim_errors"], row["sim_failed"], row["peak_tec"], row["bus_offs"], row["states"],
+                  row["dash_up"], row["reset"], row["dash_rx_after"], row["dash_errors_after"]))
+        time.sleep(2.0)
+    print("error codes on the simulator so far:\n" + bench.sim("errors"))
+    return rows
+
+
+def cmd_soak(bench, args):
+    """A long run: once a minute the counters of both sides, memory and restarts, as CSV."""
+    bench.ensure_sending()
+    bench.expect_profile_matches_sim()
+    f = open(args.csv, "w", newline="")
+    w = csv.writer(f)
+    w.writerow(["minute", "sim_sent", "sim_failed", "sim_errors", "sim_state", "dash_rx", "dash_drops", "dash_errors",
+                "dash_uptime", "heap", "heap_min", "reset"])
+    s_prev, d_prev = bench.sim_status(), bench.dash_stats()
+    start = time.time()
+    restarts = lost = errs = drops = 0
+    heaps = []
+    for minute in range(1, args.minutes + 1):
+        while time.time() < start + minute * 60:
+            time.sleep(1.0)
+        s, d = bench.sim_status(), bench.dash_stats()
+        try:
+            reset = bench.dash.get("/api/info")["device"]["reset"]
+        except Exception as e:  # noqa: BLE001 - keep the run going over a network hiccup
+            reset = "api: %s" % e
+        if d["uptime"] < d_prev["uptime"]:
+            restarts += 1
+            d_prev = {**d_prev, "rx": 0, "errors": 0, "drops": 0}
+        sent = s["sent"] - s_prev["sent"]
+        rx = d["rx"] - d_prev["rx"]
+        lost += max(0, sent - rx)
+        errs += d["errors"] - d_prev["errors"]
+        drops += d["drops"] - d_prev["drops"]
+        heaps.append(d["heap"])
+        w.writerow([minute, sent, s["failed"] - s_prev["failed"], s["errors"] - s_prev["errors"], s["state"], rx,
+                    d["drops"] - d_prev["drops"], d["errors"] - d_prev["errors"], d["uptime"], d["heap"], d["heap_min"], reset])
+        f.flush()
+        print("minute %3d: sent %d, rx %d, failed %d, dash errors %d, drops %d, heap %d (min %d), up %.0f s" % (
+            minute, sent, rx, s["failed"] - s_prev["failed"], d["errors"] - d_prev["errors"], d["drops"] - d_prev["drops"],
+            d["heap"], d["heap_min"], d["uptime"]))
+        s_prev, d_prev = s, d
+    f.close()
+    report(restarts == 0, "soak %d min: no restarts" % args.minutes)
+    report(lost == 0 and drops == 0, "soak: no frames lost (%d short, %d queue drops)" % (lost, drops))
+    report(errs == 0, "soak: no bus errors on the dashboard (%d)" % errs)
+    if len(heaps) > 10:
+        first, last = sum(heaps[:5]) / 5, sum(heaps[-5:]) / 5
+        report(last >= first - 4096, "soak: free memory level (%.0f -> %.0f bytes)" % (first, last))
+
+
+def cmd_all(bench, args):
+    a = argparse.Namespace(**vars(args))
+    for scenario in ("idle", "drive"):
+        a.scenario, a.set = scenario, None
+        cmd_compare(bench, a)
+    cmd_edges(bench, args)
+    cmd_flags(bench, args)
+    cmd_skip(bench, args)
+    cmd_noise(bench, args)
+    bench.sim("scenario drive")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--dash", help="the dashboard's serial port (default: found by USB VID 303A)")
+    p.add_argument("--sim", help="the simulator's serial port (default: found by USB VID 1A86)")
+    p.add_argument("--host", help="the dashboard's address (default: from its 'wifi' command)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+    e = sub.add_parser("errors")
+    e.add_argument("--seconds", type=float, default=60)
+    e.add_argument("--interval", type=float, default=2.0)
+    e.add_argument("--csv")
+    e.add_argument("--keep", action="store_true", help="keep sending afterwards")
+    e.add_argument("--no-start", action="store_true", help="measure as it is; do not start the simulator")
+    c = sub.add_parser("compare")
+    c.add_argument("--scenario", default="idle")
+    c.add_argument("--set", help="fixed values, such as rpm=3000,clt=91.5")
+    sub.add_parser("edges")
+    sub.add_parser("flags")
+    sub.add_parser("skip")
+    sub.add_parser("noise")
+    b = sub.add_parser("bitrate")
+    b.add_argument("--rates", type=lambda t: [int(x) for x in t.split(",")], default=[125, 250, 500, 1000])
+    bt = sub.add_parser("boot")
+    bt.add_argument("--count", type=int, default=5)
+    bt.add_argument("--how", choices=["console", "api"], default="console")
+    bt.add_argument("--watch", type=float, default=12.0, help="seconds to watch the simulator after each restart")
+    s = sub.add_parser("soak")
+    s.add_argument("--minutes", type=int, default=90)
+    s.add_argument("--csv", default="soak.csv")
+    a = sub.add_parser("all")
+    a.add_argument("--scenario", default="idle")
+    a.add_argument("--set")
+    args = p.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+
+    bench = Bench(args)
+    try:
+        {"status": cmd_status, "errors": cmd_errors, "compare": cmd_compare, "edges": cmd_edges, "flags": cmd_flags,
+         "skip": cmd_skip, "noise": cmd_noise, "bitrate": cmd_bitrate, "boot": cmd_boot, "soak": cmd_soak,
+         "all": cmd_all}[args.cmd](bench, args)
+    finally:
+        bench.close()
+    if FAILURES:
+        print("\n%d failed:" % len(FAILURES))
+        for f in FAILURES:
+            print("  " + f)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
