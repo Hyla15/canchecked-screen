@@ -38,6 +38,8 @@ struct BusControl {
     uint32_t windowFrames = 0;
     uint32_t windowErrors = 0;
     uint32_t lastRedetectMs = 0;
+    bool busOff = false;            // since busOffSinceMs, recovering
+    uint32_t busOffSinceMs = 0;
     dash::MinuteRate minute;        // frames and errors of the last minute, for the status
 };
 
@@ -89,6 +91,7 @@ void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
         return;
     }
     d.resetCounters();
+    bc.busOff = false;
     bc.windowStartMs = millis();
     bc.windowFrames = 0;
     bc.windowErrors = 0;
@@ -167,9 +170,17 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
 
     if (d.errorState() == CanDriver::ErrorState::BusOff) {
         setState(app::CanState::BusOff);
-        if (d.recover()) app::logf("[can] bus-off, recovering");
+        if (!bc.busOff) {
+            bc.busOff = true;
+            bc.busOffSinceMs = now;
+            if (d.recover()) app::logf("[can] bus-off, recovering");
+        } else if (dash::msElapsed(now, bc.busOffSinceMs, dash::kBusOffRestartMs)) {
+            app::logf("[can] still bus-off after %lu ms: starting CAN again", (unsigned long)dash::kBusOffRestartMs);
+            startBus(d, bc, /*allowAuto=*/false);
+        }
         return;
     }
+    bc.busOff = false;
 
     if (!dash::msElapsed(now, bc.windowStartMs, kWatchdogWindowMs)) return;
     const CanDriver::Counters c = d.counters();

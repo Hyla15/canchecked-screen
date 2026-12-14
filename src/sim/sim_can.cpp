@@ -72,6 +72,10 @@ bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
     recovering_.store(false);
     lastDoneMs_.store(millis());
     node_ = node;
+    txPin_ = txPin;
+    rxPin_ = rxPin;
+    bitrate_ = bitrate;
+    selfTest_ = selfTest;
     return true;
 }
 
@@ -120,9 +124,19 @@ bool SimCan::send(const dash::CanFrame& f) {
 
 void SimCan::poll(uint32_t nowMs) {
     if (node_ == nullptr) return;
-    if (state() == State::BusOff && !recovering_.load()) {
-        // Recovery waits for 128 times 11 recessive bits, then the node is active again.
-        if (twai_node_recover(node_) == ESP_OK) recovering_.store(true);
+    if (state() == State::BusOff) {
+        if (!recovering_.load()) {
+            // Recovery waits for 128 times 11 recessive bits, then the node is active again.
+            if (twai_node_recover(node_) == ESP_OK) {
+                recovering_.store(true);
+                recoverSinceMs_ = nowMs;
+            }
+        } else if (dash::msElapsed(nowMs, recoverSinceMs_, dash::kBusOffRestartMs)) {
+            log_w("still bus-off %lu ms after the recovery started: starting the node again",
+                  (unsigned long)dash::kBusOffRestartMs);
+            start(txPin_, rxPin_, bitrate_, selfTest_);
+            return;
+        }
     }
     // Frames the driver dropped (around a bus-off) never come back with "tx done": free
     // their slots once its queue is empty and nothing came back for a while.

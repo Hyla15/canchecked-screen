@@ -39,8 +39,9 @@ public:
     // Queues one frame without waiting; false when it could not be queued.
     bool send(const dash::CanFrame& f);
 
-    // Call regularly from a task: starts the recovery after a bus-off, and frees transmit
-    // slots the driver is done with when it reported nothing back for a while.
+    // Call regularly from a task: starts the recovery after a bus-off (and the node again when
+    // that does not end, dash::kBusOffRestartMs), and frees transmit slots the driver is done
+    // with when it reported nothing back for a while.
     void poll(uint32_t nowMs);
 
     State state() const;
@@ -73,6 +74,12 @@ private:
     twai_node_handle_t node_ = nullptr;
     std::atomic<uint8_t> state_{uint8_t(State::Stopped)};
     std::atomic<bool> recovering_{false};
+    uint32_t recoverSinceMs_ = 0;
+    // What start() was given, to start the node again.
+    int txPin_ = -1;
+    int rxPin_ = -1;
+    uint32_t bitrate_ = 0;
+    bool selfTest_ = false;
     std::atomic<uint32_t> lastDoneMs_{0};
     std::atomic<uint32_t> lastTxMs_{0};
 

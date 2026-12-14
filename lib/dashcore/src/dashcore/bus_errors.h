@@ -128,4 +128,9 @@ inline bool standardBitTiming(uint32_t clockHz, uint32_t bitrate, BitTiming& out
     return makeBitTiming(clockHz, bitrate, kSamplePointPermille, kSyncJumpWidth, out);
 }
 
+// After a bus-off the controller needs 128 times 11 recessive bits, at most 11 ms (125 kbit/s).
+// When the driver still says bus-off this long after the recovery started, the node is started
+// again: on the bench a classic ESP32 stayed in bus-off after the dashboard's boot text.
+constexpr uint32_t kBusOffRestartMs = 1000;
+
 }  // namespace dash
