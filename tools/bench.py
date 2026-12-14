@@ -778,7 +778,7 @@ def cmd_soak(bench, args):
                 "dash_uptime", "heap", "heap_min", "reset"])
     s_prev, d_prev = bench.sim_status(), bench.dash_stats()
     start = time.time()
-    restarts = lost = errs = drops = 0
+    restarts = total_sent = total_rx = errs = drops = 0
     heaps = []
     for minute in range(1, args.minutes + 1):
         while time.time() < start + minute * 60:
@@ -793,7 +793,8 @@ def cmd_soak(bench, args):
             d_prev = {**d_prev, "rx": 0, "errors": 0, "drops": 0}
         sent = s["sent"] - s_prev["sent"]
         rx = d["rx"] - d_prev["rx"]
-        lost += max(0, sent - rx)
+        total_sent += sent
+        total_rx += rx
         errs += d["errors"] - d_prev["errors"]
         drops += d["drops"] - d_prev["drops"]
         heaps.append(d["heap"])
@@ -806,7 +807,12 @@ def cmd_soak(bench, args):
         s_prev, d_prev = s, d
     f.close()
     report(restarts == 0, "soak %d min: no restarts" % args.minutes)
-    report(lost == 0 and drops == 0, "soak: no frames lost (%d short, %d queue drops)" % (lost, drops))
+    # The two boards are read one after the other, so each minute's counts are a little apart;
+    # over the whole run that cancels out, up to about one second of frames.
+    lost = total_sent - total_rx
+    slack = s_prev["fps"] or 1000
+    report(lost <= slack and drops == 0, "soak: no frames lost (%d sent, %d received, %d queue drops)"
+           % (total_sent, total_rx, drops))
     report(errs == 0, "soak: no bus errors on the dashboard (%d)" % errs)
     if len(heaps) > 10:
         first, last = sum(heaps[:5]) / 5, sum(heaps[-5:]) / 5
