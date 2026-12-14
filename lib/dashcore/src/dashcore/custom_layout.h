@@ -62,14 +62,6 @@ struct CustomLayout {
 // an empty rect for an item that has no room left.
 std::vector<Rect> arrangeCustom(const CustomLayout& layout, const Viewport& vp, int16_t margin);
 
-inline bool intersects(const Rect& a, const Rect& b) {
-    return !a.empty() && !b.empty() && a.x < b.right() && b.x < a.right() && a.y < b.bottom() &&
-           b.y < a.bottom();
-}
-
-// Smallest rect that holds both (an empty one counts as nothing).
-Rect unite(const Rect& a, const Rect& b);
-
 // Items that overlap, directly or through others: each group lists item indexes in
 // drawing order. Items that overlap nothing are groups of one. Empty rects are left out.
 std::vector<std::vector<size_t>> overlapGroups(const std::vector<Rect>& rects);

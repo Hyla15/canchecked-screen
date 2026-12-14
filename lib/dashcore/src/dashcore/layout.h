@@ -79,6 +79,9 @@ public:
     static const Layout* find(const std::string& id);
     static std::vector<const Layout*> all();  // by order, then id
     static std::vector<const Layout*> compatible(const Viewport& vp);
+    // The layout `id` if it fits `vp`; otherwise (`fallback` true) the first that does, or
+    // nullptr when none fits.
+    static const Layout* forScreen(const std::string& id, const Viewport& vp, bool& fallback);
 };
 
 // Registers a layout class at start-up. dashcore is linked without an archive
@@ -104,6 +107,15 @@ struct AssignedValue {
 // Disabled values and values the profile cannot decode are skipped in automatic mode.
 std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig& page,
                                         const ScreenConfig& screen, const ValueCatalog& catalog);
+
+// A page with a fixed layout as it is shown: the value of each slot and where the slots are
+// (a slot without a value gives its room to the others).
+struct PagePlan {
+    std::vector<AssignedValue> assigned;  // one per LayoutMeta::slots entry
+    LayoutPlacement placement;
+};
+PagePlan planPage(const Layout& layout, const PageConfig& page, const ScreenConfig& screen,
+                  const ValueCatalog& catalog, const Viewport& vp);
 
 // Values of a custom page, one per item; a status item, or a value the profile does not
 // know, gets slot -1.

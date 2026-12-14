@@ -51,6 +51,13 @@ function next(st) {
 }
 const rand = (st, lo, hi) => lo + (next(st) % (hi - lo + 1));  // lo..hi, whole numbers
 const chance = (st, pct) => next(st) % 100 < pct;
+// One of `jokes` at random, never the last one twice in a row.
+function pickJoke(st, jokes) {
+  let i = next(st) % jokes.length;
+  if (jokes[i] === st.lastJoke) i = (i + 1) % jokes.length;
+  st.lastJoke = jokes[i];
+  return st.lastJoke;
+}
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // ---- where things are ---------------------------------------------------------------------
@@ -430,12 +437,9 @@ function planGround(st) {
   }
   if (st.t >= st.nextJoke) {
     st.nextJoke = Infinity;
-    const jokes = st.animal === 'raccoon'
+    const pick = pickJoke(st, st.animal === 'raccoon'
       ? ['bin', st.props.some(stealable(st)) ? 'steal' : 'bin']
-      : ['butterfly', 'laser', 'roll', 'sleep'];
-    let pick = jokes[next(st) % jokes.length];
-    if (pick === st.lastJoke) pick = jokes[(jokes.indexOf(pick) + 1) % jokes.length];
-    st.lastJoke = pick;
+      : ['butterfly', 'laser', 'roll', 'sleep']);
     JOKES[pick](st, range);
     push(st, ev('joke'));
     return;
@@ -575,11 +579,7 @@ function planMonkey(st) {
   }
   if (st.t >= st.nextJoke) {
     st.nextJoke = Infinity;
-    const jokes = Object.keys(MONKEY_JOKES);
-    let pick = jokes[next(st) % jokes.length];
-    if (pick === st.lastJoke) pick = jokes[(jokes.indexOf(pick) + 1) % jokes.length];
-    st.lastJoke = pick;
-    MONKEY_JOKES[pick](st);
+    MONKEY_JOKES[pickJoke(st, Object.keys(MONKEY_JOKES))](st);
     push(st, ev('joke'));
     return;
   }

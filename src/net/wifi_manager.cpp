@@ -306,6 +306,24 @@ void updateStatus(uint32_t now) {
     cachedStatus = s;
 }
 
+// Saves `next` and makes it the settings in use (the net task applies them).
+bool useSettings(const dash::WifiConfig& next, std::string& err) {
+    if (mutex == nullptr) {
+        err = "Wi-Fi is not running.";
+        return false;
+    }
+    if (!saveSettings(next)) {
+        err = "The settings could not be saved.";
+        return false;
+    }
+    {
+        Lock l;
+        settings = next;
+    }
+    changed.store(true);
+    return true;
+}
+
 }  // namespace
 
 const char* staStateName(StaState s) {
@@ -372,41 +390,11 @@ dash::WifiConfig config() {
 }
 
 bool change(const char* json, size_t len, std::string& err) {
-    if (mutex == nullptr) {
-        err = "Wi-Fi is not running.";
-        return false;
-    }
     dash::WifiConfig next = config();
-    if (!dash::applyWifiChange(next, json, len, err)) return false;
-    if (!saveSettings(next)) {
-        err = "The settings could not be saved.";
-        return false;
-    }
-    {
-        Lock l;
-        settings = next;
-    }
-    changed.store(true);
-    return true;
+    return dash::applyWifiChange(next, json, len, err) && useSettings(next, err);
 }
 
-bool resetToDefaults(std::string& err) {
-    if (mutex == nullptr) {
-        err = "Wi-Fi is not running.";
-        return false;
-    }
-    const dash::WifiConfig next;
-    if (!saveSettings(next)) {
-        err = "The settings could not be saved.";
-        return false;
-    }
-    {
-        Lock l;
-        settings = next;
-    }
-    changed.store(true);
-    return true;
-}
+bool resetToDefaults(std::string& err) { return useSettings(dash::WifiConfig{}, err); }
 
 void requestScan() { scanRequested.store(true); }
 

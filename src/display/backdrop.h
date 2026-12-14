@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "app/psram.h"
 #include "dashcore/background.h"
 #include "dashcore/boot_anim.h"
 #include "dashcore/critters.h"
@@ -15,7 +16,7 @@
 class Backdrop;
 
 // What lies behind a widget: the page's backdrop (its picture or GIF, the vine and the
-// animal) or one colour (the theme's, the page's, an alert's, the flash).
+// animal) or one colour (the theme's, an alert's, the flash).
 struct Fill {
     const Backdrop* backdrop = nullptr;  // set: the backdrop's pixels
     uint16_t color = 0;                  // otherwise this colour
@@ -43,8 +44,8 @@ void copy(lgfx::LGFX_Sprite& dst, const Rect& dstArea, lgfx::LGFX_Sprite& src, c
 
 }  // namespace backdrop
 
-// The background of a page (display.json page "background"): the theme's colour or one of
-// its own, a picture or a GIF (darkened), and an animal that walks over it.
+// The background of a page (display.json page "background"): the theme's colour, a picture or
+// a GIF (darkened), and an animal that walks over it.
 //
 // A plain colour needs nothing: the widgets fill with it as before. Anything else is kept in
 // one full-screen buffer in PSRAM (the panel's orientation and byte order, so a widget's
@@ -90,10 +91,7 @@ public:
     bool step(uint32_t nowMs, const dash::CarMood* mood, bool still, std::vector<Rect>& changed);
 
 private:
-    struct PsramFree {
-        void operator()(void* p) const;
-    };
-
+    Rect screenRect() const { return Rect{0, 0, screenW_, screenH_}; }
     bool gifFrames() const { return anim_ != nullptr && anim_->frameCount > 1 && file_ != nullptr; }
     bool loadFile(uint8_t id, uint32_t files);
     bool loadCritter(dash::Animal a, uint8_t size, const dash::CritterScreen& screen,
@@ -116,10 +114,10 @@ private:
     uint16_t darkenMul_ = 256;           // 256: as it is
     dash::PageBackground bg_;
 
-    std::unique_ptr<uint16_t, PsramFree> pixels_;  // panel orientation, panel byte order
+    psram::Ptr<uint16_t> pixels_;  // panel orientation, panel byte order
 
     // The picture or GIF: the file as it is stored, parsed.
-    std::unique_ptr<uint8_t, PsramFree> file_;
+    psram::Ptr<uint8_t> file_;
     size_t fileBytes_ = 0;
     uint8_t fileId_ = 0;
     uint32_t fileVersion_ = 0;
@@ -133,7 +131,7 @@ private:
     dash::Critter critter_;
     dash::Animal animal_ = dash::Animal::None;
     uint8_t animalSize_ = dash::kCritterDefaultSize;
-    std::unique_ptr<uint16_t, PsramFree> sheet_;
+    psram::Ptr<uint16_t> sheet_;
     std::vector<dash::CritterBox> boxes_;
     std::vector<dash::CritterSprite> shown_;
     std::vector<dash::CritterSprite> next_;

@@ -89,6 +89,8 @@ const char* const kRoleNames[kLookRoles] = {"face",   "rim",    "track", "fill",
 
 float needleK(GaugeThickness t) { return t == GaugeThickness::Thin ? 0.6f : (t == GaugeThickness::Thick ? 1.6f : 1.0f); }
 float bandK(GaugeThickness t) { return t == GaugeThickness::Thin ? 0.08f : (t == GaugeThickness::Thick ? 0.19f : 0.13f); }
+// The rim of the Sport and Vintage dials.
+float rimWidth(float r, bool sport) { return std::max(3.0f, r * (sport ? 0.07f : 0.075f)); }
 
 bool hexColor(const char* s, uint32_t& out) {
     if (s == nullptr || s[0] != '#' || std::strlen(s) != 7) return false;
@@ -476,7 +478,7 @@ void dialShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c,
     if (n.design == GaugeDesign::Sport || n.design == GaugeDesign::Vintage) {
         const bool sport = n.design == GaugeDesign::Sport;
         const uint32_t rim = c[LookRole::Rim];
-        const float rimW = std::max(3.0f, r * (sport ? 0.07f : 0.075f));
+        const float rimW = rimWidth(r, sport);
         if (g.half) {
             if (face != kNoColor) dShape(g, r - rimW, face, out);
             dRim(g, rimW, rim, out);
@@ -571,7 +573,7 @@ void valueShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c
 
     if (n.design == GaugeDesign::Sport || n.design == GaugeDesign::Vintage) {
         const bool sport = n.design == GaugeDesign::Sport;
-        const float rimW = std::max(3.0f, r * (sport ? 0.07f : 0.075f));
+        const float rimW = rimWidth(r, sport);
         const float so = r - rimW - r * (sport ? 0.02f : 0.05f);
         const float len = so - r * (sport ? 0.02f : 0.01f);
         const uint32_t color = !fresh ? vc.stale : (alert ? vc.alert : c[LookRole::Needle]);

@@ -80,7 +80,7 @@ private:
     // backdrop's changes with it on top.
     struct Layer {
         Rect area;            // what its sprite covers on the screen
-        int member = 0;       // index in items_, kStatusMember, kClockMember or a dot
+        int member = 0;       // a member (see widgetOf()); with a group: none
         Group* group = nullptr;
     };
 
@@ -93,11 +93,19 @@ private:
         Group* group = nullptr;
     };
 
+    // What is drawn on a page, in drawing order (`members_`, a group's members): an index in
+    // items_, the status line, the clock, or a shift-light dot.
     static constexpr int kStatusMember = -1;
     static constexpr int kClockMember = -2;
     static constexpr int kFirstDotMember = -10;  // dot i is kFirstDotMember - i
     static bool isDot(int member) { return member <= kFirstDotMember; }
     static size_t dotIndex(int member) { return size_t(kFirstDotMember - member); }
+    // A member's widget (nullptr for a dot), its value widget (nullptr unless it is a value),
+    // the group it shares a canvas with (nullptr: none) and where it is on the screen.
+    CanvasWidget* widgetOf(int member);
+    ValueWidget* valueOf(int member) { return member >= 0 ? &items_[size_t(member)]->widget : nullptr; }
+    Group*& groupOf(int member);
+    Rect areaOf(int member);
 
     void rebuild();
     void buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy, std::vector<Rect>& rects,
@@ -121,6 +129,7 @@ private:
     void updateStatus(uint32_t nowMs, bool force);
     void updateClock(bool force);
     void updateShiftLights(uint32_t nowMs, bool force);
+    void paintLoneDot(const Dot& d);
 
     DisplayDriver* display_ = nullptr;
     std::shared_ptr<const app::Runtime> rt_;
@@ -129,6 +138,7 @@ private:
     const dash::Layout* layout_ = nullptr;
     std::vector<std::unique_ptr<Item>> items_;
     std::vector<std::unique_ptr<Group>> groups_;
+    std::vector<int> members_;     // everything drawn on the page, in drawing order
     StatusWidget status_;
     Group* statusGroup_ = nullptr;
     ClockWidget clock_;

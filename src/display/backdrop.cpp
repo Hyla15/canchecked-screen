@@ -1,8 +1,6 @@
 #include "backdrop.h"
 
 #include <Arduino.h>
-#include <LittleFS.h>
-#include <esp_heap_caps.h>
 #include <esp_random.h>
 
 #include <algorithm>
@@ -12,27 +10,13 @@
 #include "app/app_state.h"
 #include "dashcore/screen_config.h"
 #include "generated/critters.h"
+#include "storage/fs_util.h"
 
 namespace {
 
 constexpr float kDeg = 3.14159265f / 180.0f;
 
 inline uint16_t swap16(uint16_t v) { return uint16_t((v >> 8) | (v << 8)); }
-
-Rect intersect(const Rect& a, const Rect& b) {
-    const int x0 = std::max(a.x, b.x), y0 = std::max(a.y, b.y);
-    const int x1 = std::min(a.right(), b.right()), y1 = std::min(a.bottom(), b.bottom());
-    if (x1 <= x0 || y1 <= y0) return Rect{};
-    return Rect{int16_t(x0), int16_t(y0), int16_t(x1 - x0), int16_t(y1 - y0)};
-}
-
-// Outwards to even edges (the panel wants even windows), inside the screen.
-Rect evenOut(const Rect& r, int16_t w, int16_t h) {
-    const int x0 = std::max(0, r.x & ~1), y0 = std::max(0, r.y & ~1);
-    const int x1 = std::min<int>(w, (r.right() + 1) & ~1), y1 = std::min<int>(h, (r.bottom() + 1) & ~1);
-    if (x1 <= x0 || y1 <= y0) return Rect{};
-    return Rect{int16_t(x0), int16_t(y0), int16_t(x1 - x0), int16_t(y1 - y0)};
-}
 
 // A sprite's buffer: panel orientation, the sprite covering `area` of the screen.
 struct Buffer {
@@ -82,7 +66,7 @@ const uint8_t* critterData(dash::Animal a, size_t& size) {
 
 void copy(lgfx::LGFX_Sprite& dst, const Rect& dstArea, lgfx::LGFX_Sprite& src, const Rect& srcArea, const Rect& r,
           uint8_t rotation) {
-    const Rect c = intersect(intersect(r, dstArea), srcArea);
+    const Rect c = dash::intersection(dash::intersection(r, dstArea), srcArea);
     if (c.empty()) return;
     const Buffer d = bufferOf(dst, dstArea, rotation);
     const Buffer s = bufferOf(src, srcArea, rotation);
@@ -100,8 +84,6 @@ void copy(lgfx::LGFX_Sprite& dst, const Rect& dstArea, lgfx::LGFX_Sprite& src, c
 }  // namespace backdrop
 
 // ---- Backdrop -----------------------------------------------------------------------------
-
-void Backdrop::PsramFree::operator()(void* p) const { heap_caps_free(p); }
 
 Backdrop::Backdrop() = default;
 Backdrop::~Backdrop() = default;
@@ -157,20 +139,11 @@ bool Backdrop::loadFile(uint8_t id, uint32_t files) {
     anim_.reset();
     fileBytes_ = 0;
     fileId_ = 0;
-    const std::string path = backdrop::filePath(id);
-    File f = LittleFS.open(path.c_str(), "r");
-    if (!f || f.isDirectory()) {
-        app::logf("[display] background %u has not been uploaded", unsigned(id));
-        return false;
-    }
-    const size_t len = f.size();
-    if (len == 0 || len > dash::kMaxBackgroundBytes) {
-        app::logf("[display] background %u has a bad size (%u bytes)", unsigned(id), unsigned(len));
-        return false;
-    }
-    std::unique_ptr<uint8_t, PsramFree> data(static_cast<uint8_t*>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM)));
-    if (!data || f.read(data.get(), len) != len) {
-        app::logf("[display] background %u could not be read", unsigned(id));
+    size_t len = 0;
+    std::string why;
+    psram::Ptr<uint8_t> data = storage::readFilePsram(backdrop::filePath(id).c_str(), dash::kMaxUploadedAnimBytes, len, why);
+    if (!data) {
+        app::logf("[display] background %u %s", unsigned(id), why.c_str());
         return false;
     }
     auto anim = std::make_unique<dash::BootAnim>();
@@ -255,9 +228,10 @@ bool Backdrop::drawFrame(uint16_t frame, std::vector<Rect>* changed) {
         for (int i = 0; i < bands; ++i) {
             if (ctx.bx1[size_t(i)] <= ctx.bx0[size_t(i)]) continue;
             const int y = i * kBand;
-            changed->push_back(evenOut(Rect{ctx.bx0[size_t(i)], int16_t(y), int16_t(ctx.bx1[size_t(i)] - ctx.bx0[size_t(i)]),
-                                            int16_t(std::min(kBand, screenH_ - y))},
-                                       screenW_, screenH_));
+            changed->push_back(dash::alignEvenOutward(
+                Rect{ctx.bx0[size_t(i)], int16_t(y), int16_t(ctx.bx1[size_t(i)] - ctx.bx0[size_t(i)]),
+                     int16_t(std::min(kBand, screenH_ - y))},
+                screenRect()));
         }
     }
     return true;
@@ -307,9 +281,7 @@ bool Backdrop::loadCritter(dash::Animal a, uint8_t size, const dash::CritterScre
         app::logf("[display] the %s's sprites are unusable", dash::animalName(a));
         return false;
     }
-    const size_t frameBytes = size_t(dash::kCritterSprite) * dash::kCritterSprite * 2;
-    std::unique_ptr<uint16_t, PsramFree> sheet(
-        static_cast<uint16_t*>(heap_caps_malloc(frameBytes * anim.frameCount, MALLOC_CAP_SPIRAM)));
+    psram::Ptr<uint16_t> sheet = psram::alloc<uint16_t>(size_t(dash::kCritterSprite) * dash::kCritterSprite * anim.frameCount);
     if (!sheet) {
         app::logf("[display] no memory for the %s", dash::animalName(a));
         return false;
@@ -369,7 +341,7 @@ void Backdrop::build(DisplayDriver& display, const dash::PageBackground& b, uint
         return;
     }
     if (!pixels_) {
-        pixels_.reset(static_cast<uint16_t*>(heap_caps_malloc(size_t(panelW_) * panelH_ * 2, MALLOC_CAP_SPIRAM)));
+        pixels_ = psram::alloc<uint16_t>(size_t(panelW_) * panelH_);
         if (!pixels_) {
             app::logf("[display] no memory for the page's background; showing its colour");
             clear();
@@ -417,7 +389,7 @@ void Backdrop::paintCritter(uint16_t* buf, int bw, int bh, const Rect& spriteAre
     Rect box = dash::critterSpriteBox(s, boxes_.data());
     box.x = int16_t(box.x + dx_);
     box.y = int16_t(box.y + dy_);
-    const Rect c = intersect(box, area);
+    const Rect c = dash::intersection(box, area);
     if (c.empty()) return;
     const uint16_t* frame = sheet_.get() + size_t(s.frame) * dash::kCritterSprite * dash::kCritterSprite;
     const float sx = s.flip ? -s.scale : s.scale;
@@ -450,7 +422,7 @@ void Backdrop::paint(lgfx::LGFX_Sprite& s, const Rect& spriteArea, const Rect& a
     int32_t cx, cy, cw, ch;
     s.getClipRect(&cx, &cy, &cw, &ch);
     const Rect clip{int16_t(spriteArea.x + cx), int16_t(spriteArea.y + cy), int16_t(cw), int16_t(ch)};
-    const Rect c = intersect(intersect(intersect(area, spriteArea), Rect{0, 0, screenW_, screenH_}), clip);
+    const Rect c = dash::intersection(dash::intersection(dash::intersection(area, spriteArea), screenRect()), clip);
     if (c.empty()) return;
     const Buffer d = bufferOf(s, spriteArea, rotation_);
     if (d.px == nullptr) return;
@@ -496,7 +468,7 @@ bool Backdrop::step(uint32_t nowMs, const dash::CarMood* mood, bool still, std::
         dash::critterChangedAreas(shown_, next_, screen, boxes_.data(), areas_);
         shown_.swap(next_);
         for (const Rect& r : areas_) {
-            const Rect e = evenOut(Rect{int16_t(r.x + dx_), int16_t(r.y + dy_), r.w, r.h}, screenW_, screenH_);
+            const Rect e = dash::alignEvenOutward(dash::offsetRect(r, dx_, dy_), screenRect());
             if (!e.empty()) changed.push_back(e);
         }
         tickDueMs_ += dash::kCritterTickMs;

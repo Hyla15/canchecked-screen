@@ -24,7 +24,6 @@ constexpr const char* kPendingPath = "/config/update.json";
 constexpr const char* kLastPath = "/config/update_last.json";
 constexpr uint32_t kConfirmAfterMs = 8000;
 constexpr size_t kChunk = 4096;
-constexpr int kMaxRecvTimeouts = 6;  // x recv_wait_timeout (5 s): give up after 30 s
 
 SemaphoreHandle_t mutex = nullptr;  // guards lastText
 std::string lastText;               // update_last.json, "" if none
@@ -224,24 +223,19 @@ esp_err_t handleUpload(httpd_req_t* req) {
     if (!buf) return web::sendError(req, "500 Internal Server Error", "Out of memory.");
 
     size_t got = 0;
-    int timeouts = 0;
     bool refused = false;
     while (got < len) {
-        const size_t want = len - got < kChunk ? len - got : kChunk;
-        const int n = httpd_req_recv(req, reinterpret_cast<char*>(buf.get()), want);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
-            if (++timeouts <= kMaxRecvTimeouts) continue;
+        const int n = web::receivePiece(req, buf.get(), len - got < kChunk ? len - got : kChunk);
+        if (n == 0) {
             app::logf("[update] upload stalled, nothing changed");
             return web::sendError(req, "408 Request Timeout", "The upload stopped. Nothing was changed.");
         }
-        if (n <= 0) {
+        if (n < 0) {
             // Connection gone (phone locked, Wi-Fi lost): nobody to answer.
             app::logf("[update] connection lost after %u KB, nothing changed", unsigned(got / 1024));
             return ESP_FAIL;
         }
-        timeouts = 0;
         got += size_t(n);
-        web::liveDuringRequest();
         if (refused) continue;  // read the rest so the answer arrives
         if (!installer.write(buf.get(), size_t(n))) refused = true;
     }

@@ -290,6 +290,13 @@ struct Critter::State {
     }
     int rand(int lo, int hi) { return lo + int(next() % uint32_t(hi - lo + 1)); }
     bool chance(uint32_t pct) { return next() % 100 < pct; }
+    // One of `jokes` at random, never the last one twice in a row.
+    std::string pickJoke(const std::vector<std::string>& jokes) {
+        size_t i = next() % jokes.size();
+        if (jokes[i] == lastJoke) i = (i + 1) % jokes.size();
+        lastJoke = jokes[i];
+        return lastJoke;
+    }
 
     double groundRange() const {
         return W.round ? W.ground * groundDeg(animal) * kDeg : std::max(0.0, W.w / 2 - 56);
@@ -660,16 +667,10 @@ struct Critter::State {
         }
         if (double(t) >= nextJoke) {
             nextJoke = INFINITY;
-            std::vector<std::string> jokes;
-            if (animal == Animal::Raccoon) jokes = {"bin", firstStealable() ? "steal" : "bin"};
-            else jokes = {"butterfly", "laser", "roll", "sleep"};
-            std::string pick = jokes[next() % jokes.size()];
-            if (pick == lastJoke) {
-                const size_t i = size_t(std::find(jokes.begin(), jokes.end(), pick) - jokes.begin());
-                pick = jokes[(i + 1) % jokes.size()];
-            }
-            lastJoke = pick;
-            groundJoke(pick, range);
+            groundJoke(pickJoke(animal == Animal::Raccoon
+                                    ? std::vector<std::string>{"bin", firstStealable() ? "steal" : "bin"}
+                                    : std::vector<std::string>{"butterfly", "laser", "roll", "sleep"}),
+                       range);
             push(ev(EvName::Joke));
             return;
         }
@@ -877,11 +878,7 @@ struct Critter::State {
         }
         if (double(t) >= nextJoke) {
             nextJoke = INFINITY;
-            static const char* const kJokes[] = {"banana", "flip", "scratch"};
-            size_t i = next() % 3;
-            if (lastJoke == kJokes[i]) i = (i + 1) % 3;
-            lastJoke = kJokes[i];
-            monkeyJoke(lastJoke);
+            monkeyJoke(pickJoke({"banana", "flip", "scratch"}));
             push(ev(EvName::Joke));
             return;
         }

@@ -4,20 +4,15 @@
 
 #include <vector>
 
+#include "canvas_widget.h"
 #include "dashcore/gauge.h"
 #include "dashcore/gauge_design.h"
 #include "dashcore/value_table.h"
 #include "dashcore/widget_style.h"
-#include "display/backdrop.h"
-#include "display/display_driver.h"
 
-// Shared building block: a value with label and unit, drawn into its own sprite and
-// pushed only when the visible text changes (dirty check per widget). Missing or stale
-// values show "--" in a dimmed colour; layouts do not have to handle that themselves.
-//
-// Widgets that overlap (custom pages) share one canvas instead (attach()): the layout
-// engine asks each one whether it changed (refresh()), then draws all of them into the
-// canvas in order (draw()) and pushes that. Their background is then see-through.
+// Shared building block: a value with label and unit, drawn into its sprite (or a shared
+// canvas, see CanvasWidget) only when the visible text changes. Missing or stale values show
+// "--" in a dimmed colour; layouts do not have to handle that themselves.
 //
 // As a gauge (setGauge(), display.json style "gauge" or "both") it draws an analog dial in
 // one of the designs of dashcore/gauge_design.h (Classic, Sport, Ring, Segments, Vintage)
@@ -27,10 +22,9 @@
 // sprite, so a needle that moves redraws and pushes only the few pixels around it. A widget
 // too small for its design's dial draws the number instead.
 //
-// What lies behind it is a Fill: a colour, or the page's backdrop (picture, animal). When the
-// backdrop changes under it, redrawBackground() redraws that part without pushing it; the
-// layout engine then sends it together with the rest of the change.
-class ValueWidget {
+// When the backdrop changes under it, redrawBackground() redraws that part without pushing it;
+// the layout engine then sends it together with the rest of the change.
+class ValueWidget : public CanvasWidget {
 public:
     struct Style {
         const lgfx::IFont* valueFont = nullptr;
@@ -60,11 +54,6 @@ public:
     // True when it draws a dial: it then wants a reading every frame for the needle.
     bool gauge() const { return gauge_; }
 
-    // Own sprite (alone on its area).
-    bool allocate();
-    // Shared canvas, which covers `canvasArea` of the screen: the widget's area starts at
-    // (ox, oy) in it. No own sprite.
-    bool attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy, const Rect& canvasArea);
     // Alert colours for the number and what lies behind it (the label and unit keep theirs).
     // Returns true if they changed; then call update() with force.
     bool setColors(uint16_t valueColor, const Fill& background);
@@ -81,9 +70,8 @@ public:
     // For a shared canvas: takes the reading and returns true when the widget must be
     // drawn again (same rule as update()); draws nothing.
     bool refresh(const dash::ValueReading& reading, bool force = false, const dash::ValueReading* needle = nullptr);
-    // Draws what refresh() took into the canvas (own sprite: also pushes it, unless `push`
-    // is false). The background is filled only where it differs from `canvas`'s.
-    void draw(const Fill& canvas, bool push = true);
+    // Draws what refresh() took (CanvasWidget::draw).
+    void draw(const Fill& canvas, bool push = true) override;
     // After refresh() returned true: the part of the screen that changed since it was last
     // drawn. A gauge: where its needle (or band) was and is, and its digits; otherwise all of it.
     Rect changedArea() const;
@@ -95,13 +83,8 @@ public:
     bool dialStale() const { return dialKept_ && !dialOk_; }
     void drawDialInto(lgfx::LGFX_Sprite& s, const Fill& canvas);
 
-    // Own sprite: the background under `part` (screen coordinates) changed. Redraws that
-    // part (a gauge: its dial there) into the sprite, without pushing it.
-    void redrawBackground(const Rect& part);
-    // The sprite it draws into (own sprite only; nullptr otherwise).
-    lgfx::LGFX_Sprite* ownSprite() { return allocated_ && !shared_ ? &sprite_ : nullptr; }
-
-    const Rect& area() const { return area_; }
+    // A gauge redraws its dial there (from its cache when it has one), a number all of it.
+    void redrawBackground(const Rect& part) override;
 
     // True when nothing of the box (sprite coordinates) lies in the sprite's clip rectangle.
     // Text there is skipped: LovyanGFX walks every pixel of every glyph even outside the clip,
@@ -113,6 +96,7 @@ public:
     }
 
 private:
+    void targetChanged() override;
     void computeFontScale();
     void computeGaugeScale();
     void drawGauge(const Fill& canvas, bool push);
@@ -133,17 +117,6 @@ private:
     int16_t barPixels(const dash::ValueReading& reading) const;
     int16_t drawUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly);
 
-    DisplayDriver* display_ = nullptr;
-    lgfx::LGFX_Sprite sprite_;
-    lgfx::LGFX_Sprite* target_ = nullptr;  // &sprite_, or a shared canvas
-    int16_t ox_ = 0;                        // area_ in target_
-    int16_t oy_ = 0;
-    bool shared_ = false;
-    Rect area_;
-    Rect canvasArea_;                       // what target_ covers on the screen
-    // Where it draws on the screen: its area, or where (ox_, oy_) puts it in a shared canvas.
-    Rect drawnArea() const { return Rect{int16_t(canvasArea_.x + ox_), int16_t(canvasArea_.y + oy_), area_.w, area_.h}; }
-    Fill fill_;                             // what lies behind it
     const char* label_ = "";
     const char* unit_ = "";
     const char* sample_ = "8888";
@@ -158,8 +131,6 @@ private:
     float barMin_ = 0;
     float barMax_ = 1;
     int16_t shownBarPx_ = -1;
-    bool allocated_ = false;
-    bool drawnOnce_ = false;
 
     // Gauge
     dash::WidgetStyle gaugeStyle_ = dash::WidgetStyle::Number;

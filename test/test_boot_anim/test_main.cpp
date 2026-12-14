@@ -182,6 +182,15 @@ void test_refuses_broken_files() {
     TEST_ASSERT_TRUE(parseBootAnim(bad.data(), bad.size(), a, err));
     TEST_ASSERT_FALSE(checkBootAnimFrames(a, err));
     TEST_ASSERT_EQUAL_STRING("frame 2 of 2 is broken", err.c_str());
+
+    // An upload: all of that, and it must fit the screen.
+    TEST_ASSERT_TRUE(checkUploadedAnim(kTiny.data(), kTiny.size(), 466, 466, a, err));
+    TEST_ASSERT_FALSE(checkUploadedAnim(bad.data(), bad.size(), 466, 466, a, err));
+    TEST_ASSERT_EQUAL_STRING("frame 2 of 2 is broken", err.c_str());
+    TEST_ASSERT_FALSE(checkUploadedAnim(kTiny.data(), kTiny.size(), a.width - 1, 466, a, err));
+    TEST_ASSERT_EQUAL_STRING(("larger than the screen (" + std::to_string(a.width - 1) + " x 466)").c_str(), err.c_str());
+    TEST_ASSERT_FALSE(checkUploadedAnim(kTiny.data(), kMaxUploadedAnimBytes + 1, 466, 466, a, err));
+    TEST_ASSERT_EQUAL_STRING("larger than 1 MB", err.c_str());
 }
 
 // A built-in animal: 24 frames of 120 x 120, every frame complete.

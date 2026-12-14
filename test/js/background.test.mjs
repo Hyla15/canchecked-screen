@@ -22,13 +22,14 @@ import { makeGif } from './gif_maker.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const header = readFileSync(join(root, 'lib/dashcore/src/dashcore/background.h'), 'utf8');
 const source = readFileSync(join(root, 'lib/dashcore/src/dashcore/background.cpp'), 'utf8');
-const constant = (name) => Number(header.match(new RegExp(`${name} = (\\d+)`))[1]);
+const animHeader = readFileSync(join(root, 'lib/dashcore/src/dashcore/boot_anim.h'), 'utf8');
+const constant = (name, text = header) => Number(text.match(new RegExp(`${name} = (\\d+)`))[1]);
 const critters = readFileSync(join(root, 'lib/dashcore/src/dashcore/critters.cpp'), 'utf8');
 
 test('the limits and names are the firmware\'s', () => {
   assert.equal(BACKGROUND_FILES.length, constant('kBackgroundFiles'));
   assert.equal(MAX_DARKEN, constant('kMaxDarken'));
-  assert.equal(MAX_UPLOAD_BYTES, constant('kMaxBackgroundBytes'));
+  assert.equal(MAX_UPLOAD_BYTES, constant('kMaxUploadedAnimBytes', animHeader));
   // The types the firmware knows, no more and no less: the theme colour, a picture, a GIF.
   assert.deepEqual(BACKGROUND_TYPES.map((t) => t.value), ['theme', 'picture', 'gif']);
   assert.match(header, /enum class BackgroundType : uint8_t \{ Theme, Picture, Gif \};/);

@@ -208,6 +208,9 @@ function zoneAt(zones, f) {
   return hit;
 }
 
+// The rim of the Sport and Vintage dials.
+const rimWidth = (r, sport) => Math.max(3, r * (sport ? 0.07 : 0.075));
+
 // Half dial with a face: the D shape (semicircle and the box under it) as shapes.
 function dShape(g, rOuter, color, out) {
   const bottom = g.cy + g.bottom * g.r - 1;
@@ -283,7 +286,7 @@ export function dialShapes(g, look, c, scale, zones) {
   }
   if (n.design === 'sport' || n.design === 'vintage') {
     const sport = n.design === 'sport';
-    const rimW = Math.max(3, r * (sport ? 0.07 : 0.075));
+    const rimW = rimWidth(r, sport);
     if (g.half) {
       if (c.face) dShape(g, r - rimW, c.face, out);
       dRim(g, rimW, c.rim, out);
@@ -374,7 +377,7 @@ export function valueShapes(g, look, c, zones, fraction, { alert = null, stale =
   }
   if (n.design === 'sport' || n.design === 'vintage') {
     const sport = n.design === 'sport';
-    const rimW = Math.max(3, r * (sport ? 0.07 : 0.075));
+    const rimW = rimWidth(r, sport);
     const so = r - rimW - r * (sport ? 0.02 : 0.05);
     const len = so - r * (sport ? 0.02 : 0.01);
     const color = !fresh ? stale : (alert || c.needle);

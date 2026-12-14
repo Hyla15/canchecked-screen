@@ -18,8 +18,7 @@ enum class Animal : uint8_t { None, Raccoon, Cat, Monkey };
 const char* animalName(Animal a);  // "" for None
 bool animalFromName(const char* name, Animal& out);
 
-constexpr uint8_t kBackgroundFiles = 4;          // ids "1" .. "4"
-constexpr uint32_t kMaxBackgroundBytes = 1048576;  // per file (as the startup picture)
+constexpr uint8_t kBackgroundFiles = 4;          // ids "1" .. "4", each kMaxUploadedAnimBytes at most
 constexpr uint8_t kMaxDarken = 90;               // percent
 constexpr uint8_t kCritterSizes = 5;             // animal sizes 1 .. 5 (critters.h critterScale)
 constexpr uint8_t kCritterDefaultSize = 3;

@@ -1,8 +1,20 @@
 #include "http.h"
 
+#include <LittleFS.h>
+
+#include <string>
+
 #include "server.h"
+#include "storage/fs_util.h"
 
 namespace web {
+namespace {
+
+constexpr int kMaxRecvTimeouts = 6;        // x recv_wait_timeout (5 s)
+constexpr size_t kSpareBytes = 64 * 1024;  // kept free on LittleFS for settings and journals
+constexpr size_t kSendChunk = 4096;
+
+}  // namespace
 
 esp_err_t sendJson(httpd_req_t* req, const JsonDocument& doc, const char* status) {
     std::string body;
@@ -33,19 +45,7 @@ bool readBody(httpd_req_t* req, std::string& out, size_t maxLen) {
         return false;
     }
     out.assign(len, '\0');
-    size_t got = 0;
-    int timeouts = 0;
-    while (got < len) {
-        const int n = httpd_req_recv(req, &out[got], len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 3) continue;
-        if (n <= 0) {
-            sendError(req, "408 Request Timeout", "The request did not arrive completely.");
-            return false;
-        }
-        got += size_t(n);
-        liveDuringRequest();
-    }
-    return true;
+    return receiveAll(req, reinterpret_cast<uint8_t*>(&out[0]), len);
 }
 
 bool readJson(httpd_req_t* req, JsonDocument& doc, size_t maxLen) {
@@ -76,6 +76,81 @@ std::string header(httpd_req_t* req, const char* name) {
     if (httpd_req_get_hdr_value_str(req, name, &v[0], v.size()) != ESP_OK) return "";
     v.resize(len);
     return v;
+}
+
+std::string uriTail(httpd_req_t* req, const char* prefix) {
+    const size_t skip = strlen(prefix);
+    std::string rest = strncmp(req->uri, prefix, skip) == 0 ? std::string(req->uri + skip) : std::string();
+    const size_t query = rest.find('?');
+    if (query != std::string::npos) rest.resize(query);
+    return rest;
+}
+
+esp_err_t sendFile(httpd_req_t* req, const char* path, const char* type, const std::string& missing) {
+    File f = LittleFS.open(path, "r");
+    if (!f || f.isDirectory()) return sendError(req, "404 Not Found", missing);
+    std::unique_ptr<char[]> buf(new (std::nothrow) char[kSendChunk]);
+    if (!buf) return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
+    httpd_resp_set_type(req, type);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    for (;;) {
+        const size_t n = f.read(reinterpret_cast<uint8_t*>(buf.get()), kSendChunk);
+        if (n == 0) break;
+        if (httpd_resp_send_chunk(req, buf.get(), n) != ESP_OK) return ESP_FAIL;
+        liveDuringRequest();
+    }
+    return httpd_resp_send_chunk(req, nullptr, 0);
+}
+
+esp_err_t sendBytes(httpd_req_t* req, const uint8_t* data, size_t size) {
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, reinterpret_cast<const char*>(data), ssize_t(size));
+}
+
+int receivePiece(httpd_req_t* req, void* buf, size_t len) {
+    for (int timeouts = 0;;) {
+        const int n = httpd_req_recv(req, static_cast<char*>(buf), len);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts < kMaxRecvTimeouts) continue;
+            return 0;
+        }
+        if (n <= 0) return -1;
+        liveDuringRequest();
+        return n;
+    }
+}
+
+bool receiveAll(httpd_req_t* req, uint8_t* buf, size_t len) {
+    for (size_t got = 0; got < len;) {
+        const int n = receivePiece(req, buf + got, len - got);
+        if (n <= 0) {
+            sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
+            return false;
+        }
+        got += size_t(n);
+    }
+    return true;
+}
+
+bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge, size_t replaced) {
+    const size_t len = req->content_len;
+    if (len == 0) {
+        sendError(req, "400 Bad Request", "The file is empty.");
+        return false;
+    }
+    if (len > maxBytes) {
+        sendError(req, "413 Payload Too Large", tooLarge);
+        return false;
+    }
+    const size_t free = storage::freeBytes();
+    if (len + kSpareBytes > free + replaced) {
+        sendError(req, "507 Insufficient Storage",
+                  "Not enough room on the dashboard (" + std::to_string(free / 1024) +
+                      " KB free). Delete a background or a profile you no longer use.");
+        return false;
+    }
+    return true;
 }
 
 }  // namespace web

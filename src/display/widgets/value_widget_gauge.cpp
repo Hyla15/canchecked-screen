@@ -510,11 +510,7 @@ Rect ValueWidget::movedPart() const {
     const bool digits = std::strcmp(drawnText_, shown_) != 0 || drawnFresh_ != shownFresh_;
     if (digits && !geo_.number.empty()) dirty = dash::unite(dirty, geo_.number);
     if (dirty.empty()) return Rect{};
-    const int16_t x0 = int16_t(std::max(0, dirty.x & ~1));
-    const int16_t y0 = int16_t(std::max(0, dirty.y & ~1));
-    const int16_t x1 = int16_t(std::min<int>(area_.w, (dirty.right() + 1) & ~1));
-    const int16_t y1 = int16_t(std::min<int>(area_.h, (dirty.bottom() + 1) & ~1));
-    return x1 > x0 && y1 > y0 ? Rect{x0, y0, int16_t(x1 - x0), int16_t(y1 - y0)} : Rect{};
+    return dash::alignEvenOutward(dirty, Rect{0, 0, area_.w, area_.h});
 }
 
 Rect ValueWidget::changedArea() const {
@@ -531,20 +527,17 @@ void ValueWidget::drawGauge(const Fill& canvas, bool push) {
     if (fullRedraw_ || !cached || !dialOk_) {
         if (cached) {
             if (!dialOk_) {
-                fill_.paint(dial_, area_, area_);
+                background_.paint(dial_, area_, area_);
                 drawDial(dial_, 0, 0);
                 dialOk_ = true;
             }
             std::memcpy(sprite_.getBuffer(), dial_.getBuffer(), size_t(area_.w) * area_.h * 2);
-        } else if (!shared_) {
-            fill_.paint(s, area_, area_);
-            drawDial(s, 0, 0);
-        } else if (!dialKept_) {
-            if (fill_ != canvas) fill_.paint(s, canvasArea_, drawnArea());
+        } else if (!shared_ || !dialKept_) {
+            paintBackground(s, canvas);
             drawDial(s, ox_, oy_);
         }  // otherwise the group has put the dial in the canvas already
         drawNeedleAndDigits(s, ox_, oy_);
-        if (!shared_ && push) display_->push(sprite_, area_);
+        pushOwn(push);
     } else {
         // Only what moved.
         const Rect part = movedPart();
@@ -564,7 +557,7 @@ void ValueWidget::drawGauge(const Fill& canvas, bool push) {
 
 void ValueWidget::drawDialInto(lgfx::LGFX_Sprite& s, const Fill& canvas) {
     if (!allocated_ || !dialKept_) return;
-    if (fill_ != canvas) fill_.paint(s, canvasArea_, drawnArea());  // an alert's background
+    paintBackground(s, canvas);  // an alert's background
     drawDial(s, ox_, oy_);
     dialOk_ = true;
 }
@@ -572,24 +565,22 @@ void ValueWidget::drawDialInto(lgfx::LGFX_Sprite& s, const Fill& canvas) {
 void ValueWidget::redrawBackground(const Rect& part) {
     if (!allocated_ || shared_) return;
     if (!drawnOnce_ || fullRedraw_) {
-        draw(fill_, /*push=*/false);  // all of it: the sprite is not up to date anyway
+        draw(background_, /*push=*/false);  // all of it: the sprite is not up to date anyway
         return;
     }
-    const int x0 = std::max<int>(part.x, area_.x) - area_.x, y0 = std::max<int>(part.y, area_.y) - area_.y;
-    const int x1 = std::min<int>(part.right(), area_.right()) - area_.x;
-    const int y1 = std::min<int>(part.bottom(), area_.bottom()) - area_.y;
-    if (x1 <= x0 || y1 <= y0) return;
-    const Rect rel{int16_t(x0), int16_t(y0), int16_t(x1 - x0), int16_t(y1 - y0)};
+    const Rect changed = dash::intersection(part, area_);
+    if (changed.empty()) return;
+    const Rect rel = dash::offsetRect(changed, int16_t(-area_.x), int16_t(-area_.y));
     const bool cached = gauge_ && dial_.getBuffer() != nullptr && dialOk_;
     if (!cached) {
         // Everything there again (a number, or a gauge without room for its dial).
         sprite_.setClipRect(rel.x, rel.y, rel.w, rel.h);
-        draw(fill_, /*push=*/false);
+        draw(background_, /*push=*/false);
         sprite_.clearClipRect();
         return;
     }
     // The dial there again over the new background, then what moves on top of it.
-    fill_.paint(dial_, area_, Rect{int16_t(area_.x + x0), int16_t(area_.y + y0), rel.w, rel.h});
+    background_.paint(dial_, area_, changed);
     dial_.setClipRect(rel.x, rel.y, rel.w, rel.h);
     drawDial(dial_, 0, 0);
     dial_.clearClipRect();

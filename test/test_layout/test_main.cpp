@@ -117,6 +117,16 @@ void test_registry_has_both_layouts() {
     TEST_ASSERT_NULL(LayoutRegistry::find("nope"));
     TEST_ASSERT_EQUAL(2, LayoutRegistry::compatible(Viewport(466, 466, true)).size());
     TEST_ASSERT_EQUAL(0, LayoutRegistry::compatible(Viewport(128, 64, false)).size());
+
+    // A page's layout on a screen: its own, else the first that fits.
+    bool fallback = true;
+    TEST_ASSERT_EQUAL_PTR(LayoutRegistry::find("grid6"), LayoutRegistry::forScreen("grid6", Viewport(466, 466, true), fallback));
+    TEST_ASSERT_FALSE(fallback);
+    TEST_ASSERT_EQUAL_PTR(LayoutRegistry::compatible(Viewport(466, 466, true)).front(),
+                          LayoutRegistry::forScreen("nope", Viewport(466, 466, true), fallback));
+    TEST_ASSERT_TRUE(fallback);
+    TEST_ASSERT_NULL(LayoutRegistry::forScreen("grid6", Viewport(128, 64, false), fallback));
+    TEST_ASSERT_TRUE(fallback);
 }
 
 // Every layout on every screen with every combination of used slots: used slots get a

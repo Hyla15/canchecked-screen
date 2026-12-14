@@ -33,13 +33,6 @@ constexpr int32_t kAnimBudgetUs = 8000;
 constexpr int32_t kFrameBudgetUs = 30000;
 constexpr uint8_t kMaxBandless = 2;
 
-Rect overlap(const Rect& a, const Rect& b) {
-    const int x0 = std::max(a.x, b.x), y0 = std::max(a.y, b.y);
-    const int x1 = std::min(a.right(), b.right()), y1 = std::min(a.bottom(), b.bottom());
-    if (x1 <= x0 || y1 <= y0) return Rect{};
-    return Rect{int16_t(x0), int16_t(y0), int16_t(x1 - x0), int16_t(y1 - y0)};
-}
-
 ValueWidget::Style styleFor(dash::WidgetKind kind, const Rect& r, const dash::Theme& theme) {
     ValueWidget::Style s;
     s.valueColor = dash::toRgb565(theme.value);
@@ -166,6 +159,7 @@ void LayoutEngine::addShiftLights(int16_t dx, int16_t dy, std::vector<Rect>& rec
 // overlaps shares a canvas (see Group). rects[i] is where members[i] goes: an index in
 // items_ or a member constant. Returns false when memory ran out for some of them.
 bool LayoutEngine::compose(const std::vector<Rect>& rects, const std::vector<int>& members) {
+    members_ = members;
     bool memoryOk = true;
     bool loneDots = false;
     for (const std::vector<size_t>& overlap : dash::overlapGroups(rects)) {
@@ -180,30 +174,17 @@ bool LayoutEngine::compose(const std::vector<Rect>& rects, const std::vector<int
         }
         for (size_t i : overlap) {
             const int m = members[i];
+            CanvasWidget* w = widgetOf(m);
             if (g) {
-                const int16_t ox = int16_t(rects[i].x - g->area.x);
-                const int16_t oy = int16_t(rects[i].y - g->area.y);
-                if (m == kStatusMember) {
-                    status_.attach(&g->canvas, ox, oy, g->area);
-                    statusGroup_ = g.get();
-                } else if (m == kClockMember) {
-                    clock_.attach(&g->canvas, ox, oy, g->area);
-                    clockGroup_ = g.get();
-                } else if (isDot(m)) {
-                    dots_[dotIndex(m)].group = g.get();
-                } else {
-                    items_[size_t(m)]->widget.attach(&g->canvas, ox, oy, g->area);
-                    items_[size_t(m)]->group = g.get();
+                if (w != nullptr) {
+                    w->attach(&g->canvas, int16_t(rects[i].x - g->area.x), int16_t(rects[i].y - g->area.y), g->area);
                 }
+                groupOf(m) = g.get();
                 g->members.push_back(m);
-            } else if (m == kStatusMember) {
-                memoryOk = status_.allocate() && memoryOk;
-            } else if (m == kClockMember) {
-                memoryOk = clock_.allocate() && memoryOk;
-            } else if (isDot(m)) {
-                loneDots = true;
+            } else if (w != nullptr) {
+                memoryOk = w->allocate() && memoryOk;
             } else {
-                memoryOk = items_[size_t(m)]->widget.allocate() && memoryOk;
+                loneDots = true;
             }
         }
         if (g) {
@@ -221,6 +202,30 @@ bool LayoutEngine::compose(const std::vector<Rect>& rects, const std::vector<int
     return memoryOk;
 }
 
+CanvasWidget* LayoutEngine::widgetOf(int member) {
+    if (member == kStatusMember) return &status_;
+    if (member == kClockMember) return &clock_;
+    return valueOf(member);
+}
+
+LayoutEngine::Group*& LayoutEngine::groupOf(int member) {
+    if (member == kStatusMember) return statusGroup_;
+    if (member == kClockMember) return clockGroup_;
+    if (isDot(member)) return dots_[dotIndex(member)].group;
+    return items_[size_t(member)]->group;
+}
+
+Rect LayoutEngine::areaOf(int member) {
+    const CanvasWidget* w = widgetOf(member);
+    return w != nullptr ? w->area() : dots_[dotIndex(member)].area;
+}
+
+// A dot that overlaps nothing: drawn into the sprite the lone dots share.
+void LayoutEngine::paintLoneDot(const Dot& d) {
+    shownFill_.paint(dotSprite_, d.area, d.area);
+    if (d.lit) dotSprite_.fillCircle(d.cx, d.cy, d.r, d.color);
+}
+
 // A member of `g` changed in `changed` (screen coordinates; empty: everywhere).
 void LayoutEngine::markDirty(Group& g, const Rect& changed) {
     const bool all = (g.dirty && g.dirtyArea.empty()) || changed.empty();
@@ -235,41 +240,37 @@ void LayoutEngine::drawGroup(Group& g, bool push, const Rect& part, const Rect& 
     if (g.base.getBuffer() != nullptr) {
         bool stale = !g.baseOk;
         for (int m : g.members) {
-            if (m >= 0 && items_[size_t(m)]->widget.dialStale()) stale = true;
+            const ValueWidget* v = valueOf(m);
+            if (v != nullptr && v->dialStale()) stale = true;
         }
         if (stale) {
             // The background with every dial, in the members' order.
             shownFill_.paint(g.base, g.area, g.area);
             for (int m : g.members) {
-                if (m >= 0) items_[size_t(m)]->widget.drawDialInto(g.base, shownFill_);
+                if (ValueWidget* v = valueOf(m)) v->drawDialInto(g.base, shownFill_);
             }
             g.baseOk = true;
             drawGroup(g, push);  // all of it
             return;
         }
-        const Rect nb = overlap(newBackground, g.area);
+        const Rect nb = dash::intersection(newBackground, g.area);
         if (!nb.empty()) {
             // The new background there, and the dials over it again.
             g.base.setClipRect(nb.x - g.area.x, nb.y - g.area.y, nb.w, nb.h);
             shownFill_.paint(g.base, g.area, nb);
             for (int m : g.members) {
-                if (m >= 0) items_[size_t(m)]->widget.drawDialInto(g.base, shownFill_);
+                if (ValueWidget* v = valueOf(m)) v->drawDialInto(g.base, shownFill_);
             }
             g.base.clearClipRect();
         }
     }
-    Rect p = part.empty() ? g.area : overlap(part, g.area);
+    // Even-aligned outwards (AMOLED windows), inside the group.
+    const Rect p = dash::alignEvenOutward(part.empty() ? g.area : part, g.area);
     if (p.empty()) {
         g.dirty = false;
         g.dirtyArea = Rect{};
         return;
     }
-    // Even-aligned outwards (AMOLED windows), inside the group.
-    const int16_t x0 = int16_t(g.area.x + ((p.x - g.area.x) & ~1));
-    const int16_t y0 = int16_t(g.area.y + ((p.y - g.area.y) & ~1));
-    const int16_t x1 = int16_t(std::min<int>(g.area.right(), g.area.x + ((p.right() - g.area.x + 1) & ~1)));
-    const int16_t y1 = int16_t(std::min<int>(g.area.bottom(), g.area.y + ((p.bottom() - g.area.y + 1) & ~1)));
-    p = Rect{x0, y0, int16_t(x1 - x0), int16_t(y1 - y0)};
     const bool whole = p.x == g.area.x && p.y == g.area.y && p.w == g.area.w && p.h == g.area.h;
     const Rect rel{int16_t(p.x - g.area.x), int16_t(p.y - g.area.y), p.w, p.h};
     if (!whole) g.canvas.setClipRect(rel.x, rel.y, rel.w, rel.h);
@@ -279,16 +280,12 @@ void LayoutEngine::drawGroup(Group& g, bool push, const Rect& part, const Rect& 
         shownFill_.paint(g.canvas, g.area, p);
     }
     for (int m : g.members) {
-        if (m == kStatusMember) {
-            status_.draw(shownFill_);
-        } else if (m == kClockMember) {
-            clock_.draw(shownFill_);
-        } else if (isDot(m)) {
-            const Dot& d = dots_[dotIndex(m)];
-            if (d.lit) g.canvas.fillCircle(d.area.x - g.area.x + d.cx, d.area.y - g.area.y + d.cy, d.r, d.color);
-        } else {
-            items_[size_t(m)]->widget.draw(shownFill_);
+        if (CanvasWidget* w = widgetOf(m)) {
+            w->draw(shownFill_);
+            continue;
         }
+        const Dot& d = dots_[dotIndex(m)];
+        if (d.lit) g.canvas.fillCircle(d.area.x - g.area.x + d.cx, d.area.y - g.area.y + d.cy, d.r, d.color);
     }
     if (!whole) g.canvas.clearClipRect();
     if (push) {
@@ -307,21 +304,12 @@ void LayoutEngine::keepDials(Group& g) {
     bool clear = true;
     std::vector<Rect> earlier;
     for (int m : g.members) {
-        Rect r;
-        if (m == kStatusMember) {
-            r = status_.area();
-        } else if (m == kClockMember) {
-            r = clock_.area();
-        } else if (isDot(m)) {
-            r = dots_[dotIndex(m)].area;
-        } else {
-            const ValueWidget& w = items_[size_t(m)]->widget;
-            r = w.area();
-            if (w.gauge()) {
-                gauges = true;
-                for (const Rect& e : earlier) {
-                    if (!overlap(e, r).empty()) clear = false;
-                }
+        const Rect r = areaOf(m);
+        const ValueWidget* v = valueOf(m);
+        if (v != nullptr && v->gauge()) {
+            gauges = true;
+            for (const Rect& e : earlier) {
+                if (dash::intersects(e, r)) clear = false;
             }
         }
         earlier.push_back(r);
@@ -332,7 +320,7 @@ void LayoutEngine::keepDials(Group& g) {
     }
     g.baseOk = false;
     for (int m : g.members) {
-        if (m >= 0) items_[size_t(m)]->widget.keepDial(true);
+        if (ValueWidget* v = valueOf(m)) v->keepDial(true);
     }
 }
 
@@ -347,31 +335,19 @@ void LayoutEngine::drawGroups() {
 void LayoutEngine::buildLayers() {
     layers_.clear();
     for (auto& g : groups_) layers_.push_back(Layer{g->area, 0, g.get()});
-    for (size_t i = 0; i < items_.size(); ++i) {
-        if (items_[i]->group == nullptr && items_[i]->widget.ownSprite() != nullptr) {
-            layers_.push_back(Layer{items_[i]->widget.area(), int(i), nullptr});
-        }
-    }
-    if (statusGroup_ == nullptr && status_.ownSprite() != nullptr) layers_.push_back(Layer{status_.area(), kStatusMember, nullptr});
-    if (clockGroup_ == nullptr && clock_.ownSprite() != nullptr) layers_.push_back(Layer{clock_.area(), kClockMember, nullptr});
-    for (size_t i = 0; i < dots_.size(); ++i) {
-        if (dots_[i].group == nullptr && dotSpriteOk_) layers_.push_back(Layer{dots_[i].area, kFirstDotMember - int(i), nullptr});
+    for (int m : members_) {
+        if (groupOf(m) != nullptr) continue;
+        CanvasWidget* w = widgetOf(m);
+        if (w != nullptr ? w->ownSprite() != nullptr : dotSpriteOk_) layers_.push_back(Layer{areaOf(m), m, nullptr});
     }
 }
 
 lgfx::LGFX_Sprite* LayoutEngine::layerSprite(const Layer& l) {
     if (l.group != nullptr) return &l.group->canvas;
-    if (l.member >= 0) return items_[size_t(l.member)]->widget.ownSprite();
-    if (l.member == kStatusMember) return status_.ownSprite();
-    if (l.member == kClockMember) return clock_.ownSprite();
-    if (isDot(l.member) && dotSpriteOk_) {
-        // The dots share one sprite: this one drawn into it now.
-        const Dot& d = dots_[dotIndex(l.member)];
-        shownFill_.paint(dotSprite_, d.area, d.area);
-        if (d.lit) dotSprite_.fillCircle(d.cx, d.cy, d.r, d.color);
-        return &dotSprite_;
-    }
-    return nullptr;
+    if (CanvasWidget* w = widgetOf(l.member)) return w->ownSprite();
+    if (!dotSpriteOk_) return nullptr;
+    paintLoneDot(dots_[dotIndex(l.member)]);  // the lone dots share one sprite: this one in it now
+    return &dotSprite_;
 }
 
 // Sends `band` (at most kTileRows rows) of the backdrop with whatever lies on top of it
@@ -383,7 +359,7 @@ void LayoutEngine::sendBand(const Rect& band, bool layers) {
     shownFill_.paint(tile_, tileArea, band);
     if (layers) {
         for (const Layer& l : layers_) {
-            if (overlap(l.area, band).empty()) continue;
+            if (!dash::intersects(l.area, band)) continue;
             lgfx::LGFX_Sprite* src = layerSprite(l);
             if (src != nullptr) backdrop::copy(tile_, tileArea, *src, l.area, band, display_->rotation());
         }
@@ -436,7 +412,7 @@ void LayoutEngine::animate(uint32_t nowMs, bool flash) {
         int16_t rows = int16_t(std::min<int>(r.h, tileRows_));
         bool under = false;  // values over the band: drawn again there too
         for (const Layer& l : layers_) {
-            if (!overlap(l.area, Rect{r.x, r.y, r.w, rows}).empty()) under = true;
+            if (dash::intersects(l.area, Rect{r.x, r.y, r.w, rows})) under = true;
         }
         if (under) rows = std::min(rows, kLayerRows);
         // The values first: a band only if it fits in what is left of this frame (by what a
@@ -452,16 +428,12 @@ void LayoutEngine::animate(uint32_t nowMs, bool flash) {
         // goes out with the band). Band by band, so a large change (a GIF's frame) is spread
         // over the updates like the band's pixels.
         for (const Layer& l : layers_) {
-            if (overlap(l.area, band).empty()) continue;
+            if (!dash::intersects(l.area, band)) continue;
             if (l.group != nullptr) {
                 // Only the band (all of it if a value is still waiting to be drawn).
                 drawGroup(*l.group, false, l.group->dirty ? Rect{} : band, band);
-            } else if (l.member >= 0) {
-                items_[size_t(l.member)]->widget.redrawBackground(band);
-            } else if (l.member == kStatusMember) {
-                status_.draw(shownFill_, false);
-            } else if (l.member == kClockMember) {
-                clock_.draw(shownFill_, false);
+            } else if (CanvasWidget* w = widgetOf(l.member)) {
+                w->redrawBackground(band);
             }
         }
         sendBand(band, true);
@@ -519,6 +491,7 @@ void LayoutEngine::rebuild() {
     statusGroup_ = nullptr;
     clockGroup_ = nullptr;
     layers_.clear();
+    members_.clear();
     pending_.clear();
     occupied_.clear();
     clock_.setup(display_, Rect{}, "00:00");  // a custom page with a clock sets it up
@@ -560,13 +533,11 @@ void LayoutEngine::rebuild() {
         return;
     }
 
-    layout_ = dash::LayoutRegistry::find(page.layout);
-    if (layout_ == nullptr || !layout_->supports(vp)) {
-        const auto ok = dash::LayoutRegistry::compatible(vp);
-        app::logf("[display] layout '%s' %s; using '%s'", page.layout.c_str(),
-                  layout_ ? "does not fit this screen" : "unknown",
-                  ok.empty() ? "none" : ok.front()->meta().id);
-        layout_ = ok.empty() ? nullptr : ok.front();
+    bool fallback = false;
+    layout_ = dash::LayoutRegistry::forScreen(page.layout, vp, fallback);
+    if (fallback) {
+        app::logf("[display] layout '%s' is unknown or does not fit this screen; using '%s'", page.layout.c_str(),
+                  layout_ ? layout_->meta().id : "none");
     }
     if (layout_ == nullptr) {
         setupBackground(page.background, dx, dy);
@@ -575,14 +546,12 @@ void LayoutEngine::rebuild() {
     }
 
     const dash::LayoutMeta& meta = layout_->meta();
-    const std::vector<dash::AssignedValue> assigned =
-        dash::assignValues(meta, page, screen, rt_->profile.catalog);
-    std::vector<bool> used(assigned.size());
-    for (size_t i = 0; i < assigned.size(); ++i) used[i] = assigned[i].slot >= 0;
-    const dash::LayoutPlacement placement = layout_->arrange(vp, page.settings, used);
+    const dash::PagePlan plan = dash::planPage(*layout_, page, screen, rt_->profile.catalog, vp);
+    const std::vector<dash::AssignedValue>& assigned = plan.assigned;
+    const dash::LayoutPlacement& placement = plan.placement;
 
     for (size_t i = 0; i < assigned.size() && i < placement.slots.size(); ++i) {
-        if (!used[i] || placement.slots[i].empty()) continue;
+        if (assigned[i].slot < 0 || placement.slots[i].empty()) continue;
         const Rect r = dash::offsetRect(placement.slots[i], dx, dy);
         const bool big = meta.slots[i].kind == dash::WidgetKind::BigValue;
         addItem(assigned[i], r, meta.slots[i].kind, big && layout_->setting(page.settings, "bigBar") != 0,
@@ -710,8 +679,7 @@ void LayoutEngine::updateShiftLights(uint32_t nowMs, bool force) {
         if (d.group != nullptr) {
             markDirty(*d.group, d.area);
         } else if (dotSpriteOk_) {
-            shownFill_.paint(dotSprite_, d.area, d.area);
-            if (lit) dotSprite_.fillCircle(d.cx, d.cy, d.r, d.color);
+            paintLoneDot(d);
             display_->push(dotSprite_, d.area);
         }
     }
