@@ -44,6 +44,8 @@ public:
     // with when it reported nothing back for a while.
     void poll(uint32_t nowMs);
 
+    // Stopped and bus-off as the driver reports them; otherwise from TEC and REC
+    // (dash::errorLevel).
     State state() const;
     bool errorCounters(uint16_t& tec, uint16_t& rec) const;
     Counters counters() const;
@@ -72,7 +74,8 @@ private:
     size_t nextSlot_ = 0;
 
     twai_node_handle_t node_ = nullptr;
-    std::atomic<uint8_t> state_{uint8_t(State::Stopped)};
+    std::atomic<uint8_t> state_{uint8_t(State::Stopped)};  // as the driver last reported it
+    bool busOff() const { return State(state_.load()) == State::BusOff; }
     std::atomic<bool> recovering_{false};
     uint32_t recoverSinceMs_ = 0;
     // What start() was given, to start the node again.

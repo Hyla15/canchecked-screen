@@ -99,6 +99,17 @@ bool CanDriver::errorCounters(uint16_t& tec, uint16_t& rec) const {
     return true;
 }
 
+CanDriver::ErrorState CanDriver::errorState() const {
+    const auto s = ErrorState(errorState_.load());
+    uint16_t tec = 0, rec = 0;
+    if (s == ErrorState::BusOff || !errorCounters(tec, rec)) return s;
+    switch (dash::errorLevel(tec, rec)) {
+        case dash::ErrorLevel::Passive: return ErrorState::Passive;
+        case dash::ErrorLevel::Warning: return ErrorState::Warning;
+        default: return ErrorState::Active;
+    }
+}
+
 bool CanDriver::recover() {
     if (node_ == nullptr) return false;
     return twai_node_recover(node_) == ESP_OK;

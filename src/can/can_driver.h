@@ -55,7 +55,8 @@ public:
 
     // The controller's transmit and receive error counters; false when not running.
     bool errorCounters(uint16_t& tec, uint16_t& rec) const;
-    ErrorState errorState() const { return ErrorState(errorState_.load()); }
+    // Bus-off as the driver reports it; otherwise from TEC and REC (dash::errorLevel).
+    ErrorState errorState() const;
 
     // Starts bus-off recovery (only meaningful in normal mode).
     bool recover();

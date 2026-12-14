@@ -90,7 +90,7 @@ void SimCan::stop() {
 }
 
 bool SimCan::send(const dash::CanFrame& f) {
-    if (node_ == nullptr || state() == State::BusOff) return false;
+    if (node_ == nullptr || busOff()) return false;
     size_t slot = kSlots;
     for (size_t k = 0; k < kSlots; ++k) {
         const size_t i = (nextSlot_ + k) % kSlots;
@@ -124,7 +124,7 @@ bool SimCan::send(const dash::CanFrame& f) {
 
 void SimCan::poll(uint32_t nowMs) {
     if (node_ == nullptr) return;
-    if (state() == State::BusOff) {
+    if (busOff()) {
         if (!recovering_.load()) {
             // Recovery waits for 128 times 11 recessive bits, then the node is active again.
             if (twai_node_recover(node_) == ESP_OK) {
@@ -149,7 +149,16 @@ void SimCan::poll(uint32_t nowMs) {
     }
 }
 
-SimCan::State SimCan::state() const { return State(state_.load()); }
+SimCan::State SimCan::state() const {
+    const State s = State(state_.load());
+    uint16_t tec = 0, rec = 0;
+    if (s == State::Stopped || s == State::BusOff || !errorCounters(tec, rec)) return s;
+    switch (dash::errorLevel(tec, rec)) {
+        case dash::ErrorLevel::Passive: return State::Passive;
+        case dash::ErrorLevel::Warning: return State::Warning;
+        default: return State::Active;
+    }
+}
 
 bool SimCan::errorCounters(uint16_t& tec, uint16_t& rec) const {
     if (node_ == nullptr) return false;

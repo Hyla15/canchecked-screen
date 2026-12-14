@@ -128,6 +128,20 @@ inline bool standardBitTiming(uint32_t clockHz, uint32_t bitrate, BitTiming& out
     return makeBitTiming(clockHz, bitrate, kSamplePointPermille, kSyncJumpWidth, out);
 }
 
+// The error level from the error counters, as the controller sets it: error passive when
+// either counter is 128 or more, the warning level from 96 (the TWAI default limit). Both
+// boards take warning and passive from the counters, not from the driver's state callback:
+// the ESP-IDF 5.5 node driver reports no change from warning back to active (the HAL's
+// "below the warning limit" event is not one of the states it passes on).
+enum class ErrorLevel : uint8_t { Active, Warning, Passive };
+constexpr uint16_t kErrorWarningLimit = 96;
+constexpr uint16_t kErrorPassiveLimit = 128;
+constexpr ErrorLevel errorLevel(uint16_t tec, uint16_t rec) {
+    return (tec >= kErrorPassiveLimit || rec >= kErrorPassiveLimit)   ? ErrorLevel::Passive
+           : (tec >= kErrorWarningLimit || rec >= kErrorWarningLimit) ? ErrorLevel::Warning
+                                                                      : ErrorLevel::Active;
+}
+
 // After a bus-off the controller needs 128 times 11 recessive bits, at most 11 ms (125 kbit/s).
 // When the driver still says bus-off this long after the recovery started, the node is started
 // again: on the bench a classic ESP32 stayed in bus-off after the dashboard's boot text.

@@ -34,6 +34,15 @@ void test_direction_and_segment() {
     TEST_ASSERT_NULL(errorSegmentName(0x00));
 }
 
+void test_error_level() {
+    TEST_ASSERT_TRUE(errorLevel(0, 0) == ErrorLevel::Active);
+    TEST_ASSERT_TRUE(errorLevel(95, 95) == ErrorLevel::Active);
+    TEST_ASSERT_TRUE(errorLevel(96, 0) == ErrorLevel::Warning);
+    TEST_ASSERT_TRUE(errorLevel(0, 127) == ErrorLevel::Warning);
+    TEST_ASSERT_TRUE(errorLevel(128, 0) == ErrorLevel::Passive);
+    TEST_ASSERT_TRUE(errorLevel(3, 200) == ErrorLevel::Passive);
+}
+
 void test_make_bit_timing() {
     BitTiming t;
     TEST_ASSERT_TRUE(makeBitTiming(80000000, 250000, 875, 3, t));
@@ -177,6 +186,7 @@ int main(int, char**) {
     RUN_TEST(test_direction_and_segment);
     RUN_TEST(test_describe);
     RUN_TEST(test_make_bit_timing);
+    RUN_TEST(test_error_level);
     RUN_TEST(test_counts);
     RUN_TEST(test_minute_rate_grows_to_a_minute);
     RUN_TEST(test_minute_rate_keeps_one_snapshot_a_second);
