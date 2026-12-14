@@ -1,13 +1,5 @@
 #include "canvas_widget.h"
 
-namespace {
-
-// Internal RAM is kept for Wi-Fi and the web server: only tiny sprites go there. PSRAM is
-// fast enough for drawing, and the driver copies sprites out in bands anyway.
-constexpr size_t kMaxInternalSpriteBytes = 4 * 1024;
-
-}  // namespace
-
 void CanvasWidget::place(DisplayDriver* display, const Rect& area) {
     display_ = display;
     area_ = alignEvenInward(area);
@@ -20,7 +12,7 @@ void CanvasWidget::place(DisplayDriver* display, const Rect& area) {
 
 bool CanvasWidget::allocate() {
     if (display_ == nullptr || area_.empty()) return false;
-    allocated_ = display_->createSprite(sprite_, area_.w, area_.h, size_t(area_.w) * area_.h * 2 > kMaxInternalSpriteBytes);
+    allocated_ = display_->createSprite(sprite_, area_.w, area_.h, spriteInPsram());
     shared_ = false;
     target_ = &sprite_;
     canvasArea_ = area_;

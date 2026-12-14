@@ -97,6 +97,9 @@ public:
 
 private:
     void targetChanged() override;
+    // Internal RAM is kept for Wi-Fi and the web server: only tiny value sprites go there. PSRAM
+    // is fast enough for drawing digits, and the driver copies sprites out in bands anyway.
+    bool spriteInPsram() const override { return size_t(area_.w) * area_.h * 2 > 4 * 1024; }
     void computeFontScale();
     void computeGaugeScale();
     void drawGauge(const Fill& canvas, bool push);

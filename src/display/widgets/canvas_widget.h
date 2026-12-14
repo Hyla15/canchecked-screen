@@ -45,6 +45,9 @@ protected:
     void place(DisplayDriver* display, const Rect& area);
     // After allocate() or attach(): for what depends on the target (font sizes, caches).
     virtual void targetChanged() {}
+    // Where allocate() puts the own sprite. A line of text (clock, status) stays in internal
+    // RAM, which is faster to draw into and to send.
+    virtual bool spriteInPsram() const { return false; }
 
     // Where it draws on the screen: its area, or where (ox_, oy_) puts it in a shared canvas.
     Rect drawnArea() const { return Rect{int16_t(canvasArea_.x + ox_), int16_t(canvasArea_.y + oy_), area_.w, area_.h}; }
