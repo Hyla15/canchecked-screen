@@ -440,7 +440,7 @@ def cmd_errors(bench, args):
     s_prev, d_prev = bench.sim_status(), bench.dash_stats()
     steady = {"sent": 0, "failed": 0, "sim_err": 0, "rx": 0, "dash_err": 0, "secs": 0.0}
     phase = "start" if started else "steady"
-    print("     t  phase   sim: sent failed errors (kinds)            dashboard: rx errors (kinds)              TEC/REC")
+    print("     t  phase   sim: sent failed errors (kinds)            dashboard: rx errors (kinds)         sim TEC/REC state")
     while time.time() - t0 < args.seconds:
         time.sleep(args.interval)
         t = time.time() - t0
@@ -455,7 +455,7 @@ def cmd_errors(bench, args):
         print("%6.1f  %-6s  %5d %4d %4d (%s)  %6d %4d (%s)  %d/%d %s" % (
             t, phase, ds["sent"], ds["failed"], ds["errors"], " ".join("%s%d" % (k[0], v) for k, v in dk.items() if v),
             dd["rx"], dd["errors"], " ".join("%s%d" % (k[0:2], v) for k, v in ddk.items() if v),
-            s["tec"], d["rec"], s["state"]))
+            s["tec"], s["rec"], s["state"]))
         if writer:
             writer.writerow([round(t, 1), phase, ds["sent"], ds["failed"], ds["errors"]] + [dk[k] for k in KINDS] +
                             [s["tec"], s["state"], dd["rx"], dd["drops"], dd["errors"]] + [ddk[k] for k in KINDS] +
