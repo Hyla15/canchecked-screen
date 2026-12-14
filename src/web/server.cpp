@@ -329,7 +329,7 @@ bool start() {
     cfg.core_id = 0;
     cfg.task_priority = tskIDLE_PRIORITY + 5;
     cfg.max_open_sockets = kMaxSockets;
-    cfg.max_uri_handlers = 40;
+    cfg.max_uri_handlers = 48;
     cfg.max_resp_headers = 8;
     cfg.lru_purge_enable = true;  // phones open many connections (captive checks)
     cfg.send_wait_timeout = 3;    // a sleeping phone must not stall the server for long
@@ -353,6 +353,7 @@ bool start() {
     registerSystemApi(server);
     registerCanApi(server);
     registerProfilesApi(server);
+    registerBackgroundApi(server);
     route(server, "/api/update", HTTP_POST, ota::handleUpload);
     route(server, "/*", HTTP_GET, handleStatic);  // last: everything else
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handleNotFound);

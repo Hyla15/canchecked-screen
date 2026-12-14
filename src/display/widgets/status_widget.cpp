@@ -26,14 +26,16 @@ bool StatusWidget::allocate() {
     allocated_ = display_->createSprite(sprite_, area_.w, area_.h, false);
     shared_ = false;
     target_ = &sprite_;
+    canvasArea_ = area_;
     ox_ = 0;
     oy_ = 0;
     if (allocated_) computeScale();
     return allocated_;
 }
 
-bool StatusWidget::attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy) {
+bool StatusWidget::attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy, const Rect& canvasArea) {
     if (canvas == nullptr || area_.empty()) return false;
+    canvasArea_ = canvasArea;
     sprite_.deleteSprite();
     shared_ = true;
     target_ = canvas;
@@ -57,14 +59,10 @@ bool StatusWidget::refresh(const char* text, uint16_t dotColor, uint16_t textCol
     return true;
 }
 
-void StatusWidget::draw(uint16_t canvasBackground) {
+void StatusWidget::draw(const Fill& canvas, bool push) {
     if (!allocated_ || target_ == nullptr) return;
     lgfx::LGFX_Sprite& s = *target_;
-    if (!shared_) {
-        s.fillSprite(background_);
-    } else if (background_ != canvasBackground) {
-        s.fillRect(ox_, oy_, area_.w, area_.h, background_);
-    }
+    if (!shared_ || background_ != canvas) background_.paint(s, canvasArea_, drawnArea());
     s.setFont(font_);
     s.setTextSize(scale_);
     const int16_t textW = int16_t(s.textWidth(shown_));
@@ -78,7 +76,7 @@ void StatusWidget::draw(uint16_t canvasBackground) {
     s.setTextColor(shownText_);
     s.setTextDatum(lgfx::textdatum_t::middle_left);
     s.drawString(shown_, x0 + 2 * r + gap, cy);
-    if (!shared_) display_->push(sprite_, area_);
+    if (!shared_ && push) display_->push(sprite_, area_);
 }
 
 bool StatusWidget::update(const char* text, uint16_t dotColor, uint16_t textColor, bool force) {

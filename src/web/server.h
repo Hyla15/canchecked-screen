@@ -38,5 +38,6 @@ void registerScreenApi(httpd_handle_t s);
 void registerSystemApi(httpd_handle_t s);
 void registerCanApi(httpd_handle_t s);
 void registerProfilesApi(httpd_handle_t s);
+void registerBackgroundApi(httpd_handle_t s);
 
 }  // namespace web
