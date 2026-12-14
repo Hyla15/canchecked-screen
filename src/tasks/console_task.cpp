@@ -310,7 +310,7 @@ void handle(char* line) {
             autoRate = true;
         } else {
             const long k = strtol(a1, nullptr, 10);
-            if (k != 250 && k != 500 && k != 1000 && k != 125) {
+            if (k <= 0 || !dash::isCanBitrate(uint32_t(k) * 1000)) {
                 Serial.println("Use 125, 250, 500, 1000 or auto.");
                 return;
             }

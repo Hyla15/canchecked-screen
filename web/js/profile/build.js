@@ -9,6 +9,9 @@ export { buildMapping, findSignal, signalSnapshot } from './mapping.js';
 
 export const PROFILE_SCHEMA = 1;
 
+// The CAN bitrates a profile can have (kCanBitrates in lib/dashcore/src/dashcore/profile.h).
+export const CAN_BITRATES = [125000, 250000, 500000, 1000000];
+
 /** @param {Uint8Array} bytes */
 export async function sha256Hex(bytes) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);

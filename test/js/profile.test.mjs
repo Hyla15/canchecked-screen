@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodeSignal, hexToBytes } from '../../web/js/dbc/decode.js';
-import { buildMapping, findSignal } from '../../web/js/profile/build.js';
+import { CAN_BITRATES, buildMapping, findSignal } from '../../web/js/profile/build.js';
 import { renderProfile, existingTimes, root } from '../../tools/make_profile.mjs';
 import { ME442 } from '../../tools/profiles/me442.mjs';
 
@@ -11,6 +11,12 @@ const vectors = JSON.parse(readFileSync(join(root, 'test/fixtures/decode_vectors
 const readJson = (rel) => JSON.parse(readFileSync(join(root, rel), 'utf8'));
 const close = (actual, expected, what) =>
   assert.ok(Math.abs(actual - expected) <= 1e-9 * Math.max(1, Math.abs(expected)), `${what}: ${actual} != ${expected}`);
+
+test('the CAN bitrates are those of the firmware', () => {
+  const header = readFileSync(join(root, 'lib/dashcore/src/dashcore/profile.h'), 'utf8');
+  const list = header.match(/kCanBitrates\[\] = \{([^}]*)\}/)[1].split(',').map((s) => Number(s.trim()));
+  assert.deepEqual(CAN_BITRATES, list);
+});
 
 test('shared signal vectors (JS decoder)', () => {
   for (const v of vectors.signals) {

@@ -26,6 +26,7 @@ import { ANIMAL_IDS as CRITTERS } from '../web/js/model/critter_frames.js';
 import { ANIMALS, normalizeStartup } from '../web/js/model/startup.js';
 import { MAX_UPLOAD_BYTES, screenOf } from '../web/js/model/startup_upload.js';
 import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
+import { CAN_BITRATES } from '../web/js/profile/build.js';
 import { CHANNELS } from '../web/js/profile/channels.js';
 import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js';
 import { bytesToHex, encodeSignal } from './can_encode.mjs';
@@ -581,6 +582,9 @@ function commitProfile(id, names) {
   if (profile.schema !== 1 || mapping.schema !== 1) throw new Error('The profile cannot be used (unsupported schema).');
   if (profile.id !== id) throw new Error(`This profile.json is for profile '${profile.id}', not '${id}'.`);
   if (Buffer.byteLength(profile.name || '') > 64) throw new Error('The profile name is longer than 64 bytes.');
+  if (profile.can?.bitrate !== undefined && !CAN_BITRATES.includes(profile.can.bitrate)) {
+    throw new Error('The profile cannot be used (profile.json: the CAN bitrate must be 125000, 250000, 500000 or 1000000).');
+  }
   if (!Array.isArray(signals.messages)) throw new Error('The profile cannot be used (signals.json: no messages).');
   for (const n of [...staged.keys()].filter((k) => k.startsWith(`${id}/`))) staged.delete(n);
   store.set(id, files);

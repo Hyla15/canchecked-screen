@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -475,6 +476,24 @@ void test_profile_meta() {
     const std::string future = R"({"schema":2,"id":"x"})";
     TEST_ASSERT_FALSE(parseProfileMeta(future.data(), future.size(), meta, err));
     TEST_ASSERT_NOT_EQUAL(std::string::npos, err.find("newer"));
+
+    // Only the bitrates the console and the Profiles tab offer; kbit/s by mistake fails.
+    for (const char* bad : {R"({"schema":1,"id":"x","can":{"bitrate":125000000}})",
+                            R"({"schema":1,"id":"x","can":{"bitrate":250}})",
+                            R"({"schema":1,"id":"x","can":{"bitrate":"250000"}})",
+                            R"({"schema":1,"id":"x","can":{"bitrate":-500000}})"}) {
+        TEST_ASSERT_FALSE_MESSAGE(parseProfileMeta(bad, strlen(bad), meta, err), bad);
+        TEST_ASSERT_NOT_EQUAL(std::string::npos, err.find("bitrate"));
+    }
+    for (uint32_t ok : kCanBitrates) {
+        const std::string good = R"({"schema":1,"id":"x","can":{"bitrate":)" + std::to_string(ok) + "}}";
+        TEST_ASSERT_TRUE_MESSAGE(parseProfileMeta(good.data(), good.size(), meta, err), err.c_str());
+        TEST_ASSERT_EQUAL(ok, meta.bitrate);
+    }
+    const std::string none = R"({"schema":1,"id":"x"})";
+    TEST_ASSERT_TRUE(parseProfileMeta(none.data(), none.size(), meta, err));
+    TEST_ASSERT_EQUAL(500000, meta.bitrate);
+    TEST_ASSERT_FALSE(updateProfileCan(text, 800000, false, "", updated, err));
 }
 
 void test_profile_summary_and_names() {

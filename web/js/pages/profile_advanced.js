@@ -5,6 +5,7 @@
 // profile.json for the CAN speed) go to the dashboard in one commit.
 
 import { autoMap, candidatesFor, idText, summarize } from '../profile/automap.js';
+import { CAN_BITRATES } from '../profile/build.js';
 import { CHANNELS, channelById } from '../profile/channels.js';
 import { liveFrames, readJsonFile, storeProfile } from '../profile/device.js';
 import { nowIso } from '../profile/files.js';
@@ -18,7 +19,6 @@ import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { ask, createSaveBar, field, fmtValue, h, replace, segmented } from '../ui.js';
 
 const DRAFT_KEY = 'profile-advanced';
-const SPEEDS = [125000, 250000, 500000, 1000000];
 
 const refKey = (r) => signalKey(r.msg, r.ext, r.signal);
 const refOfKey = (key) => {
@@ -500,7 +500,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
     const c = st.draft.can;
     const cur = c.bitrateMode === 'fixed' ? c.bitrate : 'auto';
     return h('div', { class: 'stack' },
-      segmented([{ value: 'auto', label: 'Auto' }, ...SPEEDS.map((s) => ({ value: s, label: String(s / 1000) }))], cur, (v) => {
+      segmented([{ value: 'auto', label: 'Auto' }, ...CAN_BITRATES.map((s) => ({ value: s, label: String(s / 1000) }))], cur, (v) => {
         st.draft.can = v === 'auto' ? { ...c, bitrateMode: 'auto' } : { ...c, bitrate: v, bitrateMode: 'fixed' };
         edited();
       }),
