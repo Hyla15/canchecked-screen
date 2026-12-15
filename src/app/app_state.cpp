@@ -93,6 +93,7 @@ const char* canStateName(CanState s) {
         case CanState::ListenOnly: return "listen-only";
         case CanState::Errors: return "errors";
         case CanState::BusOff: return "bus-off";
+        case CanState::Failed: return "failed";
     }
     return "?";
 }

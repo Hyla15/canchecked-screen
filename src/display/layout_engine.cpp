@@ -734,6 +734,10 @@ void LayoutEngine::updateStatus(uint32_t nowMs, bool force) {
                 strlcpy(text, "CAN bus-off", sizeof text);
                 dot = kRed;
                 break;
+            case app::CanState::Failed:
+                strlcpy(text, "CAN fault", sizeof text);
+                dot = kRed;
+                break;
             case app::CanState::Stopped:
             default:
                 strlcpy(text, "CAN off", sizeof text);

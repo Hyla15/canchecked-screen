@@ -25,6 +25,14 @@ uint8_t lastErrorCode();
 // dash::standardBitTiming() for `bitrate` (the driver's own when that has none).
 esp_err_t setBitTiming(twai_node_handle_t node, uint32_t bitrate, const dash::BitTiming* timing = nullptr);
 
+// Stops and deletes `node`, and first a node that could not be deleted before. Returns true
+// when no node is left: a node that is not deleted keeps the controller (each chip has one),
+// and every new node fails with ESP_ERR_NOT_FOUND until it is gone, so it is kept here and
+// deleted again by the next call (also with `node` nullptr). Call from the task that owns the
+// node. In ESP-IDF 5.5 the driver's state is the same for "disabled" and "bus-off": disable
+// refuses a node in bus-off (ESP_ERR_INVALID_STATE) and delete then works.
+bool releaseNode(twai_node_handle_t node);
+
 // The bit timing the controller uses (BTR0/BTR1; the classic ESP32 can halve the clock first).
 inline dash::BitTiming bitTiming() {
     dash::BitTiming t;

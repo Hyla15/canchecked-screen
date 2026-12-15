@@ -37,7 +37,11 @@ CanDriver::~CanDriver() {
 }
 
 bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, const dash::BitTiming* timing) {
-    stop();
+    if (!stop()) {
+        lastError_ = ESP_ERR_INVALID_STATE;  // the old node still holds the controller
+        holdRecessive(txPin);
+        return false;
+    }
     txPin_ = txPin;
 
     // Listening, the controller gets no TX pin at all: nothing it does can reach the bus.
@@ -54,6 +58,7 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
 
     twai_node_handle_t node = nullptr;
     esp_err_t err = twai_new_node_onchip(&cfg, &node);
+    lastError_ = err;
     if (err != ESP_OK) {
         log_e("twai_new_node_onchip failed: %s", esp_err_to_name(err));
         holdRecessive(txPin);
@@ -62,7 +67,8 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
 
     err = twai_diag::setBitTiming(node, bitrate, timing);
     if (err != ESP_OK) {
-        twai_node_delete(node);
+        lastError_ = err;
+        twai_diag::releaseNode(node);
         holdRecessive(txPin);
         return false;
     }
@@ -75,7 +81,8 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
     if (err == ESP_OK) err = twai_node_enable(node);
     if (err != ESP_OK) {
         log_e("TWAI start failed: %s", esp_err_to_name(err));
-        twai_node_delete(node);
+        lastError_ = err;
+        twai_diag::releaseNode(node);  // enable may have started the controller before it failed
         holdRecessive(txPin);
         return false;
     }
@@ -88,13 +95,12 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
     return true;
 }
 
-void CanDriver::stop() {
-    if (node_ == nullptr) return;
+bool CanDriver::stop() {
     twai_node_handle_t node = node_;
     node_ = nullptr;
-    twai_node_disable(node);
-    twai_node_delete(node);
-    holdRecessive(txPin_);
+    const bool released = twai_diag::releaseNode(node);
+    if (node != nullptr) holdRecessive(txPin_);
+    return released;
 }
 
 bool CanDriver::receive(dash::CanFrame& out, TickType_t timeout) {

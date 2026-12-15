@@ -50,7 +50,8 @@ void printHelp() {
         "  wifi                         Wi-Fi status, with the access point password\n"
         "  wifi reset                   default access point (MX5-Dash), home network off\n"
         "  wifi scan                    list the networks the dashboard can see\n"
-        "  reboot                       restart the dashboard");
+        "  reboot                       restart the dashboard\n"
+        "  test canfail <n>             test: the next n CAN starts fail (retry, restart)");
 }
 
 void printStats() {
@@ -74,6 +75,8 @@ void printStats() {
                   app::canStateName(app::CanState(app::status.canState.load())),
                   (unsigned long)(app::status.bitrate.load() / 1000),
                   app::status.listenOnly.load() ? " listen-only" : "", es);
+    const uint32_t startFailures = app::status.canStartFailures.load();
+    if (startFailures > 0) Serial.printf("          %lu failed starts of the controller since boot\n", (unsigned long)startFailures);
     Serial.printf("Frames:   %lu received, %lu dropped (RX queue full), %u IDs, %lu untracked\n",
                   (unsigned long)c.rxFrames, (unsigned long)c.rxQueueDrops, unsigned(ids),
                   (unsigned long)untracked);
@@ -452,6 +455,15 @@ void handle(char* line) {
         printWifi();
     } else if (strcasecmp(cmd, "reboot") == 0) {
         rebootSoon();
+    } else if (strcasecmp(cmd, "test") == 0 && a1 && strcasecmp(a1, "canfail") == 0 && a2) {
+        const long n = strtol(a2, nullptr, 10);
+        if (n < 1 || n > 100) {
+            Serial.println("Give 1 to 100 starts.");
+            return;
+        }
+        canFailStarts(uint32_t(n));
+        app::requests.canRestart.store(true);
+        Serial.printf("The next %ld CAN starts fail; CAN starts again now.\n", n);
     } else {
         Serial.printf("Unknown command '%s'. Type 'help'.\n", cmd);
     }

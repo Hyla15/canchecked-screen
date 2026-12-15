@@ -33,7 +33,7 @@ public:
     // `selfTest`: frames need no ACK (the controller's self-test mode), as on a car bus
     // where other nodes acknowledge. Otherwise a frame needs the dashboard's ACK.
     bool start(int txPin, int rxPin, uint32_t bitrate, bool selfTest);
-    void stop();
+    bool stop();  // false when the node could not be deleted (twai_diag::releaseNode)
     bool running() const { return node_ != nullptr; }
 
     // Queues one frame without waiting; false when it could not be queued.

@@ -9,9 +9,30 @@ namespace twai_diag {
 
 namespace {
 std::atomic<uint8_t> lastCode{dash::kNoErrorCode};
+twai_node_handle_t kept = nullptr;  // a node that could not be deleted (see releaseNode)
+
+esp_err_t deleteNode(twai_node_handle_t node) {
+    esp_err_t err = twai_node_disable(node);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) log_w("twai_node_disable: %s", esp_err_to_name(err));
+    err = twai_node_delete(node);
+    if (err != ESP_OK) log_e("twai_node_delete: %s", esp_err_to_name(err));
+    return err;
+}
 }  // namespace
 
 uint8_t lastErrorCode() { return lastCode.load(std::memory_order_relaxed); }
+
+bool releaseNode(twai_node_handle_t node) {
+    if (kept != nullptr && deleteNode(kept) == ESP_OK) kept = nullptr;
+    if (node != nullptr && deleteNode(node) != ESP_OK) {
+        if (kept == nullptr) {
+            kept = node;
+        } else {
+            log_e("two TWAI nodes could not be deleted; the controller stays taken until a restart");
+        }
+    }
+    return kept == nullptr;
+}
 
 esp_err_t setBitTiming(twai_node_handle_t node, uint32_t bitrate, const dash::BitTiming* timing) {
     dash::BitTiming standard;

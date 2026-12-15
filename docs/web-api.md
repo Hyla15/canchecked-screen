@@ -46,6 +46,9 @@ airtime):
 - `upd`: only present when the dashboard found a newer release online (the page marks the
   Update tab).
 
+- `can.state`: `stopped`, `detecting` (finding the bitrate), `running`, `listen-only`,
+  `errors` (errors and no valid frame), `bus-off`, or `failed` (the controller did not start;
+  the dashboard tries again, see the README).
 - `can.err`, `can.fpm`: bus errors and frames received in the last `can.win` seconds (a
   minute, less just after the CAN start). The Live tab shows them as errors per frame attempt
   (errors / (frames + errors)), as the console's `stats` does.

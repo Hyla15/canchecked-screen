@@ -175,7 +175,7 @@ export async function mount(view, ctx) {
     }
     const can = msg.can || {};
     const rows = [
-      ['State', can.state || '?'],
+      ['State', can.state === 'failed' ? 'failed: the CAN controller did not start; trying again' : (can.state || '?')],
       ['Speed', can.kbps ? `${can.kbps} kbit/s` : 'not known yet'],
       ['Mode', can.lo ? 'Listen only (never acknowledges)' : 'Normal (acknowledges, never sends)'],
       ['Frames', String(can.rx ?? 0)],

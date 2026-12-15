@@ -26,7 +26,8 @@ constexpr size_t kSlotCount = 64;
 // How long a value stays valid without a new frame before the screen shows "--".
 constexpr uint32_t kStaleAfterMs = 500;
 
-enum class CanState : uint8_t { Stopped, Detecting, Running, ListenOnly, Errors, BusOff };
+// Failed: the controller did not start; the CAN task tries again (dash::CanRetry).
+enum class CanState : uint8_t { Stopped, Detecting, Running, ListenOnly, Errors, BusOff, Failed };
 enum class LogMode : uint8_t { Off, Summary, Raw };
 
 struct Status {
@@ -36,6 +37,7 @@ struct Status {
     std::atomic<uint32_t> lastFrameMs{0};
     std::atomic<bool> anyFrame{false};
     std::atomic<uint32_t> framesRx{0};
+    std::atomic<uint32_t> canStartFailures{0};  // since the board started
     // The last minute on the bus (dashcore MinuteRate, kept by the CAN task): frames received,
     // bus errors, and how long the window is (up to 60 s, less just after a CAN start).
     std::atomic<uint32_t> minuteFrames{0};

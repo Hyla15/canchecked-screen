@@ -131,6 +131,12 @@ hangs.
 | `rotate 0\|90\|180\|270` | turn the picture clockwise (reboots); 90 = USB-C at the bottom |
 | `panel auto\|co5300\|sh8601`, `offset <x> <y>\|auto` | display controller and RAM offset (reboots; auto = detect) |
 | `config`, `reboot` | show configuration, restart |
+| `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
+
+When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
+after 1, 2 and 4 s, then every 10 s. After 30 s it restarts itself once; if CAN still does not
+start after that, the next restart for CAN waits 10 minutes, so it never restarts in a loop. A
+silent bus (ignition off) is not a fault and never restarts anything.
 
 Device settings are in `/config/device.json`, the screen setup in `/config/display.json`,
 Wi-Fi in `/config/wifi.json` and profiles in `/profiles/` on LittleFS. They all survive

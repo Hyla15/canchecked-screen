@@ -36,8 +36,12 @@ public:
     ~CanDriver();
 
     // With dash::standardBitTiming(), or `timing` instead (the console's `timing` command).
+    // False: the controller did not start, see lastError().
     bool start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, const dash::BitTiming* timing = nullptr);
-    void stop();
+    // False when the node could not be deleted: it is deleted again by the next start().
+    bool stop();
+    // Why the last start() failed.
+    esp_err_t lastError() const { return lastError_; }
 
     bool running() const { return node_ != nullptr; }
     uint32_t bitrate() const { return bitrate_; }
@@ -70,6 +74,7 @@ private:
     QueueHandle_t queue_ = nullptr;
     twai_node_handle_t node_ = nullptr;
     int txPin_ = -1;
+    esp_err_t lastError_ = ESP_OK;
     uint32_t bitrate_ = 0;
     bool listenOnly_ = false;
 

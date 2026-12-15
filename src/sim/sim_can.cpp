@@ -31,7 +31,10 @@ const char* stateName(SimCan::State s) {
 }
 
 bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
-    stop();
+    if (!stop()) {
+        log_e("the previous TWAI node still holds the controller");
+        return false;
+    }
 
     twai_onchip_node_config_t cfg = {};
     cfg.io_cfg.tx = gpio_num_t(txPin);
@@ -52,7 +55,7 @@ bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
     }
     err = twai_diag::setBitTiming(node, bitrate);  // the dashboard's timing (dash::standardBitTiming)
     if (err != ESP_OK) {
-        twai_node_delete(node);
+        twai_diag::releaseNode(node);
         return false;
     }
     twai_event_callbacks_t cbs = {};
@@ -65,7 +68,7 @@ bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
     if (err == ESP_OK) err = twai_node_enable(node);
     if (err != ESP_OK) {
         log_e("TWAI start failed: %s", esp_err_to_name(err));
-        twai_node_delete(node);
+        twai_diag::releaseNode(node);  // enable may have started the controller before it failed
         return false;
     }
     state_.store(uint8_t(State::Active));
@@ -79,14 +82,15 @@ bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
     return true;
 }
 
-void SimCan::stop() {
-    if (node_ == nullptr) return;
+bool SimCan::stop() {
     twai_node_handle_t node = node_;
     node_ = nullptr;
-    twai_node_disable(node);
-    twai_node_delete(node);
-    for (auto& b : busy_) b.store(false);
-    state_.store(uint8_t(State::Stopped));
+    const bool released = twai_diag::releaseNode(node);
+    if (node != nullptr) {
+        for (auto& b : busy_) b.store(false);
+        state_.store(uint8_t(State::Stopped));
+    }
+    return released;
 }
 
 bool SimCan::send(const dash::CanFrame& f) {

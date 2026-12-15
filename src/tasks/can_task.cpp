@@ -3,6 +3,8 @@
 // bitrate.
 
 #include <Arduino.h>
+#include <esp_attr.h>
+#include <esp_system.h>
 
 #include <atomic>
 #include <cmath>
@@ -13,7 +15,9 @@
 #include "can/bitrate_detect.h"
 #include "can/can_driver.h"
 #include "dashcore/bus_errors.h"
+#include "dashcore/can_retry.h"
 #include "dashcore/ms_time.h"
+#include "ota/ota.h"
 #include "tasks.h"
 #include "twai_diag.h"
 
@@ -30,6 +34,28 @@ constexpr uint32_t kWatchdogMinErrors = 20;
 constexpr uint32_t kRedetectIntervalMs = 5000;
 
 CanDriver* driver = nullptr;
+
+// A controller that does not start is tried again (dash::CanRetry); the last resort is a board
+// restart. This word in RTC memory (kept across a software restart, not across a power cycle)
+// says the last restart was one for CAN and CAN has not worked since: the next one then waits
+// 10 minutes, so the board never restarts in a loop.
+constexpr uint32_t kRestartedForCan = 0xCA2B007Du;
+RTC_NOINIT_ATTR uint32_t rtcCanRestart;
+dash::CanRetry retry;
+
+// The console's `test canfail <n>`: starts that fail on purpose. Kept in RTC memory too (with
+// its complement as a check), so the test goes on after a restart for CAN and shows the
+// 10-minute limit; a power cycle or any other reset clears it.
+constexpr uint32_t kMaxFailStarts = 100;
+RTC_NOINIT_ATTR uint32_t rtcFailStarts;
+RTC_NOINIT_ATTR uint32_t rtcFailStartsCheck;
+std::atomic<uint32_t> failStarts{0};
+
+void storeFailStarts(uint32_t n) {
+    failStarts.store(n);
+    rtcFailStarts = n;
+    rtcFailStartsCheck = ~n;
+}
 
 struct BusControl {
     uint32_t bitrate = 500000;      // from the active profile
@@ -64,9 +90,49 @@ void publishRunning(const CanDriver& d) {
     setState(d.listenOnly() ? app::CanState::ListenOnly : app::CanState::Running);
 }
 
-void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
+void startFailed(const CanConfig& cfg, esp_err_t err) {
+    const uint32_t now = millis();
+    retry.failed(now);
+    app::status.canStartFailures.fetch_add(1);
+    setState(app::CanState::Failed);
+    if (retry.failures() <= 4 || retry.failures() % 30 == 0) {  // not every 10 s for hours
+        app::logf("[can] the CAN controller did not start (tx=%d rx=%d, %s); trying again in %lu s",
+                  cfg.txPin, cfg.rxPin, esp_err_to_name(err),
+                  (unsigned long)(dash::CanRetry::delayAfter(retry.failures()) / 1000));
+    }
+}
+
+void startWorked() {
+    if (retry.failing()) {
+        app::logf("[can] the CAN controller started after %lu failed attempts", (unsigned long)retry.failures());
+    }
+    retry.started();
+    rtcCanRestart = 0;
+}
+
+// The last resort: restart the board, unless an update is running (it restarts the board
+// itself) or a restart is coming anyway.
+void restartForCan(uint32_t now) {
+    if (ota::uploading() || app::requests.restartAtMs.load() != 0) return;
+    app::logf("[can] the CAN controller has not started for %lu s: restarting the dashboard%s",
+              (unsigned long)(retry.restartedForCan() ? dash::CanRetry::kRestartAgainAfterMs / 1000
+                                                      : dash::CanRetry::kRestartAfterMs / 1000),
+              retry.restartedForCan() ? "" : " (the next restart for CAN waits 10 minutes)");
+    rtcCanRestart = kRestartedForCan;
+    app::requests.restartAtMs.store((now + 500) | 1u);  // the net task saves settings first
+}
+
+bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     const CanConfig cfg = app::getConfig().can;
     uint32_t rate = bc.bitrate;
+
+    if (failStarts.load() > 0) {
+        storeFailStarts(failStarts.load() - 1);
+        d.stop();
+        app::logf("[can] test: this start fails");
+        startFailed(cfg, ESP_FAIL);
+        return false;
+    }
 
     if (bc.autoBitrate && allowAuto) {
         setState(app::CanState::Detecting);
@@ -89,10 +155,10 @@ void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     const bool ownTiming = timingSamplePermille.load() != 0 &&
                            dash::makeBitTiming(getApbFrequency(), rate, timingSamplePermille.load(), timingSjw.load(), timing);
     if (!d.start(cfg.txPin, cfg.rxPin, rate, listenOnly, ownTiming ? &timing : nullptr)) {
-        app::logf("[can] failed to start TWAI (tx=%d rx=%d)", cfg.txPin, cfg.rxPin);
-        setState(app::CanState::Stopped);
-        return;
+        startFailed(cfg, d.lastError());
+        return false;
     }
+    startWorked();
     d.resetCounters();
     bc.busOff = false;
     bc.windowStartMs = millis();
@@ -103,6 +169,7 @@ void startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     publishRunning(d);
     app::logf("[can] running at %lu kbit/s, %s", (unsigned long)(rate / 1000),
               listenOnly ? "listen-only" : "normal mode (ACK, no transmit)");
+    return true;
 }
 
 void processFrame(const dash::CanFrame& f, const app::Runtime& rt, bool demo) {
@@ -244,6 +311,16 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
 void canTask(void*) {
     static CanDriver d(256);
     driver = &d;
+    const bool softRestart = esp_reset_reason() == ESP_RST_SW;
+    if (softRestart && rtcCanRestart == kRestartedForCan) {
+        retry = dash::CanRetry(/*restartedForCan=*/true);
+        app::logf("[can] the dashboard was restarted because the CAN controller did not start");
+    } else {
+        rtcCanRestart = 0;
+    }
+    const bool testGoesOn = softRestart && rtcFailStartsCheck == ~rtcFailStarts && rtcFailStarts <= kMaxFailStarts;
+    storeFailStarts(testGoesOn ? rtcFailStarts : 0);
+    if (failStarts.load() > 0) app::logf("[can] test: %lu more starts fail", (unsigned long)failStarts.load());
 
     RuntimePtr rt = app::runtime();
     uint32_t gen = app::runtimeGeneration();
@@ -298,6 +375,13 @@ void canTask(void*) {
                 app::frameStats.tick(now);
                 xSemaphoreGive(app::statsMutex);
             }
+            if (!d.running() && retry.failing()) {
+                if (retry.restartDue(now)) {
+                    restartForCan(now);
+                } else if (retry.attemptDue(now)) {
+                    startBus(d, bc, /*allowAuto=*/true);
+                }
+            }
             watchdog(d, bc, now);
             if (d.running()) {
                 const CanDriver::Counters c = d.counters();
@@ -337,6 +421,8 @@ std::string canErrorCodesText(const char* indent, size_t maxLines) {
 void canClearErrorCodes() {
     if (driver) driver->clearErrorCodes();
 }
+
+void canFailStarts(uint32_t n) { storeFailStarts(n < kMaxFailStarts ? n : kMaxFailStarts); }
 
 void canSetTiming(uint16_t samplePermille, uint8_t sjw) {
     timingSamplePermille.store(samplePermille);

@@ -18,6 +18,8 @@ Commands (each prints PASS or FAIL lines and exits 1 when something failed):
     bitrate                a wrong fixed bitrate, and auto-detection (needs a bench_* profile)
     boot                   restart the dashboard while the simulator sends: what the bus sees
     soak                   a long run: counters, memory and restarts once a minute, as CSV
+    stress                 CAN started again hundreds of times on both boards, with failed starts
+    canlimit               CAN starts that keep failing: one restart after 30 s, the next after 10 min
     all                    compare, edges, flags, skip and noise for the ECU on the bus
 
 The simulator must play the ECU of the dashboard's active profile, at its bitrate.
@@ -266,6 +268,7 @@ def parse_dash_stats(text):
         "timing": num(r"^Bus:.*?; (.*)$", text, "", str),
         "heap": num(r"internal (\d+) free", text, 0),
         "heap_min": num(r"internal \d+ free \(min (\d+)\)", text, 0),
+        "start_failures": num(r"(\d+) failed starts of the controller", text, 0),
     }
 
 
@@ -819,6 +822,118 @@ def cmd_soak(bench, args):
         report(last >= first - 4096, "soak: free memory level (%.0f -> %.0f bytes)" % (first, last))
 
 
+def wait_receiving(bench, want_state, timeout):
+    """Until the dashboard's CAN is in `want_state` and frames come in: (ok, seconds, stats)."""
+    t0 = time.time()
+    st = bench.dash_stats()
+    while time.time() - t0 < timeout:
+        if st["state"] == want_state and st["rx"] > 0:
+            return True, time.time() - t0, st
+        time.sleep(0.2)
+        st = bench.dash_stats()
+    return False, time.time() - t0, st
+
+
+def listen_setting(bench):
+    return bool(re.search(r"^CAN:.*mode=listen-only", bench.dcmd("config"), re.M))
+
+
+def cmd_stress(bench, args):
+    """CAN started again many times on both boards; every one must receive again."""
+    bench.ensure_sending()
+    bench.expect_profile_matches_sim()
+    rate = bench.sim_status()["kbps"]
+    keep_listen = listen_setting(bench)
+    up0 = bench.dash_stats()["uptime"]
+    fails0 = bench.dash_stats()["start_failures"]
+    slow, worst, hooked = [], 0.0, 0
+    try:
+        for i in range(1, args.count + 1):
+            if i % 10 == 0:
+                kind = "failed starts"
+                bench.dcmd("test canfail 2")
+                hooked += 2
+                want = "running"
+            elif i % 25 == 1 and i > 1:
+                kind = "listen on"  # nobody ACKs then: the simulator must not need it
+                bench.sim("ack off")
+                bench.dcmd("listen on")
+                want = "listen-only"
+            elif i % 25 == 2 and i > 2:
+                kind = "listen off"
+                bench.dcmd("listen off")
+                bench.sim("ack on")
+                want = "running"
+            elif i % 2 == 0:
+                kind = "simulator node"
+                bench.sim("bitrate %d" % rate)
+                want = None
+            else:
+                kind = "dashboard CAN"
+                bench.dcmd("timing default")
+                want = "running"
+            time.sleep(0.3)
+            if want is None:
+                rx0 = bench.dash_stats()["rx"]
+                t0 = time.time()
+                ok = False
+                while time.time() - t0 < 10 and not ok:
+                    time.sleep(0.3)
+                    s = bench.sim_status()
+                    ok = s["state"] == "active" and s["sending"] and bench.dash_stats()["rx"] > rx0
+                took = time.time() - t0
+            else:
+                ok, took, _ = wait_receiving(bench, want, 12)
+            worst = max(worst, took)
+            if not ok:
+                slow.append("%d (%s)" % (i, kind))
+            if i % 25 == 0:
+                print("  %d cycles, slowest %.1f s, not recovered: %s" % (i, worst, ", ".join(slow) or "none"))
+    finally:
+        bench.dcmd("listen %s" % ("on" if keep_listen else "off"))
+        bench.sim("ack on")
+    st = bench.dash_stats()
+    report(not slow, "stress: CAN received again after each of %d restarts (slowest %.1f s; not: %s)"
+           % (args.count, worst, ", ".join(slow) or "none"))
+    report(st["uptime"] > up0, "stress: the dashboard did not restart")
+    report(st["start_failures"] - fails0 == hooked,
+           "stress: only the test's starts failed (%d failed, %d on purpose)" % (st["start_failures"] - fails0, hooked))
+
+
+def cmd_canlimit(bench, args):
+    """Starts that keep failing: a restart after 30 s, the next one only after 10 minutes, then CAN works."""
+    bench.ensure_sending()
+    n = args.fails
+    bench.dcmd("test canfail %d" % n)
+    t0 = time.time()
+    ups, restarts, last_up = [], [], None
+    end = t0 + args.minutes * 60
+    while time.time() < end:
+        try:
+            st = bench.dash_stats()
+        except Exception:  # noqa: BLE001 - the port goes away while the board restarts
+            bench.dash_con.close()
+            time.sleep(2)
+            bench.dash_con.open(attempts=20)
+            bench.dcmd("log off")
+            continue
+        if last_up is not None and st["uptime"] < last_up:
+            restarts.append(time.time() - t0)
+            print("  restart %d at %.0f s" % (len(restarts), restarts[-1]))
+        last_up = st["uptime"]
+        if st["state"] == "running" and st["rx"] > 0 and time.time() - t0 > 5:
+            print("  CAN works again at %.0f s (state %s)" % (time.time() - t0, st["state"]))
+            break
+        time.sleep(5)
+    report(len(restarts) >= 1 and 25 <= restarts[0] <= 60,
+           "canlimit: the first restart for CAN after about 30 s (%s)" % ", ".join("%.0f s" % r for r in restarts))
+    gaps = [b - a for a, b in zip(restarts, restarts[1:])]
+    report(all(g >= 590 for g in gaps), "canlimit: later restarts at least 10 minutes apart (gaps %s)"
+           % ", ".join("%.0f s" % g for g in gaps))
+    st = bench.dash_stats()
+    report(st["state"] == "running" and st["rx"] > 0, "canlimit: CAN works at the end (%s, %d frames)" % (st["state"], st["rx"]))
+
+
 def cmd_all(bench, args):
     a = argparse.Namespace(**vars(args))
     for scenario in ("idle", "drive"):
@@ -860,6 +975,11 @@ def main():
     s = sub.add_parser("soak")
     s.add_argument("--minutes", type=int, default=90)
     s.add_argument("--csv", default="soak.csv")
+    st = sub.add_parser("stress")
+    st.add_argument("--count", type=int, default=300)
+    cl = sub.add_parser("canlimit")
+    cl.add_argument("--fails", type=int, default=80, help="starts that fail on purpose (at most 100)")
+    cl.add_argument("--minutes", type=float, default=16)
     a = sub.add_parser("all")
     a.add_argument("--scenario", default="idle")
     a.add_argument("--set")
@@ -870,7 +990,7 @@ def main():
     try:
         {"status": cmd_status, "errors": cmd_errors, "compare": cmd_compare, "edges": cmd_edges, "flags": cmd_flags,
          "skip": cmd_skip, "noise": cmd_noise, "bitrate": cmd_bitrate, "boot": cmd_boot, "soak": cmd_soak,
-         "all": cmd_all}[args.cmd](bench, args)
+         "stress": cmd_stress, "canlimit": cmd_canlimit, "all": cmd_all}[args.cmd](bench, args)
     finally:
         bench.close()
     if FAILURES:
