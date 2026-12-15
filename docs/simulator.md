@@ -314,8 +314,13 @@ more): added, with a test that uses its own small DBC fragment. The rusEFI DBC g
   After that: no restart, no stale value, no bus errors, no failed web request, the free
   memory back to the same level. 0.3 to 0.7 % of the frames were lost, while flash was
   written (see "Open points"); the longest pause of the screen was 1.5 s, with page switches
-  and profile writes at once. Some update checks do not reach GitHub in time under this load; the
-  dashboard tries again later.
+  and profile writes at once. Some update checks did not reach GitHub in time under this load;
+  the dashboard tries again later.
+- **Long run under load:** 60 minutes of ME442 `drive` at 250k, 50 of them with `--load`:
+  1 476 441 frames sent, 0 bus errors, no restart, no stale value; 39 804 web requests, 728
+  page switches, 47 profiles stored and deleted and 20 update checks, all answered. 0.58 % of
+  the frames were lost while flash was written, none in the calm minutes. The free memory
+  ended 2.5 KB lower, the same as after 13 and 20 minutes, so nothing leaks.
 - **Crashes on purpose** (`test crash`): back within 11 s, safe mode after three in a row, with
   every stored file unchanged. Meanwhile nobody acknowledges the simulator's frames: it
   counts 1000 to 3500 bus errors, goes bus-off once at most, and recovers by itself.
