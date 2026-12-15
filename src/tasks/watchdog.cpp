@@ -14,7 +14,7 @@ std::atomic<uint8_t> hang{uint8_t(Task::None)};
 void begin() {
     esp_task_wdt_config_t cfg = {};
     cfg.timeout_ms = kTimeoutMs;
-    cfg.idle_core_mask = 1u << 0;  // CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
+    cfg.idle_core_mask = 0;  // not the idle task of core 0 (see watchdog.h)
     cfg.trigger_panic = true;
     esp_err_t err = esp_task_wdt_reconfigure(&cfg);
     if (err == ESP_ERR_INVALID_STATE) err = esp_task_wdt_init(&cfg);  // not started by the IDF

@@ -6,13 +6,13 @@ of another ECU and the dashboard maps its signals automatically.
 
 The firmware **never transmits application frames** and controls nothing in the car.
 
-Status: **all phases of the spec are built** (see [docs/roadmap.md](docs/roadmap.md)); the
-screen and the web interface run on the board, and the bench simulator comes next, to test the
-CAN side without the car. Three profiles are built in: ME442 (built from `ME1_4.dbc`, the
-default), ECUMaster EMU Black and Haltech (Elite, Nexus); more profiles come from DBC files
-uploaded on the Profiles tab. Frames are
-decoded through the active profile's decode table into logical channels. The screen shows
-one of up to 8 pages, each in a layout ("One big + four small" or "Grid"). A phone sets it
+Status: **all phases of the spec are built** (see [docs/roadmap.md](docs/roadmap.md)) and
+tested on the bench, where a simulator board plays the ECU (see
+[docs/simulator.md](docs/simulator.md)); the test in the car is next. Three profiles are built
+in: ME442 (built from `ME1_4.dbc`, the default), ECUMaster EMU Black and Haltech (Elite,
+Nexus); more profiles come from DBC files uploaded on the Profiles tab. Frames are decoded
+through the active profile's decode table into logical channels. The screen shows one of up
+to 8 pages, each in a layout ("One big + four small", "Grid" or your own). A phone sets it
 all up over the dashboard's own Wi-Fi, and installs firmware updates the same way.
 
 See also:
@@ -140,7 +140,8 @@ after 1, 2 and 4 s, then every 10 s. After 30 s it restarts itself once; if CAN 
 start after that, the next restart for CAN waits 10 minutes, so it never restarts in a loop. A
 silent bus (ignition off) is not a fault and never restarts anything. The CAN and the display
 task are watched by the task watchdog: a loop that does not come round for 10 s restarts the
-dashboard (measured pauses stay below half a second; `stats` shows them under "Tasks").
+dashboard (measured pauses stay below 1.5 s, in a stress test; `stats` shows them under
+"Tasks"). A busy web server or update check alone never restarts it.
 
 **Safe mode.** After three crashes in a row (a crash or a watchdog; a brownout such as starting
 the engine does not count, five minutes without a crash start the count again) the dashboard
