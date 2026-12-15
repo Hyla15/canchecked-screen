@@ -8,11 +8,12 @@
 #include "app/app_state.h"
 #include "dashcore/crash_guard.h"
 #include "dashcore/ms_time.h"
+#include "dashcore/rtc_count.h"
 
 namespace app {
 namespace {
 
-RTC_NOINIT_ATTR dash::CrashRecord rtcCrashes;
+RTC_NOINIT_ATTR dash::RtcCount rtcCrashes;
 std::atomic<bool> safe{false};
 uint32_t crashes = 0;
 esp_reset_reason_t reason = ESP_RST_UNKNOWN;

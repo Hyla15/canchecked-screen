@@ -16,8 +16,6 @@ public:
     uint32_t maxGapMs() const { return maxGap_.load(std::memory_order_relaxed); }
     // The longest since the last call of this (for `stats`), and starts a new window.
     uint32_t takeWindowMaxMs() { return windowMax_.exchange(0, std::memory_order_relaxed); }
-    // How long ago the last beat was; 0 before the first.
-    uint32_t sinceLastMs(uint32_t nowMs) const;
 
 private:
     std::atomic<uint32_t> last_{0};

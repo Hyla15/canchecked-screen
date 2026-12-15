@@ -11,7 +11,7 @@
 // Measured on the board (2026-12-15, `stats` "Tasks", with ME442 traffic): the longest pauses
 // were CAN 364 ms and display 456 ms, during a DBC upload; a firmware upload, page switches
 // and backgrounds stayed below 410 ms. Bitrate detection holds the CAN loop up to about
-// 1.3 s. 10 s is the floor of the plan and more than 7 times the worst of these.
+// 1.3 s. 10 s is more than 7 times the worst of these.
 namespace tasks::watchdog {
 
 constexpr uint32_t kTimeoutMs = 10000;

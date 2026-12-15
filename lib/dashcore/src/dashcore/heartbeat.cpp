@@ -21,8 +21,4 @@ void Heartbeat::beat(uint32_t nowMs) {
     last_.store(nowMs, std::memory_order_relaxed);
 }
 
-uint32_t Heartbeat::sinceLastMs(uint32_t nowMs) const {
-    return started_.load(std::memory_order_relaxed) ? msAge(nowMs, last_.load(std::memory_order_relaxed)) : 0;
-}
-
 }  // namespace dash

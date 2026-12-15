@@ -46,7 +46,7 @@ void canClearErrorCodes();
 // Until the next restart: CAN with 20 quanta, this sample point and SJW (dash::makeBitTiming)
 // instead of the driver's timing; 0 for the driver's again. Restarts CAN.
 void canSetTiming(uint16_t samplePermille, uint8_t sjw);
-// Test hook (console `test canfail <n>`, at most 100): the next n starts of CAN fail, as when
+// Test hook (console `test canfail <n>`): the next n starts of CAN fail, as when
 // the controller does not start; the CAN task tries again (dash::CanRetry). The count goes on
 // after a restart for CAN, so the restart limit can be seen; a power cycle clears it.
 void canFailStarts(uint32_t n);

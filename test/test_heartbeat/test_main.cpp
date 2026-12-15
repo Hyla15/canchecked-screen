@@ -11,10 +11,8 @@ void tearDown() {}
 
 void test_no_gap_before_two_beats() {
     Heartbeat h;
-    TEST_ASSERT_EQUAL_UINT32(0, h.sinceLastMs(5000));
     h.beat(5000);
     TEST_ASSERT_EQUAL_UINT32(0, h.maxGapMs());  // the time before the first beat is no pause
-    TEST_ASSERT_EQUAL_UINT32(250, h.sinceLastMs(5250));
 }
 
 void test_longest_gap_and_window() {

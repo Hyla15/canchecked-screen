@@ -97,6 +97,11 @@ size_t freeBytes() {
     return total > used ? total - used : 0;
 }
 
+std::string noRoomMessage() {
+    return "Not enough room on the dashboard (" + std::to_string(freeBytes() / 1024) +
+           " KB free). Delete a background or a profile you no longer use.";
+}
+
 bool makeDirs(const char* path) {
     std::string p(path);
     for (size_t i = 1; i <= p.size(); ++i) {

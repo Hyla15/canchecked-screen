@@ -142,11 +142,8 @@ bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge, size_t
         sendError(req, "413 Payload Too Large", tooLarge);
         return false;
     }
-    const size_t free = storage::freeBytes();
-    if (len + storage::kSpareBytes > free + replaced) {
-        sendError(req, "507 Insufficient Storage",
-                  "Not enough room on the dashboard (" + std::to_string(free / 1024) +
-                      " KB free). Delete a background or a profile you no longer use.");
+    if (len + storage::kSpareBytes > storage::freeBytes() + replaced) {
+        sendError(req, "507 Insufficient Storage", storage::noRoomMessage());
         return false;
     }
     return true;

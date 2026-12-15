@@ -9,6 +9,7 @@
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "dashcore/bus_errors.h"
+#include "dashcore/crash_guard.h"
 #include "dashcore/layout.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/nav.h"
@@ -253,6 +254,33 @@ void printLayouts() {
     }
 }
 
+// `test ...`: faults on purpose, to see that the dashboard recovers (docs/simulator.md).
+void runTest(const char* what, const char* arg) {
+    const bool can = strcasecmp(arg, "can") == 0;
+    if (strcasecmp(what, "crash") == 0) {
+        Serial.printf("Crashing now (%lu in a row so far; safe mode after %lu).\n", (unsigned long)app::crashesInARow(),
+                      (unsigned long)dash::CrashGuard::kSafeModeAfter);
+        Serial.flush();
+        delay(100);
+        abort();
+    } else if (strcasecmp(what, "hang") == 0 && (can || strcasecmp(arg, "display") == 0)) {
+        watchdog::requestHang(can ? watchdog::Task::Can : watchdog::Task::Display);
+        Serial.printf("The %s task stops for 30 s; the watchdog should restart the dashboard after %lu s.\n",
+                      can ? "CAN" : "display", (unsigned long)(watchdog::kTimeoutMs / 1000));
+    } else if (strcasecmp(what, "canfail") == 0) {
+        const long n = strtol(arg, nullptr, 10);
+        if (n < 1 || n > 100) {
+            Serial.println("Give 1 to 100 starts.");
+            return;
+        }
+        canFailStarts(uint32_t(n));
+        app::requests.canRestart.store(true);
+        Serial.printf("The next %ld CAN starts fail; CAN starts again now.\n", n);
+    } else {
+        Serial.println("Use: test canfail <n>, test hang can|display, test crash");
+    }
+}
+
 // Applies a change to the screen config, saves it and reloads.
 template <typename Fn>
 void changeScreen(Fn fn) {
@@ -469,26 +497,8 @@ void handle(char* line) {
         printWifi();
     } else if (strcasecmp(cmd, "reboot") == 0) {
         rebootSoon();
-    } else if (strcasecmp(cmd, "test") == 0 && a1 && strcasecmp(a1, "crash") == 0) {
-        Serial.printf("Crashing now (%lu in a row so far; safe mode after 3).\n", (unsigned long)app::crashesInARow());
-        Serial.flush();
-        delay(100);
-        abort();
-    } else if (strcasecmp(cmd, "test") == 0 && a1 && strcasecmp(a1, "hang") == 0 && a2 &&
-               (strcasecmp(a2, "can") == 0 || strcasecmp(a2, "display") == 0)) {
-        const bool can = strcasecmp(a2, "can") == 0;
-        watchdog::requestHang(can ? watchdog::Task::Can : watchdog::Task::Display);
-        Serial.printf("The %s task stops for 30 s; the watchdog should restart the dashboard after %lu s.\n",
-                      can ? "CAN" : "display", (unsigned long)(watchdog::kTimeoutMs / 1000));
-    } else if (strcasecmp(cmd, "test") == 0 && a1 && strcasecmp(a1, "canfail") == 0 && a2) {
-        const long n = strtol(a2, nullptr, 10);
-        if (n < 1 || n > 100) {
-            Serial.println("Give 1 to 100 starts.");
-            return;
-        }
-        canFailStarts(uint32_t(n));
-        app::requests.canRestart.store(true);
-        Serial.printf("The next %ld CAN starts fail; CAN starts again now.\n", n);
+    } else if (strcasecmp(cmd, "test") == 0 && a1) {
+        runTest(a1, a2 ? a2 : "");
     } else {
         Serial.printf("Unknown command '%s'. Type 'help'.\n", cmd);
     }

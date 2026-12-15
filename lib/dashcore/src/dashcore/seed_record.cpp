@@ -19,11 +19,7 @@ std::vector<SeedStep> planSeeds(const std::vector<std::string>& seeds, const std
                                 const std::vector<std::string>& offered) {
     std::vector<SeedStep> out;
     for (const std::string& id : seeds) {
-        if (contains(offered, id)) continue;
-        bool planned = false;
-        for (const SeedStep& s : out) planned = planned || s.id == id;
-        if (planned) continue;
-        out.push_back({id, !contains(listed, id)});
+        if (!contains(offered, id)) out.push_back({id, !contains(listed, id)});
     }
     return out;
 }

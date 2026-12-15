@@ -17,6 +17,7 @@
 #include "dashcore/bus_errors.h"
 #include "dashcore/can_retry.h"
 #include "dashcore/ms_time.h"
+#include "dashcore/rtc_count.h"
 #include "ota/ota.h"
 #include "tasks.h"
 #include "watchdog.h"
@@ -44,18 +45,15 @@ constexpr uint32_t kRestartedForCan = 0xCA2B007Du;
 RTC_NOINIT_ATTR uint32_t rtcCanRestart;
 dash::CanRetry retry;
 
-// The console's `test canfail <n>`: starts that fail on purpose. Kept in RTC memory too (with
-// its complement as a check), so the test goes on after a restart for CAN and shows the
-// 10-minute limit; a power cycle or any other reset clears it.
-constexpr uint32_t kMaxFailStarts = 100;
-RTC_NOINIT_ATTR uint32_t rtcFailStarts;
-RTC_NOINIT_ATTR uint32_t rtcFailStartsCheck;
+// The console's `test canfail <n>`: starts that fail on purpose. Kept in RTC memory too, so
+// the test goes on after a restart for CAN and shows the 10-minute limit; a power cycle or any
+// other reset clears it.
+RTC_NOINIT_ATTR dash::RtcCount rtcFailStarts;
 std::atomic<uint32_t> failStarts{0};
 
 void storeFailStarts(uint32_t n) {
     failStarts.store(n);
-    rtcFailStarts = n;
-    rtcFailStartsCheck = ~n;
+    rtcFailStarts.set(n);
 }
 
 struct BusControl {
@@ -319,8 +317,7 @@ void canTask(void*) {
     } else {
         rtcCanRestart = 0;
     }
-    const bool testGoesOn = softRestart && rtcFailStartsCheck == ~rtcFailStarts && rtcFailStarts <= kMaxFailStarts;
-    storeFailStarts(testGoesOn ? rtcFailStarts : 0);
+    storeFailStarts(softRestart && rtcFailStarts.valid() ? rtcFailStarts.count : 0);
     if (failStarts.load() > 0) app::logf("[can] test: %lu more starts fail", (unsigned long)failStarts.load());
 
     RuntimePtr rt = app::runtime();
@@ -427,7 +424,7 @@ void canClearErrorCodes() {
     if (driver) driver->clearErrorCodes();
 }
 
-void canFailStarts(uint32_t n) { storeFailStarts(n < kMaxFailStarts ? n : kMaxFailStarts); }
+void canFailStarts(uint32_t n) { storeFailStarts(n); }
 
 void canSetTiming(uint16_t samplePermille, uint8_t sjw) {
     timingSamplePermille.store(samplePermille);

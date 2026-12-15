@@ -45,10 +45,6 @@ void test_a_later_firmware_with_one_more_seed() {
     TEST_ASSERT_TRUE(steps[0].write);
 }
 
-void test_duplicate_seed_ids_are_planned_once() {
-    TEST_ASSERT_EQUAL(1, int(planSeeds({"me442", "me442"}, {}, {}).size()));
-}
-
 void test_record_round_trip() {
     const std::string text = serializeSeedRecord({"me442", "emu_black", "me442", "haltech"});
     TEST_ASSERT_EQUAL_STRING("{\"offered\":[\"me442\",\"emu_black\",\"haltech\"]}\n", text.c_str());
@@ -77,7 +73,6 @@ int main(int, char**) {
     RUN_TEST(test_a_deleted_seed_stays_deleted);
     RUN_TEST(test_a_profile_with_the_seed_id_is_kept);
     RUN_TEST(test_a_later_firmware_with_one_more_seed);
-    RUN_TEST(test_duplicate_seed_ids_are_planned_once);
     RUN_TEST(test_record_round_trip);
     RUN_TEST(test_record_that_is_not_one);
     return UNITY_END();

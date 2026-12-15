@@ -23,8 +23,9 @@ export const OUT = 'src/sim/generated/sim_ecus.h';
 export const LOCAL_OUT = 'src/sim/generated/sim_ecus_local.h';
 
 // Message rates: the DBC's GenMsgCycleTime where it has one, else `periods`, else 50 Hz.
-// ME1_4 and the EMU DBC have none (ECUMaster's manual gives no rates); 0x340 at 10 Hz as in the mock server. Once the sniffer
-// has seen the ME442 in the car, its real rates go into `periods`.
+// ME1_4 and the EMU DBC have none (ECUMaster's manual gives no rates); 0x340 at 10 Hz as in
+// the mock server. Once the sniffer has seen the ME442 in the car, its real rates go into
+// `periods`.
 export const DEFAULT_PERIOD_MS = 20;
 export const ECUS = [
   { id: 'me442', name: 'ME442', dbc: 'test/fixtures/ME1_4.dbc', periods: { 0x340: 100 } },

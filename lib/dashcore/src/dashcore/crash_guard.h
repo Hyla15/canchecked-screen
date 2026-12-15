@@ -2,8 +2,8 @@
 
 // Safe mode: after three crashes in a row the dashboard starts with its built-in profile and
 // the standard screen, and writes no file, so a setting or a profile that makes the firmware
-// crash cannot keep it in a restart loop. The firmware keeps the count in RTC memory (lost at
-// power-off); these rules say what a start does with it.
+// crash cannot keep it in a restart loop. The firmware keeps the count in RTC memory
+// (dash::RtcCount, lost at power-off); these rules say what a start does with it.
 
 #include <cstdint>
 
@@ -31,22 +31,6 @@ struct CrashGuard {
     static uint32_t countAfterReset(ResetCause cause, bool storedValid, uint32_t stored);
 
     static bool safeMode(uint32_t count) { return count >= kSafeModeAfter; }
-};
-
-// The RTC record: the count with a magic word and its complement, so random RAM after a
-// power-on is not taken for a count.
-struct CrashRecord {
-    static constexpr uint32_t kMagic = 0x5AFE3D0Cu;
-    uint32_t magic;
-    uint32_t count;
-    uint32_t check;
-
-    bool valid() const { return magic == kMagic && check == ~count; }
-    void set(uint32_t n) {
-        magic = kMagic;
-        count = n;
-        check = ~n;
-    }
 };
 
 }  // namespace dash

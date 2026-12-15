@@ -1,8 +1,7 @@
 // Profiles API: the list of profiles, switching, uploading the files of a profile (staged,
 // then committed all at once), downloading them, deleting a profile, and putting a built-in
-// profile back. The browser parses
-// the DBC and builds signals.json and mapping.json itself (web/js/profile/), so the
-// dashboard only stores and checks files.
+// profile back. The browser parses the DBC and builds signals.json and mapping.json itself
+// (web/js/profile/), so the dashboard only stores and checks files.
 
 #include <Arduino.h>
 #include <LittleFS.h>
@@ -156,6 +155,16 @@ esp_err_t getFile(httpd_req_t* req) {
                     "The profile has no " + name + ".");
 }
 
+esp_err_t sendCommitResult(httpd_req_t* req, const profiles::CommitResult& result) {
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["created"] = result.created;
+    JsonArray w = doc["warnings"].to<JsonArray>();
+    for (const std::string& s : result.warnings) w.add(s);
+    putProfileResult(doc);
+    return sendJson(req, doc);
+}
+
 // POST /api/profiles/commit {"id": "emu_black", "files": ["source.dbc", ...], "activate": true}
 esp_err_t postCommit(httpd_req_t* req) {
     JsonDocument body;
@@ -176,14 +185,18 @@ esp_err_t postCommit(httpd_req_t* req) {
         },
         activate || isActive, err);
     if (!ok) return sendError(req, "400 Bad Request", err);
+    return sendCommitResult(req, result);
+}
 
-    JsonDocument doc;
-    doc["ok"] = true;
-    doc["created"] = result.created;
-    JsonArray w = doc["warnings"].to<JsonArray>();
-    for (const std::string& s : result.warnings) w.add(s);
-    putProfileResult(doc);
-    return sendJson(req, doc);
+// The HTTP status for a built-in profile that could not be added.
+const char* builtinErrorStatus(const std::string& id) {
+    std::vector<profiles::Builtin> seeds;
+    std::string err;
+    if (!profiles::builtins(seeds, err)) return "500 Internal Server Error";
+    for (const profiles::Builtin& s : seeds) {
+        if (s.id == id) return s.installed ? "409 Conflict" : "400 Bad Request";
+    }
+    return "404 Not Found";
 }
 
 // POST /api/profiles/builtin {"id": "haltech"}: puts a built-in profile back in the list.
@@ -191,29 +204,12 @@ esp_err_t postBuiltin(httpd_req_t* req) {
     JsonDocument body;
     if (!readJson(req, body, 256)) return ESP_OK;
     const std::string id = body["id"] | "";
-    std::vector<profiles::Builtin> seeds;
     std::string err;
-    if (!profiles::builtins(seeds, err)) return sendError(req, "500 Internal Server Error", err);
-    bool known = false;
-    bool listed = false;
-    for (const profiles::Builtin& s : seeds) {
-        if (s.id != id) continue;
-        known = true;
-        listed = s.installed;
-    }
-    if (!known) return sendError(req, "404 Not Found", "There is no built-in profile '" + id + "'.");
-    if (listed) return sendError(req, "409 Conflict", "A profile '" + id + "' is in the list already.");
     profiles::CommitResult result;
     if (!app::changeProfiles([&](std::string& e) { return profiles::addBuiltin(id, result, e); }, false, err)) {
-        return sendError(req, "400 Bad Request", err);
+        return sendError(req, builtinErrorStatus(id), err);
     }
-    JsonDocument doc;
-    doc["ok"] = true;
-    doc["created"] = result.created;
-    JsonArray w = doc["warnings"].to<JsonArray>();
-    for (const std::string& s : result.warnings) w.add(s);
-    putProfileResult(doc);
-    return sendJson(req, doc);
+    return sendCommitResult(req, result);
 }
 
 // DELETE /api/profiles?id=<id>

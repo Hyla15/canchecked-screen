@@ -44,6 +44,9 @@ size_t freeBytes();
 // leave this much room.
 constexpr size_t kSpareBytes = 64 * 1024;
 
+// The error for the user when there is no room for a file.
+std::string noRoomMessage();
+
 // Buffered byte source over an open file, for streaming JSON.
 class FileSource : public dash::ByteSource {
 public:

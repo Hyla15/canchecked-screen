@@ -651,8 +651,7 @@ bool addBuiltin(const std::string& id, CommitResult& result, std::string& err) {
         return false;
     }
     if (!roomFor(*p)) {
-        err = "Not enough room on the dashboard (" + std::to_string(storage::freeBytes() / 1024) +
-              " KB free). Delete a background or a profile you no longer use.";
+        err = storage::noRoomMessage();
         return false;
     }
     if (!prepareStaging(id, err)) return false;

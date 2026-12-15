@@ -20,7 +20,7 @@ std::string safeModeReason();  // "" when not in safe mode
 // A save: the stored files are used again (the caller reloads).
 void leaveSafeMode();
 
-// Net task: after a minute without a crash the count goes back to 0.
+// Net task: after dash::CrashGuard::kStableAfterMs without a crash the count goes back to 0.
 void crashGuardTick(uint32_t nowMs);
 
 }  // namespace app

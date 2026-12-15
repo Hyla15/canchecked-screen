@@ -3,6 +3,7 @@
 #include <unity.h>
 
 #include "dashcore/crash_guard.h"
+#include "dashcore/rtc_count.h"
 
 using namespace dash;
 
@@ -44,8 +45,8 @@ void test_the_count_does_not_wrap() {
     TEST_ASSERT_EQUAL_UINT32(0xFFFFu, after(ResetCause::Crash, 0xFFFFu));
 }
 
-void test_record() {
-    CrashRecord r{};
+void test_rtc_count() {
+    RtcCount r{};
     r.magic = 0x12345678;
     TEST_ASSERT_FALSE(r.valid());
     r.set(2);
@@ -62,6 +63,6 @@ int main(int, char**) {
     RUN_TEST(test_a_restart_or_reset_pin_starts_again);
     RUN_TEST(test_a_crash_after_power_on_counts_one);
     RUN_TEST(test_the_count_does_not_wrap);
-    RUN_TEST(test_record);
+    RUN_TEST(test_rtc_count);
     return UNITY_END();
 }
