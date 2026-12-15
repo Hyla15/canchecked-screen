@@ -1,0 +1,319 @@
+{
+  "schema": 1,
+  "channels": {
+    "rpm": {
+      "msg": 1536,
+      "ext": false,
+      "signal": "RPM",
+      "auto": false,
+      "convert": null
+    },
+    "tps": {
+      "msg": 1536,
+      "ext": false,
+      "signal": "TPS",
+      "auto": false,
+      "convert": null
+    },
+    "map": {
+      "msg": 1536,
+      "ext": false,
+      "signal": "MAP",
+      "auto": false,
+      "convert": null
+    },
+    "iat": {
+      "msg": 1536,
+      "ext": false,
+      "signal": "IAT",
+      "auto": false,
+      "convert": null
+    },
+    "speed": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "VSPD",
+      "auto": false,
+      "convert": null
+    },
+    "oil_temp": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "OIL_TEMPERATURE",
+      "auto": false,
+      "convert": null
+    },
+    "oil_press": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "OIL_PRESSURE",
+      "auto": false,
+      "convert": {
+        "from": "bar",
+        "to": "kPa",
+        "scale": 100,
+        "offset": 0
+      }
+    },
+    "fuel_press": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "FUEL_PRESSURE",
+      "auto": false,
+      "convert": {
+        "from": "bar",
+        "to": "kPa",
+        "scale": 100,
+        "offset": 0
+      }
+    },
+    "clt": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "CLT",
+      "auto": false,
+      "convert": null
+    },
+    "ign_adv": {
+      "msg": 1539,
+      "ext": false,
+      "signal": "IGNITION_ANGLE",
+      "auto": false,
+      "convert": null
+    },
+    "lambda": {
+      "msg": 1539,
+      "ext": false,
+      "signal": "LAMBDA",
+      "auto": false,
+      "convert": null
+    },
+    "egt1": {
+      "msg": 1539,
+      "ext": false,
+      "signal": "EGT1",
+      "auto": false,
+      "convert": null
+    },
+    "gear": {
+      "msg": 1540,
+      "ext": false,
+      "signal": "GEAR",
+      "auto": false,
+      "convert": null
+    },
+    "batt": {
+      "msg": 1540,
+      "ext": false,
+      "signal": "BATTERY_VOLTAGE",
+      "auto": false,
+      "convert": null
+    },
+    "lambda_target": {
+      "msg": 1543,
+      "ext": false,
+      "signal": "LAMBDA_TARGET",
+      "auto": false,
+      "convert": null
+    }
+  },
+  "overrides": [],
+  "manual": [],
+  "snapshot": {
+    "rpm": {
+      "msg": 1536,
+      "ext": false,
+      "signal": "RPM",
+      "start": 0,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": "RPM"
+    },
+    "tps": {
+      "msg": 1536,
+      "ext": false,
+      "signal": "TPS",
+      "start": 16,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.5,
+      "offset": 0,
+      "unit": "%"
+    },
+    "map": {
+      "msg": 1536,
+      "ext": false,
+      "signal": "MAP",
+      "start": 32,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": "kPa"
+    },
+    "iat": {
+      "msg": 1536,
+      "ext": false,
+      "signal": "IAT",
+      "start": 24,
+      "len": 8,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": "C"
+    },
+    "speed": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "VSPD",
+      "start": 0,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": "km/h"
+    },
+    "oil_temp": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "OIL_TEMPERATURE",
+      "start": 24,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": "C"
+    },
+    "oil_press": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "OIL_PRESSURE",
+      "start": 32,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.0625,
+      "offset": 0,
+      "unit": "bar"
+    },
+    "fuel_press": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "FUEL_PRESSURE",
+      "start": 40,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.0625,
+      "offset": 0,
+      "unit": "bar"
+    },
+    "clt": {
+      "msg": 1538,
+      "ext": false,
+      "signal": "CLT",
+      "start": 48,
+      "len": 16,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": "C"
+    },
+    "ign_adv": {
+      "msg": 1539,
+      "ext": false,
+      "signal": "IGNITION_ANGLE",
+      "start": 0,
+      "len": 8,
+      "order": "intel",
+      "signed": true,
+      "type": "int",
+      "factor": 0.5,
+      "offset": 0,
+      "unit": "deg"
+    },
+    "lambda": {
+      "msg": 1539,
+      "ext": false,
+      "signal": "LAMBDA",
+      "start": 16,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.0078125,
+      "offset": 0,
+      "unit": "lambda"
+    },
+    "egt1": {
+      "msg": 1539,
+      "ext": false,
+      "signal": "EGT1",
+      "start": 32,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": "C"
+    },
+    "gear": {
+      "msg": 1540,
+      "ext": false,
+      "signal": "GEAR",
+      "start": 0,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": ""
+    },
+    "batt": {
+      "msg": 1540,
+      "ext": false,
+      "signal": "BATTERY_VOLTAGE",
+      "start": 16,
+      "len": 16,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.027,
+      "offset": 0,
+      "unit": "V"
+    },
+    "lambda_target": {
+      "msg": 1543,
+      "ext": false,
+      "signal": "LAMBDA_TARGET",
+      "start": 32,
+      "len": 8,
+      "order": "intel",
+      "signed": false,
+      "type": "int",
+      "factor": 0.01,
+      "offset": 0,
+      "unit": "lambda"
+    }
+  }
+}

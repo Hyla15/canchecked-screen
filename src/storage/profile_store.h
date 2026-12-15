@@ -33,7 +33,10 @@ struct Index {
 };
 
 // Writes the seed profiles if there is no index yet, migrates older formats and finishes or
-// cleans up interrupted uploads. Returns false only when the file system is unusable.
+// cleans up interrupted uploads. A seed the dashboard has never had is added to the list
+// once (/profiles/builtins.json records them, see dash::planSeeds); a profile with its id is
+// never overwritten, and the active profile stays. Returns false only when the file system
+// is unusable.
 bool ensureSeeded(std::string& log);
 
 bool readIndex(Index& out, std::string& err);
@@ -82,5 +85,18 @@ bool commit(const std::string& id, const std::vector<std::string>& files, Commit
 
 // Deletes a profile that is not the active one.
 bool remove(const std::string& id, std::string& err);
+
+struct Builtin {
+    std::string id;
+    std::string name;
+    bool installed = false;  // a profile with this id is in the list
+};
+
+// The seed profiles built into the firmware, in firmware order.
+bool builtins(std::vector<Builtin>& out, std::string& err);
+
+// Puts the built-in profile `id` back in the list (staged and committed like an upload).
+// Refused when a profile with that id is in the list. Call with the profile lock held.
+bool addBuiltin(const std::string& id, CommitResult& result, std::string& err);
 
 }  // namespace profiles

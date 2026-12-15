@@ -64,7 +64,7 @@ test('counters, bit masks and unit conversions', () => {
   assert.equal(eps.flags, 0x7Fn);
 
   const emu = ecuTable(ECUS.find((e) => e.id === 'emu'));
-  const oilp = emu.messages.flatMap((m) => m.signals).find((s) => s.name === 'OILP');
+  const oilp = emu.messages.flatMap((m) => m.signals).find((s) => s.name === 'OIL_PRESSURE');
   assert.equal(oilp.channel, 'oil_press');
   assert.equal(oilp.scale, 100, 'bar to kPa');
 });

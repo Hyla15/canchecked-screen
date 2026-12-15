@@ -3,7 +3,7 @@
 // a new profile from a DBC made exactly as the Profiles tab makes it (the frames on the bus,
 // the automatic mapping, the same files and commit), and switching or deleting profiles.
 //
-//   node tools/bench_profile.mjs --host 192.168.178.26 make test/fixtures/emu_black.dbc "Bench EMU"
+//   node tools/bench_profile.mjs --host 192.168.178.26 make test/fixtures/ECUMaster_EMU_Black_CAN_stream.dbc "Bench EMU"
 //        [--bitrate 500 [--fixed]] [--no-frames]       prints the mapping it made as JSON
 //   node tools/bench_profile.mjs --host ... list | activate <id> | delete <id>
 //   node tools/bench_profile.mjs --host ... decode   the active profile's channels, read by

@@ -1,0 +1,665 @@
+VERSION ""
+
+
+NS_ : 
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	CAT_DEF_
+	CAT_
+	FILTER
+	BA_DEF_DEF_
+	EV_DATA_
+	ENVVAR_DATA_
+	SGTYPE_
+	SGTYPE_VAL_
+	BA_DEF_SGTYPE_
+	BA_SGTYPE_
+	SIG_TYPE_REF_
+	VAL_TABLE_
+	SIG_GROUP_
+	SIG_VALTYPE_
+	SIGTYPE_VALTYPE_
+	BO_TX_BU_
+	BA_DEF_REL_
+	BA_REL_
+	BA_DEF_DEF_REL_
+	BU_SG_REL_
+	BU_EV_REL_
+	BU_BO_REL_
+	SG_MUL_VAL_
+
+BS_:
+
+BU_: 
+
+
+BO_ 864 Haltech_360: 8 Vector__XXX
+ SG_ Coolant_Pressure : 55|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Throttle_Position : 39|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Manifold_Pressure : 23|16@0+ (0.1,0) [0|0] "kPa" Vector__XXX
+ SG_ RPM : 7|16@0+ (1,0) [0|0] "rpm" Vector__XXX
+
+BO_ 865 Haltech_361: 8 Vector__XXX
+ SG_ Wastegate_Pressure : 55|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Engine_Demand : 39|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Oil_Pressure : 23|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Fuel_Pressure : 7|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+
+BO_ 866 Haltech_362: 8 Vector__XXX
+ SG_ Ignition_Angle : 39|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ Injection_Stage2_Duty : 23|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Injection_Stage1_Duty : 7|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+
+BO_ 867 Haltech_363: 8 Vector__XXX
+ SG_ Launch_Control_End_RPM : 55|16@0+ (1,0) [0|0] "rpm" Vector__XXX
+ SG_ Wheel_Diff : 23|16@0- (0.1,0) [0|0] "km/h" Vector__XXX
+ SG_ Wheel_Slip : 7|16@0- (0.1,0) [0|0] "km/h" Vector__XXX
+
+BO_ 868 Haltech_364: 8 Vector__XXX
+ SG_ Injection_Stage4_Avg_Time : 55|16@0+ (0.001,0) [0|0] "ms" Vector__XXX
+ SG_ Injection_Stage3_Avg_Time : 39|16@0+ (0.001,0) [0|0] "ms" Vector__XXX
+ SG_ Injection_Stage2_Avg_Time : 23|16@0+ (0.001,0) [0|0] "ms" Vector__XXX
+ SG_ Injection_Stage1_Avg_Time : 7|16@0+ (0.001,0) [0|0] "ms" Vector__XXX
+
+BO_ 872 Haltech_368: 8 Vector__XXX
+ SG_ Wideband_Sensor_4 : 55|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Sensor_3 : 39|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Sensor_2 : 23|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Sensor_1 : 7|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+
+BO_ 873 Haltech_369: 8 Vector__XXX
+ SG_ Trigger_Sync_Level : 55|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Trigger_Counter : 23|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Trigger_System_Error_Count : 7|16@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 874 Haltech_36A: 8 Vector__XXX
+ SG_ Knock_Level_2 : 23|16@0+ (0.01,0) [0|0] "dB" Vector__XXX
+ SG_ Knock_Level_1 : 7|16@0+ (0.01,0) [0|0] "dB" Vector__XXX
+
+BO_ 875 Haltech_36B: 8 Vector__XXX
+ SG_ Lateral_G : 55|16@0- (0.1,0) [0|0] "m/s2" Vector__XXX
+ SG_ Turbo_Speed_1 : 39|16@0+ (10,0) [0|0] "rpm" Vector__XXX
+ SG_ NOS_Pressure_1 : 23|16@0+ (0.22,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Brake_Pressure_Front : 7|16@0+ (1,-101.3) [0|0] "kPa" Vector__XXX
+
+BO_ 876 Haltech_36C: 8 Vector__XXX
+ SG_ Wheel_Speed_RR : 55|16@0+ (0.1,0) [0|0] "km/h" Vector__XXX
+ SG_ Wheel_Speed_RL : 39|16@0+ (0.1,0) [0|0] "km/h" Vector__XXX
+ SG_ Wheel_Speed_FR : 23|16@0+ (0.1,0) [0|0] "km/h" Vector__XXX
+ SG_ Wheel_Speed_FL : 7|16@0+ (0.1,0) [0|0] "km/h" Vector__XXX
+
+BO_ 877 Haltech_36D: 8 Vector__XXX
+ SG_ Exhaust_Cam_Angle_2 : 55|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ Exhaust_Cam_Angle_1 : 39|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+
+BO_ 878 Haltech_36E: 8 Vector__XXX
+ SG_ Longitudinal_G : 55|16@0- (0.1,0) [0|0] "m/s2" Vector__XXX
+ SG_ Launch_Control_Fuel_Enrich : 39|16@0- (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Launch_Control_Ign_Retard : 23|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ Engine_Limiting_Active : 7|16@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 879 Haltech_36F: 8 Vector__XXX
+ SG_ Boost_Control_Output : 23|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Generic_Output_1_Duty : 7|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+
+BO_ 880 Haltech_370: 8 Vector__XXX
+ SG_ Intake_Cam_Angle_2 : 55|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ Intake_Cam_Angle_1 : 39|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ Gear_Combined : 31|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Gear_Selector_Position_Combined : 23|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Vehicle_Speed : 7|16@0+ (0.1,0) [0|0] "km/h" Vector__XXX
+
+BO_ 881 Haltech_371: 8 Vector__XXX
+ SG_ Fuel_Flow_Return : 23|16@0+ (1,0) [0|0] "cc/min" Vector__XXX
+ SG_ Fuel_Flow : 7|16@0+ (1,0) [0|0] "cc/min" Vector__XXX
+
+BO_ 882 Haltech_372: 8 Vector__XXX
+ SG_ Barometric_Pressure : 55|16@0+ (0.1,0) [0|0] "kPa" Vector__XXX
+ SG_ Target_Boost_Level : 39|16@0+ (0.1,0) [0|0] "kPa" Vector__XXX
+ SG_ Battery_Voltage : 7|16@0+ (0.1,0) [0|0] "V" Vector__XXX
+
+BO_ 883 Haltech_373: 8 Vector__XXX
+ SG_ EGT_4 : 55|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ EGT_3 : 39|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ EGT_2 : 23|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ EGT_1 : 7|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+
+BO_ 884 Haltech_374: 8 Vector__XXX
+ SG_ EGT_8 : 55|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ EGT_7 : 39|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ EGT_6 : 23|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ EGT_5 : 7|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+
+BO_ 885 Haltech_375: 8 Vector__XXX
+ SG_ EGT_12 : 55|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ EGT_11 : 39|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ EGT_10 : 23|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ EGT_9 : 7|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+
+BO_ 886 Haltech_376: 8 Vector__XXX
+ SG_ Absolute_Humidity : 55|16@0+ (0.1,0) [0|0] "g/m3" Vector__XXX
+ SG_ Specific_Humidity : 39|16@0+ (100,0) [0|0] "ppm" Vector__XXX
+ SG_ Relative_Humidity : 23|16@0- (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Ambient_Air_Temperature : 7|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+
+BO_ 887 Haltech_377: 8 Vector__XXX
+ SG_ Boost_Pressure_Pre_Intercooler : 7|16@0+ (0.1,0) [0|0] "kPa" Vector__XXX
+
+BO_ 896 Haltech_380: 8 Vector__XXX
+ SG_ Generic_Output_4_Value : 55|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Output_3_Value : 39|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Output_2_Value : 23|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Output_1_Value : 7|16@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 992 Haltech_3E0: 8 Vector__XXX
+ SG_ Oil_Temperature : 55|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Fuel_Temperature : 39|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Air_Temperature : 23|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Coolant_Temperature : 7|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+
+BO_ 993 Haltech_3E1: 8 Vector__XXX
+ SG_ Air_Temperature_Pre_Intercooler : 55|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Fuel_Composition : 39|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Diff_Oil_Temperature : 23|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Gearbox_Oil_Temperature : 7|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+
+BO_ 994 Haltech_3E2: 8 Vector__XXX
+ SG_ Fuel_Level_B : 55|16@0+ (0.1,0) [0|0] "L" Vector__XXX
+ SG_ Average_Fuel_Consumption_Mileage : 39|16@0+ (0.1,0) [0|0] "km/L" Vector__XXX
+ SG_ Fuel_Volume_Estimated_Flow : 23|16@0- (0.1,0) [0|0] "cc/min" Vector__XXX
+ SG_ Fuel_Level : 7|16@0+ (0.1,0) [0|0] "L" Vector__XXX
+
+BO_ 995 Haltech_3E3: 8 Vector__XXX
+ SG_ Fuel_Trim_LT_Bank2 : 55|16@0- (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Fuel_Trim_LT_Bank1 : 39|16@0- (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Fuel_Trim_ST_Bank2 : 23|16@0- (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Fuel_Trim_ST_Bank1 : 7|16@0- (0.1,0) [0|0] "%" Vector__XXX
+
+BO_ 996 Haltech_3E4: 8 Vector__XXX
+ SG_ Traction_Control_Light : 56|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Hand_Brake_State : 57|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Battery_Light_Active : 62|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Check_Engine_Light : 63|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Rotary_Trim_Pot_3 : 55|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Rotary_Trim_Pot_2 : 47|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Rotary_Trim_Pot_1 : 39|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Thermo_Fan_1_On : 24|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Thermo_Fan_2_On : 25|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Thermo_Fan_3_On : 26|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Thermo_Fan_4_On : 27|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Air_Con_Output : 28|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Air_Con_Request : 29|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Traction_Control_Active : 30|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Traction_Control_Enabled : 31|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Torque_Reduction_Active : 17|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Clutch_Pressure_Sensor : 18|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Flat_Shift_Switch : 19|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Brake_Fluid_Level_Switch : 20|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Aux_RPM_Limiter_Active : 21|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Launch_Control_Switch : 22|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Launch_Control_Active : 23|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Oil_Pressure_Light : 8|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Clutch_Switch : 9|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Brake_Pedal_Switch : 10|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Transient_Throttle_Active : 11|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Decel_Cut_Active : 12|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Gear_Switch : 13|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Reverse_Switch : 14|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Neutral_Switch : 15|1@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 997 Haltech_3E5: 8 Vector__XXX
+ SG_ Driveshaft_RPM : 55|16@0+ (1,0) [0|0] "rpm" Vector__XXX
+ SG_ Steering_Wheel_Angle : 39|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ ABS_Armed : 24|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ ABS_Active : 25|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ ABS_Error : 26|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Pit_Lane_Limiter_Switch : 28|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Pit_Lane_Limiter_Active : 29|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Pit_Lane_Limiter_Error : 30|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Turbo_Timer_Engine_Time_Remainin : 23|8@0+ (1,0) [0|0] "s" Vector__XXX
+ SG_ Turbo_Timer_Time_Remaining : 15|8@0+ (1,0) [0|0] "s" Vector__XXX
+ SG_ Ignition_Switch : 7|8@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 998 Haltech_3E6: 8 Vector__XXX
+ SG_ Turbo_Speed_2 : 55|16@0+ (10,0) [0|0] "rpm" Vector__XXX
+ SG_ NOS_Pressure_4 : 39|16@0+ (0.22,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ NOS_Pressure_3 : 23|16@0+ (0.22,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ NOS_Pressure_2 : 7|16@0+ (0.22,-101.3) [0|0] "kPa" Vector__XXX
+
+BO_ 999 Haltech_3E7: 8 Vector__XXX
+ SG_ Generic_Sensor_4 : 55|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Sensor_3 : 39|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Sensor_2 : 23|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Sensor_1 : 7|16@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 1000 Haltech_3E8: 8 Vector__XXX
+ SG_ Generic_Sensor_8 : 55|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Sensor_7 : 39|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Sensor_6 : 23|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Sensor_5 : 7|16@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 1001 Haltech_3E9: 8 Vector__XXX
+ SG_ Torque_Management_Knob : 63|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Water_Injection_Adv_Output : 49|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Stage_6_Output : 50|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Stage_5_Output : 51|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Stage_4_Output : 52|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Stage_3_Output : 53|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Stage_2_Output : 54|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Stage_1_Output : 55|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Target_Lambda : 39|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Generic_Sensor_10 : 23|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_Sensor_9 : 7|16@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 1002 Haltech_3EA: 8 Vector__XXX
+ SG_ Crank_Case_Pressure : 55|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Injection_Stage4_Duty : 39|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Injection_Stage3_Duty : 23|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Gearbox_Line_Pressure : 7|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+
+BO_ 1003 Haltech_3EB: 8 Vector__XXX
+ SG_ Ignition_Angle_Bank2 : 55|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ Ignition_Angle_Bank1 : 39|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ Race_Timer : 7|32@0+ (1,0) [0|0] "ms" Vector__XXX
+
+BO_ 1004 Haltech_3EC: 8 Vector__XXX
+ SG_ TM_Driveshaft_RPM_Timed_Ign_Corr : 55|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ TM_Driveshaft_RPM_Target_Error_I : 39|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+ SG_ TM_Driveshaft_RPM_Target_Error : 23|16@0- (1,0) [0|0] "rpm" Vector__XXX
+ SG_ TM_Driveshaft_RPM_Target : 7|16@0- (1,0) [0|0] "rpm" Vector__XXX
+
+BO_ 1005 Haltech_3ED: 8 Vector__XXX
+ SG_ TM_Combined_Ign_Corr : 7|16@0- (0.1,0) [0|0] "deg" Vector__XXX
+
+BO_ 1006 Haltech_3EE: 8 Vector__XXX
+ SG_ Wideband_Sensor_8 : 55|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Sensor_7 : 39|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Sensor_6 : 23|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Sensor_5 : 7|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+
+BO_ 1007 Haltech_3EF: 8 Vector__XXX
+ SG_ Wideband_Sensor_12 : 55|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Sensor_11 : 39|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Sensor_10 : 23|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Sensor_9 : 7|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+
+BO_ 1008 Haltech_3F0: 8 Vector__XXX
+ SG_ Shock_Travel_RR_Uncal : 55|16@0+ (0.1,0) [0|0] "mm" Vector__XXX
+ SG_ Shock_Travel_RL_Uncal : 39|16@0+ (0.1,0) [0|0] "mm" Vector__XXX
+ SG_ Shock_Travel_FR_Uncal : 23|16@0+ (0.1,0) [0|0] "mm" Vector__XXX
+ SG_ Shock_Travel_FL_Uncal : 7|16@0+ (0.1,0) [0|0] "mm" Vector__XXX
+
+BO_ 1009 Haltech_3F1: 8 Vector__XXX
+ SG_ Shock_Travel_RR : 55|16@0- (0.1,0) [0|0] "mm" Vector__XXX
+ SG_ Shock_Travel_RL : 39|16@0- (0.1,0) [0|0] "mm" Vector__XXX
+ SG_ Shock_Travel_FR : 23|16@0- (0.1,0) [0|0] "mm" Vector__XXX
+ SG_ Shock_Travel_FL : 7|16@0- (0.1,0) [0|0] "mm" Vector__XXX
+
+BO_ 1010 Haltech_3F2: 8 Vector__XXX
+ SG_ Ride_Height_Front_Derivative : 39|16@0- (0.1,0) [0|0] "mm/s" Vector__XXX
+ SG_ Ride_Height_Front_Uncal : 23|16@0- (0.1,0) [0|0] "mm" Vector__XXX
+ SG_ Ride_Height_Front : 7|16@0- (0.1,0) [0|0] "mm" Vector__XXX
+
+BO_ 1011 Haltech_3F3: 8 Vector__XXX
+ SG_ Ride_Height_Rear_Derivative : 39|16@0- (0.1,0) [0|0] "mm/s" Vector__XXX
+ SG_ Ride_Height_Rear_Uncal : 23|16@0- (0.1,0) [0|0] "mm" Vector__XXX
+ SG_ Ride_Height_Rear : 7|16@0- (0.1,0) [0|0] "mm" Vector__XXX
+
+BO_ 1129 Haltech_469: 8 Vector__XXX
+ SG_ Oil_Level_Percentage : 39|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ ECU_Temperature : 7|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+
+BO_ 1136 Haltech_470: 8 Vector__XXX
+ SG_ Gear : 63|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Gear_Selector_Position : 55|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Wideband_Bank2 : 39|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Bank1 : 23|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+ SG_ Wideband_Overall : 7|16@0+ (0.001,0) [0|0] "lambda" Vector__XXX
+
+BO_ 1137 Haltech_471: 8 Vector__XXX
+ SG_ Exhaust_Manifold_Pressure : 39|16@0+ (0.1,0) [0|0] "kPa" Vector__XXX
+ SG_ Accelerator_Pedal_Position : 23|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Injector_Pressure_Differential : 7|16@0- (0.1,0) [0|0] "kPa" Vector__XXX
+
+BO_ 1138 Haltech_472: 8 Vector__XXX
+ SG_ Cruise_Input_State : 51|12@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Cruise_Controller_State : 55|4@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Cruise_Speed_Error : 39|16@0- (0.1,0) [0|0] "km/h" Vector__XXX
+ SG_ Cruise_Last_Target_Speed : 23|16@0+ (0.1,0) [0|0] "km/h" Vector__XXX
+ SG_ Cruise_Target_Speed : 7|16@0+ (0.1,0) [0|0] "km/h" Vector__XXX
+
+BO_ 1139 Haltech_473: 8 Vector__XXX
+ SG_ Cut_Percentage_Method : 59|4@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Water_Inj_Adv_Override_Output : 60|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Water_Inj_Adv_Override_Switch : 61|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Water_Inj_Adv_Enable_Output : 62|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Water_Inj_Adv_Enable_Switch : 63|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Override_4_Output : 48|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Override_4_Switch : 49|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Override_3_Output : 50|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Override_3_Switch : 51|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Override_2_Output : 52|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Override_2_Switch : 53|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Override_1_Output : 54|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Override_1_Switch : 55|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Enable_4_Output : 40|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Enable_4_Switch : 41|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Enable_3_Output : 42|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Enable_3_Switch : 43|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Enable_2_Output : 44|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Enable_2_Switch : 45|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Enable_1_Output : 46|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Enable_1_Switch : 47|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Aux3_Fuel_Pump_Output : 32|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Aux2_Fuel_Pump_Output : 33|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Aux1_Fuel_Pump_Output : 34|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Primary_Fuel_Pump_Output : 35|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Traction_Control_Switch : 36|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Antilag_Output : 37|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Antilag_Switch : 38|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Rolling_Antilag_Switch : 39|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Total_Fuel_Used : 7|32@0+ (1,0) [0|0] "cc" Vector__XXX
+
+BO_ 1140 Haltech_474: 8 Vector__XXX
+ SG_ Yaw_Rate : 55|16@0- (0.1,0) [0|0] "deg/s" Vector__XXX
+ SG_ Roll_Rate : 39|16@0- (0.1,0) [0|0] "deg/s" Vector__XXX
+ SG_ Pitch_Rate : 23|16@0- (0.1,0) [0|0] "deg/s" Vector__XXX
+ SG_ Vertical_G : 7|16@0- (0.1,0) [0|0] "m/s2" Vector__XXX
+
+BO_ 1141 Haltech_475: 8 Vector__XXX
+ SG_ Aux3_Fuel_Pump_Duty : 55|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Aux2_Fuel_Pump_Duty : 39|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Aux1_Fuel_Pump_Duty : 23|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Primary_Fuel_Pump_Duty : 7|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+
+BO_ 1142 Haltech_476: 8 Vector__XXX
+ SG_ Brake_Pressure_Difference : 55|16@0- (1,0) [0|0] "kPa" Vector__XXX
+ SG_ Brake_Pressure_Rear_Ratio : 39|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Brake_Pressure_Front_Ratio : 23|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Brake_Pressure_Rear : 7|16@0+ (1,-101.3) [0|0] "kPa" Vector__XXX
+
+BO_ 1143 Haltech_477: 8 Vector__XXX
+ SG_ RPM_Limiter_Method : 59|4@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Engine_Limiter_Method : 63|4@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Cut_Percentage_Function : 55|8@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ RPM_Limiter_Function : 47|8@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Engine_Limiter_Function : 39|8@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Cut_Percentage : 23|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Engine_Limiter_Max_RPM : 7|16@0+ (1,0) [0|0] "rpm" Vector__XXX
+
+BO_ 1776 Haltech_6F0: 8 Vector__XXX
+ SG_ Tyre_Pressure_RR : 55|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Tyre_Pressure_RL : 39|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Tyre_Pressure_FR : 23|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Tyre_Pressure_FL : 7|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+
+BO_ 1777 Haltech_6F1: 8 Vector__XXX
+ SG_ Tyre_Temperature_RR : 55|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Tyre_Temperature_RL : 39|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Tyre_Temperature_FR : 23|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Tyre_Temperature_FL : 7|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+
+BO_ 1778 Haltech_6F2: 8 Vector__XXX
+ SG_ Tyre_Sensor_Battery_RR : 55|16@0+ (0.001,0) [0|0] "V" Vector__XXX
+ SG_ Tyre_Sensor_Battery_RL : 39|16@0+ (0.001,0) [0|0] "V" Vector__XXX
+ SG_ Tyre_Sensor_Battery_FR : 23|16@0+ (0.001,0) [0|0] "V" Vector__XXX
+ SG_ Tyre_Sensor_Battery_FL : 7|16@0+ (0.001,0) [0|0] "V" Vector__XXX
+
+BO_ 1779 Haltech_6F3: 8 Vector__XXX
+ SG_ Engine_Protection_Reason : 55|16@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Engine_Protection_Severity : 47|8@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Tyre_Air_Leak_FL : 32|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Tyre_Air_Leak_FR : 33|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Tyre_Air_Leak_RL : 34|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Tyre_Air_Leak_RR : 35|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Rear_Tyre_Recommended_Pressure : 23|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Front_Tyre_Recommended_Pressure : 7|16@0+ (0.1,-101.3) [0|0] "kPa" Vector__XXX
+
+BO_ 1780 Haltech_6F4: 8 Vector__XXX
+ SG_ Engine_State : 11|4@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Park_Light_State : 0|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Head_Light_State : 1|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ High_Beam_State : 2|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Left_Indicator_State : 3|1@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Right_Indicator_State : 4|1@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 1782 Haltech_6F6: 8 Vector__XXX
+ SG_ Trip_Meter_1 : 39|32@0- (1,0) [0|0] "m" Vector__XXX
+ SG_ Total_Fuel_Used_Trip1 : 7|32@0- (1,0) [0|0] "cc" Vector__XXX
+
+BO_ 1783 Haltech_6F7: 8 Vector__XXX
+ SG_ Water_Inj_Adv_Solenoid_Duty : 55|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Calculated_Air_Temperature : 39|16@0+ (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Generic_Output_States : 7|32@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 1784 Haltech_6F8: 8 Vector__XXX
+ SG_ Fuel_Level_Percentage_0 : 55|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+ SG_ Generic_OL_Motor_3_State : 39|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_OL_Motor_2_State : 31|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Generic_OL_Motor_1_State : 23|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Nitrous_Bottle_Opener_State : 15|8@0- (1,0) [0|0] "" Vector__XXX
+ SG_ Exhaust_Cutout_State : 7|8@0- (1,0) [0|0] "" Vector__XXX
+
+BO_ 1785 Haltech_6F9: 8 Vector__XXX
+ SG_ Fuel_Level_Percentage_1 : 7|16@0+ (0.1,0) [0|0] "%" Vector__XXX
+
+BO_ 1791 Haltech_6FF: 8 Vector__XXX
+ SG_ Power_Steering_Pressure : 55|16@0- (0.01,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Air_Conditioner_Pressure : 39|16@0- (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Transfer_Case_Pressure : 23|16@0- (0.1,-101.3) [0|0] "kPa" Vector__XXX
+ SG_ Torque_Converter_Pressure : 7|16@0- (0.1,-101.3) [0|0] "kPa" Vector__XXX
+
+BO_ 1793 Haltech_701: 8 Vector__XXX
+ SG_ Fuel_Consumption_Inst_Mileage : 55|16@0+ (0.1,0) [0|0] "km/L" Vector__XXX
+ SG_ Air_Conditioner_Temperature : 39|16@0- (0.1,-273.1) [0|0] "degC" Vector__XXX
+ SG_ Fuel_Consumption_Inst_Economy : 23|16@0+ (0.1,0) [0|0] "L/100km" Vector__XXX
+ SG_ Fuel_Consumption_Avg_Economy : 7|16@0+ (0.1,0) [0|0] "L/100km" Vector__XXX
+
+
+
+
+CM_ "Haltech ECU Broadcast CAN Protocol, document version 2.0 (08/2025). 1 Mbit/s, 11-bit IDs, big-endian. Elite firmware 3.11+ / Nexus 1.25+. Temperatures converted from Kelvin to degC in this file. 0x700 (multiplexed PDM data) not included. Generated from the Haltech PDF, not an official Haltech file.";
+CM_ SG_ 880 Gear_Combined "Low byte of Combined Gear (bytes 2-3)";
+CM_ SG_ 880 Gear_Selector_Position_Combined "High byte of Combined Gear (bytes 2-3)";
+CM_ SG_ 994 Fuel_Level_B "Listed as 'Fuel Level' twice in the Haltech document (bytes 0-1 and 6-7)";
+CM_ SG_ 999 Generic_Sensor_4 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 999 Generic_Sensor_3 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 999 Generic_Sensor_2 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 999 Generic_Sensor_1 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 1000 Generic_Sensor_8 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 1000 Generic_Sensor_7 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 1000 Generic_Sensor_6 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 1000 Generic_Sensor_5 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 1001 Generic_Sensor_10 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 1001 Generic_Sensor_9 "Raw value; scaling depends on sensor type (see Generic Sensors in the Haltech document)";
+CM_ SG_ 1010 Ride_Height_Front "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1011 Ride_Height_Rear "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1138 Cruise_Input_State "Bit-field, see Haltech document";
+CM_ SG_ 1776 Tyre_Pressure_RR "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1776 Tyre_Pressure_RL "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1776 Tyre_Pressure_FR "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1776 Tyre_Pressure_FL "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1777 Tyre_Temperature_RR "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1777 Tyre_Temperature_RL "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1777 Tyre_Temperature_FR "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1777 Tyre_Temperature_FL "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1778 Tyre_Sensor_Battery_RR "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1778 Tyre_Sensor_Battery_RL "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1778 Tyre_Sensor_Battery_FR "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1778 Tyre_Sensor_Battery_FL "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1779 Engine_Protection_Reason "OBDII DTC: upper 2 bits = letter (00=P, 01=B, 10=C, 11=U), lower 14 bits = code in hex";
+CM_ SG_ 1783 Generic_Output_States "Bit-field: bit X = generic output X+1";
+CM_ SG_ 1791 Power_Steering_Pressure "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1791 Air_Conditioner_Pressure "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1791 Transfer_Case_Pressure "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1791 Torque_Converter_Pressure "0 = error (No Signal, Calibrating or Device Timeout)";
+CM_ SG_ 1793 Fuel_Consumption_Inst_Mileage "Haltech document says bytes 5-6 (overlaps A/C temperature); assumed 6-7";
+CM_ SG_ 1793 Fuel_Consumption_Inst_Economy "Scaling not given in the Haltech document; assumed x/10 like the average";
+BA_DEF_ SG_  "SystemSignalLongSymbol" STRING ;
+BA_DEF_ BO_  "GenMsgCycleTime" INT 0 65535;
+BA_DEF_DEF_  "SystemSignalLongSymbol" "";
+BA_DEF_DEF_  "GenMsgCycleTime" 0;
+BA_ "GenMsgCycleTime" BO_ 864 20;
+BA_ "GenMsgCycleTime" BO_ 865 20;
+BA_ "GenMsgCycleTime" BO_ 866 20;
+BA_ "GenMsgCycleTime" BO_ 867 50;
+BA_ "GenMsgCycleTime" BO_ 868 20;
+BA_ "GenMsgCycleTime" BO_ 872 50;
+BA_ "GenMsgCycleTime" BO_ 873 50;
+BA_ "GenMsgCycleTime" BO_ 874 50;
+BA_ "GenMsgCycleTime" BO_ 875 50;
+BA_ "GenMsgCycleTime" BO_ 876 50;
+BA_ "GenMsgCycleTime" BO_ 877 50;
+BA_ "GenMsgCycleTime" BO_ 878 50;
+BA_ "GenMsgCycleTime" BO_ 879 50;
+BA_ "GenMsgCycleTime" BO_ 880 50;
+BA_ "GenMsgCycleTime" BO_ 881 100;
+BA_ "GenMsgCycleTime" BO_ 882 100;
+BA_ "GenMsgCycleTime" BO_ 883 100;
+BA_ "GenMsgCycleTime" BO_ 884 100;
+BA_ "GenMsgCycleTime" BO_ 885 100;
+BA_ "GenMsgCycleTime" BO_ 886 100;
+BA_ "GenMsgCycleTime" BO_ 887 20;
+BA_ "GenMsgCycleTime" BO_ 896 100;
+BA_ "GenMsgCycleTime" BO_ 992 200;
+BA_ "GenMsgCycleTime" BO_ 993 200;
+BA_ "GenMsgCycleTime" BO_ 994 200;
+BA_ "GenMsgCycleTime" BO_ 995 200;
+BA_ "GenMsgCycleTime" BO_ 996 200;
+BA_ "GenMsgCycleTime" BO_ 997 20;
+BA_ "SystemSignalLongSymbol" SG_ 997 Turbo_Timer_Engine_Time_Remainin "Turbo_Timer_Engine_Time_Remaining";
+BA_ "GenMsgCycleTime" BO_ 998 50;
+BA_ "GenMsgCycleTime" BO_ 999 50;
+BA_ "GenMsgCycleTime" BO_ 1000 50;
+BA_ "GenMsgCycleTime" BO_ 1001 50;
+BA_ "GenMsgCycleTime" BO_ 1002 20;
+BA_ "GenMsgCycleTime" BO_ 1003 20;
+BA_ "GenMsgCycleTime" BO_ 1004 20;
+BA_ "SystemSignalLongSymbol" SG_ 1004 TM_Driveshaft_RPM_Target_Error_I "TM_Driveshaft_RPM_Target_Error_Ign_Corr";
+BA_ "GenMsgCycleTime" BO_ 1005 20;
+BA_ "GenMsgCycleTime" BO_ 1006 50;
+BA_ "GenMsgCycleTime" BO_ 1007 50;
+BA_ "GenMsgCycleTime" BO_ 1008 20;
+BA_ "GenMsgCycleTime" BO_ 1009 20;
+BA_ "GenMsgCycleTime" BO_ 1010 50;
+BA_ "GenMsgCycleTime" BO_ 1011 50;
+BA_ "GenMsgCycleTime" BO_ 1129 200;
+BA_ "GenMsgCycleTime" BO_ 1136 50;
+BA_ "GenMsgCycleTime" BO_ 1137 20;
+BA_ "GenMsgCycleTime" BO_ 1138 50;
+BA_ "GenMsgCycleTime" BO_ 1139 100;
+BA_ "GenMsgCycleTime" BO_ 1140 50;
+BA_ "GenMsgCycleTime" BO_ 1141 200;
+BA_ "GenMsgCycleTime" BO_ 1142 50;
+BA_ "GenMsgCycleTime" BO_ 1143 100;
+BA_ "GenMsgCycleTime" BO_ 1776 200;
+BA_ "GenMsgCycleTime" BO_ 1777 200;
+BA_ "GenMsgCycleTime" BO_ 1778 200;
+BA_ "GenMsgCycleTime" BO_ 1779 200;
+BA_ "GenMsgCycleTime" BO_ 1780 10;
+BA_ "GenMsgCycleTime" BO_ 1782 200;
+BA_ "GenMsgCycleTime" BO_ 1783 100;
+BA_ "GenMsgCycleTime" BO_ 1784 200;
+BA_ "GenMsgCycleTime" BO_ 1785 200;
+BA_ "GenMsgCycleTime" BO_ 1791 50;
+BA_ "GenMsgCycleTime" BO_ 1793 50;
+VAL_ 878 Engine_Limiting_Active 0 "Off" 1 "On" ;
+VAL_ 880 Gear_Combined -8 "Overdrive" -7 "Low" -6 "Manual" -5 "Sport" -4 "Drive" -3 "Unknown" -2 "Park" -1 "Reverse" 0 "Neutral" ;
+VAL_ 880 Gear_Selector_Position_Combined -8 "Overdrive" -7 "Low" -6 "Manual" -5 "Sport" -4 "Drive" -3 "Unknown" -2 "Park" -1 "Reverse" 0 "Neutral" ;
+VAL_ 996 Traction_Control_Light 0 "Off" 1 "On" ;
+VAL_ 996 Hand_Brake_State 0 "Off" 1 "On" ;
+VAL_ 996 Battery_Light_Active 0 "Off" 1 "On" ;
+VAL_ 996 Check_Engine_Light 0 "Off" 1 "On" ;
+VAL_ 996 Thermo_Fan_1_On 0 "Off" 1 "On" ;
+VAL_ 996 Thermo_Fan_2_On 0 "Off" 1 "On" ;
+VAL_ 996 Thermo_Fan_3_On 0 "Off" 1 "On" ;
+VAL_ 996 Thermo_Fan_4_On 0 "Off" 1 "On" ;
+VAL_ 996 Air_Con_Output 0 "Off" 1 "On" ;
+VAL_ 996 Air_Con_Request 0 "Off" 1 "On" ;
+VAL_ 996 Traction_Control_Active 0 "Off" 1 "On" ;
+VAL_ 996 Traction_Control_Enabled 0 "Off" 1 "On" ;
+VAL_ 996 Torque_Reduction_Active 0 "Off" 1 "On" ;
+VAL_ 996 Clutch_Pressure_Sensor 0 "Off" 1 "On" ;
+VAL_ 996 Flat_Shift_Switch 0 "Off" 1 "On" ;
+VAL_ 996 Brake_Fluid_Level_Switch 0 "Off" 1 "On" ;
+VAL_ 996 Aux_RPM_Limiter_Active 0 "Off" 1 "On" ;
+VAL_ 996 Launch_Control_Switch 0 "Off" 1 "On" ;
+VAL_ 996 Launch_Control_Active 0 "Off" 1 "On" ;
+VAL_ 996 Oil_Pressure_Light 0 "Off" 1 "On" ;
+VAL_ 996 Clutch_Switch 0 "Off" 1 "On" ;
+VAL_ 996 Brake_Pedal_Switch 0 "Off" 1 "On" ;
+VAL_ 996 Transient_Throttle_Active 0 "Off" 1 "On" ;
+VAL_ 996 Decel_Cut_Active 0 "Off" 1 "On" ;
+VAL_ 996 Gear_Switch 0 "Off" 1 "On" ;
+VAL_ 996 Reverse_Switch 0 "Off" 1 "On" ;
+VAL_ 996 Neutral_Switch 0 "Off" 1 "On" ;
+VAL_ 997 ABS_Armed 0 "Not Armed" 1 "Armed" ;
+VAL_ 997 ABS_Active 0 "Inactive" 1 "Active" ;
+VAL_ 997 ABS_Error 0 "OK" 1 "Error" ;
+VAL_ 997 Pit_Lane_Limiter_Switch 0 "Off" 1 "On" ;
+VAL_ 997 Pit_Lane_Limiter_Active 0 "Inactive" 1 "Active" ;
+VAL_ 997 Pit_Lane_Limiter_Error 0 "OK" 1 "Error" ;
+VAL_ 997 Ignition_Switch 0 "Off" 1 "On" ;
+VAL_ 1001 Water_Injection_Adv_Output 0 "Off" 1 "On" ;
+VAL_ 1001 Nitrous_Stage_6_Output 0 "Off" 1 "On" ;
+VAL_ 1001 Nitrous_Stage_5_Output 0 "Off" 1 "On" ;
+VAL_ 1001 Nitrous_Stage_4_Output 0 "Off" 1 "On" ;
+VAL_ 1001 Nitrous_Stage_3_Output 0 "Off" 1 "On" ;
+VAL_ 1001 Nitrous_Stage_2_Output 0 "Off" 1 "On" ;
+VAL_ 1001 Nitrous_Stage_1_Output 0 "Off" 1 "On" ;
+VAL_ 1136 Gear -8 "Overdrive" -7 "Low" -6 "Manual" -5 "Sport" -4 "Drive" -3 "Unknown" -2 "Park" -1 "Reverse" 0 "Neutral" ;
+VAL_ 1136 Gear_Selector_Position -8 "Overdrive" -7 "Low" -6 "Manual" -5 "Sport" -4 "Drive" -3 "Unknown" -2 "Park" -1 "Reverse" 0 "Neutral" ;
+VAL_ 1138 Cruise_Controller_State 0 "Disabled" 1 "Inactive" 2 "Cruising" 3 "Accelerating" 4 "Decelerating" 5 "Cancelling" 6 "Disabling" ;
+VAL_ 1139 Cut_Percentage_Method 0 "No Cut" 1 "Fuel" 2 "Ignition" 3 "Fuel and Ignition" ;
+VAL_ 1139 Water_Inj_Adv_Override_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Water_Inj_Adv_Override_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Water_Inj_Adv_Enable_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Water_Inj_Adv_Enable_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Override_4_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Override_4_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Override_3_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Override_3_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Override_2_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Override_2_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Override_1_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Override_1_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Enable_4_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Enable_4_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Enable_3_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Enable_3_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Enable_2_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Enable_2_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Enable_1_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Nitrous_Enable_1_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Aux3_Fuel_Pump_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Aux2_Fuel_Pump_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Aux1_Fuel_Pump_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Primary_Fuel_Pump_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Traction_Control_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Antilag_Output 0 "Off" 1 "On" ;
+VAL_ 1139 Antilag_Switch 0 "Off" 1 "On" ;
+VAL_ 1139 Rolling_Antilag_Switch 0 "Off" 1 "On" ;
+VAL_ 1143 RPM_Limiter_Method 0 "No Cut" 1 "Fuel" 2 "Ignition" 3 "Fuel and Ignition" ;
+VAL_ 1143 Engine_Limiter_Method 0 "No Cut" 1 "Fuel" 2 "Ignition" 3 "Fuel and Ignition" ;
+VAL_ 1779 Engine_Protection_Severity 0 "Idle" 1 "Level 1" 2 "Level 2" 3 "Level 3" ;
+VAL_ 1779 Tyre_Air_Leak_FL 0 "No Leak" 1 "Leak Detected" ;
+VAL_ 1779 Tyre_Air_Leak_FR 0 "No Leak" 1 "Leak Detected" ;
+VAL_ 1779 Tyre_Air_Leak_RL 0 "No Leak" 1 "Leak Detected" ;
+VAL_ 1779 Tyre_Air_Leak_RR 0 "No Leak" 1 "Leak Detected" ;
+VAL_ 1780 Engine_State 0 "Stopped" 1 "Cranking" 2 "Idling" 3 "Running" 4 "Limiting" ;
+VAL_ 1780 Park_Light_State 0 "Off" 1 "On" ;
+VAL_ 1780 Head_Light_State 0 "Off" 1 "On" ;
+VAL_ 1780 High_Beam_State 0 "Off" 1 "On" ;
+VAL_ 1780 Left_Indicator_State 0 "Off" 1 "On" ;
+VAL_ 1780 Right_Indicator_State 0 "Off" 1 "On" ;
+VAL_ 1784 Generic_OL_Motor_3_State -1 "Input Error" 0 "Disabled" 1 "Closed" 2 "Opening" 3 "Open" 4 "Closing" 5 "Paused Part Way" ;
+VAL_ 1784 Generic_OL_Motor_2_State -1 "Input Error" 0 "Disabled" 1 "Closed" 2 "Opening" 3 "Open" 4 "Closing" 5 "Paused Part Way" ;
+VAL_ 1784 Generic_OL_Motor_1_State -1 "Input Error" 0 "Disabled" 1 "Closed" 2 "Opening" 3 "Open" 4 "Closing" 5 "Paused Part Way" ;
+VAL_ 1784 Nitrous_Bottle_Opener_State -1 "Input Error" 0 "Disabled" 1 "Closed" 2 "Opening" 3 "Open" 4 "Closing" 5 "Paused Part Way" ;
+VAL_ 1784 Exhaust_Cutout_State -1 "Input Error" 0 "Disabled" 1 "Closed" 2 "Opening" 3 "Open" 4 "Closing" 5 "Paused Part Way" ;
+
+
+

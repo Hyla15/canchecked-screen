@@ -1,8 +1,8 @@
 # PlatformIO pre-build script. Generates five headers in src/generated/ (gitignored):
 #
-#  - seed_profiles.h: the seed profiles from profiles/. On first boot (no
-#    /profiles/index.json) the firmware writes them to LittleFS; they are also the fallback
-#    when the stored profile is unusable.
+#  - seed_profiles.h: the seed profiles from profiles/ (listed in profiles/seeds.json). On
+#    first boot (no /profiles/index.json) the firmware writes them to LittleFS, later firmware
+#    adds a new one once; they are also the fallback when the stored profile is unusable.
 #  - web_assets.h: every file under web/, gzipped, with its content type and an ETag, so
 #    one .bin always holds the complete web interface.
 #  - boot_anims.h: the startup animations from assets/boot/ (raccoon, cat, monkey), played by the
@@ -18,6 +18,7 @@
 
 import gzip
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -28,9 +29,17 @@ Import("env")  # noqa: F821  (provided by PlatformIO)
 ROOT = env.subst("$PROJECT_DIR")  # noqa: F821
 OUT_DIR = os.path.join(ROOT, "src", "generated")
 
-# (profile id, directory). The first one is the default active profile.
-SEEDS = [("me442", "profiles/me442")]
+# The seed profiles, from profiles/seeds.json (written by tools/make_profile.mjs from
+# tools/profiles/index.mjs): (profile id, directory). The first one is the default active profile.
 SEED_FILES = ["profile.json", "signals.json", "mapping.json", "source.dbc"]
+
+
+def seed_list():
+    with open(os.path.join(ROOT, "profiles", "seeds.json"), "r", encoding="utf-8") as fh:
+        ids = json.load(fh)["profiles"]
+    if not ids:
+        raise RuntimeError("profiles/seeds.json lists no profile")
+    return [(pid, "profiles/" + pid) for pid in ids]
 
 WEB_DIR = os.path.join(ROOT, "web")
 WEB_TYPES = {
@@ -103,8 +112,9 @@ def render_seeds():
         "};",
         "",
     ]
+    seeds = seed_list()
     profile_rows = []
-    for pid, rel in SEEDS:
+    for pid, rel in seeds:
         file_rows = []
         for fname in SEED_FILES:
             with open(os.path.join(ROOT, rel, fname), "rb") as fh:
@@ -116,8 +126,8 @@ def render_seeds():
         out.append("const File %s[] = {\n%s\n};\n" % (files_ident, "\n".join(file_rows)))
         profile_rows.append("    {%s, %s, %d}," % (c_string(pid), files_ident, len(SEED_FILES)))
     out.append("const Profile kProfiles[] = {\n%s\n};\n" % "\n".join(profile_rows))
-    out.append("constexpr size_t kProfileCount = %d;" % len(SEEDS))
-    out.append("constexpr const char* kDefaultProfile = %s;" % c_string(SEEDS[0][0]))
+    out.append("constexpr size_t kProfileCount = %d;" % len(seeds))
+    out.append("constexpr const char* kDefaultProfile = %s;" % c_string(seeds[0][0]))
     out.append("")
     out.append("}  // namespace seed")
     out.append("")

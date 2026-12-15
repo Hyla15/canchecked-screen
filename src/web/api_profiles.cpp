@@ -1,5 +1,6 @@
 // Profiles API: the list of profiles, switching, uploading the files of a profile (staged,
-// then committed all at once), downloading them, and deleting a profile. The browser parses
+// then committed all at once), downloading them, deleting a profile, and putting a built-in
+// profile back. The browser parses
 // the DBC and builds signals.json and mapping.json itself (web/js/profile/), so the
 // dashboard only stores and checks files.
 
@@ -59,6 +60,16 @@ esp_err_t getProfiles(httpd_req_t* req) {
         o["bitrate"] = s.info.meta.bitrate;
         o["autoBitrate"] = s.info.meta.autoBitrate;
         if (!s.problem.empty()) o["problem"] = s.problem;
+    }
+    std::vector<profiles::Builtin> seeds;
+    JsonArray b = doc["builtins"].to<JsonArray>();
+    if (profiles::builtins(seeds, err)) {
+        for (const profiles::Builtin& s : seeds) {
+            JsonObject o = b.add<JsonObject>();
+            o["id"] = s.id;
+            o["name"] = s.name;
+            o["installed"] = s.installed;
+        }
     }
     doc["fsUsed"] = LittleFS.usedBytes();
     doc["fsTotal"] = LittleFS.totalBytes();
@@ -175,6 +186,36 @@ esp_err_t postCommit(httpd_req_t* req) {
     return sendJson(req, doc);
 }
 
+// POST /api/profiles/builtin {"id": "haltech"}: puts a built-in profile back in the list.
+esp_err_t postBuiltin(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body, 256)) return ESP_OK;
+    const std::string id = body["id"] | "";
+    std::vector<profiles::Builtin> seeds;
+    std::string err;
+    if (!profiles::builtins(seeds, err)) return sendError(req, "500 Internal Server Error", err);
+    bool known = false;
+    bool listed = false;
+    for (const profiles::Builtin& s : seeds) {
+        if (s.id != id) continue;
+        known = true;
+        listed = s.installed;
+    }
+    if (!known) return sendError(req, "404 Not Found", "There is no built-in profile '" + id + "'.");
+    if (listed) return sendError(req, "409 Conflict", "A profile '" + id + "' is in the list already.");
+    profiles::CommitResult result;
+    if (!app::changeProfiles([&](std::string& e) { return profiles::addBuiltin(id, result, e); }, false, err)) {
+        return sendError(req, "400 Bad Request", err);
+    }
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["created"] = result.created;
+    JsonArray w = doc["warnings"].to<JsonArray>();
+    for (const std::string& s : result.warnings) w.add(s);
+    putProfileResult(doc);
+    return sendJson(req, doc);
+}
+
 // DELETE /api/profiles?id=<id>
 esp_err_t deleteProfile(httpd_req_t* req) {
     std::string id;
@@ -195,6 +236,7 @@ void registerProfilesApi(httpd_handle_t s) {
     route(s, "/api/profiles/file", HTTP_GET, getFile);
     route(s, "/api/profiles/file", HTTP_PUT, putFile);
     route(s, "/api/profiles/commit", HTTP_POST, postCommit);
+    route(s, "/api/profiles/builtin", HTTP_POST, postBuiltin);
 }
 
 }  // namespace web

@@ -126,9 +126,10 @@ on.
 ### Frames from the DBC
 
 The simulator sends the messages of one of the three ECUs in `test/fixtures/`: ME442
-(`ME1_4.dbc`), ECUMaster EMU Black (`emu_black.dbc`) and Haltech (`Haltech_Broadcast_V2.dbc`).
-These are the same DBCs the dashboard's profiles come from, so the automatic mapping can be
-tested on a real bus too.
+(`ME1_4.dbc`), ECUMaster EMU Black (`ECUMaster_EMU_Black_CAN_stream.dbc`, written from
+ECUMaster's manual; see [profile-schema.md](profile-schema.md)) and Haltech
+(`Haltech_Broadcast_V2.dbc`). These are the same DBCs the dashboard's built-in profiles come
+from, so the automatic mapping can be tested on a real bus too.
 
 - `tools/make_sim_ecus.mjs` (`npm run sim:ecus`) reads the DBCs with the web interface's
   own parser and automatic mapping, and writes `src/sim/generated/sim_ecus.h`: per ECU the
@@ -226,8 +227,8 @@ What the bench showed:
    125k, 250k, 500k and 1M.
 4. **ME442 values:** the Live tab shows the simulator's `values`, in the right units.
 5. **Profiles:** `ecu emu` while the dashboard uses the ME442 profile: missing messages are
-   reported. Upload `emu_black.dbc`: automatic mapping, values right. The same for Haltech
-   (also a check of a busy bus).
+   reported. Switch to the built-in EMU Black profile, or upload its DBC: values right. The
+   same for Haltech (also a check of a busy bus).
 6. **Screen:** `sweep` (shift lights), `alerts` (three strengths, knob click or Live tab
    stops the flashing), `flags` (bit alerts), `dropout` (`--` and back), `limits`
    (plausibility marker after a second), custom layout and clock with values moving.

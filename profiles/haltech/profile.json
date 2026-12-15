@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "haltech",
+  "name": "Haltech (Elite, Nexus)",
+  "createdAt": "2026-12-15T06:59:06Z",
+  "updatedAt": "2026-12-15T06:59:06Z",
+  "source": {
+    "fileName": "Haltech_Broadcast_V2.dbc",
+    "size": 35094,
+    "sha256": "d0ddafb48e67cb86600dffefffdb5ce282255332cbb2be740f2da6b7eec13202",
+    "version": ""
+  },
+  "can": {
+    "bitrate": 1000000,
+    "bitrateMode": "auto"
+  }
+}

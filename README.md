@@ -8,9 +8,9 @@ The firmware **never transmits application frames** and controls nothing in the 
 
 Status: **all phases of the spec are built** (see [docs/roadmap.md](docs/roadmap.md)); the
 screen and the web interface run on the board, and the bench simulator comes next, to test the
-CAN side without the car. The ME442
-profile (built from `ME1_4.dbc`) is built in; more profiles come from DBC files uploaded on
-the Profiles tab. Frames are
+CAN side without the car. Three profiles are built in: ME442 (built from `ME1_4.dbc`, the
+default), ECUMaster EMU Black and Haltech (Elite, Nexus); more profiles come from DBC files
+uploaded on the Profiles tab. Frames are
 decoded through the active profile's decode table into logical channels. The screen shows
 one of up to 8 pages, each in a layout ("One big + four small" or "Grid"). A phone sets it
 all up over the dashboard's own Wi-Fi, and installs firmware updates the same way.
@@ -36,7 +36,7 @@ Nothing needs internet: the page is built into the firmware.
 |---|---|
 | **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob, CAN status, demo values. A value that stays outside what its channel can plausibly be is marked: usually a wrong signal or unit in the profile. |
 | **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Each place shows its value as a number, an analog gauge with a needle, or a gauge with the number in it; mix them on one page. Gauges come in five designs (Classic, Sport, Ring, Segments, Vintage), each with its own colours and options, chosen per gauge on your own layout; one look is the default for the rest. The gauge scale is set per value, and its alert limits colour the scale. Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. The value list (on/off, label, unit, decimals, gauge scale, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC); number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click skips it. Background and colours: the colours, and per page a picture or GIF from the phone (darkened if you like) and a pixel-art raccoon, cat or monkey in five sizes that lives between the values and reacts to the car; the values always come first. Screen: brightness, rotation, refresh speed 0–10, pixel shift. Edits stay a draft until Save, also across a reload. |
-| **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
+| **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete; a deleted built-in profile can be added again. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
 | **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
 | **Network** | Optional home network or phone hotspot, for updates from the internet. Settings of the dashboard's own Wi-Fi. |
 | **Update** | With internet: the dashboard finds new releases on GitHub by itself and installs one after two confirmations. Without: install `firmware.bin` from the phone. Both are checked first; a new firmware that does not start properly is rolled back by itself. |
@@ -72,7 +72,7 @@ pio test -e native              # unit tests of lib/dashcore on the host (needs 
 npm test                        # JS tests: DBC parser, decoder, profile, web models (Node 20+, no packages)
 node tools/mock_server.mjs      # the web interface at http://localhost:8466/ without hardware
 node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the bus (also: haltech; --skip=<ids>)
-node tools/make_profile.mjs     # regenerate profiles/me442 from the DBC
+node tools/make_profile.mjs     # regenerate the built-in profiles in profiles/ from their DBCs
 node tools/make_sim_ecus.mjs    # regenerate the simulator's ECU tables (src/sim/generated/) from the DBCs
 node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/
 node tools/make_critters.mjs    # regenerate the background animals in assets/critters/

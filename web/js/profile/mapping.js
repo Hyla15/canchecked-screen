@@ -93,12 +93,13 @@ export function effectiveSignal(signalsLayer, mapping, ref) {
 
 /**
  * mapping.json for channels { id: {msg, ext, signal, convert} } chosen by autoMap() or by
- * hand (convert missing: none). Every reference must be a DBC signal or a manual signal of
- * `base`, else it throws.
+ * hand (the seed tables in tools/profiles/). convert null: none; missing: derived from the
+ * signal's unit, as autoMap() does. Every reference must be a DBC signal or a manual signal
+ * of `base`, else it throws.
  */
 export function buildMapping(signalsLayer, channelTable, { auto = false, base = null } = {}) {
   const out = normalizeMapping(base);
-  for (const [ch, ref] of Object.entries(channelTable)) setChannel(out, signalsLayer, ch, ref, { auto, convert: ref.convert ?? null });
+  for (const [ch, ref] of Object.entries(channelTable)) setChannel(out, signalsLayer, ch, ref, { auto, convert: ref.convert });
   return out;
 }
 

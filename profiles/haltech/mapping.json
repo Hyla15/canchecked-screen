@@ -1,0 +1,309 @@
+{
+  "schema": 1,
+  "channels": {
+    "rpm": {
+      "msg": 864,
+      "ext": false,
+      "signal": "RPM",
+      "auto": false,
+      "convert": null
+    },
+    "map": {
+      "msg": 864,
+      "ext": false,
+      "signal": "Manifold_Pressure",
+      "auto": false,
+      "convert": null
+    },
+    "tps": {
+      "msg": 864,
+      "ext": false,
+      "signal": "Throttle_Position",
+      "auto": false,
+      "convert": null
+    },
+    "oil_press": {
+      "msg": 865,
+      "ext": false,
+      "signal": "Oil_Pressure",
+      "auto": false,
+      "convert": null
+    },
+    "fuel_press": {
+      "msg": 865,
+      "ext": false,
+      "signal": "Fuel_Pressure",
+      "auto": false,
+      "convert": null
+    },
+    "ign_adv": {
+      "msg": 866,
+      "ext": false,
+      "signal": "Ignition_Angle",
+      "auto": false,
+      "convert": null
+    },
+    "speed": {
+      "msg": 880,
+      "ext": false,
+      "signal": "Vehicle_Speed",
+      "auto": false,
+      "convert": null
+    },
+    "batt": {
+      "msg": 882,
+      "ext": false,
+      "signal": "Battery_Voltage",
+      "auto": false,
+      "convert": null
+    },
+    "egt1": {
+      "msg": 883,
+      "ext": false,
+      "signal": "EGT_1",
+      "auto": false,
+      "convert": null
+    },
+    "clt": {
+      "msg": 992,
+      "ext": false,
+      "signal": "Coolant_Temperature",
+      "auto": false,
+      "convert": null
+    },
+    "iat": {
+      "msg": 992,
+      "ext": false,
+      "signal": "Air_Temperature",
+      "auto": false,
+      "convert": null
+    },
+    "oil_temp": {
+      "msg": 992,
+      "ext": false,
+      "signal": "Oil_Temperature",
+      "auto": false,
+      "convert": null
+    },
+    "lambda_target": {
+      "msg": 1001,
+      "ext": false,
+      "signal": "Target_Lambda",
+      "auto": false,
+      "convert": null
+    },
+    "lambda": {
+      "msg": 1136,
+      "ext": false,
+      "signal": "Wideband_Overall",
+      "auto": false,
+      "convert": null
+    },
+    "gear": {
+      "msg": 1136,
+      "ext": false,
+      "signal": "Gear",
+      "auto": false,
+      "convert": null
+    }
+  },
+  "overrides": [],
+  "manual": [],
+  "snapshot": {
+    "rpm": {
+      "msg": 864,
+      "ext": false,
+      "signal": "RPM",
+      "start": 7,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": "rpm"
+    },
+    "map": {
+      "msg": 864,
+      "ext": false,
+      "signal": "Manifold_Pressure",
+      "start": 23,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "kPa"
+    },
+    "tps": {
+      "msg": 864,
+      "ext": false,
+      "signal": "Throttle_Position",
+      "start": 39,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "%"
+    },
+    "oil_press": {
+      "msg": 865,
+      "ext": false,
+      "signal": "Oil_Pressure",
+      "start": 23,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": -101.3,
+      "unit": "kPa"
+    },
+    "fuel_press": {
+      "msg": 865,
+      "ext": false,
+      "signal": "Fuel_Pressure",
+      "start": 7,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": -101.3,
+      "unit": "kPa"
+    },
+    "ign_adv": {
+      "msg": 866,
+      "ext": false,
+      "signal": "Ignition_Angle",
+      "start": 39,
+      "len": 16,
+      "order": "motorola",
+      "signed": true,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "deg"
+    },
+    "speed": {
+      "msg": 880,
+      "ext": false,
+      "signal": "Vehicle_Speed",
+      "start": 7,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "km/h"
+    },
+    "batt": {
+      "msg": 882,
+      "ext": false,
+      "signal": "Battery_Voltage",
+      "start": 7,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": 0,
+      "unit": "V"
+    },
+    "egt1": {
+      "msg": 883,
+      "ext": false,
+      "signal": "EGT_1",
+      "start": 7,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": -273.1,
+      "unit": "degC"
+    },
+    "clt": {
+      "msg": 992,
+      "ext": false,
+      "signal": "Coolant_Temperature",
+      "start": 7,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": -273.1,
+      "unit": "degC"
+    },
+    "iat": {
+      "msg": 992,
+      "ext": false,
+      "signal": "Air_Temperature",
+      "start": 23,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": -273.1,
+      "unit": "degC"
+    },
+    "oil_temp": {
+      "msg": 992,
+      "ext": false,
+      "signal": "Oil_Temperature",
+      "start": 55,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.1,
+      "offset": -273.1,
+      "unit": "degC"
+    },
+    "lambda_target": {
+      "msg": 1001,
+      "ext": false,
+      "signal": "Target_Lambda",
+      "start": 39,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.001,
+      "offset": 0,
+      "unit": "lambda"
+    },
+    "lambda": {
+      "msg": 1136,
+      "ext": false,
+      "signal": "Wideband_Overall",
+      "start": 7,
+      "len": 16,
+      "order": "motorola",
+      "signed": false,
+      "type": "int",
+      "factor": 0.001,
+      "offset": 0,
+      "unit": "lambda"
+    },
+    "gear": {
+      "msg": 1136,
+      "ext": false,
+      "signal": "Gear",
+      "start": 63,
+      "len": 8,
+      "order": "motorola",
+      "signed": true,
+      "type": "int",
+      "factor": 1,
+      "offset": 0,
+      "unit": ""
+    }
+  }
+}

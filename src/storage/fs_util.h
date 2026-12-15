@@ -40,6 +40,10 @@ bool removeDir(const char* path);
 // Bytes free on LittleFS.
 size_t freeBytes();
 
+// Kept free on LittleFS for settings and journals: an upload or a new built-in profile must
+// leave this much room.
+constexpr size_t kSpareBytes = 64 * 1024;
+
 // Buffered byte source over an open file, for streaming JSON.
 class FileSource : public dash::ByteSource {
 public:

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "emu_black",
+  "name": "ECUMaster EMU Black",
+  "createdAt": "2026-12-15T06:59:06Z",
+  "updatedAt": "2026-12-15T06:59:40Z",
+  "source": {
+    "fileName": "ECUMaster_EMU_Black_CAN_stream.dbc",
+    "size": 5555,
+    "sha256": "71f36de9152decc8c0bcc4500b23352eacd968188b51c67a3eced3b4ebd70a9d",
+    "version": ""
+  },
+  "can": {
+    "bitrate": 1000000,
+    "bitrateMode": "auto"
+  }
+}

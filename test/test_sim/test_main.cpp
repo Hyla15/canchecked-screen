@@ -112,7 +112,7 @@ void test_haltech_and_emu_tables() {
     TEST_ASSERT_NOT_NULL(counter);
     TEST_ASSERT_TRUE(counter->kind == SignalKind::Counter);
 
-    const SimSignal* oilp = findSignal(ecu("emu"), "OILP");
+    const SimSignal* oilp = findSignal(ecu("emu"), "OIL_PRESSURE");
     TEST_ASSERT_NOT_NULL(oilp);
     TEST_ASSERT_TRUE(oilp->channel == Channel::OilPress);
     TEST_ASSERT_EQUAL_DOUBLE(100.0, oilp->scale);  // bar in the DBC, kPa on the dashboard

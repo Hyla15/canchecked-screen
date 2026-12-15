@@ -65,12 +65,19 @@ const staged = new Map();  // "id/name" -> Buffer
 const index = { active: 'me442', order: [] };
 const PROFILE_FILES = ['profile.json', 'signals.json', 'mapping.json', 'source.dbc'];
 
+// The seed profiles of the firmware (profiles/seeds.json), as a new dashboard has them.
+const SEED_IDS = JSON.parse(await readFile(join(ROOT, 'profiles/seeds.json'), 'utf8')).profiles;
+const seedFiles = new Map();  // id -> Map(file name -> Buffer), the firmware's built-in copies
+
 async function seed() {
-  const files = new Map();
-  for (const f of ['profile.json', 'signals.json', 'mapping.json']) files.set(f, await readFile(join(ROOT, 'profiles/me442', f)));
-  files.set('source.dbc', await readFile(join(ROOT, 'test/fixtures/ME1_4.dbc')));
-  store.set('me442', files);
-  index.order.push('me442');
+  for (const id of SEED_IDS) {
+    const files = new Map();
+    for (const f of PROFILE_FILES) files.set(f, await readFile(join(ROOT, 'profiles', id, f)));
+    seedFiles.set(id, files);
+    store.set(id, new Map(files));
+    index.order.push(id);
+  }
+  index.active = SEED_IDS[0];
 }
 await seed();
 
@@ -114,7 +121,7 @@ function profileWarnings(p) {
 
 const ECUS = {
   me442: 'test/fixtures/ME1_4.dbc',
-  emu: 'test/fixtures/emu_black.dbc',
+  emu: 'test/fixtures/ECUMaster_EMU_Black_CAN_stream.dbc',
   haltech: 'test/fixtures/Haltech_Broadcast_V2.dbc',
 };
 const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
@@ -124,7 +131,7 @@ const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(ROOT, ECU
 const carMap = autoMap(car).channels;  // which signal of the car carries which channel
 const carChannelOf = new Map(Object.entries(carMap).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
 
-const MOCK_FILES = new Set(['ME1_4.dbc', 'emu_black.dbc', 'Haltech_Broadcast_V2.dbc']);
+const MOCK_FILES = new Set([...Object.values(ECUS).map((p) => p.split('/').pop()), 'emu_black.dbc']);
 
 // Positions on the 466 x 466 round screen (approximate; the dashboard computes the real ones).
 const LAYOUTS = [
@@ -558,6 +565,10 @@ function profileList() {
   });
 }
 
+function builtinList() {
+  return SEED_IDS.map((id) => ({ id, name: jsonOf(seedFiles.get(id).get('profile.json')).name, installed: store.has(id) }));
+}
+
 // As profiles::commit() on the dashboard: the profile as it will be must load.
 function commitProfile(id, names) {
   for (const n of names) {
@@ -611,9 +622,18 @@ const routes = {
     };
   },
   'GET /api/profiles': () => ({
-    active: index.active, profiles: profileList(), fsUsed: fsUsed(), fsTotal: FS_TOTAL, maxFile: MAX_FILE,
+    active: index.active, profiles: profileList(), builtins: builtinList(), fsUsed: fsUsed(), fsTotal: FS_TOTAL, maxFile: MAX_FILE,
     gen: state.gen, pg: state.pg, loaded: loadedInfo(),
   }),
+  // As profiles::addBuiltin(): the built-in copy, staged and committed like an upload.
+  'POST /api/profiles/builtin': async (req) => {
+    const { id } = await json(req);
+    if (!seedFiles.has(id)) return [404, { ok: false, error: `There is no built-in profile '${id}'.` }];
+    if (store.has(id)) return [409, { ok: false, error: `A profile '${id}' is in the list already.` }];
+    for (const [n, data] of seedFiles.get(id)) staged.set(`${id}/${n}`, data);
+    const result = commitProfile(id, PROFILE_FILES);
+    return { ok: true, ...result, gen: state.gen, pg: state.pg, loaded: loadedInfo() };
+  },
   'POST /api/profiles/active': async (req) => {
     const { id } = await json(req);
     if (!store.has(id)) return [400, { ok: false, error: `There is no profile '${id}'.` }];
