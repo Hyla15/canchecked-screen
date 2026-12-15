@@ -113,7 +113,7 @@ function showSafeMode(dev) {
   safeBanner.hidden = !(dev && dev.safeMode);
   if (dev && dev.safeMode) {
     document.getElementById('safemode-text').textContent = `Safe mode: the dashboard restarted after ${dev.safeReason || 'crashes in a row'}. `
-      + 'It shows the standard screen with its built-in profile and changes no file; your settings are all kept. '
+      + 'It shows the standard screen with its built-in profile, and writes neither; your screen settings and profiles are all kept. '
       + 'Change what caused it and save, or restart normally.';
   }
 }

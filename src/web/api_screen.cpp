@@ -137,12 +137,17 @@ esp_err_t getScreen(httpd_req_t* req) {
     doc["gen"] = app::runtimeGeneration();
     JsonArray w = doc["warnings"].to<JsonArray>();
     std::string stored;
-    if (app::safeMode() && app::readStoredScreen(stored) && !deserializeJson(cfg, stored)) {
-        // The screen shows the standard setup; the page edits yours, as stored, untouched.
+    dash::ScreenConfig storedCfg;
+    std::vector<std::string> storedWarnings;
+    std::string parseErr;
+    if (app::safeMode() && app::readStoredScreen(stored) &&
+        dash::parseScreenConfig(stored.data(), stored.size(), storedCfg, storedWarnings, parseErr)) {
+        // The screen shows the standard setup; the page edits yours, as stored.
+        deserializeJson(cfg, dash::serializeScreenConfig(storedCfg));
         w.add("Safe mode: the dashboard shows the standard screen. These are your stored settings; saving them leaves safe mode.");
     } else {
-        cfg.clear();
         deserializeJson(cfg, dash::serializeScreenConfig(rt->screen));
+        if (app::safeMode()) w.add("Safe mode: the dashboard shows the standard screen (the stored settings could not be read).");
         for (const std::string& s : rt->screenWarnings) w.add(s);
     }
     doc["config"] = cfg;

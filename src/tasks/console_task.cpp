@@ -256,6 +256,10 @@ void printLayouts() {
 // Applies a change to the screen config, saves it and reloads.
 template <typename Fn>
 void changeScreen(Fn fn) {
+    if (app::safeMode()) {  // the screen shown is the standard one, not yours: never save it
+        Serial.println("Safe mode: change the screen on the web page (it edits your stored settings), or restart.");
+        return;
+    }
     dash::ScreenConfig cfg = app::runtime()->screen;
     if (!fn(cfg)) return;
     std::string err;

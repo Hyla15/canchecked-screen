@@ -143,9 +143,10 @@ task are watched by the task watchdog: a loop that does not come round for 10 s 
 dashboard (measured pauses stay below half a second; `stats` shows them under "Tasks").
 
 **Safe mode.** After three crashes in a row (a crash or a watchdog; a brownout such as starting
-the engine does not count, a minute without a crash starts the count again) the dashboard
-starts with its built-in profile and the standard screen, writes none of your files and skips
-the automatic update check. The status line shows "SAFE" and the web page a banner. Your
+the engine does not count, five minutes without a crash start the count again) the dashboard
+starts with its built-in profile and the standard screen, writes neither your screen settings
+nor your profiles (the console's `layout` and `shift` refuse) and skips the automatic update
+check. The status line shows "SAFE" and the web page a banner. Your
 settings are all kept: save a change on the web page, or restart, to leave safe mode.
 
 Device settings are in `/config/device.json`, the screen setup in `/config/display.json`,

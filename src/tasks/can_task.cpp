@@ -271,8 +271,8 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
         bc.lastRedetectMs = now;
         if (bc.listenFirst) {
             bc.listenFirst = false;  // listening already
-        } else {
-            startBus(d, bc, /*allowAuto=*/false);
+        } else if (!startBus(d, bc, /*allowAuto=*/false)) {
+            return;  // "failed": retried as any start that fails
         }
         setState(app::CanState::Errors);
         return;

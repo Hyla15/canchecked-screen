@@ -144,10 +144,12 @@ std::vector<std::string> seedIds() {
     return out;
 }
 
+// The built-in profiles this dashboard was given. A record that is there but cannot be read
+// counts as all of them: a profile the user deleted must not come back by itself.
 std::vector<std::string> readOffered() {
     std::string text;
     std::vector<std::string> offered;
-    if (storage::readFile(kBuiltinsPath, text)) dash::parseSeedRecord(text, offered);
+    if (storage::readFile(kBuiltinsPath, text) && !dash::parseSeedRecord(text, offered)) return seedIds();
     return offered;
 }
 

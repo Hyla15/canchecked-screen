@@ -20,7 +20,9 @@ enum class ResetCause : uint8_t {
 
 struct CrashGuard {
     static constexpr uint32_t kSafeModeAfter = 3;
-    static constexpr uint32_t kStableAfterMs = 60000;  // then the count starts again at 0
+    // Then the count starts again at 0. Long enough that a setting which crashes the board a
+    // minute or two after the start (a page, a gauge, the first data) still adds up.
+    static constexpr uint32_t kStableAfterMs = 5 * 60 * 1000;
 
     // The crashes in a row, counting the reset that started this run. `stored` is the count
     // kept in RTC memory, `storedValid` whether that record survived the reset. A crash counts

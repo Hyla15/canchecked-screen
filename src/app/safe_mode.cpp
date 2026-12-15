@@ -52,8 +52,8 @@ void beginSafeMode() {
     rtcCrashes.set(crashes);
     safe.store(dash::CrashGuard::safeMode(crashes));
     if (safe.load()) {
-        logf("[safe mode] %lu crashes in a row (the last: %s): built-in profile, standard screen, no file is "
-             "written. Save a change on the web page or restart to leave it.",
+        logf("[safe mode] %lu crashes in a row (the last: %s): built-in profile, standard screen; neither "
+             "is written. Save a change on the web page or restart to leave it.",
              (unsigned long)crashes, crashName(reason));
     } else if (crashes > 0) {
         logf("[safe mode] %lu crash%s in a row; safe mode after %lu", (unsigned long)crashes, crashes == 1 ? "" : "es",
@@ -78,6 +78,7 @@ void crashGuardTick(uint32_t nowMs) {
     if (countCleared || !dash::msElapsed(nowMs, 0, dash::CrashGuard::kStableAfterMs)) return;
     countCleared = true;
     rtcCrashes.set(0);
+    if (!safe.load()) crashes = 0;  // as the next start will count; in safe mode the reason stays
 }
 
 }  // namespace app
