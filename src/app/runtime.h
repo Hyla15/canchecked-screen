@@ -39,6 +39,10 @@ bool reloadRuntime(std::string& err);
 // task. Returns false with `err` when the change or the reload fails.
 bool changeProfiles(const std::function<bool(std::string& err)>& change, bool reload, std::string& err);
 
+// The stored /config/display.json as text. In safe mode the screen shows the standard setup
+// and the web page edits this one.
+bool readStoredScreen(std::string& text);
+
 // Saves the screen config to /config/display.json and publishes it. The profile is only
 // reloaded when the values to decode changed. Not from the CAN or display task.
 bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std::string>* warnings = nullptr);

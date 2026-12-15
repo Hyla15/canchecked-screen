@@ -463,12 +463,14 @@ bool setActive(const std::string& id, std::string& err) {
 }
 
 bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
-                dash::ProfileRuntime& out, LoadResult& result, std::string& err) {
+                dash::ProfileRuntime& out, LoadResult& result, std::string& err, bool builtInOnly) {
     result = LoadResult{};
     Index idx;
     std::string problem;
     if (readIndex(idx, problem)) {
-        if (!validId(idx.active)) {
+        if (builtInOnly) {
+            problem = "Safe mode: the stored profile is not used.";
+        } else if (!validId(idx.active)) {
             problem = "The profile list names no valid active profile.";
         } else {
             std::string profileJson;

@@ -49,8 +49,10 @@ struct LoadResult {
 
 // Loads the active profile and builds its decode table and value catalog, with `extra`
 // values (from the screen config) decoded as well, using at most `capacity` slots.
+// `builtInOnly` (safe mode): the built-in copy of the active profile (or the default one),
+// without reading the stored profile's files.
 bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
-                dash::ProfileRuntime& out, LoadResult& result, std::string& err);
+                dash::ProfileRuntime& out, LoadResult& result, std::string& err, bool builtInOnly = false);
 
 // Stores new CAN settings in the active profile.
 bool setCanSettings(uint32_t bitrate, bool autoBitrate, std::string& err);

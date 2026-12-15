@@ -10,6 +10,7 @@
 #include "animation_upload.h"
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "app/safe_mode.h"
 #include "dashcore/channels.h"
 #include "dashcore/gauge.h"
 #include "dashcore/layout.h"
@@ -132,12 +133,19 @@ esp_err_t getSignals(httpd_req_t* req) {
 esp_err_t getScreen(httpd_req_t* req) {
     const auto rt = app::runtime();
     JsonDocument cfg;
-    deserializeJson(cfg, dash::serializeScreenConfig(rt->screen));
     JsonDocument doc;
     doc["gen"] = app::runtimeGeneration();
-    doc["config"] = cfg;
     JsonArray w = doc["warnings"].to<JsonArray>();
-    for (const std::string& s : rt->screenWarnings) w.add(s);
+    std::string stored;
+    if (app::safeMode() && app::readStoredScreen(stored) && !deserializeJson(cfg, stored)) {
+        // The screen shows the standard setup; the page edits yours, as stored, untouched.
+        w.add("Safe mode: the dashboard shows the standard screen. These are your stored settings; saving them leaves safe mode.");
+    } else {
+        cfg.clear();
+        deserializeJson(cfg, dash::serializeScreenConfig(rt->screen));
+        for (const std::string& s : rt->screenWarnings) w.add(s);
+    }
+    doc["config"] = cfg;
     return sendJson(req, doc);
 }
 

@@ -1,0 +1,67 @@
+// Unit tests for dashcore/crash_guard.h: when the dashboard starts in safe mode.
+
+#include <unity.h>
+
+#include "dashcore/crash_guard.h"
+
+using namespace dash;
+
+void setUp() {}
+void tearDown() {}
+
+namespace {
+uint32_t after(ResetCause c, uint32_t stored, bool valid = true) { return CrashGuard::countAfterReset(c, valid, stored); }
+}  // namespace
+
+void test_three_crashes_in_a_row_give_safe_mode() {
+    uint32_t n = after(ResetCause::PowerOn, 0, false);
+    TEST_ASSERT_EQUAL_UINT32(0, n);
+    n = after(ResetCause::Crash, n);
+    n = after(ResetCause::Crash, n);
+    TEST_ASSERT_FALSE(CrashGuard::safeMode(n));
+    n = after(ResetCause::Crash, n);
+    TEST_ASSERT_EQUAL_UINT32(3, n);
+    TEST_ASSERT_TRUE(CrashGuard::safeMode(n));
+}
+
+void test_a_brownout_neither_counts_nor_clears() {
+    TEST_ASSERT_EQUAL_UINT32(2, after(ResetCause::Brownout, 2));
+    TEST_ASSERT_EQUAL_UINT32(0, after(ResetCause::Brownout, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, after(ResetCause::Brownout, 7, /*valid=*/false));
+}
+
+void test_a_restart_or_reset_pin_starts_again() {
+    TEST_ASSERT_EQUAL_UINT32(0, after(ResetCause::Software, 5));
+    TEST_ASSERT_EQUAL_UINT32(0, after(ResetCause::External, 5));
+    TEST_ASSERT_EQUAL_UINT32(0, after(ResetCause::PowerOn, 5));
+}
+
+void test_a_crash_after_power_on_counts_one() {
+    TEST_ASSERT_EQUAL_UINT32(1, after(ResetCause::Crash, 1234, /*valid=*/false));
+}
+
+void test_the_count_does_not_wrap() {
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFu, after(ResetCause::Crash, 0xFFFFu));
+}
+
+void test_record() {
+    CrashRecord r{};
+    r.magic = 0x12345678;
+    TEST_ASSERT_FALSE(r.valid());
+    r.set(2);
+    TEST_ASSERT_TRUE(r.valid());
+    TEST_ASSERT_EQUAL_UINT32(2, r.count);
+    r.count = 3;  // random RAM, or a half-written record
+    TEST_ASSERT_FALSE(r.valid());
+}
+
+int main(int, char**) {
+    UNITY_BEGIN();
+    RUN_TEST(test_three_crashes_in_a_row_give_safe_mode);
+    RUN_TEST(test_a_brownout_neither_counts_nor_clears);
+    RUN_TEST(test_a_restart_or_reset_pin_starts_again);
+    RUN_TEST(test_a_crash_after_power_on_counts_one);
+    RUN_TEST(test_the_count_does_not_wrap);
+    RUN_TEST(test_record);
+    return UNITY_END();
+}

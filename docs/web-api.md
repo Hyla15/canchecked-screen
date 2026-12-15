@@ -45,6 +45,8 @@ airtime):
 
 - `upd`: only present when the dashboard found a newer release online (the page marks the
   Update tab).
+- `safe`: only present (true) in safe mode; the page shows a banner with a restart button
+  and hides it when a save left safe mode.
 
 - `can.state`: `stopped`, `detecting` (finding the bitrate), `running`, `listen-only`,
   `errors` (errors and no valid frame), `bus-off`, or `failed` (the controller did not start;
@@ -84,7 +86,7 @@ the Live tab keeps running meanwhile.
 |---|---|
 | `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, the plausible range `min`/`max` of a channel, the default gauge scale `gaugeMin`/`gaugeMax`, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
-| `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). |
+| `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). In safe mode the screen shows the standard setup, and `config` is the stored file (a warning says so): saving it leaves safe mode. |
 | `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
 | `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`, `style` `number`, `gauge` or `both`), `status` rect. For a page with its own layout (`custom`): one slot per value item (`name` `item1`…, `item` its index, `kind` `big` or `value`, `rect` as drawn, without `rect` when it is off the screen), and the `status` and `clock` rects when it has them. With the shift lights on: `shiftLights`, the 11 dots left to right (`x`, `y` centre, `r`, `color` `#RRGGBB`). |
 | `GET /api/startup/<name>` | A startup animation as the display plays it: built in (`raccoon`, `cat`, `monkey`) or your own (`custom`; 404 when none was uploaded) (`application/octet-stream`, format "DBA1": see `lib/dashcore/src/dashcore/boot_anim.h`). The Display tab shows it. |
@@ -135,7 +137,7 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason`; memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `hostname`) and `status`. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |

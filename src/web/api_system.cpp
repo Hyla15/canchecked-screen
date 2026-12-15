@@ -9,6 +9,7 @@
 
 #include "app/app_state.h"
 #include "app/firmware_info.h"
+#include "app/safe_mode.h"
 #include "clock/wallclock.h"
 #include "http.h"
 #include "net/wifi_manager.h"
@@ -69,6 +70,9 @@ esp_err_t getInfo(httpd_req_t* req) {
     dev["chip"] = ESP.getChipModel();
     dev["uptimeS"] = millis() / 1000;
     dev["reset"] = resetName(esp_reset_reason());
+    dev["crashesInARow"] = app::crashesInARow();
+    dev["safeMode"] = app::safeMode();
+    if (app::safeMode()) dev["safeReason"] = app::safeModeReason();
     dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     dev["heapMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     dev["psramFree"] = ESP.getFreePsram();

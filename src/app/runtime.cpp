@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include "app/app_state.h"
+#include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
 #include "storage/fs_util.h"
 #include "storage/profile_store.h"
@@ -56,9 +57,10 @@ dash::ScreenConfig loadScreen(std::vector<std::string>& warnings) {
 
 bool reloadLocked(std::string& err) {
     auto rt = std::make_shared<Runtime>();
-    rt->screen = loadScreen(rt->screenWarnings);
+    const bool safe = safeMode();  // the standard screen and the built-in profile
+    rt->screen = safe ? dash::defaultScreenConfig() : loadScreen(rt->screenWarnings);
     profiles::LoadResult lr;
-    if (!profiles::loadActive(rt->screen.sources(), kSlotCount, rt->profile, lr, err)) {
+    if (!profiles::loadActive(rt->screen.sources(), kSlotCount, rt->profile, lr, err, safe)) {
         return false;
     }
     rt->profileFromSeed = lr.fromSeed;
@@ -100,6 +102,8 @@ std::shared_ptr<const Runtime> runtime() {
 
 uint32_t runtimeGeneration() { return generation.load(); }
 
+bool readStoredScreen(std::string& text) { return storage::readFile(kScreenPath, text); }
+
 bool reloadRuntime(std::string& err) {
     xSemaphoreTake(reloadMutex(), portMAX_DELAY);
     bool ok = reloadLocked(err);
@@ -119,7 +123,10 @@ bool reloadRuntime(std::string& err) {
 bool changeProfiles(const std::function<bool(std::string& err)>& change, bool reload, std::string& err) {
     xSemaphoreTake(reloadMutex(), portMAX_DELAY);
     bool ok = change(err);
-    if (ok && reload) ok = reloadLocked(err);
+    if (ok && reload) {
+        leaveSafeMode();
+        ok = reloadLocked(err);
+    }
     xSemaphoreGive(reloadMutex());
     return ok;
 }
@@ -131,8 +138,10 @@ bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std
         err = "The screen settings could not be saved (/config/display.json).";
     } else {
         pagePending.store(false);  // the active page is in the file now
+        const bool wasSafe = safeMode();
+        leaveSafeMode();
         const std::shared_ptr<const Runtime> cur = runtime();
-        if (cur && sameSources(cur->screen.sources(), cfg.sources())) {
+        if (!wasSafe && cur && sameSources(cur->screen.sources(), cfg.sources())) {
             // Same values to decode: keep the profile and the value slots.
             auto rt = std::make_shared<Runtime>(*cur);
             rt->screen = cfg;
@@ -172,6 +181,10 @@ bool showPage(uint8_t index) {
 
 void flushPendingSaves(uint32_t nowMs) {
     flushConfig(nowMs);
+    if (safeMode()) {
+        pagePending.store(false);  // the standard screen is shown: never write it over yours
+        return;
+    }
     if (!pagePending.load() || !dash::msElapsed(nowMs, pageChangedMs.load(), kQuietBeforeSaveMs)) return;
     if (xSemaphoreTake(reloadMutex(), 0) != pdTRUE) return;  // busy: next time
     if (pagePending.exchange(false)) {

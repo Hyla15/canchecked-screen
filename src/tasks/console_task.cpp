@@ -7,6 +7,7 @@
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "app/safe_mode.h"
 #include "dashcore/bus_errors.h"
 #include "dashcore/layout.h"
 #include "dashcore/ms_time.h"
@@ -53,7 +54,8 @@ void printHelp() {
         "  wifi scan                    list the networks the dashboard can see\n"
         "  reboot                       restart the dashboard\n"
         "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
-        "  test hang <can|display>      test: that task stops; the watchdog restarts the board");
+        "  test hang <can|display>      test: that task stops; the watchdog restarts the board\n"
+        "  test crash                   test: crash now (3 in a row: safe mode)");
 }
 
 void printStats() {
@@ -72,7 +74,8 @@ void printStats() {
         untracked = app::frameStats.untracked();
         xSemaphoreGive(app::statsMutex);
     }
-    Serial.printf("Uptime:   %.1f s\n", millis() / 1000.0);
+    Serial.printf("Uptime:   %.1f s%s\n", millis() / 1000.0, app::safeMode() ? ", SAFE MODE" : "");
+    if (app::safeMode()) Serial.printf("          %s\n", app::safeModeReason().c_str());
     Serial.printf("CAN:      %s, %lu kbit/s%s, controller %s\n",
                   app::canStateName(app::CanState(app::status.canState.load())),
                   (unsigned long)(app::status.bitrate.load() / 1000),
@@ -397,7 +400,9 @@ void handle(char* line) {
             Serial.printf("Use 1..%u.\n", unsigned(pages));
             return;
         }
-        Serial.println(app::showPage(uint8_t(n - 1)) ? "Shown (saved in a moment)." : "Busy, try again.");
+        Serial.println(!app::showPage(uint8_t(n - 1)) ? "Busy, try again."
+                       : app::safeMode()      ? "Shown (safe mode: not saved)."
+                                              : "Shown (saved in a moment).");
     } else if (strcasecmp(cmd, "nav") == 0 && a1) {
         dash::NavAction action;
         if (!dash::navActionFromName(a1, action)) {
@@ -460,6 +465,11 @@ void handle(char* line) {
         printWifi();
     } else if (strcasecmp(cmd, "reboot") == 0) {
         rebootSoon();
+    } else if (strcasecmp(cmd, "test") == 0 && a1 && strcasecmp(a1, "crash") == 0) {
+        Serial.printf("Crashing now (%lu in a row so far; safe mode after 3).\n", (unsigned long)app::crashesInARow());
+        Serial.flush();
+        delay(100);
+        abort();
     } else if (strcasecmp(cmd, "test") == 0 && a1 && strcasecmp(a1, "hang") == 0 && a2 &&
                (strcasecmp(a2, "can") == 0 || strcasecmp(a2, "display") == 0)) {
         const bool can = strcasecmp(a2, "can") == 0;

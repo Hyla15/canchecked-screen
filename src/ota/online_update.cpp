@@ -16,6 +16,7 @@
 
 #include "app/app_state.h"
 #include "app/firmware_info.h"
+#include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/release_info.h"
 #include "net/wifi_manager.h"
@@ -387,6 +388,7 @@ void loop(uint32_t nowMs) {
     }
     if (connectedSinceMs == 0) connectedSinceMs = nowMs | 1;
     if (taskRunning.load() || !dash::msElapsed(nowMs, connectedSinceMs, kFirstCheckDelayMs)) return;
+    if (app::safeMode()) return;  // no automatic check in safe mode; "Check now" still works
     bool due;
     {
         Lock l;

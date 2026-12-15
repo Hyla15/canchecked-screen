@@ -133,6 +133,7 @@ hangs.
 | `config`, `reboot` | show configuration, restart |
 | `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
 | `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
+| `test crash` | test: crash now; three in a row start safe mode |
 
 When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
 after 1, 2 and 4 s, then every 10 s. After 30 s it restarts itself once; if CAN still does not
@@ -140,6 +141,12 @@ start after that, the next restart for CAN waits 10 minutes, so it never restart
 silent bus (ignition off) is not a fault and never restarts anything. The CAN and the display
 task are watched by the task watchdog: a loop that does not come round for 10 s restarts the
 dashboard (measured pauses stay below half a second; `stats` shows them under "Tasks").
+
+**Safe mode.** After three crashes in a row (a crash or a watchdog; a brownout such as starting
+the engine does not count, a minute without a crash starts the count again) the dashboard
+starts with its built-in profile and the standard screen, writes none of your files and skips
+the automatic update check. The status line shows "SAFE" and the web page a banner. Your
+settings are all kept: save a change on the web page, or restart, to leave safe mode.
 
 Device settings are in `/config/device.json`, the screen setup in `/config/display.json`,
 Wi-Fi in `/config/wifi.json` and profiles in `/profiles/` on LittleFS. They all survive

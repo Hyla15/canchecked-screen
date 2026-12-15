@@ -102,9 +102,26 @@ const newPage = document.getElementById('newpage');
 const pageChanged = pageBuildWatcher();
 document.getElementById('newpage-reload').addEventListener('click', () => location.reload());
 
+// Safe mode (after crashes in a row): the dashboard shows the standard screen with its built-in
+// profile and writes nothing; a save or a restart leaves it.
+const safeBanner = document.getElementById('safemode');
+document.getElementById('safemode-restart').addEventListener('click', () => {
+  api('POST', '/api/restart').then(() => { safeBanner.hidden = true; }).catch(() => {});
+});
+
+function showSafeMode(dev) {
+  safeBanner.hidden = !(dev && dev.safeMode);
+  if (dev && dev.safeMode) {
+    document.getElementById('safemode-text').textContent = `Safe mode: the dashboard restarted after ${dev.safeReason || 'crashes in a row'}. `
+      + 'It shows the standard screen with its built-in profile and changes no file; your settings are all kept. '
+      + 'Change what caused it and save, or restart normally.';
+  }
+}
+
 function checkPageBuild() {
   api('GET', '/api/info').then((info) => {
     newPage.hidden = !pageChanged(info.firmware && info.firmware.web);
+    showSafeMode(info.device);
   }).catch(() => {
     // the connection dropped again: the next connect asks again
   });
@@ -132,6 +149,7 @@ live.onState((state) => {
 
 live.on((msg) => {
   if (msg.t !== 'live') return;
+  if (!msg.safe && !safeBanner.hidden) safeBanner.hidden = true;  // a save left safe mode
   const can = msg.can || {};
   let text, cls;
   if (msg.demo) { text = 'Demo values'; cls = 'info'; }
