@@ -6,6 +6,7 @@
 #include <esp_http_client.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <mbedtls/platform.h>
 #include <mbedtls/sha256.h>
 #include <strings.h>
 
@@ -374,9 +375,22 @@ bool startTask(Job j, std::string& error) {
 
 const char* repository() { return RELEASE_REPO; }
 
+namespace {
+// mbedTLS memory (the TLS session of the update check and download: some 40 KB of buffers)
+// from PSRAM, so internal RAM, which Wi-Fi, the web server and the tasks need, stays free;
+// internal RAM only when PSRAM has none. Measured on the board (3 restarts each, an update
+// check each): the lowest free internal RAM went from 33-35 KB to 77-79 KB.
+void* tlsCalloc(size_t n, size_t size) {
+    void* p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p != nullptr ? p : heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+void tlsFree(void* p) { heap_caps_free(p); }  // either heap
+}  // namespace
+
 void begin() {
     if (mutex == nullptr) mutex = xSemaphoreCreateMutex();
     configASSERT(mutex);
+    mbedtls_platform_set_calloc_free(&tlsCalloc, &tlsFree);
 }
 
 void loop(uint32_t nowMs) {
