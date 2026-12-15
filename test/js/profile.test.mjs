@@ -3,14 +3,22 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodeSignal, hexToBytes } from '../../web/js/dbc/decode.js';
-import { buildMapping, findSignal } from '../../web/js/profile/build.js';
-import { renderProfile, existingTimes, root } from '../../tools/make_profile.mjs';
-import { ME442 } from '../../tools/profiles/me442.mjs';
+import { CAN_BITRATES, buildMapping, findSignal } from '../../web/js/profile/build.js';
+import { renderProfile, renderSeedList, existingTimes, root, SEEDS_FILE } from '../../tools/make_profile.mjs';
+import { SEEDS } from '../../tools/profiles/index.mjs';
+import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../../web/js/dbc/parser.js';
+import { autoMap } from '../../web/js/profile/automap.js';
 
 const vectors = JSON.parse(readFileSync(join(root, 'test/fixtures/decode_vectors.json'), 'utf8'));
 const readJson = (rel) => JSON.parse(readFileSync(join(root, rel), 'utf8'));
 const close = (actual, expected, what) =>
   assert.ok(Math.abs(actual - expected) <= 1e-9 * Math.max(1, Math.abs(expected)), `${what}: ${actual} != ${expected}`);
+
+test('the CAN bitrates are those of the firmware', () => {
+  const header = readFileSync(join(root, 'lib/dashcore/src/dashcore/profile.h'), 'utf8');
+  const list = header.match(/kCanBitrates\[\] = \{([^}]*)\}/)[1].split(',').map((s) => Number(s.trim()));
+  assert.deepEqual(CAN_BITRATES, list);
+});
 
 test('shared signal vectors (JS decoder)', () => {
   for (const v of vectors.signals) {
@@ -43,14 +51,42 @@ test('shared ME442 frame vectors (JS, committed profile)', () => {
   }
 });
 
-test('committed ME442 profile matches the generator', async () => {
-  const times = existingTimes(ME442);
-  assert.ok(times, 'profiles/me442/profile.json exists');
-  const files = await renderProfile(ME442, times);
-  for (const [name, content] of Object.entries(files)) {
-    const committed = readFileSync(join(root, ME442.outDir, name));
-    assert.equal(Buffer.compare(committed, Buffer.from(content)), 0, `${name} is out of date; run node tools/make_profile.mjs`);
+test('committed seed profiles match the generator', async () => {
+  for (const def of SEEDS) {
+    const times = existingTimes(def);
+    assert.ok(times, `${def.outDir}/profile.json exists`);
+    const files = await renderProfile(def, times);
+    for (const [name, content] of Object.entries(files)) {
+      const committed = readFileSync(join(root, def.outDir, name));
+      assert.equal(Buffer.compare(committed, Buffer.from(content)), 0, `${def.outDir}/${name} is out of date; run node tools/make_profile.mjs`);
+    }
   }
+  assert.equal(readFileSync(join(root, SEEDS_FILE), 'utf8'), renderSeedList(), `${SEEDS_FILE} is out of date`);
+});
+
+test('the seed list: ME442 first (the default), ids unique and valid, names short enough', () => {
+  assert.equal(SEEDS[0].id, 'me442');
+  assert.equal(new Set(SEEDS.map((s) => s.id)).size, SEEDS.length);
+  for (const s of SEEDS) {
+    assert.match(s.id, /^[a-z0-9_-]{1,32}$/, s.id);
+    assert.ok(new TextEncoder().encode(s.name).length <= 64, s.name);
+    assert.ok(CAN_BITRATES.includes(s.can.bitrate), `${s.id} bitrate`);
+  }
+});
+
+test('the automatic mapping gives each seed table', () => {
+  for (const def of SEEDS) {
+    const layer = toSignalsLayer(parseDbc(decodeDbcBytes(readFileSync(join(root, def.dbc)))));
+    const got = Object.fromEntries(Object.entries(autoMap(layer).channels).map(([ch, r]) => [ch, `${r.msg}:${r.signal}`]));
+    const expected = Object.fromEntries(Object.entries(def.channels).map(([ch, r]) => [ch, `${r.msg}:${r.signal}`]));
+    assert.deepEqual(got, expected, def.id);
+  }
+});
+
+test('the EMU seed shows oil and fuel pressure in kPa (the DBC has bar)', () => {
+  const mapping = readJson('profiles/emu_black/mapping.json');
+  for (const ch of ['oil_press', 'fuel_press']) assert.deepEqual(mapping.channels[ch].convert, { from: 'bar', to: 'kPa', scale: 100, offset: 0 }, ch);
+  assert.equal(mapping.channels.clt.convert, null);
 });
 
 test('mapping snapshot holds the definition at mapping time', () => {

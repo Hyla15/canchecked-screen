@@ -34,3 +34,4 @@ jobs:
       - run: npm test
       - run: pio test -e native
       - run: pio run -e dash
+      - run: pio run -e sim

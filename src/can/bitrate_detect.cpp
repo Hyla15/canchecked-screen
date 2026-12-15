@@ -37,14 +37,13 @@ Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs, uint32
 }
 
 std::string describe(const Probe& p) {
-    char line[112];
+    char line[160];
     if (!p.started) {
         snprintf(line, sizeof line, "%4lu kbit/s: driver start failed", (unsigned long)(p.bitrate / 1000));
     } else {
-        snprintf(line, sizeof line, "%4lu kbit/s: %lu frames, %lu errors (bit %lu, stuff %lu, form %lu, ack %lu)",
-                 (unsigned long)(p.bitrate / 1000), (unsigned long)p.frames, (unsigned long)p.counters.busErrors,
-                 (unsigned long)p.counters.bitErrors, (unsigned long)p.counters.stuffErrors,
-                 (unsigned long)p.counters.formErrors, (unsigned long)p.counters.ackErrors);
+        snprintf(line, sizeof line, "%4lu kbit/s: %lu frames, %lu errors (%s)", (unsigned long)(p.bitrate / 1000),
+                 (unsigned long)p.frames, (unsigned long)p.counters.busErrors,
+                 dash::busErrorKindsText(p.counters.kinds).c_str());
     }
     return line;
 }

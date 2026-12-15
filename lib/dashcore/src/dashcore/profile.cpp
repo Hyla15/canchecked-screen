@@ -103,6 +103,8 @@ bool deserialize(JsonDocument& doc, const char* json, size_t len, const char* wh
 
 }  // namespace
 
+constexpr const char* kBitrateProblem = "profile.json: the CAN bitrate must be 125000, 250000, 500000 or 1000000";
+
 bool parseProfileMeta(const char* json, size_t len, ProfileMeta& out, std::string& err) {
     JsonDocument doc;
     if (!deserialize(doc, json, len, "profile.json", err)) return false;
@@ -118,6 +120,10 @@ bool parseProfileMeta(const char* json, size_t len, ProfileMeta& out, std::strin
     if (out.name.empty()) out.name = out.id;
     JsonObjectConst can = root["can"];
     out.bitrate = can["bitrate"] | 500000u;
+    if (!can["bitrate"].isNull() && (!can["bitrate"].is<uint32_t>() || !isCanBitrate(out.bitrate))) {
+        err = kBitrateProblem;
+        return false;
+    }
     const char* mode = can["bitrateMode"] | "auto";
     out.autoBitrate = std::strcmp(mode, "fixed") != 0;
     return true;
@@ -156,6 +162,10 @@ bool isProfileFileName(const std::string& name) {
 
 bool updateProfileCan(const std::string& profileJson, uint32_t bitrate, bool autoBitrate,
                       const char* updatedAtIso, std::string& out, std::string& err) {
+    if (!isCanBitrate(bitrate)) {
+        err = kBitrateProblem;
+        return false;
+    }
     JsonDocument doc;
     if (!deserialize(doc, profileJson.data(), profileJson.size(), "profile.json", err)) {
         return false;

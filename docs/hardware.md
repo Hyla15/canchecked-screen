@@ -91,6 +91,12 @@ feeding the rest of the 3V3 rail. Waveshare's product page: "SH1.0 RTC battery h
 | CANH / CANL | ECU CAN H / L | twisted pair |
 
 - Pins are runtime configuration: `pins <tx> <rx>` in the serial console, no rebuild.
+- **GPIO43/44** (the UART connector, `pins 43 44`) work too, and the bench dashboard uses
+  them. One catch: the chip's ROM prints its boot text on GPIO43 at every reset, so at
+  every restart about 20 ms of serial data goes onto the bus as bit errors for the other
+  node. On the bench the simulator went bus-off in one restart of three to ten, and recovered
+  by itself within a second. GPIO17/18 do not have this. (An eFuse can silence the boot
+  text, but burning it cannot be undone: not done.)
 - **Termination:** a CAN bus needs 120 Ω at both ends (≈ 60 Ω measured between CANH and CANL
   with power off). Many SN65HVD230 breakouts have a 120 Ω resistor fitted. Check how the
   ME442 side is terminated before adding or removing one.
@@ -108,14 +114,46 @@ Connect its ground to the same ground as the ECU CAN ground.
 - Default is **normal mode**: the controller ACKs frames in hardware but sends nothing else.
   This is required when the dashboard and the ECU are the only two nodes; without an ACK
   the ECU reports CAN errors.
+- **Listen first:** at every start the dashboard listens only, and switches to normal mode
+  once it has received clean frames (about a second). A wrong bitrate so never disturbs the
+  bus: the dashboard stays listen-only and says so (see below).
+- While listening, the TX pin is not connected to the controller and is held recessive
+  (high), also after the CAN driver stops: in listen-only mode at a wrong bitrate the
+  ESP32-S3 otherwise still drove dominant bits (on the bench: about 220 bit errors per
+  second at the other node).
 - `listen on` switches to listen-only (no ACK, no error frames).
-- **Bitrate auto-detection** (`bitrate auto`, default) tries 500k, 1M and 250k in listen-only
+- **Bit timing:** 20 time quanta per bit, sample point 80 %, SJW 3, at every bitrate
+  (`dash::standardBitTiming`). The ESP-IDF 5.5 default at 125k/250k (sample point 85 %,
+  SJW 1) gave bus errors in about 0.3 % of the frames on the bench; see
+  [simulator.md](simulator.md), "Bus errors".
+- **Bitrate auto-detection** (`bitrate auto`, default) tries 500k, 1M, 250k and 125k in listen-only
   mode and picks the first one with error-free frames. In a two-node setup nobody ACKs during
-  that probe, so detection cannot succeed. The profile's bitrate (500k for the ME442) is then used
-  in normal mode. If that produces only bus errors and no valid frames for a second, the
-  dashboard drops to listen-only to stop disturbing the bus and tells you to set the bitrate
-  with `bitrate <250|500|1000>`. The bitrate is stored in the active profile
+  that probe. The ECU's first frames then end in error frames, but after 16 of them the ECU
+  is error passive: its error flags are recessive from then on, and a listener sees clean
+  frames. On the bench (the simulator with ACK, only the two boards) the detection found
+  250k that way. If it finds nothing, the profile's bitrate (500k for the ME442) is used,
+  listening first as above. If that gives only bus errors and no valid frames for a second,
+  the dashboard stays listen-only and tells you to set the bitrate with
+  `bitrate <125|250|500|1000>`. The bitrate is stored in the active profile
   (`profile.json`, see [profile-schema.md](profile-schema.md)), because it belongs to the ECU.
+
+## Bench simulator
+
+A second board sends an ECU's frames to the dashboard on the bench (see
+[simulator.md](simulator.md)): an "ESP32 Mini" (classic ESP32, CH9102F USB-serial) with a
+Waveshare SN65HVD230 CAN Board. **Never on the car's bus.**
+
+| SN65HVD230 (simulator) | ESP32 Mini | Notes |
+|---|---|---|
+| 3V3 | 3V3 | not 5 V |
+| GND | GND | |
+| CTX / TX | **GPIO21** | default; `pins <tx> <rx>` in the simulator's console |
+| CRX / RX | **GPIO22** | default |
+
+Between the two transceivers: CANH to CANH, CANL to CANL, GND to GND, a short twisted pair.
+With both boards unpowered, about 60 Ω between CANH and CANL (120 Ω at each end). The
+simulator's BOOT button (GPIO0) picks the next scenario; its LED (GPIO2 by default, `led`)
+blinks while it sends.
 
 ## Display notes (AMOLED)
 

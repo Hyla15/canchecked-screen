@@ -36,17 +36,22 @@ public:
     void clear(size_t slot);
     void clearAll();
 
-    // Reader side. Values older than `staleAfterMs` are reported as Stale. A value written
-    // up to kMaxAheadMs after `nowMs` (the writer was quicker than the reader) is fresh.
+    // Reader side. Values older than `staleAfterMs` are reported as Stale; a value that comes
+    // slowly (a temperature 5 times a second, or once) only after three and a half of its own
+    // periods, so one or two lost frames do not blank it, but never later than
+    // kMaxStaleAfterMs. A value written up to kMaxAheadMs after `nowMs` (the writer was
+    // quicker than the reader) is fresh.
     ValueReading read(size_t slot, uint32_t nowMs, uint32_t staleAfterMs) const;
 
     static constexpr uint32_t kMaxAheadMs = 60000;
+    static constexpr uint32_t kMaxStaleAfterMs = 3000;
 
 private:
     struct Slot {
         std::atomic<uint32_t> seq{0};        // odd while a write is in progress
         std::atomic<uint32_t> valueBits{0};  // float stored as bits
         std::atomic<uint32_t> timestampMs{0};
+        std::atomic<uint32_t> periodMs{0};   // about the time between two writes; 0: not known yet
         std::atomic<bool> valid{false};
     };
 

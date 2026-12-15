@@ -185,7 +185,8 @@ export function idText(id, ext) {
 
 /**
  * What autoMap() did, for the page: a headline such as "12 channels mapped · 3 messages not
- * received" and the facts per channel.
+ * received", the facts per channel, and `namesOnly`: why the names alone decided, as a
+ * sentence ('' when CAN data decided).
  */
 export function summarize(result) {
   const notMsgs = new Set(result.notReceived.map((n) => frameKey(n.msg, n.ext)));
@@ -196,6 +197,9 @@ export function summarize(result) {
   return {
     headline: parts.join(' · '),
     live: result.live,
+    namesOnly: result.busMismatch
+      ? 'There is CAN data, but none of it is a message of this DBC. Is it the DBC of the ECU on this bus? The signals were chosen by their names only.'
+      : result.live ? '' : 'There was no CAN data, so the signals were chosen by their names only.',
     implausible: implausible.map((f) => f.channel),
     notReceivedMessages: [...notMsgs],
   };

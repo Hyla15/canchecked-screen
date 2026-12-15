@@ -1,0 +1,159 @@
+VERSION ""
+
+
+NS_ : 
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	CAT_DEF_
+	CAT_
+	FILTER
+	BA_DEF_DEF_
+	EV_DATA_
+	ENVVAR_DATA_
+	SGTYPE_
+	SGTYPE_VAL_
+	BA_DEF_SGTYPE_
+	BA_SGTYPE_
+	SIG_TYPE_REF_
+	VAL_TABLE_
+	SIG_GROUP_
+	SIG_VALTYPE_
+	SIGTYPE_VALTYPE_
+	BO_TX_BU_
+	BA_DEF_REL_
+	BA_REL_
+	BA_DEF_DEF_REL_
+	BU_SG_REL_
+	BU_EV_REL_
+	BU_BO_REL_
+	SG_MUL_VAL_
+
+BS_:
+
+BU_: EMU
+
+
+BO_ 1536 EMU_STREAM_0: 8 EMU
+ SG_ RPM : 0|16@1+ (1,0) [0|16000] "RPM" Vector__XXX
+ SG_ TPS : 16|8@1+ (0.5,0) [0|100] "%" Vector__XXX
+ SG_ IAT : 24|8@1- (1,0) [-40|127] "C" Vector__XXX
+ SG_ MAP : 32|16@1+ (1,0) [0|600] "kPa" Vector__XXX
+ SG_ INJECTOR_PW : 48|16@1+ (0.016129,0) [0|50] "ms" Vector__XXX
+
+BO_ 1537 EMU_STREAM_1: 8 EMU
+ SG_ AIN1 : 0|16@1+ (0.0048828125,0) [0|5] "V" Vector__XXX
+ SG_ AIN2 : 16|16@1+ (0.0048828125,0) [0|5] "V" Vector__XXX
+ SG_ AIN3 : 32|16@1+ (0.0048828125,0) [0|5] "V" Vector__XXX
+ SG_ AIN4 : 48|16@1+ (0.0048828125,0) [0|5] "V" Vector__XXX
+
+BO_ 1538 EMU_STREAM_2: 8 EMU
+ SG_ VSPD : 0|16@1+ (1,0) [0|400] "km/h" Vector__XXX
+ SG_ BARO : 16|8@1+ (1,0) [50|130] "kPa" Vector__XXX
+ SG_ OIL_TEMPERATURE : 24|8@1+ (1,0) [0|160] "C" Vector__XXX
+ SG_ OIL_PRESSURE : 32|8@1+ (0.0625,0) [0|12] "bar" Vector__XXX
+ SG_ FUEL_PRESSURE : 40|8@1+ (0.0625,0) [0|12] "bar" Vector__XXX
+ SG_ CLT : 48|16@1- (1,0) [-40|250] "C" Vector__XXX
+
+BO_ 1539 EMU_STREAM_3: 8 EMU
+ SG_ IGNITION_ANGLE : 0|8@1- (0.5,0) [-60|60] "deg" Vector__XXX
+ SG_ DWELL_TIME : 8|8@1+ (0.05,0) [0|10] "ms" Vector__XXX
+ SG_ LAMBDA : 16|8@1+ (0.0078125,0) [0|2] "lambda" Vector__XXX
+ SG_ LAMBDA_CORRECTION : 24|8@1+ (0.5,0) [75|125] "%" Vector__XXX
+ SG_ EGT1 : 32|16@1+ (1,0) [0|1100] "C" Vector__XXX
+ SG_ EGT2 : 48|16@1+ (1,0) [0|1100] "C" Vector__XXX
+
+BO_ 1540 EMU_STREAM_4: 8 EMU
+ SG_ GEAR : 0|8@1+ (1,0) [0|7] "" Vector__XXX
+ SG_ ECU_TEMPERATURE : 8|8@1- (1,0) [-40|120] "C" Vector__XXX
+ SG_ BATTERY_VOLTAGE : 16|16@1+ (0.027,0) [0|20] "V" Vector__XXX
+ SG_ ERROR_FLAGS : 32|16@1+ (1,0) [0|2047] "" Vector__XXX
+ SG_ FLAGS1 : 48|8@1+ (1,0) [0|255] "" Vector__XXX
+ SG_ ETHANOL_CONTENT : 56|8@1+ (1,0) [0|100] "%" Vector__XXX
+
+BO_ 1541 EMU_STREAM_5: 8 EMU
+ SG_ DBW_POSITION : 0|8@1+ (0.5,0) [0|100] "%" Vector__XXX
+ SG_ DBW_TARGET : 8|8@1+ (0.5,0) [0|100] "%" Vector__XXX
+ SG_ TC_DRPM_RAW : 16|16@1- (1,0) [0|1000] "" Vector__XXX
+ SG_ TC_DRPM : 32|16@1+ (1,0) [0|400] "" Vector__XXX
+ SG_ TC_TORQUE_REDUCTION : 48|8@1+ (1,0) [0|100] "%" Vector__XXX
+ SG_ PIT_LIMITER_TORQUE_REDUCTION : 56|8@1+ (1,0) [0|100] "%" Vector__XXX
+
+BO_ 1542 EMU_STREAM_6: 8 EMU
+ SG_ AIN5 : 0|16@1+ (0.0048828125,0) [0|5] "V" Vector__XXX
+ SG_ AIN6 : 16|16@1+ (0.0048828125,0) [0|5] "V" Vector__XXX
+ SG_ OUTFLAGS1 : 32|8@1+ (1,0) [0|255] "" Vector__XXX
+ SG_ OUTFLAGS2 : 40|8@1+ (1,0) [0|255] "" Vector__XXX
+ SG_ OUTFLAGS3 : 48|8@1+ (1,0) [0|255] "" Vector__XXX
+ SG_ OUTFLAGS4 : 56|8@1+ (1,0) [0|255] "" Vector__XXX
+
+BO_ 1543 EMU_STREAM_7: 8 EMU
+ SG_ BOOST_TARGET : 0|16@1+ (1,0) [0|600] "kPa" Vector__XXX
+ SG_ PWM1_DC : 16|8@1+ (1,0) [0|100] "%" Vector__XXX
+ SG_ DSG_MODE : 24|4@1+ (1,0) [0|15] "" Vector__XXX
+ SG_ LAMBDA_TARGET : 32|8@1+ (0.01,0) [0|2.55] "lambda" Vector__XXX
+ SG_ PWM2_DC : 40|8@1+ (1,0) [0|100] "%" Vector__XXX
+ SG_ FUEL_USED : 48|16@1+ (0.01,0) [0|655.35] "liter" Vector__XXX
+
+
+CM_ "ECUMaster EMU Black CAN stream (the standard log stream, 'Send EMU stream over CAN-Bus'): base ID 0x600 (configurable), 8 frames, little-endian. Default bitrate 1 Mbit/s (500 kbit/s can be set). Written for this project from the table in ECUMaster's EMU Black User Manual, document version 1.4 (09 July 2026), chapter 6 'CAN Stream', ecumaster.com/files/EMU_BLACK/EMU_BLACK_manual.pdf. Not an official ECUMaster file.";
+CM_ SG_ 1540 ERROR_FLAGS "Error flags (1 = active).
+0 - ERR_CLT coolant temperature sensor failed
+1 - ERR_IAT IAT sensor failed
+2 - ERR_MAP MAP sensor failed
+3 - ERR_WBO wideband oxygen sensor failed
+4 - ERR_EGT1 EGT sensor 1 failed
+5 - ERR_EGT2 EGT sensor 2 failed
+6 - ERR_ALARM EGT too high
+7 - KNOCKING knock detected
+8 - FFSENSOR flex fuel sensor failed
+9 - ERR_DBW drive by wire failure
+10 - ERR_FPR fuel pressure relative error";
+CM_ SG_ 1540 FLAGS1 "Status flags (1 = active).
+0 - GEARCUT gear cut active
+1 - ALS ALS active
+2 - LC launch control active
+3 - IDLE idle state
+4 - TABLE SET table set 2 in use
+5 - TC INTERVENTION traction control intervention
+6 - PIT LIMITER pit limiter active
+7 - BRAKE SWITCH brake switch active";
+CM_ SG_ 1542 OUTFLAGS1 "Outputs (1 = on).
+0 - PO1 parametric output 1
+1 - PO2 parametric output 2
+2 - PO3 parametric output 3
+3 - PO4 parametric output 4
+4 - PO5 parametric output 5
+5 - VPO1 virtual output 1
+6 - VPO2 virtual output 2
+7 - VPO3 virtual output 3";
+CM_ SG_ 1542 OUTFLAGS2 "CAN switches (1 = on).
+0 - CANSW1 CAN switch 1
+1 - CANSW2 CAN switch 2
+2 - CANSW3 CAN switch 3
+3 - CANSW4 CAN switch 4
+4 - CANSW5 CAN switch 5
+5 - CANSW6 CAN switch 6
+6 - CANSW7 CAN switch 7
+7 - CANSW8 CAN switch 8";
+CM_ SG_ 1542 OUTFLAGS3 "Switches and map sets (1 = on).
+0 - SW1 switch 1
+1 - SW2 switch 2
+2 - SW3 switch 3
+3 - MUXSW1 MUX switch 1
+4 - MUXSW2 MUX switch 2
+5 - MUXSW3 MUX switch 3
+6 - LC MAP SET launch control parameter set
+7 - ALS MAP SET ALS parameter set";
+CM_ SG_ 1542 OUTFLAGS4 "Actuators (1 = on).
+0 - FPS fuel pump
+1 - CF coolant fan
+2 - ACCLUTCH AC clutch
+3 - ACFAN AC fan
+4 - NITROUS nitrous active
+5 - STARTER_REQ starter request (start/stop strategy)
+6 - BOOST MAP SET boost parameter set";
+CM_ SG_ 1543 DSG_MODE "DSG gearbox mode: 2 P, 3 R, 4 N, 5 D, 6 S, 7 M, 15 fault.";
+VAL_ 1543 DSG_MODE 2 "P" 3 "R" 4 "N" 5 "D" 6 "S" 7 "M" 15 "Fault" ;

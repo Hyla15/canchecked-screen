@@ -12,6 +12,7 @@
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/nav.h"
 #include "dashcore/request_guard.h"
@@ -164,7 +165,13 @@ std::string buildLive(uint32_t now) {
     appendNumber(s, app::status.framesRx.load());
     s += ",\"data\":";
     s += data ? "true" : "false";
-    s += "},\"demo\":";
+    s += ",\"err\":";  // the last minute (or less just after a CAN start): bus errors, frames, seconds
+    appendNumber(s, app::status.minuteErrors.load());
+    s += ",\"fpm\":";
+    appendNumber(s, app::status.minuteFrames.load());
+    s += ",\"win\":";
+    appendNumber(s, app::status.minuteMs.load() / 1000);
+    s += app::safeMode() ? "},\"safe\":true,\"demo\":" : "},\"demo\":";
     s += app::requests.demo.load() ? "true" : "false";
     const std::string upd = online::availableVersion();
     if (!upd.empty()) {

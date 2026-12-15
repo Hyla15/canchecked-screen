@@ -8,6 +8,7 @@
 
 #include <atomic>
 
+#include "dashcore/bus_errors.h"
 #include "dashcore/can_frame.h"
 
 // Receive-only wrapper around the ESP-IDF 5.5 TWAI node driver.
@@ -23,11 +24,10 @@ public:
     struct Counters {
         uint32_t rxFrames = 0;
         uint32_t rxQueueDrops = 0;  // frames lost because the queue was full
-        uint32_t busErrors = 0;     // all error events
-        uint32_t bitErrors = 0;
-        uint32_t stuffErrors = 0;
-        uint32_t formErrors = 0;
-        uint32_t ackErrors = 0;
+        uint32_t busErrors = 0;     // all bus errors since the start
+        // By dash::BusErrorKind, from the controller's error code capture, since the start or
+        // the last clearErrorCodes().
+        uint32_t kinds[dash::kBusErrorKinds] = {};
     };
 
     enum class ErrorState : uint8_t { Active, Warning, Passive, BusOff };
@@ -35,8 +35,13 @@ public:
     explicit CanDriver(size_t queueLength = 256);
     ~CanDriver();
 
-    bool start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly);
-    void stop();
+    // With dash::standardBitTiming(), or `timing` instead (the console's `timing` command).
+    // False: the controller did not start, see lastError().
+    bool start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, const dash::BitTiming* timing = nullptr);
+    // False when the node could not be deleted: it is deleted again by the next start().
+    bool stop();
+    // Why the last start() failed.
+    esp_err_t lastError() const { return lastError_; }
 
     bool running() const { return node_ != nullptr; }
     uint32_t bitrate() const { return bitrate_; }
@@ -47,7 +52,15 @@ public:
 
     Counters counters() const;
     void resetCounters();
-    ErrorState errorState() const { return ErrorState(errorState_.load()); }
+
+    // Every bus error's code (type, direction, where in the frame): see dashcore/bus_errors.h.
+    const dash::ErrorCodeCounts& errorCodes() const { return codes_; }
+    void clearErrorCodes() { codes_.reset(); }
+
+    // The controller's transmit and receive error counters; false when not running.
+    bool errorCounters(uint16_t& tec, uint16_t& rec) const;
+    // Bus-off as the driver reports it; otherwise from TEC and REC (dash::errorLevel).
+    ErrorState errorState() const;
 
     // Starts bus-off recovery (only meaningful in normal mode).
     bool recover();
@@ -60,15 +73,14 @@ private:
 
     QueueHandle_t queue_ = nullptr;
     twai_node_handle_t node_ = nullptr;
+    int txPin_ = -1;
+    esp_err_t lastError_ = ESP_OK;
     uint32_t bitrate_ = 0;
     bool listenOnly_ = false;
 
     std::atomic<uint32_t> rxFrames_{0};
     std::atomic<uint32_t> rxQueueDrops_{0};
     std::atomic<uint32_t> busErrors_{0};
-    std::atomic<uint32_t> bitErrors_{0};
-    std::atomic<uint32_t> stuffErrors_{0};
-    std::atomic<uint32_t> formErrors_{0};
-    std::atomic<uint32_t> ackErrors_{0};
+    dash::ErrorCodeCounts codes_;
     std::atomic<uint8_t> errorState_{uint8_t(ErrorState::Active)};
 };

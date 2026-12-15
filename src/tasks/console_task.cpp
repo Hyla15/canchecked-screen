@@ -7,6 +7,9 @@
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "app/safe_mode.h"
+#include "dashcore/bus_errors.h"
+#include "dashcore/crash_guard.h"
 #include "dashcore/layout.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/nav.h"
@@ -14,6 +17,7 @@
 #include "net/wifi_manager.h"
 #include "storage/profile_store.h"
 #include "tasks.h"
+#include "watchdog.h"
 
 namespace tasks {
 namespace {
@@ -25,6 +29,8 @@ void printHelp() {
         "Commands:\n"
         "  help                         this list\n"
         "  stats                        CAN counters, memory, uptime\n"
+        "  errors [clear]               every CAN bus error by its code / clear the list\n"
+        "  timing <sp permille> <sjw> | default  CAN bit timing until restart (diagnosis)\n"
         "  config                       show device configuration\n"
         "  profile                      active profile, its values and warnings\n"
         "  profile reload               re-read profile and screen config\n"
@@ -47,7 +53,10 @@ void printHelp() {
         "  wifi                         Wi-Fi status, with the access point password\n"
         "  wifi reset                   default access point (MX5-Dash), home network off\n"
         "  wifi scan                    list the networks the dashboard can see\n"
-        "  reboot                       restart the dashboard");
+        "  reboot                       restart the dashboard\n"
+        "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
+        "  test hang <can|display>      test: that task stops; the watchdog restarts the board\n"
+        "  test crash                   test: crash now (3 in a row: safe mode)");
 }
 
 void printStats() {
@@ -66,18 +75,31 @@ void printStats() {
         untracked = app::frameStats.untracked();
         xSemaphoreGive(app::statsMutex);
     }
-    Serial.printf("Uptime:   %.1f s\n", millis() / 1000.0);
+    Serial.printf("Uptime:   %.1f s%s\n", millis() / 1000.0, app::safeMode() ? ", SAFE MODE" : "");
+    if (app::safeMode()) Serial.printf("          %s\n", app::safeModeReason().c_str());
     Serial.printf("CAN:      %s, %lu kbit/s%s, controller %s\n",
                   app::canStateName(app::CanState(app::status.canState.load())),
                   (unsigned long)(app::status.bitrate.load() / 1000),
                   app::status.listenOnly.load() ? " listen-only" : "", es);
+    const uint32_t startFailures = app::status.canStartFailures.load();
+    if (startFailures > 0) Serial.printf("          %lu failed starts of the controller since boot\n", (unsigned long)startFailures);
     Serial.printf("Frames:   %lu received, %lu dropped (RX queue full), %u IDs, %lu untracked\n",
                   (unsigned long)c.rxFrames, (unsigned long)c.rxQueueDrops, unsigned(ids),
                   (unsigned long)untracked);
-    Serial.printf("Errors:   %lu (bit %lu, stuff %lu, form %lu, ack %lu)\n",
-                  (unsigned long)c.busErrors, (unsigned long)c.bitErrors,
-                  (unsigned long)c.stuffErrors, (unsigned long)c.formErrors,
-                  (unsigned long)c.ackErrors);
+    Serial.printf("Errors:   %lu since the CAN start (%s)\n", (unsigned long)c.busErrors,
+                  dash::busErrorKindsText(c.kinds).c_str());
+    dash::MinuteRate::Window minute;
+    minute.frames = app::status.minuteFrames.load();
+    minute.errors = app::status.minuteErrors.load();
+    minute.ms = app::status.minuteMs.load();
+    Serial.printf("          last %lu s: %lu errors, %lu frames (%.3f %% of frames)\n",
+                  (unsigned long)(minute.ms / 1000), (unsigned long)minute.errors,
+                  (unsigned long)minute.frames, minute.percent());
+    const CanDiagnostics diag = canDiagnostics();
+    if (diag.running) {
+        Serial.printf("Bus:      TEC %u, REC %u; %s\n", unsigned(diag.tec), unsigned(diag.rec),
+                      diag.timing.text().c_str());
+    }
     Serial.printf("Log:      %lu lines/frames dropped\n",
                   (unsigned long)app::status.logDrops.load());
     Serial.printf("Memory:   internal %u free (min %u), PSRAM %u free of %u\n",
@@ -89,6 +111,9 @@ void printStats() {
     Serial.printf("Display:  %lu updates, %lu longer than a frame, longest %.1f ms since the last stats\n",
                   (unsigned long)app::status.displayLoops.load(), (unsigned long)app::status.displayOver.load(),
                   maxUs / 1000.0);
+    Serial.printf("Tasks:    longest pause can %lu ms, display %lu ms since the last stats; %lu and %lu ms since boot\n",
+                  (unsigned long)app::status.canBeat.takeWindowMaxMs(), (unsigned long)app::status.displayBeat.takeWindowMaxMs(),
+                  (unsigned long)app::status.canBeat.maxGapMs(), (unsigned long)app::status.displayBeat.maxGapMs());
     const uint32_t bg = app::status.bgBytes.load();
     if (bg > 0) {
         Serial.printf("Backdrop: %lu KB PSRAM, %lu animation steps, %lu times continued in the next update\n",
@@ -229,9 +254,40 @@ void printLayouts() {
     }
 }
 
+// `test ...`: faults on purpose, to see that the dashboard recovers (docs/simulator.md).
+void runTest(const char* what, const char* arg) {
+    const bool can = strcasecmp(arg, "can") == 0;
+    if (strcasecmp(what, "crash") == 0) {
+        Serial.printf("Crashing now (%lu in a row so far; safe mode after %lu).\n", (unsigned long)app::crashesInARow(),
+                      (unsigned long)dash::CrashGuard::kSafeModeAfter);
+        Serial.flush();
+        delay(100);
+        abort();
+    } else if (strcasecmp(what, "hang") == 0 && (can || strcasecmp(arg, "display") == 0)) {
+        watchdog::requestHang(can ? watchdog::Task::Can : watchdog::Task::Display);
+        Serial.printf("The %s task stops for 30 s; the watchdog should restart the dashboard after %lu s.\n",
+                      can ? "CAN" : "display", (unsigned long)(watchdog::kTimeoutMs / 1000));
+    } else if (strcasecmp(what, "canfail") == 0) {
+        const long n = strtol(arg, nullptr, 10);
+        if (n < 1 || n > 100) {
+            Serial.println("Give 1 to 100 starts.");
+            return;
+        }
+        canFailStarts(uint32_t(n));
+        app::requests.canRestart.store(true);
+        Serial.printf("The next %ld CAN starts fail; CAN starts again now.\n", n);
+    } else {
+        Serial.println("Use: test canfail <n>, test hang can|display, test crash");
+    }
+}
+
 // Applies a change to the screen config, saves it and reloads.
 template <typename Fn>
 void changeScreen(Fn fn) {
+    if (app::safeMode()) {  // the screen shown is the standard one, not yours: never save it
+        Serial.println("Safe mode: change the screen on the web page (it edits your stored settings), or restart.");
+        return;
+    }
     dash::ScreenConfig cfg = app::runtime()->screen;
     if (!fn(cfg)) return;
     std::string err;
@@ -253,6 +309,15 @@ void handle(char* line) {
         printHelp();
     } else if (strcasecmp(cmd, "stats") == 0) {
         printStats();
+    } else if (strcasecmp(cmd, "errors") == 0) {
+        if (a1 && strcasecmp(a1, "clear") == 0) {
+            canClearErrorCodes();
+            Serial.println("Error codes cleared.");
+            return;
+        }
+        const std::string codes = canErrorCodesText("  ", 0);
+        Serial.print(codes.empty() ? "No bus errors since the CAN start or 'errors clear'.\n"
+                                   : ("Bus errors by code (count, code, kind, sending or receiving, where):\n" + codes).c_str());
     } else if (strcasecmp(cmd, "config") == 0) {
         config::print(app::getConfig(), Serial);
     } else if (strcasecmp(cmd, "profile") == 0) {
@@ -289,7 +354,7 @@ void handle(char* line) {
             autoRate = true;
         } else {
             const long k = strtol(a1, nullptr, 10);
-            if (k != 250 && k != 500 && k != 1000 && k != 125) {
+            if (k <= 0 || !dash::isCanBitrate(uint32_t(k) * 1000)) {
                 Serial.println("Use 125, 250, 500, 1000 or auto.");
                 return;
             }
@@ -304,6 +369,20 @@ void handle(char* line) {
                       autoRate ? "(auto)" : "(fixed)");
         reportReload(app::reloadRuntime(err), err);
         app::requests.canRestart.store(true);
+    } else if (strcasecmp(cmd, "timing") == 0 && a1) {
+        if (strcasecmp(a1, "default") == 0) {
+            tasks::canSetTiming(0, 0);
+            Serial.println("CAN restarts with the driver's bit timing.");
+            return;
+        }
+        const long sp = strtol(a1, nullptr, 10);
+        const long sjw = a2 ? strtol(a2, nullptr, 10) : 0;
+        if (sp < 500 || sp > 950 || sjw < 1 || sjw > 4) {
+            Serial.println("Use: timing <500-950> <1-4> (sample point in permille, SJW) or timing default");
+            return;
+        }
+        tasks::canSetTiming(uint16_t(sp), uint8_t(sjw));
+        Serial.println("CAN restarts with this bit timing until the next restart; 'stats' shows it.");
     } else if (strcasecmp(cmd, "listen") == 0) {
         bool on;
         if (!parseOnOff(a1, on)) { Serial.println("Use: listen on|off"); return; }
@@ -353,7 +432,9 @@ void handle(char* line) {
             Serial.printf("Use 1..%u.\n", unsigned(pages));
             return;
         }
-        Serial.println(app::showPage(uint8_t(n - 1)) ? "Shown (saved in a moment)." : "Busy, try again.");
+        Serial.println(!app::showPage(uint8_t(n - 1)) ? "Busy, try again."
+                       : app::safeMode()      ? "Shown (safe mode: not saved)."
+                                              : "Shown (saved in a moment).");
     } else if (strcasecmp(cmd, "nav") == 0 && a1) {
         dash::NavAction action;
         if (!dash::navActionFromName(a1, action)) {
@@ -416,6 +497,8 @@ void handle(char* line) {
         printWifi();
     } else if (strcasecmp(cmd, "reboot") == 0) {
         rebootSoon();
+    } else if (strcasecmp(cmd, "test") == 0 && a1) {
+        runTest(a1, a2 ? a2 : "");
     } else {
         Serial.printf("Unknown command '%s'. Type 'help'.\n", cmd);
     }

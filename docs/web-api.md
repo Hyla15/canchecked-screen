@@ -38,15 +38,25 @@ airtime):
 
 ```json
 {"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845,
- "can": {"state": "running", "kbps": 500, "lo": false, "rx": 123456, "data": true},
+ "can": {"state": "running", "kbps": 500, "lo": false, "rx": 123456, "data": true,
+         "err": 2, "fpm": 24300, "win": 60},
  "demo": false, "upd": "0.4.0", "v": [3150, 88, 14.72, null]}
 ```
 
 - `upd`: only present when the dashboard found a newer release online (the page marks the
   Update tab).
+- `safe`: only present (true) in safe mode; the page shows a banner with a restart button
+  and hides it when a save left safe mode.
 
+- `can.state`: `stopped`, `detecting` (finding the bitrate), `running`, `listen-only`,
+  `errors` (errors and no valid frame), `bus-off`, or `failed` (the controller did not start;
+  the dashboard tries again, see the README).
+- `can.err`, `can.fpm`: bus errors and frames received in the last `can.win` seconds (a
+  minute, less just after the CAN start). The Live tab shows them as errors per frame attempt
+  (errors / (frames + errors)), as the console's `stats` does.
 - `v`: one number per catalog slot (`/api/catalog` `values`, same order); `null` means
-  missing or stale (older than 500 ms).
+  missing or stale: older than 500 ms, or than three and a half times the time between its
+  messages when those come slowly (at most 3 s).
 - `gen` changes whenever the running configuration changes (screen saved, page switched,
   profile reloaded); `pg` only when the profile changes, so the value list must be fetched
   again.
@@ -77,7 +87,7 @@ the Live tab keeps running meanwhile.
 |---|---|
 | `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, the plausible range `min`/`max` of a channel, the default gauge scale `gaugeMin`/`gaugeMax`, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
-| `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). |
+| `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). In safe mode the screen shows the standard setup, and `config` is the stored file (a warning says so): saving it leaves safe mode. |
 | `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
 | `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`, `style` `number`, `gauge` or `both`), `status` rect. For a page with its own layout (`custom`): one slot per value item (`name` `item1`…, `item` its index, `kind` `big` or `value`, `rect` as drawn, without `rect` when it is off the screen), and the `status` and `clock` rects when it has them. With the shift lights on: `shiftLights`, the 11 dots left to right (`x`, `y` centre, `r`, `color` `#RRGGBB`). |
 | `GET /api/startup/<name>` | A startup animation as the display plays it: built in (`raccoon`, `cat`, `monkey`) or your own (`custom`; 404 when none was uploaded) (`application/octet-stream`, format "DBA1": see `lib/dashcore/src/dashcore/boot_anim.h`). The Display tab shows it. |
@@ -111,11 +121,12 @@ are in [profile-schema.md](profile-schema.md).
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/profiles` | `active`, `profiles` (`id`, `name`, `active`, `hasDbc`, `fileName`, `version`, `size`, `createdAt`, `updatedAt`, `bitrate`, `autoBitrate`, `problem` when its `profile.json` cannot be read), `fsUsed`, `fsTotal`, `maxFile`, and the loaded profile (below). |
+| `GET /api/profiles` | `active`, `profiles` (`id`, `name`, `active`, `hasDbc`, `fileName`, `version`, `size`, `createdAt`, `updatedAt`, `bitrate`, `autoBitrate`, `problem` when its `profile.json` cannot be read), `builtins` (the profiles built into the firmware: `id`, `name`, `installed` when a profile with that id is in the list), `fsUsed`, `fsTotal`, `maxFile`, and the loaded profile (below). |
 | `GET /api/profiles/file?id=…&name=…` | One file of a profile as stored (`profile.json`, `signals.json`, `mapping.json`, `source.dbc`). |
 | `PUT /api/profiles/file?id=…&name=…` | Body: the file. Stored as `<name>.new` next to the current one; nothing changes yet. At most 4 MB, and 64 KB of the storage stays free. Answer `{ok, size}`. A new id makes a new directory. |
 | `POST /api/profiles/commit` | `{"id": "emu_black", "files": ["source.dbc", "signals.json", "mapping.json", "profile.json"], "activate": true}`: checks the profile as it will be and puts the uploaded files in place, all or nothing. With `activate`, or when it is the active profile, the dashboard loads it at once. Answer `{ok, created, warnings}` and the loaded profile. |
 | `POST /api/profiles/active` | `{"id": "emu_black"}`: switch to that profile. |
+| `POST /api/profiles/builtin` | `{"id": "haltech"}`: puts a built-in profile back in the list, as the firmware has it (staged and committed like an upload); it does not become active. 404 for an id the firmware has no profile for, 409 when a profile with that id is in the list. Answer as the commit. |
 | `DELETE /api/profiles?id=…` | Delete a profile. The active one cannot be deleted. |
 
 Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSeed`,
@@ -127,7 +138,7 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason`; memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `hostname`) and `status`. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |

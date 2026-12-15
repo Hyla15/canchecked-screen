@@ -1,8 +1,30 @@
 #include "can_driver.h"
 
+#include <driver/gpio.h>
 #include <esp_timer.h>
 
 #include <cstring>
+
+#include "twai_diag.h"
+
+namespace {
+
+// The transceiver's TX input held recessive (high) by a plain GPIO instead of the controller.
+// Listen-only mode alone does not keep the bus free: at a wrong bitrate the ESP32-S3's
+// controller still drove dominant bits in it (with REC held at 128 by the driver's errata
+// workaround), some 200 bit errors a second for the simulator on the bench. And a deleted node
+// leaves the pin connected to the controller's output.
+void holdRecessive(int pin) {
+    if (pin < 0) return;
+    gpio_set_level(gpio_num_t(pin), 1);
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << pin;
+    io.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&io);
+    gpio_set_level(gpio_num_t(pin), 1);
+}
+
+}  // namespace
 
 CanDriver::CanDriver(size_t queueLength) {
     queue_ = xQueueCreate(queueLength, sizeof(dash::CanFrame));
@@ -14,11 +36,18 @@ CanDriver::~CanDriver() {
     if (queue_) vQueueDelete(queue_);
 }
 
-bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly) {
-    stop();
+bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, const dash::BitTiming* timing) {
+    if (!stop()) {
+        lastError_ = ESP_ERR_INVALID_STATE;  // the old node still holds the controller
+        holdRecessive(txPin);
+        return false;
+    }
+    txPin_ = txPin;
 
+    // Listening, the controller gets no TX pin at all: nothing it does can reach the bus.
+    if (listenOnly) holdRecessive(txPin);
     twai_onchip_node_config_t cfg = {};
-    cfg.io_cfg.tx = gpio_num_t(txPin);
+    cfg.io_cfg.tx = listenOnly ? GPIO_NUM_NC : gpio_num_t(txPin);
     cfg.io_cfg.rx = gpio_num_t(rxPin);
     cfg.io_cfg.quanta_clk_out = GPIO_NUM_NC;
     cfg.io_cfg.bus_off_indicator = GPIO_NUM_NC;
@@ -29,8 +58,18 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly) {
 
     twai_node_handle_t node = nullptr;
     esp_err_t err = twai_new_node_onchip(&cfg, &node);
+    lastError_ = err;
     if (err != ESP_OK) {
         log_e("twai_new_node_onchip failed: %s", esp_err_to_name(err));
+        holdRecessive(txPin);
+        return false;
+    }
+
+    err = twai_diag::setBitTiming(node, bitrate, timing);
+    if (err != ESP_OK) {
+        lastError_ = err;
+        twai_diag::releaseNode(node);
+        holdRecessive(txPin);
         return false;
     }
 
@@ -42,7 +81,9 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly) {
     if (err == ESP_OK) err = twai_node_enable(node);
     if (err != ESP_OK) {
         log_e("TWAI start failed: %s", esp_err_to_name(err));
-        twai_node_delete(node);
+        lastError_ = err;
+        twai_diag::releaseNode(node);  // enable may have started the controller before it failed
+        holdRecessive(txPin);
         return false;
     }
 
@@ -54,12 +95,12 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly) {
     return true;
 }
 
-void CanDriver::stop() {
-    if (node_ == nullptr) return;
+bool CanDriver::stop() {
     twai_node_handle_t node = node_;
     node_ = nullptr;
-    twai_node_disable(node);
-    twai_node_delete(node);
+    const bool released = twai_diag::releaseNode(node);
+    if (node != nullptr) holdRecessive(txPin_);
+    return released;
 }
 
 bool CanDriver::receive(dash::CanFrame& out, TickType_t timeout) {
@@ -71,10 +112,7 @@ CanDriver::Counters CanDriver::counters() const {
     c.rxFrames = rxFrames_.load();
     c.rxQueueDrops = rxQueueDrops_.load();
     c.busErrors = busErrors_.load();
-    c.bitErrors = bitErrors_.load();
-    c.stuffErrors = stuffErrors_.load();
-    c.formErrors = formErrors_.load();
-    c.ackErrors = ackErrors_.load();
+    codes_.kinds(c.kinds);
     return c;
 }
 
@@ -82,10 +120,27 @@ void CanDriver::resetCounters() {
     rxFrames_ = 0;
     rxQueueDrops_ = 0;
     busErrors_ = 0;
-    bitErrors_ = 0;
-    stuffErrors_ = 0;
-    formErrors_ = 0;
-    ackErrors_ = 0;
+    codes_.reset();
+}
+
+bool CanDriver::errorCounters(uint16_t& tec, uint16_t& rec) const {
+    if (node_ == nullptr) return false;
+    twai_node_status_t st = {};
+    if (twai_node_get_info(node_, &st, nullptr) != ESP_OK) return false;
+    tec = st.tx_error_count;
+    rec = st.rx_error_count;
+    return true;
+}
+
+CanDriver::ErrorState CanDriver::errorState() const {
+    const auto s = ErrorState(errorState_.load());
+    uint16_t tec = 0, rec = 0;
+    if (s == ErrorState::BusOff || !errorCounters(tec, rec)) return s;
+    switch (dash::errorLevel(tec, rec)) {
+        case dash::ErrorLevel::Passive: return ErrorState::Passive;
+        case dash::ErrorLevel::Warning: return ErrorState::Warning;
+        default: return ErrorState::Active;
+    }
 }
 
 bool CanDriver::recover() {
@@ -120,14 +175,11 @@ bool CanDriver::onRxDone(twai_node_handle_t handle, const twai_rx_done_event_dat
     return woken == pdTRUE;
 }
 
-bool CanDriver::onError(twai_node_handle_t, const twai_error_event_data_t* e,
-                                  void* ctx) {
+bool CanDriver::onError(twai_node_handle_t, const twai_error_event_data_t*, void* ctx) {
     auto* self = static_cast<CanDriver*>(ctx);
     self->busErrors_.fetch_add(1, std::memory_order_relaxed);
-    if (e->err_flags.bit_err) self->bitErrors_.fetch_add(1, std::memory_order_relaxed);
-    if (e->err_flags.stuff_err) self->stuffErrors_.fetch_add(1, std::memory_order_relaxed);
-    if (e->err_flags.form_err) self->formErrors_.fetch_add(1, std::memory_order_relaxed);
-    if (e->err_flags.ack_err) self->ackErrors_.fetch_add(1, std::memory_order_relaxed);
+    // The driver's flags leave out CRC errors and where the error was: the register has both.
+    self->codes_.add(twai_diag::lastErrorCode());
     return false;
 }
 

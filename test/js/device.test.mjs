@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
-import { liveFrames, storeProfile } from '../../web/js/profile/device.js';
+import { addBuiltinProfile, liveFrames, storeProfile } from '../../web/js/profile/device.js';
 import { loadSignals } from '../../web/js/model/signals.js';
 
 let requests;  // every fetch and upload, in order: { method, path, body }
@@ -151,4 +151,16 @@ test('loadSignals without signals or mapping gives an empty layer, not an error'
   answers['/api/signals'] = { status: 200, json: { schema: 1, messages: [] } };
   await loadSignals(null);
   assert.deepEqual(requests.map((r) => r.path), ['/api/signals'], 'no profile id: no mapping asked for');
+});
+
+test('addBuiltinProfile asks the dashboard to put a built-in profile back', async () => {
+  answers['/api/profiles/builtin'] = { status: 200, json: { ok: true, created: true, warnings: [] } };
+  const res = await addBuiltinProfile('haltech');
+  assert.equal(res.created, true);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, 'POST');
+  assert.equal(requests[0].path, '/api/profiles/builtin');
+  assert.deepEqual(JSON.parse(requests[0].body), { id: 'haltech' });
+  answers['/api/profiles/builtin'] = { status: 409, json: { ok: false, error: "A profile 'haltech' is in the list already." } };
+  await assert.rejects(addBuiltinProfile('haltech'), /in the list already/);
 });

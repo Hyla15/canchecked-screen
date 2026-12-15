@@ -1,0 +1,92 @@
+#include "twai_diag.h"
+
+#include <atomic>
+
+#include <esp_attr.h>
+#include <hal/twai_hal.h>
+
+namespace twai_diag {
+
+namespace {
+std::atomic<uint8_t> lastCode{dash::kNoErrorCode};
+twai_node_handle_t kept = nullptr;  // a node that could not be deleted (see releaseNode)
+
+esp_err_t deleteNode(twai_node_handle_t node) {
+    esp_err_t err = twai_node_disable(node);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) log_w("twai_node_disable: %s", esp_err_to_name(err));
+    err = twai_node_delete(node);
+    if (err != ESP_OK) log_e("twai_node_delete: %s", esp_err_to_name(err));
+    return err;
+}
+}  // namespace
+
+uint8_t lastErrorCode() { return lastCode.load(std::memory_order_relaxed); }
+
+bool releaseNode(twai_node_handle_t node) {
+    if (kept != nullptr && deleteNode(kept) == ESP_OK) kept = nullptr;
+    if (node != nullptr && deleteNode(node) != ESP_OK) {
+        if (kept == nullptr) {
+            kept = node;
+        } else {
+            log_e("two TWAI nodes could not be deleted; the controller stays taken until a restart");
+        }
+    }
+    return kept == nullptr;
+}
+
+esp_err_t setBitTiming(twai_node_handle_t node, uint32_t bitrate, const dash::BitTiming* timing) {
+    dash::BitTiming standard;
+    if (timing == nullptr) {
+        if (!dash::standardBitTiming(getApbFrequency(), bitrate, standard)) return ESP_OK;
+        timing = &standard;
+    }
+    twai_timing_advanced_config_t t = {};
+    t.brp = timing->brp;
+    t.tseg_1 = timing->tseg1;
+    t.tseg_2 = timing->tseg2;
+    t.sjw = timing->sjw;
+    const esp_err_t err = twai_node_reconfig_timing(node, &t, nullptr);
+    if (err != ESP_OK) log_e("TWAI timing %s refused: %s", timing->text().c_str(), esp_err_to_name(err));
+    return err;
+}
+
+}  // namespace twai_diag
+
+#if CONFIG_TWAI_ISR_IN_IRAM
+#define TWAI_DIAG_ISR_ATTR IRAM_ATTR
+#else
+#define TWAI_DIAG_ISR_ATTR
+#endif
+
+// The driver's interrupt handler starts with twai_hal_get_events(). For a bus error that reads
+// the ECC register, which clears it and re-arms the capture, turns the type into the bit, form,
+// stuff and ACK flags of hal->errors and forgets the rest. This wrapper reads the register
+// first and keeps it, then sets what the HAL would have set from it, because the HAL now reads
+// an empty register. That is, in ESP-IDF 5.5 (hal/twai_hal_v1.c, checked in the disassembly of
+// pioarduino 55.03.313 for both chips):
+// - the flags: bit, form and stuff by the type, ACK for an "other" error in the ACK slot;
+// - classic ESP32 only, errata "RX frame invalid": a receive error in the data field, the CRC
+//   sequence, or an "other" error in the ACK delimiter asks the driver to reset the controller.
+// When the register was still empty (the error came between the two reads) the HAL had the
+// code and set the flags itself; the code is then lost: kNoErrorCode.
+extern "C" uint32_t __real_twai_hal_get_events(twai_hal_context_t* hal);
+
+extern "C" TWAI_DIAG_ISR_ATTR uint32_t __wrap_twai_hal_get_events(twai_hal_context_t* hal) {
+    const uint8_t ecc = uint8_t(TWAI.error_code_capture_reg.val & 0xFF);
+    uint32_t events = __real_twai_hal_get_events(hal);
+    if ((events & TWAI_HAL_EVENT_BUS_ERR) == 0) return events;
+    twai_diag::lastCode.store(ecc, std::memory_order_relaxed);
+    if (ecc == dash::kNoErrorCode) return events;
+    const uint8_t type = ecc >> 6;
+    const uint8_t segment = dash::errorCodeSegment(ecc);
+    hal->errors.bit_err = type == 0;
+    hal->errors.form_err = type == 1;
+    hal->errors.stuff_err = type == 2;
+    hal->errors.ack_err = type == 3 && segment == 0x19;
+#if CONFIG_IDF_TARGET_ESP32 && CONFIG_TWAI_ERRATA_FIX_RX_FRAME_INVALID
+    if (dash::errorCodeWhileReceiving(ecc) && ((segment & 0x1D) == 0x08 || (segment == 0x1B && type == 3))) {
+        events |= TWAI_HAL_EVENT_NEED_PERIPH_RESET;
+    }
+#endif
+    return events;
+}

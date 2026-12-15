@@ -4,16 +4,14 @@
 
 import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../dbc/parser.js';
 import { buildMapping } from './mapping.js';
+import { sha256Hex } from './sha256.js';
 
 export { buildMapping, findSignal, signalSnapshot } from './mapping.js';
 
 export const PROFILE_SCHEMA = 1;
 
-/** @param {Uint8Array} bytes */
-export async function sha256Hex(bytes) {
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
+// The CAN bitrates a profile can have (kCanBitrates in lib/dashcore/src/dashcore/profile.h).
+export const CAN_BITRATES = [125000, 250000, 500000, 1000000];
 
 /**
  * @param {{id: string, name: string, fileName: string, dbcBytes: Uint8Array,
@@ -33,7 +31,7 @@ export async function buildProfile(opts) {
     source: {
       fileName: opts.fileName,
       size: opts.dbcBytes.length,
-      sha256: await sha256Hex(opts.dbcBytes),
+      sha256: sha256Hex(opts.dbcBytes),
       version: dbc.version,
     },
     can: { bitrate: 500000, bitrateMode: 'auto', ...opts.can },

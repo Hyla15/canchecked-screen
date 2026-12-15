@@ -152,13 +152,78 @@ not yet tested there.
   tab in one module per card), with the C++/JS pairs kept on purpose. Measured A/B on the board
   before and after, same script: no difference in how the screen keeps up.
 
-## Next: simulator
+## Simulator
 
-Planned 2026-12-10, see [simulator.md](simulator.md). All five phases of the spec are
-built; the screen and the web interface run on the board. A second ESP32 (classic ESP32
-"ESP32 Mini" with a Waveshare SN65HVD230) sends the frames of the ME442, ECUMaster EMU or
-Haltech DBC, with scenarios and faults, so everything that needs a real CAN bus is tested
-on the bench first and in the car after that.
+Planned 2026-12-10, built 2026-12-11, see [simulator.md](simulator.md). All five phases of
+the spec are built; the screen and the web interface run on the board. A second ESP32
+(classic ESP32 "ESP32 Mini" with a Waveshare SN65HVD230) sends the frames of the ME442,
+ECUMaster EMU or Haltech DBC, with scenarios and faults, so everything that needs a real
+CAN bus is tested on the bench first and in the car after that.
+
+Bench test round, 2026-12-14 and 15 (results in simulator.md, "Bench results"). Decided
+along the way:
+
+- **Bit timing:** 20 quanta, sample point 80 %, SJW 3 at every bitrate on both boards,
+  instead of the ESP-IDF 5.5 default (85 %, SJW 1 at 125k/250k), which gave bus errors in
+  about 0.3 % of the frames. `timing` in the console tries another one until restart.
+- **Listen first:** the dashboard starts every bus in listen-only mode and acknowledges
+  only after clean frames; at a wrong bitrate it stays listening and says so. While it
+  listens the TX pin is off the controller and held recessive, also after a stop.
+- **Bus-off:** a recovery that has not ended after a second restarts the controller (both
+  boards). Warning and error passive come from TEC/REC, because the driver does not report
+  the way back from warning.
+- **Bus errors** are counted by error code on both boards (`errors`, `stats`, `status`, the
+  Live tab), from the controller's error code capture (the driver drops it, so the HAL
+  call is wrapped).
+- **Profiles:** a profile keeps a supported CAN bitrate only (125k, 250k, 500k, 1M). The
+  page computes the DBC's SHA-256 itself: browsers give `crypto.subtle` only to https and
+  localhost, so a DBC upload on the dashboard failed. The automatic mapping knows the
+  names of rusEFI, MaxxECU and Megasquirt DBCs, and units written as "pressure:kPa".
+- **Bench tools:** `tools/bench.py` (with `tools/bench_profile.mjs`) runs the bench test
+  list against both boards; ECUs from local DBCs that cannot be in the repository
+  (`make_sim_ecus.mjs --local`).
+
+## Built-in ECUs and safeguards (asked 2026-12-15)
+
+Asked: the Haltech, EMU and ME442 ready to use on every dashboard, and everything fixed and
+made safer that could be done without the user. Their choices: the built-in profiles appear
+in the list by themselves, the project writes its own EMU DBC, and all four safeguards below.
+
+- **Built-in profiles:** ME442 (default), ECUMaster EMU Black and Haltech. A dashboard gets
+  each one once; a deleted one stays deleted until it is added again on the Profiles tab.
+- **CAN controller that does not start:** tried again, and at most one board restart per 10
+  minutes for it. The simulator once kept a controller the driver had not released (never
+  seen again): a node that cannot be deleted is now kept and deleted again before the next
+  start (`twai_diag::releaseNode`, both boards).
+- **Watchdog** on the CAN and the display task (10 s), and only on those. Arduino's own check
+  on the idle task of core 0 is off: in the stress test an update check next to two busy
+  browsers kept core 0 occupied for more than 10 s, and it restarted a dashboard that worked
+  fine (v0.7.0 and older have that check too, at 5 s). Measured and not chosen: the update
+  task at the lowest priority or on core 1 (checks under load then fail), small TLS buffers in
+  internal memory (no difference).
+- **Safe mode** after three crashes in a row: built-in profile, standard screen, nothing
+  written.
+- **TLS memory in PSRAM:** the lowest free internal memory during an update check went from
+  33 to 77 KB (A/B on the board, three restarts each).
+- **No transmit:** a test fails when dashboard code calls the driver's transmit function.
+- **Slow messages:** a value shows `--` after 500 ms without its message, or after three and
+  a half of its own periods when that is longer (at most 3 s). Haltech sends temperatures 5
+  times a second: in the stress test two lost frames in a row blanked them for a moment.
+
+Decided without the user, the most careful choice each time:
+
+- The EMU profile starts its bitrate detection at 1 Mbit/s, ECUMaster's default, not 500k.
+- The EMU DBC follows ECUMaster's manual where the forum file differs (frame 0x607). The
+  forum file stays as a test fixture only; whether it leaves the repository (it has no
+  license) is the user's choice.
+- Only crashes and watchdogs count for safe mode, not a brownout (starting the engine), and
+  the count starts again after five minutes without one: one minute would miss a setting that
+  crashes the board a little later.
+- In safe mode the console's `layout` and `shift` refuse, because they would save the
+  standard screen over the user's; the web page edits the stored settings.
+- A `builtins.json` that cannot be read counts as "all given", so a deleted profile does not
+  come back by itself.
+- A failed CAN start caused by the wrong bitrate restart shows "CAN fault", like any other.
 
 ## Later
 

@@ -11,6 +11,7 @@
 #include "app/app_state.h"
 #include "app/firmware_info.h"
 #include "app/runtime.h"
+#include "app/safe_mode.h"
 #include "clock/wallclock.h"
 #include "config/device_config.h"
 #include "dashcore/ms_time.h"
@@ -19,6 +20,7 @@
 #include "ota/ota.h"
 #include "storage/profile_store.h"
 #include "tasks/tasks.h"
+#include "tasks/watchdog.h"
 
 // A new firmware from an update confirms itself only once it runs normally (the web server
 // has been up for a while, see ota::confirmIfPending), not as soon as Arduino starts.
@@ -59,7 +61,11 @@ void printBootReport(const DeviceConfig& cfg, bool fsOk) {
 
 void loadProfile(bool fsOk) {
     std::string log;
-    if (fsOk) profiles::ensureSeeded(log);
+    if (app::safeMode()) {
+        log = "safe mode: not checked or changed";
+    } else if (fsOk) {
+        profiles::ensureSeeded(log);
+    }
     if (!log.empty()) Serial.printf("Profiles: %s\n", log.c_str());
     std::string err;
     if (!app::reloadRuntime(err)) Serial.printf("Profile:  NOT loaded: %s\n", err.c_str());
@@ -90,11 +96,13 @@ void setup() {
     app::init(cfg);
     input::init();
     printBootReport(cfg, fsOk);
+    app::beginSafeMode();
     wallclock::begin(cfg);
     loadProfile(fsOk);
     ota::begin();
     online::begin();
 
+    tasks::watchdog::begin();
     tasks::startSerialLog();
     tasks::startCan();
     tasks::startDisplay();

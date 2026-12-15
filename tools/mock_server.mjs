@@ -1,6 +1,6 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
-//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent]
+//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe]
 //
 // (default port 8466) then open http://localhost:8466/. Serves web/ and answers the same API
 // with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -8,7 +8,8 @@
 // settings and a firmware update that "restarts" for a few seconds. The "car" on the bus
 // sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
 // is active, so a profile that does not fit shows it. --silent accepts the WebSocket but
-// never sends on it, as a dashboard whose live messages do not arrive. No dependencies.
+// never sends on it, as a dashboard whose live messages do not arrive. --safe starts in safe
+// mode (after crashes in a row), until a save or a restart. No dependencies.
 
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
@@ -26,6 +27,7 @@ import { ANIMAL_IDS as CRITTERS } from '../web/js/model/critter_frames.js';
 import { ANIMALS, normalizeStartup } from '../web/js/model/startup.js';
 import { MAX_UPLOAD_BYTES, screenOf } from '../web/js/model/startup_upload.js';
 import { autoMap, decodeFromFrame } from '../web/js/profile/automap.js';
+import { CAN_BITRATES } from '../web/js/profile/build.js';
 import { CHANNELS } from '../web/js/profile/channels.js';
 import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js';
 import { bytesToHex, encodeSignal } from './can_encode.mjs';
@@ -64,12 +66,19 @@ const staged = new Map();  // "id/name" -> Buffer
 const index = { active: 'me442', order: [] };
 const PROFILE_FILES = ['profile.json', 'signals.json', 'mapping.json', 'source.dbc'];
 
+// The seed profiles of the firmware (profiles/seeds.json), as a new dashboard has them.
+const SEED_IDS = JSON.parse(await readFile(join(ROOT, 'profiles/seeds.json'), 'utf8')).profiles;
+const seedFiles = new Map();  // id -> Map(file name -> Buffer), the firmware's built-in copies
+
 async function seed() {
-  const files = new Map();
-  for (const f of ['profile.json', 'signals.json', 'mapping.json']) files.set(f, await readFile(join(ROOT, 'profiles/me442', f)));
-  files.set('source.dbc', await readFile(join(ROOT, 'test/fixtures/ME1_4.dbc')));
-  store.set('me442', files);
-  index.order.push('me442');
+  for (const id of SEED_IDS) {
+    const files = new Map();
+    for (const f of PROFILE_FILES) files.set(f, await readFile(join(ROOT, 'profiles', id, f)));
+    seedFiles.set(id, files);
+    store.set(id, new Map(files));
+    index.order.push(id);
+  }
+  index.active = SEED_IDS[0];
 }
 await seed();
 
@@ -89,6 +98,7 @@ function active() {
 }
 
 function profileChanged() {
+  safeMode = false;  // a saved profile change: the stored files are used again
   activeCache = null;
   state.pg++;
   state.gen++;
@@ -113,17 +123,18 @@ function profileWarnings(p) {
 
 const ECUS = {
   me442: 'test/fixtures/ME1_4.dbc',
-  emu: 'test/fixtures/emu_black.dbc',
+  emu: 'test/fixtures/ECUMaster_EMU_Black_CAN_stream.dbc',
   haltech: 'test/fixtures/Haltech_Broadcast_V2.dbc',
 };
 const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
 const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
 const SILENT = args.includes('--silent');
+let safeMode = args.includes('--safe');  // as app::safeMode(): a save or a restart leaves it
 const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(ROOT, ECUS[ECU])))));
 const carMap = autoMap(car).channels;  // which signal of the car carries which channel
 const carChannelOf = new Map(Object.entries(carMap).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
 
-const MOCK_FILES = new Set(['ME1_4.dbc', 'emu_black.dbc', 'Haltech_Broadcast_V2.dbc']);
+const MOCK_FILES = new Set([...Object.values(ECUS).map((p) => p.split('/').pop()), 'emu_black.dbc']);
 
 // Positions on the 466 x 466 round screen (approximate; the dashboard computes the real ones).
 const LAYOUTS = [
@@ -370,7 +381,8 @@ function live() {
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
     up: Math.floor((now - state.started) / 1000),
-    can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false }, demo: state.demo, v: liveValues(now),
+    can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win: Math.min(60, Math.floor((now - state.started) / 1000)) },
+    demo: state.demo, v: liveValues(now), ...(safeMode ? { safe: true } : {}),
     ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
   });
 }
@@ -556,6 +568,10 @@ function profileList() {
   });
 }
 
+function builtinList() {
+  return SEED_IDS.map((id) => ({ id, name: jsonOf(seedFiles.get(id).get('profile.json')).name, installed: store.has(id) }));
+}
+
 // As profiles::commit() on the dashboard: the profile as it will be must load.
 function commitProfile(id, names) {
   for (const n of names) {
@@ -580,6 +596,9 @@ function commitProfile(id, names) {
   if (profile.schema !== 1 || mapping.schema !== 1) throw new Error('The profile cannot be used (unsupported schema).');
   if (profile.id !== id) throw new Error(`This profile.json is for profile '${profile.id}', not '${id}'.`);
   if (Buffer.byteLength(profile.name || '') > 64) throw new Error('The profile name is longer than 64 bytes.');
+  if (profile.can?.bitrate !== undefined && !CAN_BITRATES.includes(profile.can.bitrate)) {
+    throw new Error('The profile cannot be used (profile.json: the CAN bitrate must be 125000, 250000, 500000 or 1000000).');
+  }
   if (!Array.isArray(signals.messages)) throw new Error('The profile cannot be used (signals.json: no messages).');
   for (const n of [...staged.keys()].filter((k) => k.startsWith(`${id}/`))) staged.delete(n);
   store.set(id, files);
@@ -606,9 +625,18 @@ const routes = {
     };
   },
   'GET /api/profiles': () => ({
-    active: index.active, profiles: profileList(), fsUsed: fsUsed(), fsTotal: FS_TOTAL, maxFile: MAX_FILE,
+    active: index.active, profiles: profileList(), builtins: builtinList(), fsUsed: fsUsed(), fsTotal: FS_TOTAL, maxFile: MAX_FILE,
     gen: state.gen, pg: state.pg, loaded: loadedInfo(),
   }),
+  // As profiles::addBuiltin(): the built-in copy, staged and committed like an upload.
+  'POST /api/profiles/builtin': async (req) => {
+    const { id } = await json(req);
+    if (!seedFiles.has(id)) return [404, { ok: false, error: `There is no built-in profile '${id}'.` }];
+    if (store.has(id)) return [409, { ok: false, error: `A profile '${id}' is in the list already.` }];
+    for (const [n, data] of seedFiles.get(id)) staged.set(`${id}/${n}`, data);
+    const result = commitProfile(id, PROFILE_FILES);
+    return { ok: true, ...result, gen: state.gen, pg: state.pg, loaded: loadedInfo() };
+  },
   'POST /api/profiles/active': async (req) => {
     const { id } = await json(req);
     if (!store.has(id)) return [400, { ok: false, error: `There is no profile '${id}'.` }];
@@ -707,6 +735,7 @@ const routes = {
     const cfg = await json(req);
     if (!Array.isArray(cfg.pages) || !cfg.pages.length) return [400, { ok: false, error: 'display.json needs at least one page' }];
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
+    safeMode = false;
     state.screen = { ...state.screen, ...cfg, schema: 1 };
     state.screen.shiftLight = normalizeShiftLight(state.screen.shiftLight);
     state.screen.startup = normalizeStartup(state.screen.startup);
@@ -757,7 +786,11 @@ const routes = {
   },
   'GET /api/info': () => ({
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
-    device: { chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), reset: 'powerOn', heapFree: 214000, heapMin: 188000, psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL },
+    device: {
+      chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
+      psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL, crashesInARow: safeMode ? 3 : 0, safeMode,
+      ...(safeMode ? { safeReason: '3 crashes in a row (the last: a crash)' } : {}),
+    },
     demo: state.demo, wifi: wifiStatus(),
   }),
   'GET /api/wifi': () => ({
@@ -820,7 +853,7 @@ const routes = {
     return { ok: true, version: check.id.version, from, restartInMs: 2000 };
   },
   'POST /api/demo': async (req) => { state.demo = !!(await json(req)).on; return { ok: true }; },
-  'POST /api/restart': () => { state.downUntil = Date.now() + 1000 + 4000; return { ok: true }; },
+  'POST /api/restart': () => { state.downUntil = Date.now() + 1000 + 4000; safeMode = false; return { ok: true }; },
   'GET /api/time': () => timeStatus(),
   'POST /api/time': async (req) => {
     const b = await json(req);

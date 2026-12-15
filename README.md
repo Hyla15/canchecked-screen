@@ -6,13 +6,13 @@ of another ECU and the dashboard maps its signals automatically.
 
 The firmware **never transmits application frames** and controls nothing in the car.
 
-Status: **all phases of the spec are built** (see [docs/roadmap.md](docs/roadmap.md)); the
-screen and the web interface run on the board, and the bench simulator comes next, to test the
-CAN side without the car. The ME442
-profile (built from `ME1_4.dbc`) is built in; more profiles come from DBC files uploaded on
-the Profiles tab. Frames are
-decoded through the active profile's decode table into logical channels. The screen shows
-one of up to 8 pages, each in a layout ("One big + four small" or "Grid"). A phone sets it
+Status: **all phases of the spec are built** (see [docs/roadmap.md](docs/roadmap.md)) and
+tested on the bench, where a simulator board plays the ECU (see
+[docs/simulator.md](docs/simulator.md)); the test in the car is next. Three profiles are built
+in: ME442 (built from `ME1_4.dbc`, the default), ECUMaster EMU Black and Haltech (Elite,
+Nexus); more profiles come from DBC files uploaded on the Profiles tab. Frames are decoded
+through the active profile's decode table into logical channels. The screen shows one of up
+to 8 pages, each in a layout ("One big + four small", "Grid" or your own). A phone sets it
 all up over the dashboard's own Wi-Fi, and installs firmware updates the same way.
 
 See also:
@@ -21,7 +21,7 @@ See also:
 - [docs/profile-schema.md](docs/profile-schema.md): the file formats;
 - [docs/web-api.md](docs/web-api.md): the web interface's API and the update procedure;
 - [docs/roadmap.md](docs/roadmap.md): the phases as agreed;
-- [docs/simulator.md](docs/simulator.md): the plan for the bench simulator (a second ESP32 that sends ECU frames).
+- [docs/simulator.md](docs/simulator.md): the bench simulator, a second ESP32 that sends ECU frames.
 
 ## Web interface
 
@@ -36,7 +36,7 @@ Nothing needs internet: the page is built into the firmware.
 |---|---|
 | **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob, CAN status, demo values. A value that stays outside what its channel can plausibly be is marked: usually a wrong signal or unit in the profile. |
 | **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Each place shows its value as a number, an analog gauge with a needle, or a gauge with the number in it; mix them on one page. Gauges come in five designs (Classic, Sport, Ring, Segments, Vintage), each with its own colours and options, chosen per gauge on your own layout; one look is the default for the rest. The gauge scale is set per value, and its alert limits colour the scale. Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. The value list (on/off, label, unit, decimals, gauge scale, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC); number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click skips it. Background and colours: the colours, and per page a picture or GIF from the phone (darkened if you like) and a pixel-art raccoon, cat or monkey in five sizes that lives between the values and reacts to the car; the values always come first. Screen: brightness, rotation, refresh speed 0–10, pixel shift. Edits stay a draft until Save, also across a reload. |
-| **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
+| **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete; a deleted built-in profile can be added again. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
 | **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
 | **Network** | Optional home network or phone hotspot, for updates from the internet. Settings of the dashboard's own Wi-Fi. |
 | **Update** | With internet: the dashboard finds new releases on GitHub by itself and installs one after two confirmations. Without: install `firmware.bin` from the phone. Both are checked first; a new firmware that does not start properly is rolled back by itself. |
@@ -67,11 +67,13 @@ pio run -e dash                 # build
 pio run -e dash -t upload       # flash over USB-C
 pio device monitor -e dash      # serial console (type "help")
 pio run -e disptest -t upload   # display bring-up test (see docs/hardware.md), then flash dash again
+pio run -e sim -t upload --upload-port COM7   # bench simulator (docs/simulator.md); always name its port
 pio test -e native              # unit tests of lib/dashcore on the host (needs gcc)
 npm test                        # JS tests: DBC parser, decoder, profile, web models (Node 20+, no packages)
 node tools/mock_server.mjs      # the web interface at http://localhost:8466/ without hardware
 node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the bus (also: haltech; --skip=<ids>)
-node tools/make_profile.mjs     # regenerate profiles/me442 from the DBC
+node tools/make_profile.mjs     # regenerate the built-in profiles in profiles/ from their DBCs
+node tools/make_sim_ecus.mjs    # regenerate the simulator's ECU tables (src/sim/generated/) from the DBCs
 node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/
 node tools/make_critters.mjs    # regenerate the background animals in assets/critters/
 ```
@@ -90,6 +92,8 @@ The firmware build embeds `profiles/`, the gzipped `web/`, the startup animation
 Some rules exist twice on purpose: in C++ for the screen and in JS for the web page's previews.
 Tests keep each pair the same:
 - the decoders, against the hand-computed vectors in `test/fixtures/decode_vectors.json`;
+- the encoders (used by the simulator and the mock server), against
+  `test/fixtures/encode_vectors.json`;
 - the gauge designs, against `test/fixtures/gauge_designs.json` (`tools/gauge_trace.mjs`);
 - the animals, against a recorded run in `test/fixtures/critter_trace.json`
   (`tools/critter_trace.mjs`).
@@ -106,7 +110,9 @@ hangs.
 
 | Command | Effect |
 |---|---|
-| `stats` | CAN counters, errors, memory |
+| `stats` | CAN counters, bus errors of the last minute, TEC/REC, bit timing, memory |
+| `errors [clear]` | every CAN bus error by its code (kind, direction, place in the frame) / clear the list |
+| `timing <sp permille> <sjw>\|default` | another CAN bit timing until restart, for diagnosis (default: sample point 80 %, SJW 3) |
 | `log summary` / `log raw` / `log off` | per-ID summary every second (default), every frame, or quiet |
 | `profile` | active profile: values, slots, warnings |
 | `profile reload` / `profile list` / `profile use <id>` | re-read from LittleFS, list, switch |
@@ -125,6 +131,24 @@ hangs.
 | `rotate 0\|90\|180\|270` | turn the picture clockwise (reboots); 90 = USB-C at the bottom |
 | `panel auto\|co5300\|sh8601`, `offset <x> <y>\|auto` | display controller and RAM offset (reboots; auto = detect) |
 | `config`, `reboot` | show configuration, restart |
+| `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
+| `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
+| `test crash` | test: crash now; three in a row start safe mode |
+
+When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
+after 1, 2 and 4 s, then every 10 s. After 30 s it restarts itself once; if CAN still does not
+start after that, the next restart for CAN waits 10 minutes, so it never restarts in a loop. A
+silent bus (ignition off) is not a fault and never restarts anything. The CAN and the display
+task are watched by the task watchdog: a loop that does not come round for 10 s restarts the
+dashboard (measured pauses stay below 1.5 s, in a stress test; `stats` shows them under
+"Tasks"). A busy web server or update check alone never restarts it.
+
+**Safe mode.** After three crashes in a row (a crash or a watchdog; a brownout such as starting
+the engine does not count, five minutes without a crash start the count again) the dashboard
+starts with its built-in profile and the standard screen, writes neither your screen settings
+nor your profiles (the console's `layout` and `shift` refuse) and skips the automatic update
+check. The status line shows "SAFE" and the web page a banner. Your
+settings are all kept: save a change on the web page, or restart, to leave safe mode.
 
 Device settings are in `/config/device.json`, the screen setup in `/config/display.json`,
 Wi-Fi in `/config/wifi.json` and profiles in `/profiles/` on LittleFS. They all survive
@@ -137,7 +161,8 @@ lib/dashcore/   platform-independent core, unit-tested on the host: decoder, pro
                 (streaming signals.json), decode table, value catalog and table, channels,
                 alerts, screen config, layout registry and layouts (layouts/), your own
                 layouts, gauges and their designs, shift lights, page backgrounds and their
-                animals, startup animations, request guard
+                animals, startup animations, request guard; for the simulator the
+                encoder, ECU scenarios and message schedule
 src/app/        shared state; runtime = active profile + screen config, swapped atomically
 src/can/        TWAI driver wrapper (ESP-IDF 5.5 node API), bitrate detection
 src/clock/      the time of day, kept in the board's RTC
@@ -152,15 +177,18 @@ src/web/        HTTP server, WebSocket live data, JSON API, uploads of pictures 
 src/ota/        firmware upload with checks, rollback bookkeeping, updates from GitHub
 src/input/      navigation actions (the web page now, a knob later)
 src/hwtest/     display bring-up test (pio run -e disptest)
+src/sim/        bench simulator firmware (pio run -e sim, a second ESP32); generated/: its
+                ECU tables (tools/make_sim_ecus.mjs)
 web/            the web interface: index.html, css/, js/ (pages/, model/, dbc/, profile/)
 profiles/       seed profiles built into the firmware (generated by tools/make_profile.mjs)
 assets/boot/    the startup animations (generated by tools/make_boot_animals.mjs)
 assets/critters/ the background animals (generated by tools/make_critters.mjs)
-tools/          profile and animation generators, firmware asset embedding, mock server for
-                the web interface, traces that tie the C++ and JS gauges and animals together
+tools/          profile, animation and simulator table generators, firmware asset embedding,
+                mock server for the web interface, traces that tie the C++ and JS gauges and
+                animals together
 partitions/     16 MB layout: 2 × 3 MB OTA slots, ~9.9 MB LittleFS, coredump
 test/           native C++ tests (support/: shared helpers), JS tests (test/js), DBC fixtures,
-                shared decode vectors and traces
+                shared decode and encode vectors and traces
 docs/           the original assignment (spec), roadmap, hardware notes, file formats, web API,
-                simulator plan
+                the simulator's manual
 ```

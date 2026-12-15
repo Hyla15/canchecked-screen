@@ -1,19 +1,19 @@
 // Profiles: the ECU profiles on the dashboard (switch, rename, export, delete), a new profile
 // from a DBC file (mapped automatically, then active at once), a new version of a DBC that
-// keeps the mapping and corrections, importing an exported profile, and the Advanced
-// settings of the active profile (pages/profile_advanced.js).
+// keeps the mapping and corrections, importing an exported profile, putting a built-in
+// profile back, and the Advanced settings of the active profile (pages/profile_advanced.js).
 
 import { api } from '../api.js';
-import { autoMap, idText, summarize } from '../profile/automap.js';
+import { idText, summarize } from '../profile/automap.js';
 import { channelById } from '../profile/channels.js';
 import {
-  activateProfile, deleteProfile, listProfiles, liveFrames, readBytesFile, readJsonFile, storeProfile,
+  activateProfile, addBuiltinProfile, deleteProfile, listProfiles, liveFrames, readBytesFile, readJsonFile, storeProfile,
 } from '../profile/device.js';
 import {
-  checkName, cleanVersion, emptySignals, exportFileName, makeExport, makeId, makeProfileJson, nameFromFile, nowIso, readDbc,
-  readExport, uniqueName,
+  checkName, cleanVersion, emptySignals, exportFileName, makeExport, makeId, makeProfileJson, nameFromFile, newProfileFiles, nowIso,
+  readDbc, readExport, uniqueName,
 } from '../profile/files.js';
-import { buildMapping, emptyMapping, mappedChannels, updateMapping } from '../profile/mapping.js';
+import { emptyMapping, mappedChannels, updateMapping } from '../profile/mapping.js';
 import { ask, askText, fmtBytes, fmtValue, h, replace } from '../ui.js';
 import { createAdvanced } from './profile_advanced.js';
 
@@ -149,15 +149,8 @@ export async function mount(view, ctx) {
     await run('Looking at the CAN bus…', async (progress) => {
       const frames = await liveFrames();
       progress('Mapping the signals…');
-      const auto = autoMap(parsed.signals, { frames });
-      const mapping = buildMapping(parsed.signals, auto.channels, { auto: true });
-      const id = makeId(name, ids());
-      const profile = await makeProfileJson({
-        id, name, source: { fileName: file.name, bytes, version: parsed.dbc.version }, createdAt: nowIso(),
-      });
-      const res = await storeProfile(id, {
-        'source.dbc': bytes, 'signals.json': parsed.signals, 'mapping.json': mapping, 'profile.json': profile,
-      }, { activate: true, onProgress: progress });
+      const { id, auto, mapping, files } = await newProfileFiles({ name, fileName: file.name, bytes, parsed, frames, taken: ids() });
+      const res = await storeProfile(id, files, { activate: true, onProgress: progress });
       let added = [];
       try {
         added = await addToScreen(mapping);
@@ -173,11 +166,7 @@ export async function mount(view, ctx) {
   function newProfileResult(name, auto, res, warnings, added) {
     const sum = summarize(auto);
     const lines = [sum.headline + '.'];
-    if (auto.busMismatch) {
-      lines.push('There is CAN data, but none of it is a message of this DBC. Is it the DBC of the ECU on this bus? The signals were chosen by their names only.');
-    } else if (!auto.live) {
-      lines.push('There was no CAN data, so the signals were chosen by their names only. Check the values on the Live tab with the ignition on.');
-    }
+    if (sum.namesOnly) lines.push(auto.busMismatch ? sum.namesOnly : `${sum.namesOnly} Check the values on the Live tab with the ignition on.`);
     if (added.length) lines.push(`Added to the screen's value list: ${added.map((c) => channelById(c).label).join(', ')}.`);
     lines.push(...loadedLines(res));
     const mappedRows = auto.found.map((f) => {
@@ -357,10 +346,13 @@ export async function mount(view, ctx) {
     });
   }
 
+  const builtinOf = (id) => (st.list.builtins || []).find((b) => b.id === id) || null;
+
   async function remove(p) {
+    const again = builtinOf(p.id) ? ' The built-in version can be added again under "Add a profile", without your corrections.' : '';
     const ok = await ask({
       title: `Delete "${p.name}"?`,
-      body: 'Its DBC, mapping and corrections are removed from the dashboard. This cannot be undone; export the profile first to keep a copy.',
+      body: `Its DBC, mapping and corrections are removed from the dashboard. This cannot be undone; export the profile first to keep a copy.${again}`,
       ok: 'Delete', danger: true,
     });
     if (!ok) return;
@@ -368,6 +360,19 @@ export async function mount(view, ctx) {
       await deleteProfile(p.id);
       st.open = null;
       toast(`"${p.name}" is deleted.`, 'ok');
+      await refreshList();
+    });
+  }
+
+  async function addBuiltin(b) {
+    await run(`Adding "${b.name}"…`, async () => {
+      const res = await addBuiltinProfile(b.id);
+      st.result = {
+        title: `"${b.name}" is in the list`, kind: 'ok',
+        lines: ['The built-in profile is back, as the firmware has it. The dashboard keeps using the profile it has now.', ...loadedLines(res)],
+        lists: [],
+        actions: [{ label: 'Use this profile', primary: true, onclick: () => use(b) }],
+      };
       await refreshList();
     });
   }
@@ -436,13 +441,16 @@ export async function mount(view, ctx) {
 
   function renderAdd() {
     const off = !!st.busy;
+    const missing = ((st.list && st.list.builtins) || []).filter((b) => !b.installed);
     replace(addHost,
       h('h2', null, 'Add a profile'),
       h('p', { class: 'small muted' }, 'Choose the DBC file of your ECU. The page finds the signals for RPM, temperatures, pressures and the like, and the dashboard switches to the new profile. With the ignition on, it also checks which messages are really on the bus.'),
       h('div', { class: 'row' },
         h('button', { class: 'primary', disabled: off, onclick: newFromDbc }, 'Upload a DBC file'),
         h('button', { disabled: off, onclick: importProfile }, 'Import a profile file'),
-        h('button', { class: 'ghost', disabled: off, onclick: newWithoutDbc }, 'Start without a DBC')));
+        h('button', { class: 'ghost', disabled: off, onclick: newWithoutDbc }, 'Start without a DBC')),
+      missing.length ? h('p', { class: 'small muted', style: { marginTop: '12px' } }, 'Built-in profiles that are not in the list:') : null,
+      missing.length ? h('div', { class: 'row' }, missing.map((b) => h('button', { class: 'small', disabled: off, onclick: () => addBuiltin(b) }, `Add ${b.name}`))) : null);
   }
 
   function renderAll() {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "can/can_driver.h"
 
 // FreeRTOS tasks. Priorities: CAN highest, so a slow screen update or serial output can
@@ -28,5 +30,25 @@ void startNet();
 // Thread-safe snapshot of the CAN driver counters (zeros before the CAN task started).
 CanDriver::Counters canCounters();
 CanDriver::ErrorState canErrorState();
+
+// For "stats" and "errors": what the controller reports beyond the counters.
+struct CanDiagnostics {
+    bool running = false;
+    uint16_t tec = 0;  // transmit / receive error counters (error passive from 128)
+    uint16_t rec = 0;
+    dash::BitTiming timing;  // as the driver set the registers
+};
+CanDiagnostics canDiagnostics();
+// The error codes seen since the CAN start or the last canClearErrorCodes(), most frequent
+// first (dash::ErrorCodeCounts::codesText).
+std::string canErrorCodesText(const char* indent, size_t maxLines);
+void canClearErrorCodes();
+// Until the next restart: CAN with 20 quanta, this sample point and SJW (dash::makeBitTiming)
+// instead of the driver's timing; 0 for the driver's again. Restarts CAN.
+void canSetTiming(uint16_t samplePermille, uint8_t sjw);
+// Test hook (console `test canfail <n>`): the next n starts of CAN fail, as when
+// the controller does not start; the CAN task tries again (dash::CanRetry). The count goes on
+// after a restart for CAN, so the restart limit can be seen; a power cycle clears it.
+void canFailStarts(uint32_t n);
 
 }  // namespace tasks

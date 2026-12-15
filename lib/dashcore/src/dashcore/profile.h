@@ -95,6 +95,17 @@ struct ProfileMeta {
     bool autoBitrate = true;
 };
 
+// The CAN bitrates a profile can have: 125, 250, 500 and 1000 kbit/s. The console and the
+// Profiles tab (CAN_BITRATES in web/js/profile/build.js) offer only these.
+constexpr uint32_t kCanBitrates[] = {125000, 250000, 500000, 1000000};
+constexpr bool isCanBitrate(uint32_t bitrate) {
+    for (uint32_t b : kCanBitrates) {
+        if (b == bitrate) return true;
+    }
+    return false;
+}
+
+// Fails for a bitrate that is not one of kCanBitrates.
 bool parseProfileMeta(const char* json, size_t len, ProfileMeta& out, std::string& err);
 
 // What the profile list shows of a profile.json.
@@ -118,7 +129,8 @@ bool isProfileFileName(const std::string& name);
 
 constexpr size_t kMaxProfileNameBytes = 64;
 
-// Returns profile.json with new CAN settings and updatedAt; other fields are kept.
+// Returns profile.json with new CAN settings and updatedAt; other fields are kept. Fails for
+// a bitrate that is not one of kCanBitrates.
 bool updateProfileCan(const std::string& profileJson, uint32_t bitrate, bool autoBitrate,
                       const char* updatedAtIso, std::string& out, std::string& err);
 

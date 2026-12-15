@@ -10,6 +10,7 @@
 #include "config/device_config.h"
 #include "dashcore/can_frame.h"
 #include "dashcore/frame_stats.h"
+#include "dashcore/heartbeat.h"
 #include "dashcore/value_table.h"
 
 // State shared between the FreeRTOS tasks. Ownership rules:
@@ -23,10 +24,12 @@ namespace app {
 // profile (see app/runtime.h and dash::ValueCatalog).
 constexpr size_t kSlotCount = 64;
 
-// How long a value stays valid without a new frame before the screen shows "--".
+// How long a value stays valid without a new frame before the screen shows "--" (a slow
+// message gets more: dash::ValueTable::read).
 constexpr uint32_t kStaleAfterMs = 500;
 
-enum class CanState : uint8_t { Stopped, Detecting, Running, ListenOnly, Errors, BusOff };
+// Failed: the controller did not start; the CAN task tries again (dash::CanRetry).
+enum class CanState : uint8_t { Stopped, Detecting, Running, ListenOnly, Errors, BusOff, Failed };
 enum class LogMode : uint8_t { Off, Summary, Raw };
 
 struct Status {
@@ -36,12 +39,22 @@ struct Status {
     std::atomic<uint32_t> lastFrameMs{0};
     std::atomic<bool> anyFrame{false};
     std::atomic<uint32_t> framesRx{0};
+    std::atomic<uint32_t> canStartFailures{0};  // since the board started
+    // The last minute on the bus (dashcore MinuteRate, kept by the CAN task): frames received,
+    // bus errors, and how long the window is (up to 60 s, less just after a CAN start).
+    std::atomic<uint32_t> minuteFrames{0};
+    std::atomic<uint32_t> minuteErrors{0};
+    std::atomic<uint32_t> minuteMs{0};
     std::atomic<uint32_t> logDrops{0};
     // The display task, for "stats": how long its updates take and how the page background
     // keeps up (the values come first; the animation waits when the time is used up).
     std::atomic<uint32_t> displayLoops{0};
     std::atomic<uint32_t> displayOver{0};   // updates longer than one frame (33 ms)
     std::atomic<uint32_t> displayMaxUs{0};  // longest update since the last "stats"
+    // The loops of the CAN and the display task: their longest pauses (`stats`), the measure
+    // for the task watchdog.
+    dash::Heartbeat canBeat;
+    dash::Heartbeat displayBeat;
     std::atomic<uint32_t> bgBytes{0};       // PSRAM of the page background (0: a plain colour)
     std::atomic<uint32_t> bgSteps{0};       // animation steps (GIF frames, animal moves) shown
     std::atomic<uint32_t> bgBehind{0};      // updates that left part of a step for the next one

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "app/app_state.h"
+#include "app/safe_mode.h"
 #include "clock/wallclock.h"
 #include "dashcore/channels.h"
 #include "dashcore/clock_util.h"
@@ -734,12 +735,21 @@ void LayoutEngine::updateStatus(uint32_t nowMs, bool force) {
                 strlcpy(text, "CAN bus-off", sizeof text);
                 dot = kRed;
                 break;
+            case app::CanState::Failed:
+                strlcpy(text, "CAN fault", sizeof text);
+                dot = kRed;
+                break;
             case app::CanState::Stopped:
             default:
                 strlcpy(text, "CAN off", sizeof text);
                 dot = kRed;
                 break;
         }
+    }
+    if (app::safeMode()) {  // the standard screen and the built-in profile: say why
+        char safe[sizeof text + 8];  // "SAFE " and the text; cut to `text` below
+        snprintf(safe, sizeof safe, "SAFE %s", text);
+        strlcpy(text, safe, sizeof text);
     }
     if (statusGroup_ == nullptr) {
         status_.update(text, dot, statusText_, force);

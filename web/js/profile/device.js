@@ -43,6 +43,11 @@ export function activateProfile(id) {
   return api('POST', '/api/profiles/active', { id }, { timeout: 30000 });
 }
 
+/** Puts a built-in profile (GET /api/profiles `builtins`) back in the list; not activated. */
+export function addBuiltinProfile(id) {
+  return api('POST', '/api/profiles/builtin', { id }, { timeout: 30000 });
+}
+
 export function deleteProfile(id) {
   return api('DELETE', `/api/profiles?id=${encodeURIComponent(id)}`);
 }

@@ -11,7 +11,6 @@ namespace web {
 namespace {
 
 constexpr int kMaxRecvTimeouts = 6;        // x recv_wait_timeout (5 s)
-constexpr size_t kSpareBytes = 64 * 1024;  // kept free on LittleFS for settings and journals
 constexpr size_t kSendChunk = 4096;
 
 }  // namespace
@@ -143,11 +142,8 @@ bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge, size_t
         sendError(req, "413 Payload Too Large", tooLarge);
         return false;
     }
-    const size_t free = storage::freeBytes();
-    if (len + kSpareBytes > free + replaced) {
-        sendError(req, "507 Insufficient Storage",
-                  "Not enough room on the dashboard (" + std::to_string(free / 1024) +
-                      " KB free). Delete a background or a profile you no longer use.");
+    if (len + storage::kSpareBytes > storage::freeBytes() + replaced) {
+        sendError(req, "507 Insufficient Storage", storage::noRoomMessage());
         return false;
     }
     return true;

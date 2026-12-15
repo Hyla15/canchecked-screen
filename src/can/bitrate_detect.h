@@ -15,8 +15,9 @@
 // configured bitrate in normal mode (see can_task.cpp), guarded by an error watchdog.
 namespace bitrate {
 
-constexpr size_t kMaxProbes = 4;
-constexpr uint32_t kCandidates[] = {500000, 1000000, 250000};
+// The usual ECU bitrates, most common first; 125k last (older or slow buses).
+constexpr uint32_t kCandidates[] = {500000, 1000000, 250000, 125000};
+constexpr size_t kMaxProbes = sizeof(kCandidates) / sizeof(kCandidates[0]);
 
 struct Probe {
     uint32_t bitrate = 0;

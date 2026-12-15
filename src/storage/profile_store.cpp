@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "dashcore/profile.h"
+#include "dashcore/seed_record.h"
 #include "fs_util.h"
 #include "generated/seed_profiles.h"
 
@@ -16,6 +17,7 @@ namespace {
 constexpr int kIndexSchema = 1;
 constexpr const char* kRoot = "/profiles";
 constexpr const char* kIndexPath = "/profiles/index.json";
+constexpr const char* kBuiltinsPath = "/profiles/builtins.json";  // dash::parseSeedRecord
 constexpr const char* kJournal = "commit.json";
 constexpr const char* kStagedSuffix = ".new";
 constexpr size_t kCheckCapacity = 64;  // value slots when checking a profile (as app::kSlotCount)
@@ -135,6 +137,33 @@ std::string seedName(const seed::Profile& p) {
     }
     return p.id;
 }
+
+std::vector<std::string> seedIds() {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < seed::kProfileCount; ++i) out.push_back(seed::kProfiles[i].id);
+    return out;
+}
+
+// The built-in profiles this dashboard was given. A record that is there but cannot be read
+// counts as all of them: a profile the user deleted must not come back by itself.
+std::vector<std::string> readOffered() {
+    std::string text;
+    std::vector<std::string> offered;
+    if (storage::readFile(kBuiltinsPath, text) && !dash::parseSeedRecord(text, offered)) return seedIds();
+    return offered;
+}
+
+bool writeOffered(const std::vector<std::string>& offered) {
+    return storage::writeFileAtomic(kBuiltinsPath, dash::serializeSeedRecord(offered));
+}
+
+size_t seedBytes(const seed::Profile& p) {
+    size_t n = 0;
+    for (size_t i = 0; i < p.fileCount; ++i) n += p.files[i].size;
+    return n;
+}
+
+bool roomFor(const seed::Profile& p) { return seedBytes(p) + storage::kSpareBytes <= storage::freeBytes(); }
 
 bool build(const char* profileJson, size_t profileLen, const char* mappingJson, size_t mappingLen,
            dash::ByteSource& signals, const std::vector<dash::ValueSource>& extra,
@@ -311,6 +340,50 @@ void recover(Index& idx, std::string& log) {
     for (const std::string& j : journals) LittleFS.remove(j.c_str());
 }
 
+// Adds the seeds this firmware has and the dashboard has never been given (see
+// dash::planSeeds): their files first, then the index, then the record. A power loss in
+// between leaves a directory that is not in the index (recover() removes it and the next start
+// adds the seed again) or a listed seed that is not recorded yet (recorded the next time).
+void addNewSeeds(Index& idx, std::string& log) {
+    std::vector<std::string> listed;
+    for (const IndexEntry& e : idx.profiles) listed.push_back(e.id);
+    std::vector<std::string> offered = readOffered();
+    const std::vector<dash::SeedStep> steps = dash::planSeeds(seedIds(), listed, offered);
+    if (steps.empty()) return;
+
+    std::vector<std::string> done;
+    std::string added;
+    for (const dash::SeedStep& step : steps) {
+        const seed::Profile* p = findSeed(step.id);
+        if (step.write && p != nullptr && !roomFor(*p)) {
+            // Recorded, so it is not tried at every start; the Profiles tab can add it.
+            log += "; built-in profile '" + step.id + "' not added: not enough room";
+            done.push_back(step.id);
+            continue;
+        }
+        if (step.write) {
+            std::string err;
+            if (p == nullptr || !writeSeed(*p, err)) {
+                log += "; built-in profile '" + step.id + "' not added: " + err;
+                storage::removeDir(dirOf(step.id).c_str());
+                continue;  // tried again at the next start
+            }
+            upsertIndex(idx, step.id, seedName(*p));
+            added += (added.empty() ? "" : ", ") + step.id;
+        }
+        done.push_back(step.id);
+    }
+    if (!added.empty()) {
+        if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+            log += "; cannot write index.json, built-in profiles not added";
+            return;  // their directories go at the next start, and they are added again
+        }
+        log += "; added built-in profiles: " + added;
+    }
+    offered.insert(offered.end(), done.begin(), done.end());
+    if (!writeOffered(offered)) log += "; cannot write builtins.json";
+}
+
 }  // namespace
 
 bool ensureSeeded(std::string& log) {
@@ -319,22 +392,24 @@ bool ensureSeeded(std::string& log) {
             log = "cannot create /profiles";
             return false;
         }
-        Index idx;
-        idx.active = seed::kDefaultProfile;
-        for (size_t i = 0; i < seed::kProfileCount; ++i) {
-            const seed::Profile& p = seed::kProfiles[i];
-            std::string err;
-            if (!writeSeed(p, err)) {
-                log = err;
-                return false;
-            }
-            idx.profiles.push_back({p.id, seedName(p)});
+        // The default profile first; the other seeds are added as for a dashboard that has
+        // profiles already, so a seed that does not fit does not stop the start.
+        const seed::Profile& first = seed::kProfiles[0];
+        std::string err;
+        if (!writeSeed(first, err)) {
+            log = err;
+            return false;
         }
+        Index idx;
+        idx.active = first.id;
+        idx.profiles.push_back({first.id, seedName(first)});
         if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
             log = "cannot write index.json";
             return false;
         }
-        log = std::string("seed profiles written, active: ") + idx.active;
+        LittleFS.remove(kBuiltinsPath);  // a record without an index is from another life
+        log = std::string("seed profile written, active: ") + idx.active;
+        addNewSeeds(idx, log);
         return true;
     }
 
@@ -354,6 +429,7 @@ bool ensureSeeded(std::string& log) {
     // Migrations from older schema versions go here (none yet: schema 1 is the first).
     log = "active profile: " + idx.active;
     recover(idx, log);
+    addNewSeeds(idx, log);
     return true;
 }
 
@@ -389,12 +465,14 @@ bool setActive(const std::string& id, std::string& err) {
 }
 
 bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
-                dash::ProfileRuntime& out, LoadResult& result, std::string& err) {
+                dash::ProfileRuntime& out, LoadResult& result, std::string& err, bool builtInOnly) {
     result = LoadResult{};
     Index idx;
     std::string problem;
     if (readIndex(idx, problem)) {
-        if (!validId(idx.active)) {
+        if (builtInOnly) {
+            problem = "Safe mode: the stored profile is not used.";
+        } else if (!validId(idx.active)) {
             problem = "The profile list names no valid active profile.";
         } else {
             std::string profileJson;
@@ -546,6 +624,51 @@ bool remove(const std::string& id, std::string& err) {
         err = "Not all files of '" + id + "' could be removed; they go at the next start.";
         return false;
     }
+    return true;
+}
+
+bool builtins(std::vector<Builtin>& out, std::string& err) {
+    out.clear();
+    Index idx;
+    if (!readIndex(idx, err)) return false;
+    for (size_t i = 0; i < seed::kProfileCount; ++i) {
+        const seed::Profile& p = seed::kProfiles[i];
+        out.push_back({p.id, seedName(p), inIndex(idx, p.id)});
+    }
+    return true;
+}
+
+bool addBuiltin(const std::string& id, CommitResult& result, std::string& err) {
+    const seed::Profile* p = findSeed(id);
+    if (p == nullptr) {
+        err = "There is no built-in profile '" + id + "'.";
+        return false;
+    }
+    Index idx;
+    if (!readIndex(idx, err)) return false;
+    if (inIndex(idx, id)) {
+        err = "A profile '" + id + "' is in the list already.";
+        return false;
+    }
+    if (!roomFor(*p)) {
+        err = storage::noRoomMessage();
+        return false;
+    }
+    if (!prepareStaging(id, err)) return false;
+    std::vector<std::string> files;
+    for (size_t i = 0; i < p->fileCount; ++i) {
+        const seed::File& f = p->files[i];
+        if (!storage::writeFileAtomic(stagedPath(id, f.name).c_str(), f.data, f.size)) {
+            discardStaged(id, {});
+            err = "The dashboard's storage is full.";
+            return false;
+        }
+        files.push_back(f.name);
+    }
+    if (!commit(id, files, result, err)) return false;
+    std::vector<std::string> offered = readOffered();
+    offered.push_back(id);
+    writeOffered(offered);  // it is in the index now; a missing record entry changes nothing
     return true;
 }
 
