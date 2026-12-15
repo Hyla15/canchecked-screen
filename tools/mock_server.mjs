@@ -488,17 +488,16 @@ function isApiContentType(header) {
 }
 
 // An uploaded animation (startup picture, page background), checked as the firmware does
-// (src/web/animation_upload.cpp); `store(data)` keeps it. `what` names it in the messages,
-// `replaced` is the file it replaces (its room is free again).
-async function receiveAnimation(req, what, replaced, store) {
+// (src/web/animation_upload.cpp); `store(data)` keeps it. `what` names it in the messages.
+async function receiveAnimation(req, what, store) {
   let data;
   try {
     data = await body(req, MAX_UPLOAD_BYTES);
   } catch (e) {
-    return [413, { ok: false, error: `The ${what} is larger than 1 MB, too large for the dashboard.` }];
+    return [413, { ok: false, error: `The ${what} is larger than ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB, too large for the dashboard.` }];
   }
   if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
-  const free = backgroundRoom() + (replaced ? replaced.length : 0);
+  const free = backgroundRoom();
   if (data.length + 65536 > free) {
     return [507, { ok: false, error: noRoom(free) }];
   }
@@ -698,7 +697,7 @@ const routes = {
   'GET /api/startup/custom': () => (state.startupCustom
     ? { raw: state.startupCustom, type: 'application/octet-stream' }
     : [404, { ok: false, error: 'No picture has been uploaded.' }]),
-  'PUT /api/startup/custom': (req) => receiveAnimation(req, 'animation', state.startupCustom, (data) => {
+  'PUT /api/startup/custom': (req) => receiveAnimation(req, 'animation', (data) => {
     state.startupCustom = data;
   }),
   'DELETE /api/startup/custom': () => {
@@ -721,7 +720,7 @@ const routes = {
       ? { raw: state.backgrounds.get(id), type: 'application/octet-stream' }
       : [404, { ok: false, error: 'No picture has been uploaded here.' }])],
     [`PUT /api/background/${id}`, async (req) => {
-      const answer = await receiveAnimation(req, 'picture', state.backgrounds.get(id), (data) => state.backgrounds.set(id, data));
+      const answer = await receiveAnimation(req, 'picture', (data) => state.backgrounds.set(id, data));
       return answer.ok ? { ...answer, id } : answer;
     }],
     [`DELETE /api/background/${id}`, () => {

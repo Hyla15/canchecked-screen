@@ -492,11 +492,13 @@ tried.
     `web/js/model/critters.js`; the sprites are built into the firmware
     (`assets/critters/<animal>.anim`, made by `tools/make_critters.mjs`).
 - **Files:** DBA1 animations as for the startup screen (`/config/startup.anim`): at most
-  1 MB each, at most the screen size, at most 255 frames, all equally long, 256 colours.
+  2 MB each, at most the screen size, at most 255 frames, all equally long, 256 colours.
   The Display tab converts a picture (one frame) or a GIF (at most 20 s, then it loops)
   in the browser, as for the startup screen: whole, larger or filling the screen, less
-  sharp (2, 3 or 4 screen pixels per pixel) when it would be over 1 MB. On the screen it is
-  enlarged by whole pixels and centred.
+  sharp (2, 3 or 4 screen pixels per pixel) when it would be over 2 MB, and then with one in
+  2, 4 or 8 frames, each shown that much longer. On the screen it is enlarged by whole pixels
+  and centred. A GIF file is packed tighter than this format (the dashboard has to unpack it
+  quickly), so a GIF of a few hundred KB can reach the limit.
 - **Drawing:** one full-screen buffer in PSRAM (466 × 466 × 2 = 425 KB) holds the
   background, plus a strip of 48 rows to send it. Everything that used the background
   colour draws its piece of the buffer: numbers, gauges (their cached dial includes it),
@@ -593,7 +595,8 @@ If the file is missing, the defaults apply.
     (`web/js/model/startup_upload.js`, `gif.js`): placed on the screen (whole picture inside
     the circle, larger, or filling the screen; the rest black), at most 256 colours, every
     frame equally long (the usual delay of the GIF). It tries one screen pixel per pixel
-    first and, when the file would be over 1 MB, 2, 3 or 4. The result is uploaded with
+    first and, when the file would be over 2 MB, 2, 3 or 4, and then one in 2, 4 or 8
+    frames. The result is uploaded with
     `PUT /api/startup/custom` and kept in `/config/startup.anim` (through updates). The
     dashboard checks every frame and that it fits the screen before it stores it. Without a
     stored picture `"custom"` starts without an animation. A still picture is drawn once.

@@ -141,7 +141,7 @@ bool receiveAll(httpd_req_t* req, uint8_t* buf, size_t len) {
     return true;
 }
 
-bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge, size_t replaced) {
+bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge) {
     const size_t len = req->content_len;
     if (len == 0) {
         sendError(req, "400 Bad Request", "The file is empty.");
@@ -151,7 +151,7 @@ bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge, size_t
         sendError(req, "413 Payload Too Large", tooLarge);
         return false;
     }
-    if (len + storage::kSpareBytes > storage::freeBytes() + replaced) {
+    if (len + storage::kSpareBytes > storage::freeBytes()) {
         sendError(req, "507 Insufficient Storage", storage::noRoomMessage());
         return false;
     }

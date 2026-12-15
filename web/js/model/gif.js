@@ -5,12 +5,14 @@
 
 export const MAX_GIF_SIDE = 4096;
 export const MAX_GIF_FRAMES = 1000;
-export const MAX_GIF_PIXELS = 64e6;  // all frames together: about 256 MB of RGBA at most
+export const MAX_GIF_PIXELS = 64e6;  // all frames kept together: about 256 MB of RGBA at most
 
-// bytes: the file. Returns { width, height, frames: [{ rgba, delayMs }] }, where rgba is a
-// Uint8ClampedArray of width * height * 4 (alpha 0 where nothing was drawn). Stops once the
-// frames so far last `maxMs`. Throws on a file that is not a GIF, is broken or is too large.
-export function decodeGif(bytes, { maxMs = Infinity } = {}) {
+// bytes: the file. Returns { width, height, frames: [{ rgba, delayMs }], every }, where rgba is a
+// Uint8ClampedArray of width * height * 4 (alpha 0 where nothing was drawn). A GIF with more
+// pixels than `maxPixels` keeps one in `every` frames (1: all), each shown that much longer.
+// Stops once the frames so far last `maxMs`. Throws on a file that is not a GIF, is broken or
+// is too large.
+export function decodeGif(bytes, { maxMs = Infinity, maxPixels = MAX_GIF_PIXELS } = {}) {
   const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let at = 0;
   const need = (n) => {
@@ -65,7 +67,10 @@ export function decodeGif(bytes, { maxMs = Infinity } = {}) {
   const globalTable = flags & 0x80 ? table(2 << (flags & 7)) : null;
 
   const canvas = new Uint8ClampedArray(width * height * 4);
-  const frames = [];
+  const maxFrames = Math.max(1, Math.min(MAX_GIF_FRAMES, Math.floor(maxPixels / (width * height))));
+  let frames = [];
+  let every = 1;
+  let count = 0;  // frames read
   let control = { disposal: 0, delay: 0, transparent: -1 };
   let dispose = null;  // what to do before the next frame
   let lasts = 0;       // ms, the frames so far
@@ -126,17 +131,26 @@ export function decodeGif(bytes, { maxMs = Infinity } = {}) {
       }
     }
     // As browsers do: a delay under 20 ms plays as 100 ms.
-    frames.push({ rgba: canvas.slice(), delayMs: control.delay >= 2 ? control.delay * 10 : 100 });
-    if (frames.length > MAX_GIF_FRAMES || frames.length * width * height > MAX_GIF_PIXELS) {
-      throw new Error('The GIF is too large: use a smaller or shorter one.');
+    const delayMs = control.delay >= 2 ? control.delay * 10 : 100;
+    if (count++ % every === 0) frames.push({ rgba: canvas.slice(), delayMs });
+    else frames[frames.length - 1].delayMs += delayMs;
+    if (frames.length > maxFrames) {
+      frames = thinned(frames);
+      every *= 2;
     }
     control = { disposal: 0, delay: 0, transparent: -1 };
-    lasts += frames[frames.length - 1].delayMs;
+    lasts += delayMs;
     if (lasts >= maxMs) break;  // the rest would never be shown
     if (at >= data.length) break;  // a missing trailer is common and harmless
   }
   if (!frames.length) throw new Error('The GIF has no pictures.');
-  return { width, height, frames };
+  return { width, height, frames, every };
+}
+
+// Every second frame, which also stands in for the one after it.
+function thinned(frames) {
+  return frames.filter((_, i) => i % 2 === 0)
+    .map((f, i) => ({ ...f, delayMs: f.delayMs + (frames[2 * i + 1]?.delayMs ?? 0) }));
 }
 
 // Row r of an interlaced image is drawn at y = rows[r].

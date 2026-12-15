@@ -46,8 +46,9 @@ esp_err_t sendBrokenUpload(httpd_req_t* req);
 bool receiveAll(httpd_req_t* req, uint8_t* buf, size_t len);
 
 // Before an upload of req->content_len bytes is stored on LittleFS: not empty, at most
-// `maxBytes` (else 413 with `tooLarge`), and room left for it beside the settings, counting
-// the `replaced` bytes of the file it overwrites. On failure an error response has been sent.
-bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge, size_t replaced = 0);
+// `maxBytes` (else 413 with `tooLarge`), and room left for it beside the settings and the file
+// it replaces (which stays until the new one is complete). On failure an error response has
+// been sent.
+bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge);
 
 }  // namespace web

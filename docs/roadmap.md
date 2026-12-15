@@ -113,7 +113,7 @@ not yet tested there.
   spinning on a turntable while the dashboard starts, 1–5 s, or off (Display tab). A knob
   click skips it; after a crash or brownout it is left out. Built in (about 50 KB of flash
   each), so every update brings them along. Or your own picture or GIF: converted on the
-  phone (placed on the round screen, 256 colours, as sharp as fits in 1 MB) and kept on the
+  phone (placed on the round screen, 256 colours, as sharp as fits in 2 MB) and kept on the
   dashboard.
 
 ## Gauge designs and page backgrounds (asked 2026-12-12)
@@ -127,7 +127,7 @@ not yet tested there.
   colours.
 - **Page backgrounds** (Display tab, "Background and colours"): the theme colour, a picture
   or a GIF from the phone (converted in the browser, kept on the dashboard, up to 4 files
-  of 1 MB, darken 0–90 %), and optionally a raccoon, cat or monkey in five sizes that lives
+  of 2 MB, darken 0–90 %), and optionally a raccoon, cat or monkey in five sizes that lives
   between the values: jokes every 20–60 s, dozes when idling, holds on at high RPM, startled
   by the shift lights. "Try it" plays them in the preview. "Still while driving" stops the
   background above a speed (or RPM). A warning about burn-in comes with every picture.
@@ -224,6 +224,16 @@ Decided without the user, the most careful choice each time:
 - A `builtins.json` that cannot be read counts as "all given", so a deleted profile does not
   come back by itself.
 - A failed CAN start caused by the wrong bitrate restart shows "CAN fault", like any other.
+
+## Larger GIFs (asked 2026-12-15)
+
+- A GIF of 430 KB was refused: converted for the screen it was over 1 MB. That limit was a
+  choice, not the hardware: the board had 9.2 MB of storage and 7.4 MB of PSRAM free. It is
+  2 MB now, also for the startup screen. Not more, because while a background is replaced the
+  old and the new one are both in PSRAM, next to the dials of the gauges.
+- A GIF that does not fit at the lowest sharpness keeps one in 2, 4 or 8 frames instead of
+  being refused; so does one that would take too much of the phone's memory to read. The
+  Display tab says so.
 
 ## Later
 

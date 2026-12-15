@@ -9,6 +9,7 @@ import { byText, control, enter, hasText, press, until, wait } from './fake_brow
 import { makeGif } from './gif_maker.mjs';
 import { pageBench, startDashboard } from './mock_dashboard.mjs';
 import * as display from '../../web/js/pages/display.js';
+import { builtSummary } from '../../web/js/pages/picture_upload.js';
 
 let dash;
 let bench;
@@ -511,6 +512,14 @@ test('startup screen: an animal, how long, or none', async () => {
   assert.equal(dash.asked('GET /api/startup/monkey').length, 2);
 });
 
+test('what a converted picture is, in words', () => {
+  const screen = { w: 466, h: 466 };
+  const gifOf = (extra) => ({ width: 116, height: 116, frameCount: 64, frameMs: 280, ...extra });
+  assert.equal(builtSummary(gifOf({ every: 1 }), screen), '116 × 116, 4 × 4 screen pixels per pixel, 64 frames, 17.9 s, then again');
+  assert.equal(builtSummary(gifOf({ every: 4 }), screen),
+    '116 × 116, 4 × 4 screen pixels per pixel, 64 frames, 17.9 s, then again (1 in 4 frames of the GIF, to make it fit)');
+});
+
 test('startup screen: a GIF of your own', async () => {
   await open(['Startup screen']);
   press(startup(), 'Your own');
@@ -519,7 +528,7 @@ test('startup screen: a GIF of your own', async () => {
   choose(startup(), gif([1, 2]));
   assert.equal(byText(startup(), 'button', UPLOAD).disabled, true);
   await converted(startup());
-  assert.ok(hasText(startup(), 'p', /^466 × 466, full sharpness, 2 frames, 0\.2 s, then again · \d+ KB of 1024 KB$/));
+  assert.ok(hasText(startup(), 'p', /^466 × 466, full sharpness, 2 frames, 0\.2 s, then again · \d+ KB of 2048 KB$/));
   press(startup(), 'Fill the screen');
   assert.ok(hasText(startup(), 'p', 'Converting…'));
   await converted(startup());

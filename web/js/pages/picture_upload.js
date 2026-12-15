@@ -9,17 +9,19 @@ import { FITS, MAX_UPLOAD_BYTES, buildStartupAnimation } from '../model/startup_
 import { h, segmented } from '../ui.js';
 import { frameCanvas } from './background_view.js';
 
-// Sizes of uploads in whole KB, so they compare with the 1 MB limit at a glance.
+// Sizes of uploads in whole KB, so they compare with the limit (MAX_UPLOAD_BYTES) at a glance.
 export function kb(bytes) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-// "200 × 200, 2 × 2 screen pixels per pixel, 12 frames, 1.2 s, then again".
+// "200 × 200, 2 × 2 screen pixels per pixel, 12 frames, 1.2 s, then again". `b`: what
+// buildStartupAnimation() made.
 export function builtSummary(b, screen) {
   const scale = Math.min(Math.floor(screen.w / b.width), Math.floor(screen.h / b.height));
   const sharp = scale <= 1 ? 'full sharpness' : `${scale} × ${scale} screen pixels per pixel`;
   const motion = b.frameCount > 1 ? `${b.frameCount} frames, ${((b.frameCount * b.frameMs) / 1000).toFixed(1)} s, then again` : 'a still picture';
-  return `${b.width} × ${b.height}, ${sharp}, ${motion}`;
+  const left = b.every > 1 ? ` (1 in ${b.every} frames of the GIF, to make it fit)` : '';
+  return `${b.width} × ${b.height}, ${sharp}, ${motion}${left}`;
 }
 
 // Reads the chosen file: a GIF by our own reader (its frames for at most `gifMs`; 0: the first
