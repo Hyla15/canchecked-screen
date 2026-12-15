@@ -17,7 +17,8 @@ Commands (each prints PASS or FAIL lines and exits 1 when something failed):
     noise                  IDs that are not in the DBC show up in the sniffer
     bitrate                a wrong fixed bitrate, and auto-detection (needs a bench_* profile)
     boot                   restart the dashboard while the simulator sends: what the bus sees
-    soak                   a long run: counters, memory and restarts once a minute, as CSV
+    soak                   a long run: counters, memory and restarts once a minute, as CSV;
+                           with --load also the web page, pages, profiles and update checks at work
     stress                 CAN started again hundreds of times on both boards, with failed starts
     canlimit               CAN starts that keep failing: one restart after 30 s, the next after 10 min
     all                    compare, edges, flags, skip and noise for the ECU on the bus
@@ -36,6 +37,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -136,13 +138,16 @@ class Dash:
         self.host = host
         self.catalog = None
 
-    def call(self, method, path, body=None, timeout=20):
-        data = None if body is None else json.dumps(body).encode()
+    def raw(self, method, path, data=None, timeout=20):
+        """The answer's bytes; `data` is sent as it is."""
         req = urllib.request.Request("http://%s%s" % (self.host, path), data=data, method=method)
         if method != "GET":
             req.add_header("Content-Type", "application/json")  # the dashboard refuses others
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            raw = r.read()
+            return r.read()
+
+    def call(self, method, path, body=None, timeout=20):
+        raw = self.raw(method, path, None if body is None else json.dumps(body).encode(), timeout)
         return json.loads(raw) if raw else None
 
     def get(self, path):
@@ -188,7 +193,19 @@ class Dash:
 
 
 def ws_live(host, timeout=5.0):
-    """A minimal WebSocket client: connects to /ws and returns the first live message."""
+    """The first live message from /ws."""
+    deadline = time.time() + timeout
+    for msg in ws_messages(host, timeout):
+        if msg.get("t") == "live":
+            return msg
+        if time.time() > deadline:
+            break
+    raise IOError("no live message in %.0f s" % timeout)
+
+
+def ws_messages(host, timeout=5.0):
+    """A minimal WebSocket client: connects to /ws and yields its messages, until the caller
+    stops; IOError when nothing comes for `timeout` seconds or the connection closes."""
     sock = socket.create_connection((host, 80), timeout=timeout)
     try:
         key = base64.b64encode(os.urandom(16)).decode()
@@ -214,8 +231,7 @@ def ws_live(host, timeout=5.0):
             out, buf = buf[:n], buf[n:]
             return out
 
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        while True:
             b0, b1 = take(2)
             n = b1 & 0x7F
             if n == 126:
@@ -227,12 +243,9 @@ def ws_live(host, timeout=5.0):
             if mask:
                 payload = bytes(c ^ mask[i % 4] for i, c in enumerate(payload))
             if b0 & 0x0F == 1:
-                msg = json.loads(payload)
-                if msg.get("t") == "live":
-                    return msg
+                yield json.loads(payload)
             elif b0 & 0x0F == 8:
                 raise IOError("the WebSocket closed")
-        raise IOError("no live message in %.0f s" % timeout)
     finally:
         sock.close()
 
@@ -269,6 +282,8 @@ def parse_dash_stats(text):
         "heap": num(r"internal (\d+) free", text, 0),
         "heap_min": num(r"internal \d+ free \(min (\d+)\)", text, 0),
         "start_failures": num(r"(\d+) failed starts of the controller", text, 0),
+        "pause_can": num(r"^Tasks:\s+longest pause can (\d+) ms", text, 0),
+        "pause_display": num(r"^Tasks:.*?, display (\d+) ms", text, 0),
     }
 
 
@@ -647,7 +662,7 @@ def cmd_skip(bench, args):
     for (mid, ext), keys in sorted(by_msg.items()):
         idt = "0x%X" % mid
         bench.sim("skip " + idt)
-        time.sleep(1.0)  # values are stale after 500 ms
+        time.sleep(1.0)  # values are stale after 500 ms (5 messages a second: 700 ms)
         live = bench.dash.live()["values"]
         gone = [k for k in keys if live.get(k) is None]
         others = [k for k in channel_keys(bench) if k not in keys and live.get(k) is None]
@@ -771,67 +786,214 @@ def cmd_boot(bench, args):
     return rows
 
 
+class Load:
+    """The dashboard's other work while the simulator sends, each kind in a thread of its own:
+    two browsers that keep reading, two live WebSockets, another page every few seconds, a
+    profile stored and deleted again (flash writes) and the online update check (TLS). Nothing
+    of the user's is changed: the profile is a copy called bench_load, the page goes back."""
+
+    COPY = "bench_load"
+    READS = ["/", "/js/app.js", "/js/ui.js", "/api/info", "/api/frames", "/api/catalog", "/api/signals",
+             "/api/screen", "/api/profiles", "/api/layouts", "/api/update", "/api/wifi"]
+
+    def __init__(self, bench):
+        self.dash = bench.dash
+        self.halt = threading.Event()
+        self.lock = threading.Lock()
+        self.count = {"reads": 0, "live": 0, "pages": 0, "profiles": 0, "checks": 0}
+        self.failed = {k: [] for k in self.count}
+        self.slowest = {k: 0.0 for k in self.count}  # seconds; `live`: the longest wait for a message
+        self.missed = []  # update checks that did not reach GitHub: the messages
+        self.gone = {}  # value key -> live messages in which it was stale
+        cfg = self.dash.get("/api/screen")["config"]
+        self.page, self.pages = cfg.get("activePage", 0), len(cfg["pages"])
+        self.keys = [e["key"] for e in self.dash.load_catalog()["values"]]
+        self.pg = self.dash.catalog["pg"]
+        first = self.dash.live()["values"]
+        self.present = [i for i, k in enumerate(self.keys) if first.get(k) is not None]
+        self.threads = [threading.Thread(target=self.run, args=a, daemon=True) for a in (
+            ("reads", self.read, 0.05), ("reads", self.read, 0.05), ("live", self.listen, 1), ("live", self.listen, 1),
+            ("pages", self.next_page, 4), ("profiles", self.profile, 60), ("checks", self.update_check, 150))]
+
+    def start(self):
+        for th in self.threads:
+            th.start()
+
+    def stop(self):
+        self.halt.set()
+        for th in self.threads:
+            th.join(timeout=120)
+        self.dash.call("POST", "/api/page", {"index": self.page})
+        if any(p["id"] == self.COPY for p in self.dash.get("/api/profiles")["profiles"]):
+            self.dash.call("DELETE", "/api/profiles?id=" + self.COPY)
+
+    def run(self, kind, work, pause):
+        step = 0
+        while not self.halt.is_set():
+            t0 = time.time()
+            try:
+                work(step)
+                if kind != "live":
+                    self.done(kind, time.time() - t0)
+            except Exception as e:  # noqa: BLE001 - counted and reported; the load goes on
+                with self.lock:
+                    self.failed[kind].append("%s %s" % (time.strftime("%H:%M:%S"), e))
+            step += 1
+            self.halt.wait(pause)
+
+    def done(self, kind, seconds):
+        with self.lock:
+            self.count[kind] += 1
+            self.slowest[kind] = max(self.slowest[kind], seconds)
+
+    def read(self, step):
+        self.dash.raw("GET", self.READS[step % len(self.READS)])
+
+    def listen(self, _):
+        last = time.time()
+        for msg in ws_messages(self.dash.host, 10.0):
+            if msg.get("t") == "live":
+                now = time.time()
+                self.done("live", now - last)
+                last = now
+                if msg.get("pg") == self.pg:
+                    v = msg.get("v", [])
+                    for i in self.present:
+                        if i >= len(v) or v[i] is None:
+                            with self.lock:
+                                self.gone[self.keys[i]] = self.gone.get(self.keys[i], 0) + 1
+            if self.halt.is_set():
+                return
+
+    def next_page(self, step):
+        self.dash.call("POST", "/api/page", {"index": step % self.pages})
+
+    def profile(self, _):
+        """A copy of the largest built-in profile, stored as the Profiles tab does, then deleted."""
+        files = {}
+        for name in ("profile.json", "signals.json", "mapping.json", "source.dbc"):
+            files[name] = self.dash.raw("GET", "/api/profiles/file?id=haltech&name=" + name)
+        head = json.loads(files["profile.json"])
+        files["profile.json"] = json.dumps({**head, "id": self.COPY, "name": "Bench load"}).encode()
+        for name, data in files.items():
+            self.dash.raw("PUT", "/api/profiles/file?id=%s&name=%s" % (self.COPY, name), data, timeout=60)
+        self.dash.call("POST", "/api/profiles/commit", {"id": self.COPY, "files": list(files)}, timeout=60)
+        back = self.dash.raw("GET", "/api/profiles/file?id=%s&name=signals.json" % self.COPY)
+        self.dash.call("DELETE", "/api/profiles?id=" + self.COPY, timeout=60)
+        if back != files["signals.json"]:
+            raise IOError("signals.json came back different")
+
+    def update_check(self, _):
+        self.dash.call("POST", "/api/update/check", {})
+        for _ in range(60):
+            time.sleep(1)
+            online = self.dash.get("/api/update")["online"]
+            if online["state"] != "checking":
+                break
+        if online["state"] == "failed":  # too slow for GitHub next to this load: the dashboard tries again later
+            with self.lock:
+                self.missed.append(online.get("message", ""))
+        elif online["state"] not in ("upToDate", "available"):
+            raise IOError("the update check ended as '%s'" % online["state"])
+
+    def report(self):
+        names = {"reads": "web requests", "live": "live messages", "pages": "page switches",
+                 "profiles": "profiles stored and deleted", "checks": "update checks"}
+        for kind, name in names.items():
+            bad = self.failed[kind]
+            report(self.count[kind] > 0 and not bad, "load: %d %s, slowest %.1f s, %d failed%s" % (
+                self.count[kind], name, self.slowest[kind], len(bad), ": " + "; ".join(bad[:5]) if bad else ""))
+        if self.missed:
+            report(len(self.missed) < self.count["checks"], "load: an update check got through (%d did not: %s)" % (
+                len(self.missed), "; ".join(sorted(set(self.missed)))))
+        report(not self.gone, "load: no value went stale on the live page (%s)" % (self.gone or "%d values" % len(self.present)))
+
+
 def cmd_soak(bench, args):
-    """A long run: once a minute the counters of both sides, memory and restarts, as CSV."""
+    """A long run: once a minute the counters of both sides, memory and restarts, as CSV. With
+    --load the dashboard works hard in between (class Load); the first and the last five
+    minutes stay calm, to see that the memory comes back."""
+    calm = 5
+    if args.load and args.minutes < 2 * calm + 1:
+        sys.exit("soak --load needs at least %d minutes" % (2 * calm + 1))
     bench.ensure_sending()
     bench.expect_profile_matches_sim()
     f = open(args.csv, "w", newline="")
     w = csv.writer(f)
-    w.writerow(["minute", "sim_sent", "sim_failed", "sim_errors", "sim_state", "dash_rx", "dash_drops", "dash_errors",
-                "dash_uptime", "heap", "heap_min", "reset"])
+    w.writerow(["minute", "load", "sim_sent", "sim_failed", "sim_errors", "sim_state", "dash_rx", "dash_drops", "dash_errors",
+                "pause_can_ms", "pause_display_ms", "dash_uptime", "heap", "heap_min", "reset"])
     s_prev, d_prev = bench.sim_status(), bench.dash_stats()
     start = time.time()
-    restarts = total_sent = total_rx = errs = drops = 0
+    restarts = total_sent = total_rx = errs = drops = pause = 0
     heaps = []
-    for minute in range(1, args.minutes + 1):
-        while time.time() < start + minute * 60:
-            time.sleep(1.0)
-        s, d = bench.sim_status(), bench.dash_stats()
-        try:
-            reset = bench.dash.get("/api/info")["device"]["reset"]
-        except Exception as e:  # noqa: BLE001 - keep the run going over a network hiccup
-            reset = "api: %s" % e
-        if d["uptime"] < d_prev["uptime"]:
-            restarts += 1
-            d_prev = {**d_prev, "rx": 0, "errors": 0, "drops": 0}
-        sent = s["sent"] - s_prev["sent"]
-        rx = d["rx"] - d_prev["rx"]
-        total_sent += sent
-        total_rx += rx
-        errs += d["errors"] - d_prev["errors"]
-        drops += d["drops"] - d_prev["drops"]
-        heaps.append(d["heap"])
-        w.writerow([minute, sent, s["failed"] - s_prev["failed"], s["errors"] - s_prev["errors"], s["state"], rx,
-                    d["drops"] - d_prev["drops"], d["errors"] - d_prev["errors"], d["uptime"], d["heap"], d["heap_min"], reset])
-        f.flush()
-        print("minute %3d: sent %d, rx %d, failed %d, dash errors %d, drops %d, heap %d (min %d), up %.0f s" % (
-            minute, sent, rx, s["failed"] - s_prev["failed"], d["errors"] - d_prev["errors"], d["drops"] - d_prev["drops"],
-            d["heap"], d["heap_min"], d["uptime"]))
-        s_prev, d_prev = s, d
-    f.close()
+    load = None
+    try:
+        for minute in range(1, args.minutes + 1):
+            if args.load and minute == calm + 1:
+                load = Load(bench)
+                load.start()
+            if load and minute == args.minutes - calm + 1:
+                load.stop()
+            loaded = bool(load) and not load.halt.is_set()
+            while time.time() < start + minute * 60:
+                time.sleep(1.0)
+            s, d = bench.sim_status(), bench.dash_stats()
+            try:
+                reset = bench.dash.get("/api/info")["device"]["reset"]
+            except Exception as e:  # noqa: BLE001 - keep the run going over a network hiccup
+                reset = "api: %s" % e
+            if d["uptime"] < d_prev["uptime"]:
+                restarts += 1
+                d_prev = {**d_prev, "rx": 0, "errors": 0, "drops": 0}
+            sent = s["sent"] - s_prev["sent"]
+            rx = d["rx"] - d_prev["rx"]
+            total_sent += sent
+            total_rx += rx
+            errs += d["errors"] - d_prev["errors"]
+            drops += d["drops"] - d_prev["drops"]
+            pause = max(pause, d["pause_can"], d["pause_display"])
+            heaps.append(d["heap"])
+            w.writerow([minute, int(loaded), sent, s["failed"] - s_prev["failed"], s["errors"] - s_prev["errors"], s["state"], rx,
+                        d["drops"] - d_prev["drops"], d["errors"] - d_prev["errors"], d["pause_can"], d["pause_display"],
+                        d["uptime"], d["heap"], d["heap_min"], reset])
+            f.flush()
+            print("minute %3d%s: sent %d, rx %d, failed %d, dash errors %d, drops %d, pause %d/%d ms, heap %d (min %d), up %.0f s" % (
+                minute, " (load)" if loaded else "", sent, rx, s["failed"] - s_prev["failed"], d["errors"] - d_prev["errors"],
+                d["drops"] - d_prev["drops"], d["pause_can"], d["pause_display"], d["heap"], d["heap_min"], d["uptime"]))
+            s_prev, d_prev = s, d
+    finally:
+        if load and not load.halt.is_set():
+            load.stop()
+        f.close()
     report(restarts == 0, "soak %d min: no restarts" % args.minutes)
     # The two boards are read one after the other, so each minute's counts are a little apart;
     # over the whole run that cancels out, up to about one second of frames.
     lost = total_sent - total_rx
-    slack = s_prev["fps"] or 1000
-    report(lost <= slack and drops == 0, "soak: no frames lost (%d sent, %d received, %d queue drops)"
-           % (total_sent, total_rx, drops))
+    counted = "%d sent, %d received, %d queue drops" % (total_sent, total_rx, drops)
+    if load:
+        # Writing flash stops the CAN interrupt for a moment (docs/simulator.md, "Open points"):
+        # frames are lost then, also without the test. What counts: no value goes stale.
+        print("NOTE  soak: %.2f %% of the frames lost (%s)" % (100.0 * max(lost, 0) / max(total_sent, 1), counted))
+        load.report()
+    else:
+        report(lost <= (s_prev["fps"] or 1000) and drops == 0, "soak: no frames lost (%s)" % counted)
     report(errs == 0, "soak: no bus errors on the dashboard (%d)" % errs)
-    if len(heaps) > 10:
-        first, last = sum(heaps[:5]) / 5, sum(heaps[-5:]) / 5
+    report(pause < 5000, "soak: the longest pause of a task is far from the watchdog's 10 s (%d ms)" % pause)
+    if len(heaps) >= 2 * calm:
+        first, last = sum(heaps[:calm]) / calm, sum(heaps[-calm:]) / calm
         report(last >= first - 4096, "soak: free memory level (%.0f -> %.0f bytes)" % (first, last))
 
 
 def wait_receiving(bench, want_state, timeout):
-    """Until the dashboard's CAN is in `want_state` and frames come in: (ok, seconds, stats)."""
+    """Until the dashboard's CAN is in `want_state` and frames come in: (ok, seconds)."""
     t0 = time.time()
     st = bench.dash_stats()
     while time.time() - t0 < timeout:
         if st["state"] == want_state and st["rx"] > 0:
-            return True, time.time() - t0, st
+            return True, time.time() - t0
         time.sleep(0.2)
         st = bench.dash_stats()
-    return False, time.time() - t0, st
+    return False, time.time() - t0
 
 
 def listen_setting(bench):
@@ -844,8 +1006,7 @@ def cmd_stress(bench, args):
     bench.expect_profile_matches_sim()
     rate = bench.sim_status()["kbps"]
     keep_listen = listen_setting(bench)
-    up0 = bench.dash_stats()["uptime"]
-    fails0 = bench.dash_stats()["start_failures"]
+    before = bench.dash_stats()
     slow, worst, hooked = [], 0.0, 0
     try:
         for i in range(1, args.count + 1):
@@ -883,7 +1044,7 @@ def cmd_stress(bench, args):
                     ok = s["state"] == "active" and s["sending"] and bench.dash_stats()["rx"] > rx0
                 took = time.time() - t0
             else:
-                ok, took, _ = wait_receiving(bench, want, 12)
+                ok, took = wait_receiving(bench, want, 12)
             worst = max(worst, took)
             if not ok:
                 slow.append("%d (%s)" % (i, kind))
@@ -895,18 +1056,17 @@ def cmd_stress(bench, args):
     st = bench.dash_stats()
     report(not slow, "stress: CAN received again after each of %d restarts (slowest %.1f s; not: %s)"
            % (args.count, worst, ", ".join(slow) or "none"))
-    report(st["uptime"] > up0, "stress: the dashboard did not restart")
-    report(st["start_failures"] - fails0 == hooked,
-           "stress: only the test's starts failed (%d failed, %d on purpose)" % (st["start_failures"] - fails0, hooked))
+    report(st["uptime"] > before["uptime"], "stress: the dashboard did not restart")
+    failures = st["start_failures"] - before["start_failures"]
+    report(failures == hooked, "stress: only the test's starts failed (%d failed, %d on purpose)" % (failures, hooked))
 
 
 def cmd_canlimit(bench, args):
     """Starts that keep failing: a restart after 30 s, the next one only after 10 minutes, then CAN works."""
     bench.ensure_sending()
-    n = args.fails
-    bench.dcmd("test canfail %d" % n)
+    bench.dcmd("test canfail %d" % args.fails)
     t0 = time.time()
-    ups, restarts, last_up = [], [], None
+    restarts, last_up = [], None
     end = t0 + args.minutes * 60
     while time.time() < end:
         try:
@@ -975,6 +1135,7 @@ def main():
     s = sub.add_parser("soak")
     s.add_argument("--minutes", type=int, default=90)
     s.add_argument("--csv", default="soak.csv")
+    s.add_argument("--load", action="store_true", help="web requests, page switches, profile writes and update checks meanwhile")
     st = sub.add_parser("stress")
     st.add_argument("--count", type=int, default=300)
     cl = sub.add_parser("canlimit")

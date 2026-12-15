@@ -243,22 +243,24 @@ What the bench showed:
      phone connects);
    - power off while a profile is being saved: the old profile is still there.
 10. **Long run:** one to two hours of `drive`: no restarts, free memory stays level, no
-    frames lost in the dashboard's receive queue.
+    frames lost in the dashboard's receive queue. With `--load` a stress test at the same
+    time: two browsers and two live pages reading, another page every few seconds, a profile
+    stored and deleted every minute, and update checks; no value may go stale.
 11. **Phone:** the web interface on a phone while the simulator sends.
 
 ## Bench results
 
 2026-12-14 and 15, dashboard on GPIO43/44, both boards on this branch. `tools/bench.py`
 runs the checks (`python tools/bench.py all`, or one at a time: `errors`, `compare`,
-`edges`, `flags`, `skip`, `noise`, `bitrate`, `boot`, `soak`); it compares the simulator's
-`values` with the dashboard's live values and with the web page's own decoder reading the
-raw frames from `/api/frames`.
+`edges`, `flags`, `skip`, `noise`, `bitrate`, `boot`, `soak`, `stress`, `canlimit`); it
+compares the simulator's `values` with the dashboard's live values and with the web page's
+own decoder reading the raw frames from `/api/frames`.
 
 | ECU | Bitrate | Mapping | Values, edges, skip, noise | Bus errors |
 |---|---|---|---|---|
 | ME442 (`ME1_4.dbc`) | 250k fixed | 16 channels, checked by hand against the DBC; the same with and without live frames | all pass; bit flags 0–6 by name | 0 in 5 min (124 570 frames) |
-| EMU Black | 500k fixed | 15 channels; uploaded on the Profiles tab | all pass (no bit mask in this DBC) | 0 |
-| Haltech | 1M | 15 channels, 62 IDs on the bus | all pass | 0 in 60 s (87 245 frames) |
+| EMU Black | 500k fixed; built-in profile: auto, found 500k | 15 channels; uploaded on the Profiles tab, and the built-in profile | all pass (no channel for its bit masks) | 0 |
+| Haltech | 1M; built-in profile: auto | 15 channels, 62 IDs on the bus; uploaded, and the built-in profile | all pass | 0 in 60 s (87 245 frames); 0 in 144 031 frames with the built-in profile |
 
 Four more DBCs, tested from local files and **not in this repository** (rusEFI's GPL
 would set conditions for this repository, the others give no license at all):
@@ -300,6 +302,27 @@ more): added, with a test that uses its own small DBC fragment. The rusEFI DBC g
 - **Long run:** 90 minutes of ME442 `drive` at 250k (`bench.py soak`): 2 214 434 frames
   sent, all received, 0 bus errors on either side, no restart, free memory level (about
   105 KB).
+- **Stress test** (`bench.py soak --load`, 20 minutes of Haltech at 1 Mbit/s: 1400 frames/s,
+  about 6000 web requests, 140 page switches, 10 profiles stored and deleted, update checks).
+  It found two faults, both fixed:
+  - the board restarted once: an update check (TLS) next to two browsers that kept loading
+    left the idle task of core 0 no time for 10 s, and the watchdog took that for a hang.
+    Only the CAN and the display task are watched now;
+  - Haltech's temperatures (5 messages a second) went `--` for a moment when two frames in a
+    row were lost while a profile was written. The limit now follows the time between a
+    value's messages.
+  After that: no restart, no stale value, no bus errors, no failed web request, the free
+  memory back to the same level. 0.3 to 0.7 % of the frames were lost, while flash was
+  written (see "Open points"); the longest pause of the screen was 1.5 s, with page switches
+  and profile writes at once. Some update checks do not reach GitHub in time under this load; the
+  dashboard tries again later.
+- **Crashes on purpose** (`test crash`): back within 11 s, safe mode after three in a row, with
+  every stored file unchanged. Meanwhile nobody acknowledges the simulator's frames: it
+  counts 1000 to 3500 bus errors, goes bus-off once at most, and recovers by itself.
+- **CAN started again 300 times** (`bench.py stress`: both boards, `listen on`/`off`, and 60
+  starts that failed on purpose): frames came in again every time, after 4.5 s at most.
+  With starts that keep failing (`bench.py canlimit`) the dashboard restarted itself after
+  33 s, then not again for 10 minutes, and CAN worked as soon as a start did.
 - **Wrong ECU:** `ecu emu` with the ME442 profile: every value `--`; "Map all channels
   again" says the bus carries messages of another DBC.
 
@@ -316,9 +339,13 @@ more): added, with a test that uses its own small DBC fragment. The rusEFI DBC g
 - The ME442's real message rates (from the sniffer in the car).
 - Once, after many bitrate changes during bus-off, the simulator could not start its CAN
   controller again ("Controller not available": the driver had not released the old
-  node). `reboot` cleared it; it did not come back in later runs.
-- Frames that arrive while a firmware update writes flash are lost (see "Bench results");
-  saving the screen settings lost none that could be measured. Keeping them needs the TWAI
+  node). It never came back, also not in hundreds of restarts on purpose (`bench.py stress`);
+  both boards now delete such a node again before the next start.
+- The ESP32-S3's boot text on GPIO43 reaches the bus when the dashboard starts while the ECU
+  sends. GPIO17 as TX pin avoids it (a wiring choice, see [hardware.md](hardware.md)).
+- Frames that arrive while flash is written are lost: a quarter to half of them during a
+  firmware update, a few while a profile is saved (see "Bench results"); saving the screen
+  settings lost none that could be measured. Keeping them needs the TWAI
   interrupt in IRAM (`CONFIG_TWAI_ISR_CACHE_SAFE`, so a rebuilt Arduino framework) and the
   receive callbacks in IRAM. Not worth it for an update.
 - Still to do by hand (bench test list): the screen checks (6), the CAN wire unplugged for

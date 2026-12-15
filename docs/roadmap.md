@@ -183,6 +183,48 @@ along the way:
   list against both boards; ECUs from local DBCs that cannot be in the repository
   (`make_sim_ecus.mjs --local`).
 
+## Built-in ECUs and safeguards (asked 2026-12-15)
+
+Asked: the Haltech, EMU and ME442 ready to use on every dashboard, and everything fixed and
+made safer that could be done without the user. Their choices: the built-in profiles appear
+in the list by themselves, the project writes its own EMU DBC, and all four safeguards below.
+
+- **Built-in profiles:** ME442 (default), ECUMaster EMU Black and Haltech. A dashboard gets
+  each one once; a deleted one stays deleted until it is added again on the Profiles tab.
+- **CAN controller that does not start:** tried again, and at most one board restart per 10
+  minutes for it. The simulator once kept a controller the driver had not released (never
+  seen again): a node that cannot be deleted is now kept and deleted again before the next
+  start (`twai_diag::releaseNode`, both boards).
+- **Watchdog** on the CAN and the display task (10 s), and only on those. Arduino's own check
+  on the idle task of core 0 is off: in the stress test an update check next to two busy
+  browsers kept core 0 occupied for more than 10 s, and it restarted a dashboard that worked
+  fine (v0.7.0 and older have that check too, at 5 s). Measured and not chosen: the update
+  task at the lowest priority or on core 1 (checks under load then fail), small TLS buffers in
+  internal memory (no difference).
+- **Safe mode** after three crashes in a row: built-in profile, standard screen, nothing
+  written.
+- **TLS memory in PSRAM:** the lowest free internal memory during an update check went from
+  33 to 77 KB (A/B on the board, three restarts each).
+- **No transmit:** a test fails when dashboard code calls the driver's transmit function.
+- **Slow messages:** a value shows `--` after 500 ms without its message, or after three and
+  a half of its own periods when that is longer (at most 3 s). Haltech sends temperatures 5
+  times a second: in the stress test two lost frames in a row blanked them for a moment.
+
+Decided without the user, the most careful choice each time:
+
+- The EMU profile starts its bitrate detection at 1 Mbit/s, ECUMaster's default, not 500k.
+- The EMU DBC follows ECUMaster's manual where the forum file differs (frame 0x607). The
+  forum file stays as a test fixture only; whether it leaves the repository (it has no
+  license) is the user's choice.
+- Only crashes and watchdogs count for safe mode, not a brownout (starting the engine), and
+  the count starts again after five minutes without one: one minute would miss a setting that
+  crashes the board a little later.
+- In safe mode the console's `layout` and `shift` refuse, because they would save the
+  standard screen over the user's; the web page edits the stored settings.
+- A `builtins.json` that cannot be read counts as "all given", so a deleted profile does not
+  come back by itself.
+- A failed CAN start caused by the wrong bitrate restart shows "CAN fault", like any other.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 (and 16 when no
