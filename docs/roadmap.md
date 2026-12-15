@@ -160,8 +160,28 @@ the spec are built; the screen and the web interface run on the board. A second 
 ECUMaster EMU or Haltech DBC, with scenarios and faults, so everything that needs a real
 CAN bus is tested on the bench first and in the car after that.
 
-Next: flash and wire the simulator, then the bench test round (simulator.md, bench test
-list); fixes in the dashboard as separate commits.
+Bench test round, 2026-12-14 and 15 (results in simulator.md, "Bench results"). Decided
+along the way:
+
+- **Bit timing:** 20 quanta, sample point 80 %, SJW 3 at every bitrate on both boards,
+  instead of the ESP-IDF 5.5 default (85 %, SJW 1 at 125k/250k), which gave bus errors in
+  about 0.3 % of the frames. `timing` in the console tries another one until restart.
+- **Listen first:** the dashboard starts every bus in listen-only mode and acknowledges
+  only after clean frames; at a wrong bitrate it stays listening and says so. While it
+  listens the TX pin is off the controller and held recessive, also after a stop.
+- **Bus-off:** a recovery that has not ended after a second restarts the controller (both
+  boards). Warning and error passive come from TEC/REC, because the driver does not report
+  the way back from warning.
+- **Bus errors** are counted by error code on both boards (`errors`, `stats`, `status`, the
+  Live tab), from the controller's error code capture (the driver drops it, so the HAL
+  call is wrapped).
+- **Profiles:** a profile keeps a supported CAN bitrate only (125k, 250k, 500k, 1M). The
+  page computes the DBC's SHA-256 itself: browsers give `crypto.subtle` only to https and
+  localhost, so a DBC upload on the dashboard failed. The automatic mapping knows the
+  names of rusEFI, MaxxECU and Megasquirt DBCs, and units written as "pressure:kPa".
+- **Bench tools:** `tools/bench.py` (with `tools/bench_profile.mjs`) runs the bench test
+  list against both boards; ECUs from local DBCs that cannot be in the repository
+  (`make_sim_ecus.mjs --local`).
 
 ## Later
 

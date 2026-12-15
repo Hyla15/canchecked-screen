@@ -6,8 +6,7 @@ the kitchen table instead of in the car. Everything that needs a real CAN bus is
 the bench first, and in the car after that.
 
 Status: built 2026-12-11 (firmware `env:sim`, code in `src/sim/`, core in `lib/dashcore`
-with native tests). **Not yet run on the simulator board**: the bench test round below is
-still to do.
+with native tests). The bench test round ran on 2026-12-14 and 15: see "Bench results".
 
 > **Never connect the simulator to the car's CAN bus.** It sends the ECU's own message IDs
 > and would fight the ECU. It is for a bench bus with the dashboard only.
@@ -76,9 +75,10 @@ On USB serial at 115200 baud (a line ends with CR or LF):
 | Command | What |
 |---|---|
 | `help` | the list of commands |
-| `status` | ECU, scenario, bitrate and pins, frames per second, bus load, frames sent and failed, ACK and bus errors, bus state (active, warning, passive, bus-off), faults |
+| `status` | ECU, scenario, bitrate and pins, frames per second, bus load, frames sent, failed and not queued, bus errors of the last minute, TEC/REC and bus state (active, warning, passive, bus-off), bit timing, faults |
+| `errors` / `errors clear` | every bus error by its code: kind (bit, stuff, form, CRC, ACK), direction and the place in the frame / clear the list |
 | `values` | the scenario's value per channel now, in the dashboard's units, and the signal that carries it: compare with the dashboard's Live tab |
-| `ecu me442\|emu\|haltech` | the ECU whose messages are sent |
+| `ecu me442\|emu\|haltech` | the ECU whose messages are sent (plus local ones, see "More ECUs for a bench test") |
 | `scenario <name>` | see Scenarios; also the BOOT button |
 | `set <channel> <value>` | a fixed value (channel as in the web interface: `rpm`, `clt`, `oil_press`, ...); switches to scenario `fixed`. `set <channel> off` or `set off` clears. Not kept after a restart. |
 | `rate` | every message with its ID and rate |
@@ -175,6 +175,46 @@ the transmit code exists only in the simulator build.
 - **Settings** (ECU, scenario, bitrate, pins, ACK mode, skipped messages, noise, LED, stopped
   or not) are kept in NVS (namespace `sim`).
 
+### More ECUs for a bench test
+
+A DBC whose license does not allow it in this repository can still be tested on the bench:
+
+    node tools/make_sim_ecus.mjs --local test/fixtures/local/rusEFI_CAN_verbose.dbc=rusefi ...
+
+`<file.dbc>[=id[:periodMs]]` per ECU (period: for a DBC without `GenMsgCycleTime`, default
+20 ms). It writes `src/sim/generated/sim_ecus_local.h`; git ignores that file and
+`test/fixtures/local/`. Build and flash the simulator: `ecu` then lists those ECUs too.
+`node tools/make_sim_ecus.mjs --local` with no files removes the file again; build and
+flash once more.
+
+## Bus errors
+
+Both boards count every bus error by the controller's error code capture: the kind (bit,
+stuff, form, CRC, ACK), the direction (receiving or sending) and the place in the frame.
+`errors` lists them, `status` (simulator) and `stats` (dashboard) show the last minute as a
+share of the frames, the error counters TEC and REC, and the bit timing as the registers
+hold it. The Live tab shows the dashboard's errors of the last minute.
+
+What the bench showed:
+
+- **Bit timing.** With the ESP-IDF 5.5 default at 125k and 250k (sample point 85 %, SJW 1)
+  about 0.3 % of the frames at 250k failed: the simulator saw bit errors while sending the
+  data field, the dashboard stuff errors in the data field and the DLC. With SJW 1 a node
+  can shift its sampling by only one time quantum per edge. Both
+  boards now use 20 quanta per bit, sample point 80 % and SJW 3 at every bitrate
+  (`dash::standardBitTiming` in `lib/dashcore`). After that: 0 errors in 5 minutes at 250k
+  (124 570 frames), and in 60 s at 125k, 500k and 1M: 1, 1 and 0. With the old timing
+  back (`timing 850 1` in the dashboard's console, until restart) the errors returned at
+  once (342 in 45 s).
+- **Error passive after the dashboard's boot text.** With the transceiver on GPIO43/44 the
+  dashboard's boot text reaches the bus at every restart (see
+  [hardware.md](hardware.md)). The simulator then counts receive errors, and as it only
+  sends, no frame ever counts them down: `status` says "passive" with REC 128 or more while
+  frames go out fine. `stop` and `start` clear it.
+- **Bus-off that did not end.** The driver's recovery sometimes never finished; both boards
+  now start the controller again when a recovery has not ended after a second
+  (`dash::kBusOffRestartMs`).
+
 ## Bench test list
 
 1. **Wiring and basics:** about 60 Ω between CANH and CANL; the simulator's `status` shows
@@ -183,7 +223,7 @@ the transmit code exists only in the simulator build.
    it back; both recover by themselves.
 3. **Bitrate:** simulator at 250k while the profile says 500k: the dashboard drops to
    listen-only and says to set the bitrate. With `ack off`: bitrate auto-detection finds
-   250k, 500k and 1M.
+   125k, 250k, 500k and 1M.
 4. **ME442 values:** the Live tab shows the simulator's `values`, in the right units.
 5. **Profiles:** `ecu emu` while the dashboard uses the ME442 profile: missing messages are
    reported. Upload `emu_black.dbc`: automatic mapping, values right. The same for Haltech
@@ -205,6 +245,63 @@ the transmit code exists only in the simulator build.
     frames lost in the dashboard's receive queue.
 11. **Phone:** the web interface on a phone while the simulator sends.
 
+## Bench results
+
+2026-12-14 and 15, dashboard on GPIO43/44, both boards on this branch. `tools/bench.py`
+runs the checks (`python tools/bench.py all`, or one at a time: `errors`, `compare`,
+`edges`, `flags`, `skip`, `noise`, `bitrate`, `boot`, `soak`); it compares the simulator's
+`values` with the dashboard's live values and with the web page's own decoder reading the
+raw frames from `/api/frames`.
+
+| ECU | Bitrate | Mapping | Values, edges, skip, noise | Bus errors |
+|---|---|---|---|---|
+| ME442 (`ME1_4.dbc`) | 250k fixed | 16 channels, checked by hand against the DBC; the same with and without live frames | all pass; bit flags 0–6 by name | 0 in 5 min (124 570 frames) |
+| EMU Black | 500k fixed | 15 channels; uploaded on the Profiles tab | all pass (no bit mask in this DBC) | 0 |
+| Haltech | 1M | 15 channels, 62 IDs on the bus | all pass | 0 in 60 s (87 245 frames) |
+
+Four more DBCs, tested from local files and **not in this repository** (rusEFI's GPL
+would set conditions for this repository, the others give no license at all):
+
+| DBC | Source | License | Bitrate | Mapping | Bench |
+|---|---|---|---|---|---|
+| rusEFI `rusEFI_CAN_verbose.dbc` | github.com/rusefi/rusefi, `firmware/controllers/can/` | GPL-3.0 with extra terms of rusEFI | 500k | 13 channels | all pass |
+| MaxxECU `MaxxECU_Default_CAN_protocol_v1.3.dbc` | maxxecu.com, downloads (`MaxxECU_Default_CAN_protocol_v1.3.zip`) | none given ("Copyright MaxxECU") | 500k | 15 channels | all pass |
+| Megasquirt `Megasquirt_simplified_dash_broadcast.dbc` | msextra.com/doc/pdf/ | none given (a disclaimer only) | 500k | 11 channels | all pass |
+| Megasquirt `Megasquirt_CAN-2014-10-27.dbc` (64 messages) | msextra.com/doc/pdf/ | none given (a disclaimer only) | 500k | 13 channels (period 100 ms) | all pass |
+
+They showed names and units the automatic mapping did not know yet (rusEFI `IntakeTemp`,
+MaxxECU `Lambda_Average` and units like `pressure:kPa`, Megasquirt `VSS1` in m/s, and
+more): added, with a test that uses its own small DBC fragment. The rusEFI DBC gives
+`BattVolt` the unit "mV" with factor 0.001, so it holds volts: the mapping leaves it out
+(a millivolt range cannot be a battery). That is a mistake in the DBC.
+
+- **Busy bus:** Haltech's 62 messages (1400 frames/s) at 500k (38 % load) and 250k (76 %):
+  no bus errors, values right. At 250k the simulator cannot queue all frames of a burst
+  ("not queued" in `status`, about 0.5 %), as a real ECU on an overloaded bus would lose
+  them; the dashboard shows the rest. The CAN tab lists all 65 IDs.
+- **Bitrate:** a fixed wrong bitrate leaves the dashboard listening without disturbing the
+  bus (0 errors at the simulator); with `ack off` the detection finds 125k, 250k, 500k and
+  1M, and with ACK (only the two boards on the bus) it found 250k too (see
+  [hardware.md](hardware.md), "CAN behaviour").
+- **Dashboard restart while the simulator sends:** about 1300 frames go unacknowledged
+  while the dashboard starts and listens first. Its boot text on GPIO43 put the simulator
+  bus-off in one restart of three; it was back within a second. The dashboard counted no
+  errors after its CAN start.
+- **Dashboard off the bus** (`listen on` in its console): the simulator goes error passive
+  without bus-off and is back as soon as the dashboard acknowledges again.
+- **Updates under traffic** (Haltech at 1M, 1400 frames/s): a `.bin` upload (17 s over
+  Wi-Fi) and the online update from GitHub (v0.7.0, 29 s download) both installed and
+  started fine, with 0 errors at the simulator. Meanwhile the dashboard received only half
+  (upload) or three quarters (online) of the frames: while flash is written the TWAI
+  interrupt cannot run (it is not in IRAM), the controller's small receive FIFO overflows,
+  and the driver drops the rest without counting it. The values stand still for those
+  seconds; the dashboard restarts after the update anyway. See "Open points".
+- **Long run:** 90 minutes of ME442 `drive` at 250k (`bench.py soak`): 2 214 434 frames
+  sent, all received, 0 bus errors on either side, no restart, free memory level (about
+  105 KB).
+- **Wrong ECU:** `ecu emu` with the ME442 profile: every value `--`; "Map all channels
+  again" says the bus carries messages of another DBC.
+
 ## What only the car can show
 
 - Whether the ME442 really sends what `ME1_4.dbc` says, and at which rates.
@@ -213,7 +310,17 @@ the transmit code exists only in the simulator build.
 
 ## Open points
 
-- Which chip is on the ESP32 Mini (see the first upload) and whether it has an LED on GPIO2.
+- The ESP32 Mini has an ESP32-D0WD-V3 (revision 3.1). Whether its LED is on GPIO2 is still
+  to be seen.
 - The ME442's real message rates (from the sniffer in the car).
+- Once, after many bitrate changes during bus-off, the simulator could not start its CAN
+  controller again ("Controller not available": the driver had not released the old
+  node). `reboot` cleared it; it did not come back in later runs.
+- Frames that arrive while a firmware update writes flash are lost (see "Bench results");
+  saving the screen settings lost none that could be measured. Keeping them needs the TWAI
+  interrupt in IRAM (`CONFIG_TWAI_ISR_CACHE_SAFE`, so a rebuilt Arduino framework) and the
+  receive callbacks in IRAM. Not worth it for an update.
+- Still to do by hand (bench test list): the screen checks (6), the CAN wire unplugged for
+  real (2), power loss (9) and the phone (11).
 - Later, if useful: a small web page on the simulator to control it from a phone, and the
   simulator firmware as a release file.

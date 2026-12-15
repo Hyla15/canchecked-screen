@@ -110,7 +110,9 @@ hangs.
 
 | Command | Effect |
 |---|---|
-| `stats` | CAN counters, errors, memory |
+| `stats` | CAN counters, bus errors of the last minute, TEC/REC, bit timing, memory |
+| `errors [clear]` | every CAN bus error by its code (kind, direction, place in the frame) / clear the list |
+| `timing <sp permille> <sjw>\|default` | another CAN bit timing until restart, for diagnosis (default: sample point 80 %, SJW 3) |
 | `log summary` / `log raw` / `log off` | per-ID summary every second (default), every frame, or quiet |
 | `profile` | active profile: values, slots, warnings |
 | `profile reload` / `profile list` / `profile use <id>` | re-read from LittleFS, list, switch |
