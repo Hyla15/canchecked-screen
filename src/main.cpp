@@ -19,6 +19,7 @@
 #include "ota/ota.h"
 #include "storage/profile_store.h"
 #include "tasks/tasks.h"
+#include "tasks/watchdog.h"
 
 // A new firmware from an update confirms itself only once it runs normally (the web server
 // has been up for a while, see ota::confirmIfPending), not as soon as Arduino starts.
@@ -95,6 +96,7 @@ void setup() {
     ota::begin();
     online::begin();
 
+    tasks::watchdog::begin();
     tasks::startSerialLog();
     tasks::startCan();
     tasks::startDisplay();

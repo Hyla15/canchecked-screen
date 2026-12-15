@@ -12,6 +12,7 @@
 #include "display/layout_engine.h"
 #include "input/nav_input.h"
 #include "tasks.h"
+#include "watchdog.h"
 
 namespace tasks {
 namespace {
@@ -74,7 +75,11 @@ void displayTask(void*) {
     screen.begin(display);
 
     TickType_t last = xTaskGetTickCount();
+    watchdog::watchThisTask("display");
     for (;;) {
+        watchdog::feed();
+        watchdog::hangIfAsked(watchdog::Task::Display);
+        app::status.displayBeat.beat(millis());
         const int16_t b = app::requests.brightness.exchange(-1);
         if (b >= 0) display.setBrightness(uint8_t(b));
         const int8_t rot = app::requests.rotation.exchange(-1);

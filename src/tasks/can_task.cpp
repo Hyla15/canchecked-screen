@@ -19,6 +19,7 @@
 #include "dashcore/ms_time.h"
 #include "ota/ota.h"
 #include "tasks.h"
+#include "watchdog.h"
 #include "twai_diag.h"
 
 namespace tasks {
@@ -333,7 +334,10 @@ void canTask(void*) {
     uint32_t lastDemo = 0;
     dash::CanFrame f;
 
+    watchdog::watchThisTask("CAN");
     for (;;) {
+        watchdog::feed();
+        watchdog::hangIfAsked(watchdog::Task::Can);
         bool restart = app::requests.canRestart.exchange(false);
 
         // A new snapshot. Only a reloaded profile or value list gives the slots another
@@ -365,6 +369,7 @@ void canTask(void*) {
         }
 
         const uint32_t now = millis();
+        app::status.canBeat.beat(now);
         if (demo && dash::msElapsed(now, lastDemo, 20)) {
             lastDemo = now;
             updateDemo(*rt, now);

@@ -132,11 +132,14 @@ hangs.
 | `panel auto\|co5300\|sh8601`, `offset <x> <y>\|auto` | display controller and RAM offset (reboots; auto = detect) |
 | `config`, `reboot` | show configuration, restart |
 | `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
+| `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
 
 When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
 after 1, 2 and 4 s, then every 10 s. After 30 s it restarts itself once; if CAN still does not
 start after that, the next restart for CAN waits 10 minutes, so it never restarts in a loop. A
-silent bus (ignition off) is not a fault and never restarts anything.
+silent bus (ignition off) is not a fault and never restarts anything. The CAN and the display
+task are watched by the task watchdog: a loop that does not come round for 10 s restarts the
+dashboard (measured pauses stay below half a second; `stats` shows them under "Tasks").
 
 Device settings are in `/config/device.json`, the screen setup in `/config/display.json`,
 Wi-Fi in `/config/wifi.json` and profiles in `/profiles/` on LittleFS. They all survive

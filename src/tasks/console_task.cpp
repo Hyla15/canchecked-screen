@@ -15,6 +15,7 @@
 #include "net/wifi_manager.h"
 #include "storage/profile_store.h"
 #include "tasks.h"
+#include "watchdog.h"
 
 namespace tasks {
 namespace {
@@ -51,7 +52,8 @@ void printHelp() {
         "  wifi reset                   default access point (MX5-Dash), home network off\n"
         "  wifi scan                    list the networks the dashboard can see\n"
         "  reboot                       restart the dashboard\n"
-        "  test canfail <n>             test: the next n CAN starts fail (retry, restart)");
+        "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
+        "  test hang <can|display>      test: that task stops; the watchdog restarts the board");
 }
 
 void printStats() {
@@ -105,6 +107,9 @@ void printStats() {
     Serial.printf("Display:  %lu updates, %lu longer than a frame, longest %.1f ms since the last stats\n",
                   (unsigned long)app::status.displayLoops.load(), (unsigned long)app::status.displayOver.load(),
                   maxUs / 1000.0);
+    Serial.printf("Tasks:    longest pause can %lu ms, display %lu ms since the last stats; %lu and %lu ms since boot\n",
+                  (unsigned long)app::status.canBeat.takeWindowMaxMs(), (unsigned long)app::status.displayBeat.takeWindowMaxMs(),
+                  (unsigned long)app::status.canBeat.maxGapMs(), (unsigned long)app::status.displayBeat.maxGapMs());
     const uint32_t bg = app::status.bgBytes.load();
     if (bg > 0) {
         Serial.printf("Backdrop: %lu KB PSRAM, %lu animation steps, %lu times continued in the next update\n",
@@ -455,6 +460,12 @@ void handle(char* line) {
         printWifi();
     } else if (strcasecmp(cmd, "reboot") == 0) {
         rebootSoon();
+    } else if (strcasecmp(cmd, "test") == 0 && a1 && strcasecmp(a1, "hang") == 0 && a2 &&
+               (strcasecmp(a2, "can") == 0 || strcasecmp(a2, "display") == 0)) {
+        const bool can = strcasecmp(a2, "can") == 0;
+        watchdog::requestHang(can ? watchdog::Task::Can : watchdog::Task::Display);
+        Serial.printf("The %s task stops for 30 s; the watchdog should restart the dashboard after %lu s.\n",
+                      can ? "CAN" : "display", (unsigned long)(watchdog::kTimeoutMs / 1000));
     } else if (strcasecmp(cmd, "test") == 0 && a1 && strcasecmp(a1, "canfail") == 0 && a2) {
         const long n = strtol(a2, nullptr, 10);
         if (n < 1 || n > 100) {

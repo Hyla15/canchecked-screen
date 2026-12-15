@@ -10,6 +10,7 @@
 #include "config/device_config.h"
 #include "dashcore/can_frame.h"
 #include "dashcore/frame_stats.h"
+#include "dashcore/heartbeat.h"
 #include "dashcore/value_table.h"
 
 // State shared between the FreeRTOS tasks. Ownership rules:
@@ -49,6 +50,10 @@ struct Status {
     std::atomic<uint32_t> displayLoops{0};
     std::atomic<uint32_t> displayOver{0};   // updates longer than one frame (33 ms)
     std::atomic<uint32_t> displayMaxUs{0};  // longest update since the last "stats"
+    // The loops of the CAN and the display task: their longest pauses (`stats`), the measure
+    // for the task watchdog.
+    dash::Heartbeat canBeat;
+    dash::Heartbeat displayBeat;
     std::atomic<uint32_t> bgBytes{0};       // PSRAM of the page background (0: a plain colour)
     std::atomic<uint32_t> bgSteps{0};       // animation steps (GIF frames, animal moves) shown
     std::atomic<uint32_t> bgBehind{0};      // updates that left part of a step for the next one
