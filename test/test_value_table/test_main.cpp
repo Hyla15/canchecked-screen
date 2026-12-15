@@ -31,6 +31,45 @@ void test_stale_after_limit() {
     TEST_ASSERT_EQUAL(int(ValueState::Stale), int(t.read(0, 1501, 500).state));
 }
 
+void test_a_slow_value_stays_through_two_lost_frames() {
+    dash::ValueTable t(1);
+    uint32_t now = 1000;
+    for (int i = 0; i < 10; ++i, now += 200) t.set(0, 90.0f, now);  // 5 Hz, as Haltech's temperatures
+    const uint32_t last = now - 200;
+    TEST_ASSERT_EQUAL(int(ValueState::Fresh), int(t.read(0, last + 650, 500).state));  // two lost
+    TEST_ASSERT_EQUAL(int(ValueState::Stale), int(t.read(0, last + 701, 500).state));  // three lost
+}
+
+void test_a_fast_value_keeps_the_limit() {
+    dash::ValueTable t(1);
+    uint32_t now = 1000;
+    for (int i = 0; i < 10; ++i, now += 20) t.set(0, 3000.0f, now);
+    const uint32_t last = now - 20;
+    TEST_ASSERT_EQUAL(int(ValueState::Fresh), int(t.read(0, last + 500, 500).state));
+    TEST_ASSERT_EQUAL(int(ValueState::Stale), int(t.read(0, last + 501, 500).state));
+}
+
+void test_the_slowest_values_are_stale_after_three_seconds() {
+    dash::ValueTable t(1);
+    for (uint32_t i = 0; i < 5; ++i) t.set(0, 1.0f, i * 1000);  // 1 Hz: no blinking
+    TEST_ASSERT_EQUAL(int(ValueState::Fresh), int(t.read(0, 4999, 500).state));
+    for (uint32_t i = 1; i < 5; ++i) t.set(0, 1.0f, 4000 + i * 10000);
+    TEST_ASSERT_EQUAL(int(ValueState::Fresh), int(t.read(0, 47000, 500).state));
+    TEST_ASSERT_EQUAL(int(ValueState::Stale), int(t.read(0, 47001, 500).state));
+}
+
+void test_after_a_drop_out_the_limit_is_soon_back() {
+    dash::ValueTable t(1);
+    for (uint32_t i = 0; i < 10; ++i) t.set(0, 1.0f, 1000 + i * 200);
+    uint32_t now = 60000;  // a minute without it
+    for (int i = 0; i < 10; ++i, now += 200) t.set(0, 1.0f, now);
+    TEST_ASSERT_EQUAL(int(ValueState::Stale), int(t.read(0, now - 200 + 720, 500).state));
+    // Cleared (a new profile): the period starts again.
+    t.clear(0);
+    t.set(0, 1.0f, now);
+    TEST_ASSERT_EQUAL(int(ValueState::Stale), int(t.read(0, now + 501, 500).state));
+}
+
 void test_millis_wraparound() {
     dash::ValueTable t(1);
     t.set(0, 7.0f, 0xFFFFFF00u);
@@ -196,6 +235,10 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_missing_until_written);
     RUN_TEST(test_stale_after_limit);
+    RUN_TEST(test_a_slow_value_stays_through_two_lost_frames);
+    RUN_TEST(test_a_fast_value_keeps_the_limit);
+    RUN_TEST(test_the_slowest_values_are_stale_after_three_seconds);
+    RUN_TEST(test_after_a_drop_out_the_limit_is_soon_back);
     RUN_TEST(test_millis_wraparound);
     RUN_TEST(test_written_after_reader_now_is_fresh);
     RUN_TEST(test_clear_and_out_of_range);
