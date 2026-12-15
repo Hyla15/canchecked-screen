@@ -40,7 +40,6 @@ bool lookRoleFromName(const char* name, LookRole& out);
 // A default colour: "#RRGGBB", "none" (see-through) or a theme colour ("@label");
 // nullptr: the design has no such colour.
 const char* designDefaultColor(GaugeDesign d, LookRole r);
-inline bool designHasRole(GaugeDesign d, LookRole r) { return designDefaultColor(d, r) != nullptr; }
 bool designMinorTicks(GaugeDesign d);
 bool designHasNeedle(GaugeDesign d);  // Classic, Sport, Vintage
 bool designHasBand(GaugeDesign d);    // Ring, Segments

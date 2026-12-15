@@ -6,7 +6,7 @@
 
 import { api } from '../api.js';
 import { busErrorsText } from '../model/bus_errors.js';
-import { fmtValue, h, replace, switchRow } from '../ui.js';
+import { fmtValue, h, kvRows, replace, switchRow } from '../ui.js';
 
 const ODD_AFTER_MS = 1000;
 
@@ -184,7 +184,7 @@ export async function mount(view, ctx) {
     ];
     if (canInfo.dataset.text !== JSON.stringify(rows)) {
       canInfo.dataset.text = JSON.stringify(rows);
-      replace(canInfo, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+      replace(canInfo, kvRows(rows));
     }
     if (!demoBusy) {  // a message from before the switch was set would flip it back
       demoFromLive = true;

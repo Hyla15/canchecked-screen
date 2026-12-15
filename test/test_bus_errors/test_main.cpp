@@ -3,6 +3,9 @@
 
 #include <unity.h>
 
+#include <string>
+#include <vector>
+
 #include "dashcore/bus_errors.h"
 
 using namespace dash;
@@ -179,6 +182,44 @@ void test_bit_timing() {
     TEST_ASSERT_EQUAL_UINT32(0, BitTiming{}.bitrate());
 }
 
+void test_names_of_kinds_and_segments() {
+    const char* const kinds[kBusErrorKinds] = {"bit", "stuff", "form", "CRC", "ACK", "other"};
+    for (size_t k = 0; k < kBusErrorKinds; ++k) TEST_ASSERT_EQUAL_STRING(kinds[k], busErrorKindName(BusErrorKind(k)));
+
+    // The codes the controller uses (SJA1000 data sheet) each have their own name; the others
+    // have none.
+    std::vector<std::string> names;
+    for (int seg = 0; seg < 32; ++seg) {
+        const char* name = errorSegmentName(uint8_t(seg));
+        const bool used = (seg >= 0x02 && seg <= 0x0F) || (seg >= 0x11 && seg <= 0x13) || (seg >= 0x16 && seg <= 0x1C);
+        TEST_ASSERT_EQUAL_MESSAGE(used, name != nullptr, std::to_string(seg).c_str());
+        if (name == nullptr) continue;
+        for (const std::string& n : names) TEST_ASSERT_TRUE_MESSAGE(n != name, name);
+        names.push_back(name);
+    }
+    TEST_ASSERT_EQUAL_STRING("start of frame", errorSegmentName(0x03));
+    TEST_ASSERT_EQUAL_STRING("data field", errorSegmentName(0x0A));
+    TEST_ASSERT_EQUAL_STRING("end of frame", errorSegmentName(0x1A));
+    TEST_ASSERT_EQUAL_STRING("0x2A bit while receiving, in the data field", describeErrorCode(0x2A).c_str());
+    TEST_ASSERT_EQUAL_STRING("0xD9 ACK while sending, in the ACK slot", describeErrorCode(0xD9).c_str());
+    TEST_ASSERT_EQUAL_STRING("0xFF other while receiving, in the segment 0x1F", describeErrorCode(0xFF).c_str());
+    TEST_ASSERT_EQUAL_STRING("0x00 no code captured", describeErrorCode(kNoErrorCode).c_str());
+}
+
+void test_minute_rate_starts_with_its_first_sample() {
+    MinuteRate rate;
+    TEST_ASSERT_EQUAL_UINT32(0, rate.window().ms);
+    TEST_ASSERT_EQUAL_DOUBLE(0, rate.window().percent());
+    rate.sample(5000, 1000, 10);  // what went before does not count
+    TEST_ASSERT_EQUAL_UINT32(0, rate.window().frames);
+    rate.sample(6000, 1099, 11);
+    const MinuteRate::Window w = rate.window();
+    TEST_ASSERT_EQUAL_UINT32(1000, w.ms);
+    TEST_ASSERT_EQUAL_UINT32(99, w.frames);
+    TEST_ASSERT_EQUAL_UINT32(1, w.errors);
+    TEST_ASSERT_EQUAL_DOUBLE(1.0, w.percent());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_kinds_from_the_type_bits);
@@ -193,5 +234,7 @@ int main(int, char**) {
     RUN_TEST(test_minute_rate_after_a_pause_and_across_the_wrap);
     RUN_TEST(test_percent_without_frames);
     RUN_TEST(test_bit_timing);
+    RUN_TEST(test_names_of_kinds_and_segments);
+    RUN_TEST(test_minute_rate_starts_with_its_first_sample);
     return UNITY_END();
 }

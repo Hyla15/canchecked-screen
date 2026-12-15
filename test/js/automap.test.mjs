@@ -9,7 +9,7 @@ import { CHANNELS, CHANNEL_IDS, channelById, normalizeName, aliasRank } from '..
 import { unitConversion, conversionFor } from '../../web/js/profile/units.js';
 import { encodeSignal, bytesToHex } from '../../tools/can_encode.mjs';
 import { ME442 } from '../../tools/profiles/me442.mjs';
-import { root } from '../../tools/make_profile.mjs';
+import { root } from '../../tools/cli.mjs';
 
 function load(file) {
   const dbc = parseDbc(decodeDbcBytes(readFileSync(join(root, 'test/fixtures', file))));
@@ -201,6 +201,22 @@ test('frames that were never counted do not count as live', () => {
   const r = autoMap(me14, { frames });
   assert.equal(r.live, false);
   assert.equal(Object.keys(r.channels).length, 16);
+});
+
+test('a multiplexed signal counts only when its part of the message is sent', () => {
+  const sig = (name, more) => ({ name, start: 8, len: 16, order: 'intel', signed: false, type: 'int', factor: 1, offset: 0, unit: '', min: null, max: null, ...more });
+  const layer = (value) => ({
+    schema: 1,
+    messages: [{
+      id: 5, ext: false, name: 'Muxed', dlc: 8,
+      signals: [sig('Page', { start: 0, len: 8 }), sig('RPM', { mux: { switch: 'Page', value } }), sig('CLT', { mux: { switch: 'Gone', value: 1 } })],
+    }],
+  });
+  const frames = [{ id: 5, ext: false, dlc: 8, n: 1, data: '01E8030000000000' }];
+  const rpm = (value) => autoMap(layer(value), { frames }).found.find((f) => f.channel === 'rpm');
+  assert.equal(rpm(1).value, 1000);
+  assert.equal(rpm(2).value, null);
+  assert.equal(autoMap(layer(1), { frames }).found.find((f) => f.channel === 'clt').value, null, 'its switch does not exist');
 });
 
 test('only: maps just the given channels', () => {

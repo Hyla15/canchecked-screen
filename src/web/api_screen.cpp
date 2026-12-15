@@ -69,7 +69,16 @@ void putShiftLights(JsonDocument& doc, const dash::ScreenConfig& cfg, const dash
     }
 }
 
-// The layout used for a page: the configured one, or the first that fits (as the screen does).
+// What a value in a slot of a preview shows, and whether the profile can decode it.
+void putSlotValue(JsonObject o, const dash::AssignedValue& value, const dash::ScreenConfig& cfg,
+                  const dash::ValueCatalog& catalog) {
+    const dash::ValueDisplay d = dash::displayFor(value, cfg, catalog);
+    o["label"] = d.label;
+    o["unit"] = d.unit;
+    o["available"] = catalog[size_t(value.slot)].available;
+}
+
+// GET /api/catalog: the active profile, the values it provides and every channel.
 esp_err_t getCatalog(httpd_req_t* req) {
     const auto rt = app::runtime();
     JsonDocument doc;
@@ -82,8 +91,7 @@ esp_err_t getCatalog(httpd_req_t* req) {
     prof["problem"] = rt->profileProblem;
     prof["bitrate"] = rt->profile.meta.bitrate;
     prof["autoBitrate"] = rt->profile.meta.autoBitrate;
-    JsonArray warnings = prof["warnings"].to<JsonArray>();
-    for (const std::string& w : rt->profile.warnings) warnings.add(w);
+    addTexts(prof["warnings"].to<JsonArray>(), rt->profile.warnings);
 
     const dash::ValueCatalog& cat = rt->profile.catalog;
     JsonArray values = doc["values"].to<JsonArray>();
@@ -148,7 +156,7 @@ esp_err_t getScreen(httpd_req_t* req) {
     } else {
         deserializeJson(cfg, dash::serializeScreenConfig(rt->screen));
         if (app::safeMode()) w.add("Safe mode: the dashboard shows the standard screen (the stored settings could not be read).");
-        for (const std::string& s : rt->screenWarnings) w.add(s);
+        addTexts(w, rt->screenWarnings);
     }
     doc["config"] = cfg;
     return sendJson(req, doc);
@@ -177,8 +185,7 @@ esp_err_t putScreen(httpd_req_t* req) {
     JsonDocument doc;
     doc["ok"] = true;
     doc["gen"] = app::runtimeGeneration();
-    JsonArray w = doc["warnings"].to<JsonArray>();
-    for (const std::string& s : warnings) w.add(s);
+    addTexts(doc["warnings"].to<JsonArray>(), warnings);
     return sendJson(req, doc);
 }
 
@@ -212,10 +219,7 @@ JsonDocument customPreview(const dash::PageConfig& page, const dash::ScreenConfi
         if (!rects[i].empty()) putRect(o["rect"].to<JsonObject>(), rects[i]);
         o["key"] = item.key;
         if (assigned[i].slot >= 0) {
-            const dash::ValueDisplay d = dash::displayFor(assigned[i], cfg, rt.profile.catalog);
-            o["label"] = d.label;
-            o["unit"] = d.unit;
-            o["available"] = rt.profile.catalog[size_t(assigned[i].slot)].available;
+            putSlotValue(o, assigned[i], cfg, rt.profile.catalog);
         } else {
             o["label"] = item.key;
             o["unit"] = "";
@@ -261,11 +265,8 @@ esp_err_t postPreview(httpd_req_t* req) {
         o["style"] = dash::widgetStyleName(page.styleOf(i));
         if (i < p.slots.size() && !p.slots[i].empty()) putRect(o["rect"].to<JsonObject>(), p.slots[i]);
         if (i < assigned.size() && assigned[i].slot >= 0) {
-            const dash::ValueDisplay d = dash::displayFor(assigned[i], cfg, rt->profile.catalog);
             o["key"] = rt->profile.catalog[size_t(assigned[i].slot)].source.key();
-            o["label"] = d.label;
-            o["unit"] = d.unit;
-            o["available"] = rt->profile.catalog[size_t(assigned[i].slot)].available;
+            putSlotValue(o, assigned[i], cfg, rt->profile.catalog);
         }
     }
     if (!p.status.empty()) putRect(doc["status"].to<JsonObject>(), p.status);
@@ -394,18 +395,16 @@ esp_err_t putDevice(httpd_req_t* req) {
     if (!body["brightness"].isNull()) {
         const int b = body["brightness"] | -1;
         if (b < 0 || b > 255) return sendError(req, "400 Bad Request", "Brightness is 0 to 255.");
-        uint8_t level = uint8_t(b);
+        const uint8_t level = uint8_t(b);
         app::requests.brightness.store(level);
         // Slider moves arrive in quick steps: save once it has stopped.
-        app::updateConfigLater([](DeviceConfig& c, void* p) { c.display.brightness = *static_cast<uint8_t*>(p); },
-                               &level);
+        app::updateConfigLater([&](DeviceConfig& c) { c.display.brightness = level; });
     }
     if (!body["rotation"].isNull()) {
         const int r = body["rotation"] | -1;
         if (r < 0 || r > 3) return sendError(req, "400 Bad Request", "Rotation is 0 to 3 quarter turns.");
-        uint8_t quarter = uint8_t(r);
-        if (!app::updateConfig([](DeviceConfig& c, void* p) { c.display.rotation = *static_cast<uint8_t*>(p); },
-                               &quarter)) {
+        const uint8_t quarter = uint8_t(r);
+        if (!app::updateConfig([&](DeviceConfig& c) { c.display.rotation = quarter; })) {
             return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
         }
         app::requests.rotation.store(int8_t(quarter));

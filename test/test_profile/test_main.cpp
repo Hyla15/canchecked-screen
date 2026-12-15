@@ -527,6 +527,261 @@ void test_profile_summary_and_names() {
     for (const char* f : {"index.json", "commit.json", "source.dbc.new", "../mapping.json", ""}) TEST_ASSERT_FALSE(isProfileFileName(f));
 }
 
+// --- Error paths of the files ---------------------------------------------------------
+
+// Runs the scanner over `json` and returns its error text ("" = fine). `captured` gets the
+// elements of "messages".
+static std::string scanError(const std::string& json, std::vector<std::string>* captured = nullptr) {
+    MemorySource src(json);
+    std::string err;
+    bool found = false;
+    const bool ok = forEachArrayElement(
+        src, "messages",
+        [&](const std::string& e) {
+            if (captured) captured->push_back(e);
+            return true;
+        },
+        found, err);
+    if (ok) return "";
+    TEST_ASSERT_FALSE(err.empty());
+    return err;
+}
+
+void test_scanner_names_the_problem() {
+    TEST_ASSERT_EQUAL_STRING("", scanError("{}").c_str());
+    TEST_ASSERT_EQUAL_STRING("", scanError("{\"messages\": []}").c_str());
+    TEST_ASSERT_EQUAL_STRING("expected '{'", scanError("").c_str());
+    TEST_ASSERT_EQUAL_STRING("expected a string", scanError("{messages: []}").c_str());
+    TEST_ASSERT_EQUAL_STRING("unterminated string", scanError("{\"mess").c_str());
+    TEST_ASSERT_EQUAL_STRING("unterminated string", scanError("{\"mess\\").c_str());
+    TEST_ASSERT_EQUAL_STRING("expected ':'", scanError("{\"messages\" []}").c_str());
+    TEST_ASSERT_EQUAL_STRING("expected '['", scanError("{\"messages\": 1}").c_str());
+    TEST_ASSERT_EQUAL_STRING("expected a value", scanError("{\"messages\": [,]}").c_str());
+    TEST_ASSERT_EQUAL_STRING("expected a value", scanError("{\"other\": }").c_str());
+    TEST_ASSERT_EQUAL_STRING("unexpected end of input", scanError("{\"other\":").c_str());
+    TEST_ASSERT_EQUAL_STRING("unexpected end of input", scanError("{\"messages\": [{\"a\": 1").c_str());
+    TEST_ASSERT_EQUAL_STRING("mismatched bracket", scanError("{\"messages\": [{\"a\": 1]]}").c_str());
+    TEST_ASSERT_EQUAL_STRING("expected ',' or ']'", scanError("{\"messages\": [1 2]}").c_str());
+    TEST_ASSERT_EQUAL_STRING("expected ',' or '}'", scanError("{\"messages\": [1] \"b\": 2}").c_str());
+    // Strings that end in the middle, also after a backslash, at the top level and inside.
+    TEST_ASSERT_EQUAL_STRING("unterminated string", scanError("{\"messages\": [\"abc").c_str());
+    TEST_ASSERT_EQUAL_STRING("unterminated string", scanError("{\"messages\": [\"abc\\").c_str());
+    TEST_ASSERT_EQUAL_STRING("unterminated string", scanError("{\"messages\": [{\"a\\").c_str());
+}
+
+void test_scanner_escapes() {
+    std::vector<std::string> got;
+    // Escaped quotes and backslashes in a key and in a string element.
+    TEST_ASSERT_EQUAL_STRING("", scanError("{\"a\\\"b\\\\\": \"x\\\"]\", \"messages\": [\"p\\\"q\\\\\", \"\\u00e9\"]}", &got).c_str());
+    TEST_ASSERT_EQUAL(2, got.size());
+    TEST_ASSERT_EQUAL_STRING("\"p\\\"q\\\\\"", got[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("\"\\u00e9\"", got[1].c_str());
+
+    const std::string text = "\"q\\\"\\\\\\n\" 12";
+    MemorySource src(text);
+    JsonScanner sc(src);
+    std::string key;
+    TEST_ASSERT_TRUE(sc.readString(key));
+    TEST_ASSERT_EQUAL_STRING("q\"\\\\n", key.c_str());  // \" and \\ are read, \n stays as written
+    std::string number;
+    TEST_ASSERT_TRUE(sc.captureValue(&number));
+    TEST_ASSERT_EQUAL_STRING("12", number.c_str());
+}
+
+void test_scanner_limits_the_size_of_a_value() {
+    for (const char* text : {"[1,2,3,4,5,6]", "\"123456789012\"", "123456789012", "{\"a\":\"\\\\\\\\\\\\\"}"}) {
+        const std::string json = text;
+        MemorySource src(json);
+        JsonScanner sc(src, 8);
+        TEST_ASSERT_FALSE_MESSAGE(sc.captureValue(nullptr), text);
+        TEST_ASSERT_EQUAL_STRING("value too large", sc.error().c_str());
+    }
+    const std::string fits = "[1,2,34]";
+    MemorySource src(fits);
+    JsonScanner sc(src, 8);
+    TEST_ASSERT_TRUE(sc.captureValue(nullptr));
+}
+
+void test_scanner_stops_when_an_element_is_refused() {
+    const std::string json = "{\"messages\": [1, 2, 3]}";
+    MemorySource src(json);
+    std::string err;
+    bool found = false;
+    int seen = 0;
+    TEST_ASSERT_FALSE(forEachArrayElement(src, "messages", [&](const std::string&) { return ++seen < 2; }, found, err));
+    TEST_ASSERT_EQUAL(2, seen);
+    TEST_ASSERT_EQUAL_STRING("element rejected", err.c_str());
+}
+
+// loadSignals of one signal, message 1 "S": the error text, or "" when it loads.
+static std::string signalsError(const std::string& json) {
+    MemorySource src(json);
+    std::vector<SignalDef> found;
+    std::string err;
+    if (!loadSignals(src, {SignalRef{1, false, "S"}}, found, err)) return err;
+    return "";
+}
+
+static std::string withSignal(const std::string& fields) {
+    return R"({"schema":1,"messages":[{"id":1,"signals":[{"name":"S",)" + fields + "}]}]}";
+}
+
+void test_signals_json_errors_name_the_signal() {
+    TEST_ASSERT_EQUAL_STRING("", signalsError(withSignal(R"("start":0,"len":8,"order":"intel")")).c_str());
+    const char* const kinds[][2] = {
+        {R"("len":8,"order":"intel")", "signals.json: S: missing start or len"},
+        {R"("start":"0","len":8,"order":"intel")", "signals.json: S: missing start or len"},
+        {R"("start":64,"len":8,"order":"intel")", "signals.json: S: start or len out of range"},
+        {R"("start":-1,"len":8,"order":"intel")", "signals.json: S: start or len out of range"},
+        {R"("start":0,"len":0,"order":"intel")", "signals.json: S: start or len out of range"},
+        {R"("start":0,"len":65,"order":"intel")", "signals.json: S: start or len out of range"},
+        {R"("start":0,"len":8)", "signals.json: S: invalid order"},
+        {R"("start":0,"len":8,"order":"little")", "signals.json: S: invalid order"},
+        {R"("start":0,"len":8,"order":"intel","type":"double")", "signals.json: S: invalid type"},
+        {R"("start":0,"len":8,"order":"intel","mux":{"switch":"M","value":1})",
+         "signals.json: S: multiplexor M not found"},
+    };
+    for (const auto& k : kinds) TEST_ASSERT_EQUAL_STRING(k[1], signalsError(withSignal(k[0])).c_str());
+
+    // A multiplexor that is there but makes no sense.
+    const std::string badMux =
+        R"({"messages":[{"id":1,"signals":[{"name":"M","start":99,"len":8,"order":"intel"},
+            {"name":"S","start":0,"len":8,"order":"intel","mux":{"switch":"M","value":1}}]}]})";
+    TEST_ASSERT_EQUAL_STRING("signals.json: S: multiplexor M not found", signalsError(badMux).c_str());
+
+    TEST_ASSERT_EQUAL_STRING("signals.json: message without id", signalsError(R"({"messages":[{"name":"x"}]})").c_str());
+    TEST_ASSERT_EQUAL_STRING("signals.json: no messages", signalsError(R"({"schema":1})").c_str());
+    TEST_ASSERT_EQUAL_STRING("signals.json: expected '{'", signalsError("").c_str());
+    // Brackets that match, but no JSON inside.
+    TEST_ASSERT_EQUAL_STRING("signals.json: InvalidInput", signalsError(R"({"messages":[{id}]})").c_str());
+    // Other messages are not looked at, so what is wrong in them does not matter.
+    TEST_ASSERT_EQUAL_STRING("", signalsError(R"({"messages":[{"id":2,"signals":[{"name":"S"}]}]})").c_str());
+}
+
+void test_float_signals() {
+    const std::string signals = R"({"messages":[
+      {"id":1,"signals":[{"name":"F","start":0,"len":32,"order":"intel","type":"float32","factor":2}]},
+      {"id":2,"signals":[{"name":"D","start":0,"len":64,"order":"intel","type":"float64"}]}]})";
+    const ValueSource f = ValueSource::ofSignal({1, false, "F"}), d = ValueSource::ofSignal({2, false, "D"});
+    ProfileRuntime rt;
+    buildFrom(R"({"channels":{}})", signals, {f, d}, rt);
+    TEST_ASSERT_EQUAL(0, rt.warnings.size());
+    ValueTable values(2);
+    rt.table.decode(makeFrame(1, false, "00 00 C0 3F"), values, 5);              // 1.5f
+    rt.table.decode(makeFrame(2, false, "00 00 00 00 00 00 D0 BF"), values, 5);  // -0.25
+    assertClose(3.0, values.read(size_t(rt.catalog.find(f)), 5, 500).value, "F");
+    assertClose(-0.25, values.read(size_t(rt.catalog.find(d)), 5, 500).value, "D");
+}
+
+void test_signal_outside_the_frame_is_reported() {
+    // A layout that runs past bit 63 loads, never decodes and is reported.
+    const ValueSource s = ValueSource::ofSignal({1, false, "S"});
+    ProfileRuntime rt;
+    buildFrom(R"({"channels":{}})", withSignal(R"("start":60,"len":8,"order":"intel")"), {s}, rt);
+    TEST_ASSERT_EQUAL(1, rt.warnings.size());
+    TEST_ASSERT_EQUAL_STRING("Value 1:S: signal S does not fit in 8 bytes.", rt.warnings[0].c_str());
+    TEST_ASSERT_FALSE(rt.catalog[0].available);
+    TEST_ASSERT_EQUAL(0, rt.table.entryCount());
+}
+
+void test_every_field_can_be_overridden() {
+    const std::string mapping = R"({"schema":1,"overrides":[{"msg":1,"signal":"S","set":
+        {"start":8,"len":16,"order":"motorola","signed":true,"type":"float32","factor":0.5,"offset":-40,"unit":"bar"}}]})";
+    ProfileMapping m;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseMapping(mapping.data(), mapping.size(), m, warnings, err));
+    TEST_ASSERT_EQUAL(0, warnings.size());
+    TEST_ASSERT_EQUAL(1, m.overrides.size());
+    TEST_ASSERT_EQUAL_HEX16(0xFF, m.overrides[0].fields);  // all but the message
+
+    SignalDef def;
+    def.ref = {1, false, "S"};
+    def.unit = "kPa";
+    applyOverride(def, m.overrides[0]);
+    TEST_ASSERT_EQUAL(8, def.layout.startBit);
+    TEST_ASSERT_EQUAL(16, def.layout.length);
+    TEST_ASSERT_TRUE(def.layout.order == ByteOrder::Motorola);
+    TEST_ASSERT_TRUE(def.layout.isSigned);
+    TEST_ASSERT_TRUE(def.layout.type == ValueType::Float32);
+    TEST_ASSERT_EQUAL_DOUBLE(0.5, def.layout.factor);
+    TEST_ASSERT_EQUAL_DOUBLE(-40, def.layout.offset);
+    TEST_ASSERT_EQUAL_STRING("bar", def.unit.c_str());
+    TEST_ASSERT_FALSE(def.moved);
+
+    // Fields that make no sense are left as the DBC has them.
+    const std::string bad = R"({"overrides":[{"msg":1,"signal":"S","set":
+        {"start":"8","len":null,"order":"big","signed":1,"type":"half","factor":"x","offset":null,"unit":5}}]})";
+    TEST_ASSERT_TRUE(parseMapping(bad.data(), bad.size(), m, warnings, err));
+    TEST_ASSERT_EQUAL_HEX16(0, m.overrides[0].fields);
+}
+
+void test_mapping_json_errors() {
+    ProfileMapping m;
+    std::vector<std::string> warnings;
+    std::string err;
+    const auto parse = [&](const std::string& json) {
+        warnings.clear();
+        err.clear();
+        return parseMapping(json.data(), json.size(), m, warnings, err);
+    };
+    TEST_ASSERT_FALSE(parse("{\"channels\":"));
+    TEST_ASSERT_EQUAL_STRING("mapping.json: IncompleteInput", err.c_str());
+    TEST_ASSERT_FALSE(parse("[1]"));
+    TEST_ASSERT_EQUAL_STRING("mapping.json: not a JSON object", err.c_str());
+    TEST_ASSERT_FALSE(parse(R"({"schema":2})"));
+    TEST_ASSERT_EQUAL_STRING("mapping.json was written by newer firmware (schema 2)", err.c_str());
+
+    TEST_ASSERT_TRUE(parse(R"({"channels":{"rpm":null,"clt":{"msg":1},"iat":{"msg":-1,"signal":"I"},"map":{"msg":1,"signal":""}},
+        "overrides":[{"signal":"S","set":{}}],
+        "manual":[{"msg":1,"signal":"A"},{"signal":"B","def":{"start":0,"len":8,"order":"intel"}},
+                  {"msg":1,"signal":"C","def":{"start":0,"len":80,"order":"intel"}},
+                  {"msg":1,"signal":"D","def":{"start":0,"len":8,"order":"intel"}}]})"));
+    const char* const expected[] = {
+        "mapping.json: channel 'clt' has no valid signal reference",
+        "mapping.json: channel 'iat' has no valid signal reference",
+        "mapping.json: channel 'map' has no valid signal reference",
+        "mapping.json: override without a valid signal reference ignored",
+        "mapping.json: manual signal ignored: missing start or len",
+        "mapping.json: manual signal ignored: no valid signal reference",
+        "mapping.json: manual signal ignored: start or len out of range",
+    };
+    TEST_ASSERT_EQUAL(sizeof expected / sizeof expected[0], warnings.size());
+    for (size_t i = 0; i < warnings.size(); ++i) TEST_ASSERT_EQUAL_STRING(expected[i], warnings[i].c_str());
+    for (const ChannelMapping& c : m.channels) TEST_ASSERT_FALSE(c.mapped);
+    TEST_ASSERT_EQUAL(0, m.overrides.size());
+    TEST_ASSERT_EQUAL(1, m.manual.size());
+    TEST_ASSERT_EQUAL_STRING("D", m.manual[0].ref.signal.c_str());
+    TEST_ASSERT_EQUAL(8, m.manual[0].dlc);
+}
+
+void test_profile_json_errors() {
+    ProfileMeta meta;
+    ProfileSummary summary;
+    std::string out, err;
+    const std::string broken = "{\"id\":";
+    TEST_ASSERT_FALSE(parseProfileMeta(broken.data(), broken.size(), meta, err));
+    TEST_ASSERT_EQUAL_STRING("profile.json: IncompleteInput", err.c_str());
+    TEST_ASSERT_FALSE(parseProfileSummary(broken.data(), broken.size(), summary, err));
+    TEST_ASSERT_FALSE(updateProfileCan(broken, 500000, true, "", out, err));
+    TEST_ASSERT_EQUAL_STRING("profile.json: IncompleteInput", err.c_str());
+    const std::string list = "[]";
+    TEST_ASSERT_FALSE(parseProfileMeta(list.data(), list.size(), meta, err));
+    TEST_ASSERT_EQUAL_STRING("profile.json: not a JSON object", err.c_str());
+    const std::string noId = R"({"name":"x"})";
+    TEST_ASSERT_FALSE(parseProfileMeta(noId.data(), noId.size(), meta, err));
+    TEST_ASSERT_EQUAL_STRING("profile.json: missing id", err.c_str());
+    // Without a name the id is shown.
+    const std::string noName = R"({"id":"emu"})";
+    TEST_ASSERT_TRUE(parseProfileMeta(noName.data(), noName.size(), meta, err));
+    TEST_ASSERT_EQUAL_STRING("emu", meta.name.c_str());
+    // Without a time, updatedAt stays as it was.
+    const std::string dated = R"({"id":"emu","updatedAt":"2026-01-01T00:00:00Z"})";
+    TEST_ASSERT_TRUE(updateProfileCan(dated, 250000, true, nullptr, out, err));
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, out.find("2026-01-01T00:00:00Z"));
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, out.find("\"auto\""));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_scanner_streams_array_elements);
@@ -547,5 +802,15 @@ int main(int, char**) {
     RUN_TEST(test_json_number_is_exact);
     RUN_TEST(test_profile_meta);
     RUN_TEST(test_profile_summary_and_names);
+    RUN_TEST(test_scanner_names_the_problem);
+    RUN_TEST(test_scanner_escapes);
+    RUN_TEST(test_scanner_limits_the_size_of_a_value);
+    RUN_TEST(test_scanner_stops_when_an_element_is_refused);
+    RUN_TEST(test_signals_json_errors_name_the_signal);
+    RUN_TEST(test_float_signals);
+    RUN_TEST(test_signal_outside_the_frame_is_reported);
+    RUN_TEST(test_every_field_can_be_overridden);
+    RUN_TEST(test_mapping_json_errors);
+    RUN_TEST(test_profile_json_errors);
     return UNITY_END();
 }

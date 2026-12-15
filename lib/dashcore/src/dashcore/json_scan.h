@@ -52,7 +52,8 @@ public:
     const std::string& error() const { return error_; }
 
 private:
-    int rawPeek();
+    int rawPeek();  // the next byte, also a space, without consuming it
+    int rawGet();
     bool fail(const char* msg);
     bool append(std::string* out, int c);
 

@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <initializer_list>
+
+#include "text_util.h"
 
 namespace dash {
 namespace {
@@ -91,22 +92,6 @@ float needleK(GaugeThickness t) { return t == GaugeThickness::Thin ? 0.6f : (t =
 float bandK(GaugeThickness t) { return t == GaugeThickness::Thin ? 0.08f : (t == GaugeThickness::Thick ? 0.19f : 0.13f); }
 // The rim of the Sport and Vintage dials.
 float rimWidth(float r, bool sport) { return std::max(3.0f, r * (sport ? 0.07f : 0.075f)); }
-
-bool hexColor(const char* s, uint32_t& out) {
-    if (s == nullptr || s[0] != '#' || std::strlen(s) != 7) return false;
-    uint32_t v = 0;
-    for (int i = 1; i < 7; ++i) {
-        const char c = s[i];
-        int d;
-        if (c >= '0' && c <= '9') d = c - '0';
-        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
-        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
-        else return false;
-        v = (v << 4) | uint32_t(d);
-    }
-    out = v;
-    return true;
-}
 
 uint32_t themeColor(const char* name, const Theme& t) {
     if (std::strcmp(name, "background") == 0) return t.background;
@@ -259,14 +244,7 @@ const char* gaugeDesignName(GaugeDesign d) {
 }
 
 bool gaugeDesignFromName(const char* name, GaugeDesign& out) {
-    if (name == nullptr) return false;
-    for (size_t i = 0; i < kGaugeDesigns; ++i) {
-        if (std::strcmp(name, gaugeDesignName(GaugeDesign(i))) == 0) {
-            out = GaugeDesign(i);
-            return true;
-        }
-    }
-    return false;
+    return enumFromName(name, gaugeDesignName, 0, kGaugeDesigns, out);
 }
 
 float gaugeDesignMinRadius(GaugeDesign d) {
@@ -284,14 +262,7 @@ const char* gaugeArcName(GaugeArc a) {
 }
 
 bool gaugeArcFromName(const char* name, GaugeArc& out) {
-    if (name == nullptr) return false;
-    for (GaugeArc a : {GaugeArc::Auto, GaugeArc::A270, GaugeArc::A240, GaugeArc::A180}) {
-        if (std::strcmp(name, gaugeArcName(a)) == 0) {
-            out = a;
-            return true;
-        }
-    }
-    return false;
+    return enumFromName(name, gaugeArcName, 0, size_t(GaugeArc::A180) + 1, out);
 }
 
 const char* gaugeThicknessName(GaugeThickness t) {
@@ -299,27 +270,13 @@ const char* gaugeThicknessName(GaugeThickness t) {
 }
 
 bool gaugeThicknessFromName(const char* name, GaugeThickness& out) {
-    if (name == nullptr) return false;
-    for (GaugeThickness t : {GaugeThickness::Thin, GaugeThickness::Normal, GaugeThickness::Thick}) {
-        if (std::strcmp(name, gaugeThicknessName(t)) == 0) {
-            out = t;
-            return true;
-        }
-    }
-    return false;
+    return enumFromName(name, gaugeThicknessName, 0, size_t(GaugeThickness::Thick) + 1, out);
 }
 
 const char* lookRoleName(LookRole r) { return size_t(r) < kLookRoles ? kRoleNames[size_t(r)] : ""; }
 
 bool lookRoleFromName(const char* name, LookRole& out) {
-    if (name == nullptr) return false;
-    for (size_t i = 0; i < kLookRoles; ++i) {
-        if (std::strcmp(name, kRoleNames[i]) == 0) {
-            out = LookRole(i);
-            return true;
-        }
-    }
-    return false;
+    return enumFromName(name, lookRoleName, 0, kLookRoles, out);
 }
 
 // ---- looks ------------------------------------------------------------------------------
@@ -354,7 +311,7 @@ void GaugeLook::setColor(LookRole r, uint32_t rgb) {
         if (r != LookRole::Face || std::strcmp(def, "none") == 0) return;
     } else {
         uint32_t d;
-        if (hexColor(def, d) && d == (rgb & 0xFFFFFF)) return;
+        if (parseHexColor(def, d) && d == (rgb & 0xFFFFFF)) return;
         rgb &= 0xFFFFFF;
     }
     own = uint16_t(own | bit);
@@ -396,7 +353,7 @@ LookColors lookColors(const GaugeLook& l, const Theme& theme) {
             c = l.colors[i];
         } else if (def[0] == '@') {
             c = themeColor(def + 1, theme);
-        } else if (!hexColor(def, c)) {
+        } else if (!parseHexColor(def, c)) {
             c = kNoColor;  // "none"
         }
         out.c[i] = c;

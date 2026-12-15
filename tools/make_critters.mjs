@@ -14,12 +14,12 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { decodeAnimation, encodeAnimation, rgb565 } from '../web/js/model/boot_anim.js';
 import {
   ANCHOR_FEET, ANCHOR_HAND, ANCHOR_MID, FRAMES, SPRITE,
 } from '../web/js/model/critter_frames.js';
+import { isMain, root } from './cli.mjs';
 import { castRay, outline } from './ellipsoids.mjs';
 import { encodePng } from './png.mjs';
 
@@ -756,10 +756,6 @@ export function critterFrames(animal) {
   });
 }
 
-export function makeCritter(animal) {
-  return encodeAnimation({ width: SPRITE, height: SPRITE, frameMs: 100, frames: critterFrames(animal) });
-}
-
 // Every frame side by side, `k` times enlarged, on a dark grey background, with its index.
 function contactSheet(frames, k = 4, cols = 8) {
   const cell = SPRITE * k + 4;
@@ -783,8 +779,7 @@ function contactSheet(frames, k = 4, cols = 8) {
   return encodePng(w, h, rgba);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+if (isMain(import.meta.url)) {
   const sheet = (process.argv.find((a) => a.startsWith('--sheet=')) || '').slice(8);
   const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));
   for (const animal of Object.keys(FRAMES)) {

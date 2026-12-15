@@ -18,6 +18,22 @@ export function readBytesFile(id, name) {
   return download(`/api/profiles/file?${q(id, name)}`);
 }
 
+/** The names in `files` in the order to send them: the DBC first, as it is the largest, and the
+ * most likely to fail on a weak connection. */
+export function sendOrder(files) {
+  return Object.keys(files).sort((a, b) => (b === 'source.dbc') - (a === 'source.dbc'));
+}
+
+/** What to send for a file given as bytes, text or the object for a JSON file. */
+export function fileContent(v) {
+  return v instanceof Uint8Array || typeof v === 'string' ? v : toJsonText(v);
+}
+
+/** The frames of an answer of GET /api/frames that are on the bus now: seen in the last 5 s. */
+export function onBusNow(data) {
+  return (data.frames || []).filter((f) => f.n > 0 && !(f.age > 5000));
+}
+
 /**
  * Stores files of profile `id`: { 'mapping.json': object | text, 'source.dbc': Uint8Array }.
  * Nothing changes on the dashboard until all of them arrived; then the dashboard checks the
@@ -25,12 +41,10 @@ export function readBytesFile(id, name) {
  * Resolves to the commit answer ({created, warnings, loaded, ...}).
  */
 export async function storeProfile(id, files, { activate = false, onProgress = () => {} } = {}) {
-  const names = Object.keys(files);
-  // The DBC first: the largest, and the most likely to fail on a weak connection.
-  names.sort((a, b) => (b === 'source.dbc') - (a === 'source.dbc'));
+  const names = sendOrder(files);
   for (const [i, name] of names.entries()) {
-    const v = files[name];
-    const body = v instanceof Uint8Array ? v : new Blob([typeof v === 'string' ? v : toJsonText(v)], { type: 'application/json' });
+    const content = fileContent(files[name]);
+    const body = content instanceof Uint8Array ? content : new Blob([content], { type: 'application/json' });
     const label = `Sending ${name} (${i + 1} of ${names.length})`;
     onProgress(label);
     await upload(`/api/profiles/file?${q(id, name)}`, body, (f) => onProgress(`${label}: ${Math.round(f * 100)}%`), { method: 'PUT' });
@@ -55,8 +69,7 @@ export function deleteProfile(id) {
 /** The CAN frames on the bus now (GET /api/frames), or [] when there are none. */
 export async function liveFrames() {
   try {
-    const data = await api('GET', '/api/frames');
-    return (data.frames || []).filter((f) => f.n > 0 && !(f.age > 5000));  // seen in the last 5 s
+    return onBusNow(await api('GET', '/api/frames'));
   } catch (e) {
     return [];
   }

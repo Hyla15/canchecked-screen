@@ -6,8 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 import {
   ANIMALS, ANIMAL_SIZES, BACKGROUND_FILES, BACKGROUND_TYPES, MAX_DARKEN, baseColor, normalizeBackground, storedBackground,
@@ -18,8 +17,8 @@ import { decodeAnimation } from '../../web/js/model/boot_anim.js';
 import { decodeGif } from '../../web/js/model/gif.js';
 import { MAX_UPLOAD_BYTES, buildStartupAnimation } from '../../web/js/model/startup_upload.js';
 import { makeGif } from './gif_maker.mjs';
+import { root } from '../../tools/cli.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const header = readFileSync(join(root, 'lib/dashcore/src/dashcore/background.h'), 'utf8');
 const source = readFileSync(join(root, 'lib/dashcore/src/dashcore/background.cpp'), 'utf8');
 const animHeader = readFileSync(join(root, 'lib/dashcore/src/dashcore/boot_anim.h'), 'utf8');

@@ -74,6 +74,8 @@ test('inline: code, emphasis, links; snake_case and arithmetic stay as they are'
   ]);
   assert.deepEqual(parseInline('at https://example.com/x.'), [{ text: 'at ' }, { text: 'https://example.com/x', href: 'https://example.com/x' }, { text: '.' }]);
   assert.deepEqual(parseInline('\\*not bold\\*'), [{ text: '*not bold*' }]);
+  assert.deepEqual(parseInline('2 *3 and 4'), [{ text: '2 *3 and 4' }], 'an opening mark that is never closed');
+  assert.deepEqual(parseInline('a *b * c* d'), [{ text: 'a ' }, { text: 'b * c', em: true }, { text: ' d' }]);
 });
 
 test('only http(s) links become links', () => {

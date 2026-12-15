@@ -123,6 +123,7 @@ bool parseProfileSummary(const char* json, size_t len, ProfileSummary& out, std:
 
 // Profile ids: a-z, 0-9, "_" and "-", 1 to 32 characters (they name a directory).
 bool isValidProfileId(const std::string& id);
+constexpr const char* kProfileIdRule = "A profile id uses a to z, 0 to 9, _ and -, at most 32 characters.";
 
 // The files a profile directory holds; nothing else can be uploaded.
 bool isProfileFileName(const std::string& name);

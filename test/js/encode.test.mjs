@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesToHex, encodeSignal } from '../../tools/can_encode.mjs';
 import { decodeSignal, hexToBytes } from '../../web/js/dbc/decode.js';
-import { root } from '../../tools/make_profile.mjs';
+import { root } from '../../tools/cli.mjs';
 
 const readJson = (rel) => JSON.parse(readFileSync(join(root, rel), 'utf8'));
 const spaced = (bytes) => bytesToHex(bytes).replace(/(..)(?=.)/g, '$1 ');

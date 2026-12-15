@@ -37,11 +37,13 @@ CanDriver::~CanDriver() {
 }
 
 bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, const dash::BitTiming* timing) {
-    if (!stop()) {
-        lastError_ = ESP_ERR_INVALID_STATE;  // the old node still holds the controller
+    // CAN did not start: no node, and a pin that cannot disturb the bus.
+    const auto failed = [&](esp_err_t err) {
+        lastError_ = err;
         holdRecessive(txPin);
         return false;
-    }
+    };
+    if (!stop()) return failed(ESP_ERR_INVALID_STATE);  // the old node still holds the controller
     txPin_ = txPin;
 
     // Listening, the controller gets no TX pin at all: nothing it does can reach the bus.
@@ -58,19 +60,15 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
 
     twai_node_handle_t node = nullptr;
     esp_err_t err = twai_new_node_onchip(&cfg, &node);
-    lastError_ = err;
     if (err != ESP_OK) {
         log_e("twai_new_node_onchip failed: %s", esp_err_to_name(err));
-        holdRecessive(txPin);
-        return false;
+        return failed(err);
     }
 
     err = twai_diag::setBitTiming(node, bitrate, timing);
     if (err != ESP_OK) {
-        lastError_ = err;
         twai_diag::releaseNode(node);
-        holdRecessive(txPin);
-        return false;
+        return failed(err);
     }
 
     twai_event_callbacks_t cbs = {};
@@ -81,14 +79,13 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
     if (err == ESP_OK) err = twai_node_enable(node);
     if (err != ESP_OK) {
         log_e("TWAI start failed: %s", esp_err_to_name(err));
-        lastError_ = err;
         twai_diag::releaseNode(node);  // enable may have started the controller before it failed
-        holdRecessive(txPin);
-        return false;
+        return failed(err);
     }
 
     xQueueReset(queue_);
     errorState_.store(uint8_t(ErrorState::Active));
+    lastError_ = ESP_OK;
     node_ = node;
     bitrate_ = bitrate;
     listenOnly_ = listenOnly;
@@ -150,8 +147,7 @@ bool CanDriver::recover() {
 
 // --- ISR callbacks (TWAI ISR is not in IRAM in this build, so neither are these) ----
 
-bool CanDriver::onRxDone(twai_node_handle_t handle, const twai_rx_done_event_data_t*,
-                                   void* ctx) {
+bool CanDriver::onRxDone(twai_node_handle_t handle, const twai_rx_done_event_data_t*, void* ctx) {
     auto* self = static_cast<CanDriver*>(ctx);
     uint8_t buf[TWAI_FRAME_MAX_LEN] = {};
     twai_frame_t rx = {};
@@ -183,8 +179,7 @@ bool CanDriver::onError(twai_node_handle_t, const twai_error_event_data_t*, void
     return false;
 }
 
-bool CanDriver::onStateChange(twai_node_handle_t,
-                                        const twai_state_change_event_data_t* e, void* ctx) {
+bool CanDriver::onStateChange(twai_node_handle_t, const twai_state_change_event_data_t* e, void* ctx) {
     auto* self = static_cast<CanDriver*>(ctx);
     uint8_t s = uint8_t(ErrorState::Active);
     switch (e->new_sta) {

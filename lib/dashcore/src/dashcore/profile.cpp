@@ -4,6 +4,7 @@
 
 #include <cstring>
 
+#include "json_doc.h"
 #include "json_number.h"
 
 namespace dash {
@@ -77,39 +78,9 @@ bool parseRef(JsonObjectConst o, SignalRef& ref) {
     return true;
 }
 
-bool checkSchema(JsonObjectConst root, const char* what, std::string& err) {
-    int schema = root["schema"] | kProfileSchema;
-    if (schema > kProfileSchema) {
-        err = std::string(what) + " was written by newer firmware (schema " +
-              std::to_string(schema) + ")";
-        return false;
-    }
-    return true;
-}
-
-bool deserialize(JsonDocument& doc, const char* json, size_t len, const char* what,
-                 std::string& err) {
-    DeserializationError e = deserializeJson(doc, json, len);
-    if (e) {
-        err = std::string(what) + ": " + e.c_str();
-        return false;
-    }
-    if (!doc.is<JsonObject>()) {
-        err = std::string(what) + ": not a JSON object";
-        return false;
-    }
-    return true;
-}
-
-}  // namespace
-
 constexpr const char* kBitrateProblem = "profile.json: the CAN bitrate must be 125000, 250000, 500000 or 1000000";
 
-bool parseProfileMeta(const char* json, size_t len, ProfileMeta& out, std::string& err) {
-    JsonDocument doc;
-    if (!deserialize(doc, json, len, "profile.json", err)) return false;
-    JsonObjectConst root = doc.as<JsonObjectConst>();
-    if (!checkSchema(root, "profile.json", err)) return false;
+bool readProfileMeta(JsonObjectConst root, ProfileMeta& out, std::string& err) {
     out = ProfileMeta{};
     out.id = root["id"] | "";
     out.name = root["name"] | "";
@@ -129,12 +100,20 @@ bool parseProfileMeta(const char* json, size_t len, ProfileMeta& out, std::strin
     return true;
 }
 
+}  // namespace
+
+bool parseProfileMeta(const char* json, size_t len, ProfileMeta& out, std::string& err) {
+    JsonDocument doc;
+    return parseJsonFile(doc, json, len, "profile.json", kProfileSchema, err) &&
+           readProfileMeta(doc.as<JsonObjectConst>(), out, err);
+}
+
 bool parseProfileSummary(const char* json, size_t len, ProfileSummary& out, std::string& err) {
     out = ProfileSummary{};
-    if (!parseProfileMeta(json, len, out.meta, err)) return false;
     JsonDocument doc;
-    deserializeJson(doc, json, len);  // parsed fine above
+    if (!parseJsonFile(doc, json, len, "profile.json", kProfileSchema, err)) return false;
     JsonObjectConst root = doc.as<JsonObjectConst>();
+    if (!readProfileMeta(root, out.meta, err)) return false;
     out.createdAt = root["createdAt"] | "";
     out.updatedAt = root["updatedAt"] | "";
     JsonObjectConst src = root["source"];
@@ -167,9 +146,7 @@ bool updateProfileCan(const std::string& profileJson, uint32_t bitrate, bool aut
         return false;
     }
     JsonDocument doc;
-    if (!deserialize(doc, profileJson.data(), profileJson.size(), "profile.json", err)) {
-        return false;
-    }
+    if (!parseJsonObject(doc, profileJson.data(), profileJson.size(), "profile.json", err)) return false;
     doc["can"]["bitrate"] = bitrate;
     doc["can"]["bitrateMode"] = autoBitrate ? "auto" : "fixed";
     if (updatedAtIso != nullptr && *updatedAtIso) doc["updatedAt"] = updatedAtIso;
@@ -182,9 +159,8 @@ bool updateProfileCan(const std::string& profileJson, uint32_t bitrate, bool aut
 bool parseMapping(const char* json, size_t len, ProfileMapping& out,
                   std::vector<std::string>& warnings, std::string& err) {
     JsonDocument doc;
-    if (!deserialize(doc, json, len, "mapping.json", err)) return false;
+    if (!parseJsonFile(doc, json, len, "mapping.json", kProfileSchema, err)) return false;
     JsonObjectConst root = doc.as<JsonObjectConst>();
-    if (!checkSchema(root, "mapping.json", err)) return false;
     out = ProfileMapping{};
 
     for (JsonPairConst kv : root["channels"].as<JsonObjectConst>()) {

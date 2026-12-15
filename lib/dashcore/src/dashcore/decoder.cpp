@@ -21,14 +21,12 @@ bool scanPositions(const SignalLayout& l, uint16_t& maxPos) {
         maxPos = uint16_t(last);
         return true;
     }
-    // Motorola: start at the MSB, move towards bit 0 of the byte, then continue at bit 7
-    // of the next byte.
     int32_t pos = l.startBit;
     maxPos = 0;
     for (uint8_t k = 0; k < l.length; ++k) {
         if (pos < 0 || pos >= int32_t(kMaxBits)) return false;
         if (uint16_t(pos) > maxPos) maxPos = uint16_t(pos);
-        pos = (pos % 8 == 0) ? pos + 15 : pos - 1;
+        pos = nextMotorolaBit(pos);
     }
     return true;
 }
@@ -56,7 +54,7 @@ bool extractBits(const uint8_t* data, uint8_t dlc, const SignalLayout& l, uint64
         int32_t pos = l.startBit;
         for (uint8_t k = 0; k < l.length; ++k) {
             out = (out << 1) | (bitAt(data, uint16_t(pos)) ? 1u : 0u);
-            pos = (pos % 8 == 0) ? pos + 15 : pos - 1;
+            pos = nextMotorolaBit(pos);
         }
     }
     bits = out;

@@ -11,13 +11,10 @@
 //   4. a unit that is given and known;
 //   5. not multiplexed, then the lower CAN ID.
 
+import { frameKey } from '../dbc/can_id.js';
 import { decodeSignal, hexToBytes } from '../dbc/decode.js';
 import { CHANNELS, aliasRank } from './channels.js';
 import { conversionFor, unitConversion } from './units.js';
-
-export function frameKey(id, ext) {
-  return `${ext ? 'x' : ''}${id}`;
-}
 
 /** Live frames from GET /api/frames as a Map frameKey -> { bytes, dlc }. Empty: no data. */
 export function framesByKey(frames) {
@@ -176,11 +173,6 @@ function pick(c) {
     msg: c.msg, ext: c.ext, msgName: c.msgName, signal: c.signal, unit: c.unit, convert: c.convert,
     note: c.note, received: c.received, value: c.value, plausible: c.plausible,
   };
-}
-
-/** CAN identifier as text: 0x360, or 0x18FF0A00 for an extended one. */
-export function idText(id, ext) {
-  return ext ? `0x${id.toString(16).toUpperCase().padStart(8, '0')}` : `0x${id.toString(16).toUpperCase().padStart(3, '0')}`;
 }
 
 /**

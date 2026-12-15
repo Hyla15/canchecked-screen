@@ -1334,7 +1334,6 @@ void Critter::begin(Animal animal, const CritterScreen& screen, const std::vecto
 }
 
 bool Critter::active() const { return st_->animal != Animal::None; }
-Animal Critter::animal() const { return st_->animal; }
 
 void Critter::setOccupied(const std::vector<Rect>& occupied) {
     st_->occupied.clear();
@@ -1385,7 +1384,6 @@ bool Critter::startJoke(const char* name) {
     return true;
 }
 
-uint32_t Critter::ticks() const { return st_->t; }
 bool Critter::busy() const { return st_->hasCur || !st_->queue.empty(); }
 size_t Critter::props() const { return st_->props.size(); }
 

@@ -31,8 +31,8 @@ using RuntimePtr = std::shared_ptr<const app::Runtime>;
 // In normal mode a wrong bitrate makes the controller send error frames, which disturbs the
 // ECU. So CAN starts listen-only and acknowledges frames only after a window of clean ones at
 // that bitrate; and if a window in normal mode has errors but no valid frame, it listens again.
-constexpr uint32_t kWatchdogWindowMs = 1000;
-constexpr uint32_t kWatchdogMinErrors = 20;
+constexpr uint32_t kGuardWindowMs = 1000;
+constexpr uint32_t kGuardMinErrors = 20;
 constexpr uint32_t kRedetectIntervalMs = 5000;
 
 CanDriver* driver = nullptr;
@@ -57,10 +57,13 @@ void storeFailStarts(uint32_t n) {
 }
 
 struct BusControl {
-    uint32_t bitrate = 500000;      // from the active profile
-    bool autoBitrate = true;
+    explicit BusControl(const dash::ProfileMeta& profile)
+        : bitrate(profile.bitrate), autoBitrate(profile.autoBitrate) {}
+
+    uint32_t bitrate;               // from the active profile
+    bool autoBitrate;
     bool listenFirst = true;        // listen-only until a window of clean frames
-    bool forcedListenOnly = false;  // set by the watchdog: wrong bitrate
+    bool forcedListenOnly = false;  // set by guardBus: wrong bitrate
     uint32_t windowStartMs = 0;
     uint32_t windowFrames = 0;
     uint32_t windowErrors = 0;
@@ -111,14 +114,14 @@ void startWorked() {
 
 // The last resort: restart the board, unless an update is running (it restarts the board
 // itself) or a restart is coming anyway.
-void restartForCan(uint32_t now) {
+void restartForCan() {
     if (ota::uploading() || app::requests.restartAtMs.load() != 0) return;
     app::logf("[can] the CAN controller has not started for %lu s: restarting the dashboard%s",
               (unsigned long)(retry.restartedForCan() ? dash::CanRetry::kRestartAgainAfterMs / 1000
                                                       : dash::CanRetry::kRestartAfterMs / 1000),
               retry.restartedForCan() ? "" : " (the next restart for CAN waits 10 minutes)");
     rtcCanRestart = kRestartedForCan;
-    app::requests.restartAtMs.store((now + 500) | 1u);  // the net task saves settings first
+    app::requestRestart(500);
 }
 
 bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
@@ -172,10 +175,7 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
 }
 
 void processFrame(const dash::CanFrame& f, const app::Runtime& rt, bool demo) {
-    if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-        app::frameStats.record(f);
-        xSemaphoreGive(app::statsMutex);
-    }
+    if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(5)}) app::frameStats.record(f);
 
     if (!demo) rt.profile.table.decode(f, app::values, f.timestampMs);
 
@@ -234,7 +234,8 @@ void updateDemo(const app::Runtime& rt, uint32_t now) {
     }
 }
 
-void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
+// Once per window: is the bitrate right, may the frames be acknowledged, is the bus off.
+void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
     if (!d.running()) return;
 
     if (d.errorState() == CanDriver::ErrorState::BusOff) {
@@ -251,7 +252,7 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
     }
     bc.busOff = false;
 
-    if (!dash::msElapsed(now, bc.windowStartMs, kWatchdogWindowMs)) return;
+    if (!dash::msElapsed(now, bc.windowStartMs, kGuardWindowMs)) return;
     const CanDriver::Counters c = d.counters();
     const uint32_t frames = c.rxFrames - bc.windowFrames;
     const uint32_t errors = c.busErrors - bc.windowErrors;
@@ -259,7 +260,7 @@ void watchdog(CanDriver& d, BusControl& bc, uint32_t now) {
     bc.windowErrors = c.busErrors;
     bc.windowStartMs = now;
 
-    const bool wrongBitrate = frames == 0 && errors >= kWatchdogMinErrors;
+    const bool wrongBitrate = frames == 0 && errors >= kGuardMinErrors;
     if (wrongBitrate && (bc.listenFirst || !d.listenOnly())) {
         app::logf("[can] %lu bus errors and no valid frame at %lu kbit/s: wrong bitrate or "
                   "wiring. Listening only, so as not to disturb the bus. Set the bitrate with "
@@ -322,9 +323,7 @@ void canTask(void*) {
 
     RuntimePtr rt = app::runtime();
     uint32_t gen = app::runtimeGeneration();
-    BusControl bc;
-    bc.bitrate = rt->profile.meta.bitrate;
-    bc.autoBitrate = rt->profile.meta.autoBitrate;
+    BusControl bc(rt->profile.meta);
     startBus(d, bc, /*allowAuto=*/true);
 
     uint32_t lastTick = 0;
@@ -350,9 +349,7 @@ void canTask(void*) {
             rt = std::move(next);
         }
         if (restart) {
-            bc = BusControl{};
-            bc.bitrate = rt->profile.meta.bitrate;
-            bc.autoBitrate = rt->profile.meta.autoBitrate;
+            bc = BusControl(rt->profile.meta);
             startBus(d, bc, /*allowAuto=*/true);
         }
 
@@ -373,18 +370,15 @@ void canTask(void*) {
         }
         if (dash::msElapsed(now, lastTick, 100)) {
             lastTick = now;
-            if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-                app::frameStats.tick(now);
-                xSemaphoreGive(app::statsMutex);
-            }
+            if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(5)}) app::frameStats.tick(now);
             if (!d.running() && retry.failing()) {
                 if (retry.restartDue(now)) {
-                    restartForCan(now);
+                    restartForCan();
                 } else if (retry.attemptDue(now)) {
                     startBus(d, bc, /*allowAuto=*/true);
                 }
             }
-            watchdog(d, bc, now);
+            guardBus(d, bc, now);
             if (d.running()) {
                 const CanDriver::Counters c = d.counters();
                 bc.minute.sample(now, c.rxFrames, c.busErrors);

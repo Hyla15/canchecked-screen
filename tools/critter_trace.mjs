@@ -11,15 +11,13 @@
 // digits per step), with the whole text every 100 steps (to find where a difference starts).
 
 import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { decodeAnimation } from '../web/js/model/boot_anim.js';
 import { spriteBox } from '../web/js/model/critter_frames.js';
 import {
   carMood, changedAreas, createCritter, critterDecor, critterSprites, startJoke, stepCritter,
 } from '../web/js/model/critters.js';
-
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+import { isMain, root } from './cli.mjs';
 
 // The tight box of every frame of an animal's sprite file.
 export function critterBoxes(animal) {
@@ -43,6 +41,10 @@ const DRIVE = [
   { at: 420, rpm: 0, speed: null, flash: false },   // engine off
 ];
 
+// The joke at tick 5 and every `step` ticks after it (refused while the animal is busy).
+const everyTicks = (step, until, joke) =>
+  Array.from({ length: Math.ceil((until - 5) / step) }, (_, i) => [5 + i * step, joke]);
+
 export const CASES = [
   { animal: 'raccoon', screen: { w: 466, h: 466, round: true }, occupied: ITEMS, seed: 12345, ticks: 900, car: CALM, jokes: [[5, 'bin'], [300, 'steal'], [600, 'bin']] },
   { animal: 'raccoon', screen: { w: 466, h: 466, round: true }, occupied: [], seed: 7, ticks: 700, car: DRIVE, jokes: [] },
@@ -56,6 +58,10 @@ export const CASES = [
   { animal: 'cat', size: 5, screen: { w: 480, h: 320, round: false }, occupied: [], seed: 909, ticks: 600, car: DRIVE, jokes: [[5, 'roll']] },
   { animal: 'monkey', size: 4, screen: { w: 466, h: 466, round: true }, occupied: ITEMS, seed: 77, ticks: 600, car: CALM, jokes: [[5, 'flip'], [200, 'banana']] },
   { animal: 'raccoon', size: 5, screen: { w: 466, h: 466, round: true }, occupied: [], seed: 4711, ticks: 600, car: CALM, jokes: [[5, 'bin']] },
+  // A rectangular screen, where things land on a flat floor; the raccoon empties the bin so often
+  // that the oldest rubbish has to go (MAX_PROPS).
+  { animal: 'raccoon', screen: { w: 480, h: 320, round: false }, occupied: [], seed: 64, ticks: 700, car: CALM, jokes: everyTicks(60, 700, 'bin') },
+  { animal: 'monkey', screen: { w: 480, h: 320, round: false }, occupied: [], seed: 65, ticks: 600, car: DRIVE, jokes: everyTicks(60, 600, 'banana') },
 ];
 
 export function carAt(car, tick) {
@@ -112,7 +118,7 @@ export function buildTrace() {
   };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   const out = join(root, 'test/fixtures/critter_trace.json');
   writeFileSync(out, `${JSON.stringify(buildTrace())}\n`);
   console.log(`wrote ${out}`);

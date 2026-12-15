@@ -2,8 +2,8 @@
 //
 //   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe]
 //
-// (default port 8466) then open http://localhost:8466/. Serves web/ and answers the same API
-// with made-up but consistent data: moving values over the WebSocket, pages, layouts with
+// (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
+// the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
 // approximate positions, profiles (in memory: uploads are lost when it stops), Wi-Fi
 // settings and a firmware update that "restarts" for a few seconds. The "car" on the bus
 // sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
@@ -14,8 +14,8 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { extname, join, normalize, sep } from 'node:path';
+import { frameKey } from '../web/js/dbc/can_id.js';
 import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
 import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { GAUGE_DEFAULTS, normalizeStyle } from '../web/js/model/gauge.js';
@@ -31,9 +31,9 @@ import { CAN_BITRATES } from '../web/js/profile/build.js';
 import { CHANNELS } from '../web/js/profile/channels.js';
 import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js';
 import { bytesToHex, encodeSignal } from './can_encode.mjs';
+import { root } from './cli.mjs';
 
-const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const WEB = join(ROOT, 'web');
+const WEB = join(root, 'web');
 
 // A fingerprint of the page, like the firmware's (tools/embed_assets.py): restart the mock
 // after changing web/ and an open page offers to reload.
@@ -53,7 +53,7 @@ async function webBuild() {
 }
 const WEB_BUILD = await webBuild();
 const args = process.argv.slice(2);
-const PORT = Number(args.find((a) => /^\d+$/.test(a))) || 8466;
+const PORT = Number(args.find((a) => /^\d+$/.test(a)) ?? 8466);
 const option = (name, dflt) => (args.find((a) => a.startsWith(`--${name}=`)) || `=${dflt}`).split('=')[1];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const FS_TOTAL = 10354688;
@@ -67,13 +67,13 @@ const index = { active: 'me442', order: [] };
 const PROFILE_FILES = ['profile.json', 'signals.json', 'mapping.json', 'source.dbc'];
 
 // The seed profiles of the firmware (profiles/seeds.json), as a new dashboard has them.
-const SEED_IDS = JSON.parse(await readFile(join(ROOT, 'profiles/seeds.json'), 'utf8')).profiles;
+const SEED_IDS = JSON.parse(await readFile(join(root, 'profiles/seeds.json'), 'utf8')).profiles;
 const seedFiles = new Map();  // id -> Map(file name -> Buffer), the firmware's built-in copies
 
 async function seed() {
   for (const id of SEED_IDS) {
     const files = new Map();
-    for (const f of PROFILE_FILES) files.set(f, await readFile(join(ROOT, 'profiles', id, f)));
+    for (const f of PROFILE_FILES) files.set(f, await readFile(join(root, 'profiles', id, f)));
     seedFiles.set(id, files);
     store.set(id, new Map(files));
     index.order.push(id);
@@ -130,7 +130,7 @@ const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
 const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
 const SILENT = args.includes('--silent');
 let safeMode = args.includes('--safe');  // as app::safeMode(): a save or a restart leaves it
-const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(ROOT, ECUS[ECU])))));
+const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(root, ECUS[ECU])))));
 const carMap = autoMap(car).channels;  // which signal of the car carries which channel
 const carChannelOf = new Map(Object.entries(carMap).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
 
@@ -317,11 +317,11 @@ function liveValues(t) {
     return cat.map((c) => round(fake[c.key] ?? (Math.sin(s) * 100), c));
   }
   const p = active();
-  const bus = new Map(carFrames(t).map(({ m, bytes }) => [`${m.ext ? 'x' : ''}${m.id}`, { bytes, dlc: bytes.length }]));
+  const bus = new Map(carFrames(t).map(({ m, bytes }) => [frameKey(m.id, m.ext), { bytes, dlc: bytes.length }]));
   return cat.map((c) => {
     const ref = c.channel ? p.mapping.channels[c.key] : { msg: c.msg, ext: c.ext, signal: c.signal };
     const e = ref && effectiveSignal(p.signals, p.mapping, ref);
-    const frame = e && bus.get(`${e.ext ? 'x' : ''}${e.msg}`);
+    const frame = e && bus.get(frameKey(e.msg, e.ext));
     if (!frame) return null;
     let v = decodeFromFrame(e.message || { signals: [e.sig] }, e.sig, frame);
     if (v === null) return null;
@@ -361,7 +361,7 @@ function mockFrames() {
   const now = Date.now();
   const frames = carFrames(now).map(({ m, bytes }) => {
     const hz = m.id === 0x340 ? 10 : 50;
-    const key = `${m.ext ? 'x' : ''}${m.id}`;
+    const key = frameKey(m.id, m.ext);
     const st = frameState.get(key) || { firstMs: Math.max(framesResetAt, state.started) };
     frameState.set(key, st);
     return {
@@ -377,7 +377,6 @@ function mockFrames() {
 
 function live() {
   const now = Date.now();
-  state.rx += state.demo ? 0 : 0;
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
     up: Math.floor((now - state.started) / 1000),
@@ -691,10 +690,10 @@ const routes = {
   'GET /__fixtures': (req, url) => {
     const name = url.searchParams.get('name') || '';
     if (!MOCK_FILES.has(name)) return [404, { ok: false, error: 'Not found.' }];
-    return readFile(join(ROOT, 'test/fixtures', name)).then((raw) => ({ raw, type: 'application/octet-stream' }));
+    return readFile(join(root, 'test/fixtures', name)).then((raw) => ({ raw, type: 'application/octet-stream' }));
   },
   ...Object.fromEntries(ANIMALS.map(({ value }) => [`GET /api/startup/${value}`,
-    () => readFile(join(ROOT, `assets/boot/${value}.anim`)).then((raw) => ({ raw, type: 'application/octet-stream' }))])),
+    () => readFile(join(root, `assets/boot/${value}.anim`)).then((raw) => ({ raw, type: 'application/octet-stream' }))])),
   // Your own startup animation, checked as the firmware does (src/web/api_screen.cpp).
   'GET /api/startup/custom': () => (state.startupCustom
     ? { raw: state.startupCustom, type: 'application/octet-stream' }
@@ -708,7 +707,7 @@ const routes = {
   },
   // The animals of the page backgrounds (built into the firmware).
   ...Object.fromEntries(CRITTERS.map((animal) => [`GET /api/critters/${animal}`,
-    () => readFile(join(ROOT, `assets/critters/${animal}.anim`)).then((raw) => ({ raw, type: 'application/octet-stream' }))])),
+    () => readFile(join(root, `assets/critters/${animal}.anim`)).then((raw) => ({ raw, type: 'application/octet-stream' }))])),
   // Page backgrounds: pictures and GIFs, checked as the firmware does.
   'GET /api/background': () => ({
     max: BACKGROUND_FILES.length, maxBytes: MAX_UPLOAD_BYTES, free: backgroundRoom(),
@@ -995,4 +994,4 @@ setInterval(() => {
   for (const s of sockets) s.write(f);
 }, 100);
 
-server.listen(PORT, () => console.log(`Mock dashboard on http://localhost:${PORT}/ (the car on the bus: ${ECU}${SKIP.size ? `, without ${[...SKIP].join(', ')}` : ''})`));
+server.listen(PORT, () => console.log(`Mock dashboard on http://localhost:${server.address().port}/ (the car on the bus: ${ECU}${SKIP.size ? `, without ${[...SKIP].join(', ')}` : ''})`));

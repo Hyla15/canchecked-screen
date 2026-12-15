@@ -16,7 +16,6 @@ export function createStartupCard({ st, changed, toast }) {
   const own = createPictureUpload(() => render());  // "Your own": a picture being chosen
   function render() {
     const d = st.draft;
-    const open = el.open;
     const cur = normalizeStartup(d.startup);
     const set = (next) => {
       d.startup = { ...cur, ...next };
@@ -40,7 +39,6 @@ export function createStartupCard({ st, changed, toast }) {
         h('p', { class: 'small muted' }, on
           ? 'Plays when the dashboard is switched on, while it connects to the ECU. A click on the knob (or a button on the Live tab) skips it. After a crash or a voltage dip it is left out, so the values come back at once.'
           : 'The dashboard shows its first page as soon as it is switched on.')));
-    el.open = open;
   }
 
   // An animation from the dashboard, fetched once. Resolves to null when there is none

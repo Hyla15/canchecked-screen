@@ -93,11 +93,3 @@ export function conversionFor(unit, channel) {
   if (!c.ok || (c.scale === 1 && c.offset === 0)) return null;
   return { from: String(unit).trim(), to: channel.unit, scale: tidy(c.scale), offset: tidy(c.offset) };
 }
-
-/** "K → °C" style text for a conversion, or ''. */
-export function conversionText(convert) {
-  if (!convert) return '';
-  const from = convert.from || '?';
-  const to = convert.to || 'channel unit';
-  return `${from} → ${to}`;
-}

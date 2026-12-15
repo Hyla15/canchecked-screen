@@ -33,12 +33,11 @@ bool insertBits(uint8_t* data, uint8_t dlc, const SignalLayout& l, uint64_t bits
         for (uint8_t k = 0; k < l.length; ++k) setBit(data, uint16_t(l.startBit + k), (bits >> k) & 1u);
         return true;
     }
-    // Motorola: the start bit is the MSB; walk towards bit 0 of the byte, then on at bit 7
-    // of the next byte (as the decoder reads it).
+    // Motorola: the start bit is the MSB (the decoder walks the same way).
     int32_t pos = l.startBit;
     for (uint8_t k = 0; k < l.length; ++k) {
         setBit(data, uint16_t(pos), (bits >> (l.length - 1 - k)) & 1u);
-        pos = (pos % 8 == 0) ? pos + 15 : pos - 1;
+        pos = nextMotorolaBit(pos);
     }
     return true;
 }

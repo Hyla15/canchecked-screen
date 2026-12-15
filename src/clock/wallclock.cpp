@@ -4,13 +4,13 @@
 #include <Wire.h>
 #include <esp_sntp.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
 #include <sys/time.h>
 
 #include <atomic>
 #include <cstdlib>
 
 #include "app/app_state.h"
+#include "app/lock.h"
 #include "dashcore/clock_util.h"
 #include "dashcore/ms_time.h"
 
@@ -108,19 +108,11 @@ void startSntp() {
 }
 
 void saveZone(const std::string& tz, const std::string& zone) {
-    struct Change {
-        const std::string* tz;
-        const std::string* zone;
-    } change{&tz, &zone};
-    if (!app::updateConfig(
-            [](DeviceConfig& c, void* ctx) {
-                const Change* ch = static_cast<const Change*>(ctx);
-                c.clock.tz = *ch->tz;
-                c.clock.zone = *ch->zone;
-            },
-            &change)) {
-        app::logf("[clock] could not save the time zone");
-    }
+    const bool ok = app::updateConfig([&](DeviceConfig& c) {
+        c.clock.tz = tz;
+        c.clock.zone = zone;
+    });
+    if (!ok) app::logf("[clock] could not save the time zone");
 }
 
 }  // namespace
@@ -180,9 +172,11 @@ bool localNow(struct tm& out) {
     static uint32_t applied = 0;
     const uint32_t gen = tzGeneration.load();
     if (gen != applied) {
-        xSemaphoreTake(tzMutex, portMAX_DELAY);
-        const std::string tz = tzWanted;
-        xSemaphoreGive(tzMutex);
+        std::string tz;
+        {
+            const app::Lock lock(tzMutex);
+            tz = tzWanted;
+        }
         setenv("TZ", tz.empty() ? "UTC0" : tz.c_str(), 1);
         tzset();
         applied = gen;
@@ -221,14 +215,16 @@ bool setFromPhone(int64_t epochMs, const std::string& tz, const std::string& zon
     }
 
     if (!tz.empty()) {
-        xSemaphoreTake(tzMutex, portMAX_DELAY);
-        const bool changed = tz != tzWanted || zone != zoneName;
-        if (changed) {
-            tzWanted = tz;
-            zoneName = zone;
-            tzGeneration.fetch_add(1);
+        bool changed;
+        {
+            const app::Lock lock(tzMutex);
+            changed = tz != tzWanted || zone != zoneName;
+            if (changed) {
+                tzWanted = tz;
+                zoneName = zone;
+                tzGeneration.fetch_add(1);
+            }
         }
-        xSemaphoreGive(tzMutex);
         if (changed) {
             app::logf("[clock] time zone %s (%s)", zone.c_str(), tz.c_str());
             saveZone(tz, zone);
@@ -243,10 +239,11 @@ Status status() {
     s.source = Source(source.load());
     s.epochMs = s.valid ? nowEpochMs() : 0;
     s.setAgoS = s.source == Source::None ? 0 : dash::msAge(millis(), setAtMs.load()) / 1000;
-    xSemaphoreTake(tzMutex, portMAX_DELAY);
-    s.tz = tzWanted;
-    s.zone = zoneName;
-    xSemaphoreGive(tzMutex);
+    {
+        const app::Lock lock(tzMutex);
+        s.tz = tzWanted;
+        s.zone = zoneName;
+    }
     s.rtcFound = rtcFound.load();
     s.rtcKept = rtcKept.load();
     return s;

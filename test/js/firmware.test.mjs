@@ -54,4 +54,7 @@ test('version order', () => {
   assert.equal(compareVersions('0.10.0', '0.9.9'), 1);
   assert.equal(compareVersions('1.0', '1.0.0'), 0);
   assert.equal(compareVersions('0.2.9', '0.3.0-dev'), -1);
+  assert.equal(compareVersions('0.3.0-dev', '0.3.0'), -1);
+  assert.equal(compareVersions('0.3.0-a', '0.3.0-b'), -1);
+  assert.equal(compareVersions('0.3.0-b', '0.3.0-a'), 1);
 });

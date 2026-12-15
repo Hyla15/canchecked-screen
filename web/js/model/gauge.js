@@ -39,7 +39,6 @@ export function gaugeScale(key, cfg, catalog) {
   return s.min < s.max ? s : def;
 }
 
-export const MIN_RADIUS = 24;
 const PAD = 2;
 
 // The five designs (model/gauge_design.js has their colours and shapes). The geometry only
@@ -222,11 +221,4 @@ export function gaugeZones(alerts, scale) {
     if (z.to > z.from) zones.push({ ...z, color: a.color || '#FF0000' });
   }
   return zones;
-}
-
-// The page's styles per slot, padded to `slots` with "number".
-export function slotStyles(page, slots) {
-  const out = [];
-  for (let i = 0; i < slots; i++) out.push(normalizeStyle((page.styles || [])[i]));
-  return out;
 }

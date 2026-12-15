@@ -5,7 +5,6 @@
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
 #include <mbedtls/platform.h>
 #include <mbedtls/sha256.h>
 #include <strings.h>
@@ -16,6 +15,7 @@
 #include <memory>
 
 #include "app/app_state.h"
+#include "app/lock.h"
 #include "app/firmware_info.h"
 #include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
@@ -82,9 +82,9 @@ uint32_t connectedSinceMs = 0;  // net task only
 uint32_t lastLookMs = 0;        // net task only
 Job job = Job::Check;           // set before the task starts
 
-struct Lock {
-    Lock() { xSemaphoreTake(mutex, portMAX_DELAY); }
-    ~Lock() { xSemaphoreGive(mutex); }
+// Guards the state above for the tasks that share it.
+struct Lock : app::Lock {
+    Lock() : app::Lock(mutex) {}
 };
 
 bool haveInternet() { return net::status().sta == net::StaState::Connected; }
@@ -343,7 +343,7 @@ void runInstall() {
     setState(State::Installed);
     app::logf("[update] %s installed%s%s, restarting", installer.version().c_str(),
               info.hasDigest ? " (SHA-256 checked)" : "", resumes.load() ? " after interruptions" : "");
-    app::requests.restartAtMs.store((millis() + kRestartAfterInstallMs) | 1u);  // 0 means none
+    app::requestRestart(kRestartAfterInstallMs);
 }
 
 void worker(void*) {
@@ -426,6 +426,7 @@ bool requestCheck(std::string& error) {
         error = "The dashboard has no internet. Connect it to a home network or a phone hotspot on the Network tab.";
         return false;
     }
+    State before;
     {
         Lock l;
         if (state == State::Checking) return true;  // already on it
@@ -433,10 +434,6 @@ bool requestCheck(std::string& error) {
             error = "An update is being installed.";
             return false;
         }
-    }
-    State before;
-    {
-        Lock l;
         before = state;
         state = State::Checking;
         manualCheck = true;

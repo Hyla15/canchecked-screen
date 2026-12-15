@@ -19,7 +19,6 @@ public:
     bool feed(const ValueReading& in, uint32_t nowMs);
 
     const ValueReading& shown() const { return shown_; }
-    uint32_t interval() const { return intervalMs_; }
 
 private:
     uint32_t intervalMs_ = 0;

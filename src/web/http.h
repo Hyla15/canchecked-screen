@@ -4,6 +4,7 @@
 #include <esp_http_server.h>
 
 #include <string>
+#include <vector>
 
 // Small helpers around esp_http_server for the JSON API.
 namespace web {
@@ -18,6 +19,9 @@ bool readBody(httpd_req_t* req, std::string& out, size_t maxLen);
 
 // Reads the body as a JSON object. On failure an error response has been sent.
 bool readJson(httpd_req_t* req, JsonDocument& doc, size_t maxLen = 4096);
+
+// Adds each text to a list of the answer (warnings, names).
+void addTexts(JsonArray out, const std::vector<std::string>& texts);
 
 bool queryValue(httpd_req_t* req, const char* key, std::string& out);
 std::string header(httpd_req_t* req, const char* name);
@@ -35,6 +39,8 @@ esp_err_t sendBytes(httpd_req_t* req, const uint8_t* data, size_t size);
 // client for half a minute and keeping the Live tab going meanwhile. The number of bytes; 0
 // when the client stopped sending, -1 when the connection is gone.
 int receivePiece(httpd_req_t* req, void* buf, size_t len);
+// The answer when receivePiece() ends before the whole body is there.
+esp_err_t sendBrokenUpload(httpd_req_t* req);
 // The whole body (req->content_len bytes) into `buf`. On failure an error response has been
 // sent and the caller returns ESP_OK.
 bool receiveAll(httpd_req_t* req, uint8_t* buf, size_t len);

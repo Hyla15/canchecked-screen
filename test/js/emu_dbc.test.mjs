@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../../web/js/dbc/parser.js';
 import { decodeSignal } from '../../web/js/dbc/decode.js';
-import { root } from '../../tools/make_profile.mjs';
+import { root } from '../../tools/cli.mjs';
 
 function load(file) {
   const dbc = parseDbc(decodeDbcBytes(readFileSync(join(root, 'test/fixtures', file))));

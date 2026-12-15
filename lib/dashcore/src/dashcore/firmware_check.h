@@ -54,8 +54,6 @@ public:
     // Call after the last byte. True if the header was right and the marker was found.
     bool finish();
 
-    bool headerChecked() const { return headerChecked_; }
-    bool markerFound() const { return markerFound_; }
     const FirmwareId& id() const { return id_; }
     const std::string& error() const { return error_; }
     size_t bytes() const { return bytes_; }

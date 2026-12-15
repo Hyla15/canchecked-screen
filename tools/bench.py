@@ -402,13 +402,15 @@ def tolerance(bench, key, extra=0.0):
     return resolution(sig, conv) / 2 + printed + 1e-6 + extra
 
 
+def raw_range(sig):
+    """The lowest and highest number that fits in the bits of a signal."""
+    n = sig["len"]
+    return (-(1 << (n - 1)), (1 << (n - 1)) - 1) if sig.get("signed") else (0, (1 << n) - 1)
+
+
 def physical_range(sig, conv):
     """The lowest and highest value a signal can carry, in the dashboard's unit."""
-    n = sig["len"]
-    if sig.get("signed"):
-        lo, hi = -(1 << (n - 1)), (1 << (n - 1)) - 1
-    else:
-        lo, hi = 0, (1 << n) - 1
+    lo, hi = raw_range(sig)
     a, b = lo * sig["factor"] + sig["offset"], hi * sig["factor"] + sig["offset"]
     if conv:
         a, b = a * conv["scale"] + conv["offset"], b * conv["scale"] + conv["offset"]
@@ -422,8 +424,7 @@ def quantize(sig, conv, value):
     scale, off = (conv["scale"], conv["offset"]) if conv else (1.0, 0.0)
     dbc = (value - off) / scale
     raw = math.floor((dbc - sig["offset"]) / sig["factor"] + 0.5)  # rounded, halves up
-    n = sig["len"]
-    lo, hi = (-(1 << (n - 1)), (1 << (n - 1)) - 1) if sig.get("signed") else (0, (1 << n) - 1)
+    lo, hi = raw_range(sig)
     raw = min(max(raw, lo), hi)
     return (raw * sig["factor"] + sig["offset"]) * scale + off
 

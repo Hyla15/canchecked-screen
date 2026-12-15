@@ -63,7 +63,7 @@ bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
     cbs.on_error = &SimCan::onError;
     cbs.on_state_change = &SimCan::onStateChange;
     err = twai_node_register_event_callbacks(node, &cbs, this);
-    for (auto& b : busy_) b.store(false);
+    freeAllSlots();
     nextSlot_ = 0;
     if (err == ESP_OK) err = twai_node_enable(node);
     if (err != ESP_OK) {
@@ -87,7 +87,7 @@ bool SimCan::stop() {
     node_ = nullptr;
     const bool released = twai_diag::releaseNode(node);
     if (node != nullptr) {
-        for (auto& b : busy_) b.store(false);
+        freeAllSlots();
         state_.store(uint8_t(State::Stopped));
     }
     return released;
@@ -148,7 +148,7 @@ void SimCan::poll(uint32_t nowMs) {
     if (dash::msElapsed(nowMs, lastDoneMs_.load(), kSlotTimeoutMs)) {
         twai_node_status_t st = {};
         if (twai_node_get_info(node_, &st, nullptr) == ESP_OK && st.tx_queue_remaining == kQueueDepth) {
-            for (auto& b : busy_) b.store(false);
+            freeAllSlots();
             lastDoneMs_.store(nowMs);
         }
     }

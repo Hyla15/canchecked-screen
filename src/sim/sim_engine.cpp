@@ -78,7 +78,9 @@ constexpr uint16_t kNoisePeriodMs = 200;  // 5 Hz per noise ID
 constexpr size_t kNoiseIds = 3;
 // Candidates for IDs that are not in the DBC: an OBD-II reply, two odd ones, and an
 // extended J1939-style ID. The first three that the ECU does not use are sent.
-constexpr uint32_t kNoiseCandidates[] = {0x7E8, 0x123, 0x5A5, 0x0F1, kSkipExtended | 0x18DAF110};
+constexpr PackedId kNoiseCandidates[] = {PackedId::of(0x7E8, false), PackedId::of(0x123, false),
+                                         PackedId::of(0x5A5, false), PackedId::of(0x0F1, false),
+                                         PackedId::of(0x18DAF110, true)};
 
 bool parseId(const char* text, uint32_t& id) {
     if (text == nullptr || *text == '\0') return false;
@@ -89,11 +91,24 @@ bool parseId(const char* text, uint32_t& id) {
     return true;
 }
 
-}  // namespace
+PackedId idOf(const SimMessage& m) { return PackedId::of(m.id, m.ext); }
 
-std::string Engine::idText(uint32_t id, bool ext) const {
-    return ext ? format("0x%08lX", (unsigned long)id) : format("0x%03lX", (unsigned long)id);
+std::string idText(PackedId id) {
+    return id.ext() ? format("0x%08lX", (unsigned long)id.id()) : format("0x%03lX", (unsigned long)id.id());
 }
+
+// "a, b, c": the names nameOf() gives for 0 to count - 1.
+template <typename NameOf>
+std::string listOf(size_t count, NameOf nameOf) {
+    std::string out;
+    for (size_t i = 0; i < count; ++i) {
+        if (i) out += ", ";
+        out += nameOf(i);
+    }
+    return out;
+}
+
+}  // namespace
 
 void Engine::begin(const Settings& s, uint32_t nowMs) {
     std::lock_guard<std::mutex> lock(mu_);
@@ -133,14 +148,10 @@ void Engine::useEcuLocked(uint8_t index, uint32_t nowMs) {
     updateSkipLocked();
 
     noiseIds_.clear();
-    for (uint32_t cand : kNoiseCandidates) {
+    for (const PackedId cand : kNoiseCandidates) {
         if (noiseIds_.size() == kNoiseIds) break;
-        const bool ext = (cand & kSkipExtended) != 0;
-        const uint32_t id = cand & ~kSkipExtended;
         bool used = false;
-        for (uint16_t i = 0; i < ecu_->messageCount; ++i) {
-            used = used || (ecu_->messages[i].id == id && ecu_->messages[i].ext == ext);
-        }
+        for (uint16_t i = 0; i < ecu_->messageCount; ++i) used = used || idOf(ecu_->messages[i]) == cand;
         if (!used) noiseIds_.push_back(cand);
     }
     noiseSchedule_.reset(std::vector<uint16_t>(noiseIds_.size(), kNoisePeriodMs), nowMs);
@@ -149,10 +160,8 @@ void Engine::useEcuLocked(uint8_t index, uint32_t nowMs) {
 void Engine::updateSkipLocked() {
     skipped_.assign(ecu_->messageCount, false);
     for (uint8_t k = 0; k < settings_.skipCount; ++k) {
-        const bool ext = (settings_.skip[k] & kSkipExtended) != 0;
-        const uint32_t id = settings_.skip[k] & ~kSkipExtended;
         for (uint16_t i = 0; i < ecu_->messageCount; ++i) {
-            if (ecu_->messages[i].id == id && ecu_->messages[i].ext == ext) skipped_[i] = true;
+            if (idOf(ecu_->messages[i]) == settings_.skip[k]) skipped_[i] = true;
         }
     }
 }
@@ -191,8 +200,8 @@ void Engine::tick(uint32_t nowMs) {
     if (!settings_.noise) return;
     for (int i; (i = noiseSchedule_.nextDue(nowMs)) >= 0;) {
         dash::CanFrame f;
-        f.extended = (noiseIds_[size_t(i)] & kSkipExtended) != 0;
-        f.id = noiseIds_[size_t(i)] & ~kSkipExtended;
+        f.extended = noiseIds_[size_t(i)].ext();
+        f.id = noiseIds_[size_t(i)].id();
         f.dlc = 8;
         const uint32_t n = noiseCount_++;
         f.data[0] = uint8_t(n);
@@ -218,24 +227,24 @@ bool Engine::setEcu(const char* id, std::string& why) {
 bool Engine::setScenario(const char* name, std::string& why) {
     Scenario s = Scenario::Drive;
     if (!dash::sim::scenarioFromName(name, s)) {
-        why = "unknown scenario '" + std::string(name ? name : "") + "' (idle, sweep, drive, warmup, alerts, flags, "
-              "limits, dropout, fixed)";
+        why = "unknown scenario '" + std::string(name ? name : "") + "' (" + scenarioList() + ")";
         return false;
     }
     std::lock_guard<std::mutex> lock(mu_);
+    startScenarioLocked(s);
+    return true;
+}
+
+void Engine::startScenarioLocked(Scenario s) {
     scenario_ = s;
     scenarioStartMs_ = millis();
     settings_.scenario = uint8_t(s);
     saveSettings(settings_);
-    return true;
 }
 
 const char* Engine::nextScenario() {
     std::lock_guard<std::mutex> lock(mu_);
-    scenario_ = Scenario((size_t(scenario_) + 1) % dash::sim::kScenarioCount);
-    scenarioStartMs_ = millis();
-    settings_.scenario = uint8_t(scenario_);
-    saveSettings(settings_);
+    startScenarioLocked(Scenario((size_t(scenario_) + 1) % dash::sim::kScenarioCount));
     return dash::sim::scenarioName(scenario_);
 }
 
@@ -247,8 +256,8 @@ bool Engine::setFixed(const char* channel, const char* value, std::string& why) 
     }
     Channel ch = Channel::Count;
     if (!dash::channelFromId(channel, ch)) {
-        why = "unknown channel '" + std::string(channel) + "' (rpm, tps, map, clt, iat, afr, lambda, afr_target, "
-              "lambda_target, batt, ign_adv, oil_press, oil_temp, fuel_press, egt1, gear, speed, protection_flags)";
+        why = "unknown channel '" + std::string(channel) + "' (" +
+              listOf(dash::kChannelCount, [](size_t c) { return dash::channelInfo(Channel(c)).id; }) + ")";
         return false;
     }
     double v = NAN;
@@ -265,12 +274,7 @@ bool Engine::setFixed(const char* channel, const char* value, std::string& why) 
         }
     }
     fixed_[size_t(ch)] = v;
-    if (scenario_ != Scenario::Fixed) {
-        scenario_ = Scenario::Fixed;
-        scenarioStartMs_ = millis();
-        settings_.scenario = uint8_t(scenario_);
-        saveSettings(settings_);
-    }
+    if (scenario_ != Scenario::Fixed) startScenarioLocked(Scenario::Fixed);
     return true;
 }
 
@@ -280,12 +284,12 @@ int Engine::findMessageLocked(const char* text, std::string& why) const {
         why = "'" + std::string(text ? text : "") + "' is not a CAN ID (such as 0x305 or 773)";
         return -1;
     }
-    for (int pass = 0; pass < 2; ++pass) {  // a standard ID first, then an extended one
+    for (const bool ext : {false, true}) {  // a standard ID first, then an extended one
         for (uint16_t i = 0; i < ecu_->messageCount; ++i) {
-            if (ecu_->messages[i].id == id && ecu_->messages[i].ext == (pass == 1)) return i;
+            if (idOf(ecu_->messages[i]) == PackedId::of(id, ext)) return i;
         }
     }
-    why = idText(id, id > 0x7FF) + " is not a message of " + ecu_->name + " ('rate' lists them)";
+    why = idText(PackedId::of(id, id > 0x7FF)) + " is not a message of " + ecu_->name + " ('rate' lists them)";
     return -1;
 }
 
@@ -317,16 +321,12 @@ bool Engine::skip(const char* text, std::string& why) {
     } else {
         const int i = findMessageLocked(text, why);
         if (i < 0) return false;
-        const SimMessage& m = ecu_->messages[i];
-        const uint32_t key = m.id | (m.ext ? kSkipExtended : 0);
-        for (uint8_t k = 0; k < settings_.skipCount; ++k) {
-            if (settings_.skip[k] == key) return true;  // already left out
-        }
+        if (skipped_[size_t(i)]) return true;  // already left out
         if (settings_.skipCount >= Settings::kMaxSkip) {
             why = format("at most %u messages can be left out", unsigned(Settings::kMaxSkip));
             return false;
         }
-        settings_.skip[settings_.skipCount++] = key;
+        settings_.skip[settings_.skipCount++] = idOf(ecu_->messages[i]);
     }
     updateSkipLocked();
     saveSettings(settings_);
@@ -422,21 +422,20 @@ double Engine::busLoadLocked() const {
         load += dash::sim::busShare(1000.0 / period, dash::sim::frameBitsWorstCase(m.ext, m.dlc), settings_.bitrate);
     }
     if (settings_.noise) {
-        for (uint32_t id : noiseIds_) {
-            load += dash::sim::busShare(1000.0 / kNoisePeriodMs,
-                                        dash::sim::frameBitsWorstCase((id & kSkipExtended) != 0, 8), settings_.bitrate);
+        for (const PackedId id : noiseIds_) {
+            load += dash::sim::busShare(1000.0 / kNoisePeriodMs, dash::sim::frameBitsWorstCase(id.ext(), 8),
+                                        settings_.bitrate);
         }
     }
     return load;
 }
 
 std::string Engine::ecuList() {
-    std::string out;
-    for (size_t i = 0; i < ecuCount(); ++i) {
-        if (i) out += ", ";
-        out += ecuAt(i).id;
-    }
-    return out;
+    return listOf(ecuCount(), [](size_t i) { return ecuAt(i).id; });
+}
+
+std::string Engine::scenarioList() {
+    return listOf(dash::sim::kScenarioCount, [](size_t i) { return dash::sim::scenarioName(Scenario(i)); });
 }
 
 std::string Engine::statusText() {
@@ -494,18 +493,17 @@ std::string Engine::statusText() {
 
     std::string faults;
     for (uint8_t k = 0; k < settings_.skipCount; ++k) {
-        const bool ext = (settings_.skip[k] & kSkipExtended) != 0;
-        faults += (faults.empty() ? "skip " : ", ") + idText(settings_.skip[k] & ~kSkipExtended, ext);
+        faults += (faults.empty() ? "skip " : ", ") + idText(settings_.skip[k]);
     }
     for (uint16_t i = 0; i < ecu_->messageCount; ++i) {
         if (periods_[i] == ecu_->messages[i].periodMs) continue;
-        faults += (faults.empty() ? "" : "; ") + std::string("rate ") + idText(ecu_->messages[i].id, ecu_->messages[i].ext);
+        faults += (faults.empty() ? "" : "; ") + std::string("rate ") + idText(idOf(ecu_->messages[i]));
         faults += periods_[i] ? format(" every %u ms", unsigned(periods_[i])) : std::string(" off");
     }
     if (settings_.noise) {
         faults += faults.empty() ? "noise on (" : "; noise on (";
         for (size_t k = 0; k < noiseIds_.size(); ++k) {
-            faults += (k ? ", " : "") + idText(noiseIds_[k] & ~kSkipExtended, (noiseIds_[k] & kSkipExtended) != 0);
+            faults += (k ? ", " : "") + idText(noiseIds_[k]);
         }
         faults += ")";
     }
@@ -548,7 +546,7 @@ std::string Engine::valuesText() {
         const char* note = skipped_[index] ? " (skipped)" : int(index) == dropped ? " (dropped now)" :
                            periods_[index] == 0 ? " (rate 0: not sent)" : "";
         out += format("  %-16s %-14s %s in %s %s%s\n", info.id, value.c_str(), s->name,
-                      idText(m->id, m->ext).c_str(), m->name, note);
+                      idText(idOf(*m)).c_str(), m->name, note);
     }
     return out;
 }
@@ -559,7 +557,7 @@ std::string Engine::ratesText() {
     for (uint16_t i = 0; i < ecu_->messageCount; ++i) {
         const SimMessage& m = ecu_->messages[i];
         const std::string rate = periods_[i] ? format("%g Hz", 1000.0 / periods_[i]) : std::string("off");
-        out += format("  %-11s %-20s %-9s %s%s\n", idText(m.id, m.ext).c_str(), m.name, rate.c_str(),
+        out += format("  %-11s %-20s %-9s %s%s\n", idText(idOf(m)).c_str(), m.name, rate.c_str(),
                       periods_[i] != m.periodMs ? "(changed) " : "", skipped_[i] ? "(skipped)" : "");
     }
     return out;

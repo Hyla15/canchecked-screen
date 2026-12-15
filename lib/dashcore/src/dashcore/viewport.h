@@ -75,14 +75,8 @@ public:
     int16_t cy() const { return int16_t(height_ / 2); }
     int16_t radius() const { return int16_t((width_ < height_ ? width_ : height_) / 2); }
 
-    // Horizontal band between y and y+h (fractions 0..1 of the height), as wide as the
-    // visible area allows over its full height, minus `margin` pixels on each side.
-    // Even-aligned for AMOLED controllers.
-    Rect band(float yFrac, float hFrac, int16_t margin = 8) const {
-        return bandPx(int16_t(yFrac * height_), int16_t(hFrac * height_), margin);
-    }
-
-    // Same as band(), in pixels.
+    // Horizontal band from y to y+h (pixels), as wide as the visible area allows over its full
+    // height, minus `margin` pixels on each side. Even-aligned for AMOLED controllers.
     Rect bandPx(int16_t y, int16_t h, int16_t margin = 8) const {
         int16_t halfW = int16_t(width_ / 2);
         if (round_) {
@@ -96,18 +90,6 @@ public:
         halfW = int16_t(halfW - margin);
         if (halfW < 0) halfW = 0;
         return alignEvenInward(Rect{int16_t(cx() - halfW), y, int16_t(halfW * 2), h});
-    }
-
-    // Largest centred axis-aligned rectangle that is fully visible (inscribed square on a
-    // round screen).
-    Rect safeArea(int16_t margin = 0) const {
-        if (!round_) {
-            return alignEvenInward(
-                Rect{margin, margin, int16_t(width_ - 2 * margin), int16_t(height_ - 2 * margin)});
-        }
-        const int16_t half = int16_t(float(radius()) / 1.41421356f) - margin;
-        return alignEvenInward(Rect{int16_t(cx() - half), int16_t(cy() - half), int16_t(half * 2),
-                                    int16_t(half * 2)});
     }
 
 private:
@@ -157,7 +139,7 @@ inline Rect rotateToPanel(Rect r, uint8_t rotation, int16_t panelW, int16_t pane
     }
 }
 
-// Logical point -> panel point for the same rotation (used to check rotateToPanel).
+// Logical point -> panel point for the same rotation.
 inline void rotatePointToPanel(int16_t x, int16_t y, uint8_t rotation, int16_t panelW, int16_t panelH,
                                int16_t& px, int16_t& py) {
     switch (rotation & 3) {

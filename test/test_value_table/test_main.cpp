@@ -2,6 +2,9 @@
 
 #include <unity.h>
 
+#include <atomic>
+#include <thread>
+
 #include "dashcore/channels.h"
 #include "dashcore/frame_stats.h"
 #include "dashcore/value_smoother.h"
@@ -231,6 +234,86 @@ void test_smoother_missing_from_start_and_wraparound() {
     TEST_ASSERT_EQUAL_FLOAT(4, s.shown().value);
 }
 
+void test_clear_all() {
+    dash::ValueTable t(3);
+    for (size_t i = 0; i < 3; ++i) t.set(i, float(i), 100);
+    t.clearAll();
+    for (size_t i = 0; i < 3; ++i) TEST_ASSERT_EQUAL(int(ValueState::Missing), int(t.read(i, 100, 500).state));
+}
+
+// One writer (the CAN task) and several readers (display, web) at the same time: a reader must
+// never see the value of one write with the time of another. The value is the time here.
+void test_readers_never_see_half_a_write() {
+    constexpr uint32_t kWrites = 200000;
+    dash::ValueTable t(1);
+    t.set(0, 1.0f, 1);
+    std::atomic<bool> done{false};
+    std::atomic<uint32_t> torn{0}, backwards{0}, reads{0};
+    const auto reader = [&] {
+        uint32_t last = 0;
+        do {
+            const ValueReading r = t.read(0, kWrites, 2 * kWrites);  // age = kWrites - time
+            const uint32_t time = kWrites - r.ageMs;
+            if (r.state != ValueState::Fresh || uint32_t(r.value) != time) ++torn;
+            if (time < last) ++backwards;
+            last = time;
+            ++reads;
+        } while (!done);
+    };
+    std::thread a(reader), b(reader);
+    for (uint32_t i = 2; i <= kWrites; ++i) t.set(0, float(i), i);  // exact in a float
+    done = true;
+    a.join();
+    b.join();
+    TEST_ASSERT_TRUE(reads > 0);
+    TEST_ASSERT_EQUAL_UINT32(0, torn.load());
+    TEST_ASSERT_EQUAL_UINT32(0, backwards.load());
+    TEST_ASSERT_EQUAL_FLOAT(float(kWrites), t.read(0, kWrites, 500).value);
+}
+
+void test_frame_stats_windows() {
+    dash::FrameStats s(16, 0);  // 0: the default window of a second
+    dash::FrameStatsEntry out[4];
+    TEST_ASSERT_EQUAL_size_t(0, s.snapshot(out, 4));
+    TEST_ASSERT_EQUAL_size_t(0, s.snapshot(nullptr, 4));
+    s.tick(0);
+    dash::CanFrame f = frame(0x123, false, 10);
+    f.dlc = 15;  // a classic frame holds 8 bytes at most, whatever its length code says
+    s.record(f);
+    s.tick(999);  // not over yet
+    TEST_ASSERT_EQUAL_size_t(1, s.snapshot(out, 4));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, out[0].rateHz);
+    TEST_ASSERT_EQUAL(8, out[0].dlc);
+    s.tick(2000);  // late: the rate is over the time that really went by
+    s.snapshot(out, 4);
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, out[0].rateHz);
+    s.tick(3000);  // nothing in the last window
+    s.snapshot(out, 4);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, out[0].rateHz);
+    TEST_ASSERT_EQUAL_UINT32(1, out[0].total);
+    TEST_ASSERT_EQUAL_UINT32(10, out[0].lastMs);
+}
+
+void test_frame_stats_reset() {
+    dash::FrameStats s(4, 1000);
+    s.tick(0);
+    for (uint32_t id = 1; id <= 5; ++id) s.record(frame(id, false, 0));
+    s.reset();
+    TEST_ASSERT_EQUAL_size_t(0, s.size());
+    TEST_ASSERT_EQUAL_UINT32(0, s.untracked());
+    dash::FrameStatsEntry out[4];
+    TEST_ASSERT_EQUAL_size_t(0, s.snapshot(out, 4));
+    // Counts again from here; the first window starts with the next tick.
+    s.record(frame(9, false, 5000));
+    s.tick(5000);
+    s.record(frame(9, false, 5500));
+    s.tick(6000);
+    TEST_ASSERT_EQUAL_size_t(1, s.snapshot(out, 4));
+    TEST_ASSERT_EQUAL_HEX32(9, out[0].id);
+    TEST_ASSERT_EQUAL_UINT32(2, out[0].total);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, out[0].rateHz);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_missing_until_written);
@@ -250,5 +333,9 @@ int main(int, char**) {
     RUN_TEST(test_smoother_averages_per_interval);
     RUN_TEST(test_smoother_shows_stale_and_return_at_once);
     RUN_TEST(test_smoother_missing_from_start_and_wraparound);
+    RUN_TEST(test_clear_all);
+    RUN_TEST(test_readers_never_see_half_a_write);
+    RUN_TEST(test_frame_stats_windows);
+    RUN_TEST(test_frame_stats_reset);
     return UNITY_END();
 }

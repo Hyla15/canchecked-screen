@@ -161,6 +161,18 @@ export function createSaveBar() {
   };
 }
 
+// The rows of a definition list (<dl class="kv">): `rows` are [name, value] pairs.
+export function kvRows(rows) {
+  return rows.map(([name, value]) => [h('dt', null, name), h('dd', null, value)]);
+}
+
+// The line of a list item that opens and closes what is under it (`isOpen`: open now).
+export function rowButton(isOpen, onclick, ...children) {
+  return h('button', {
+    class: 'ghost grow', style: { textAlign: 'left', padding: '4px 0' }, 'aria-expanded': String(isOpen), onclick,
+  }, children);
+}
+
 export function switchRow(label, checked, onchange, hint) {
   const input = h('input', { type: 'checkbox', role: 'switch', checked, onchange: () => onchange(input.checked) });
   return h('label', { class: 'switch' },
@@ -223,12 +235,10 @@ export function fmtDuration(s) {
 
 export function debounce(fn, ms) {
   let t = null;
-  const wrapped = (...args) => {
+  return (...args) => {
     clearTimeout(t);
     t = setTimeout(() => fn(...args), ms);
   };
-  wrapped.flush = (...args) => { clearTimeout(t); fn(...args); };
-  return wrapped;
 }
 
 // Inline icons (24x24, stroke = currentColor).

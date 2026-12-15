@@ -5,7 +5,7 @@
 import { api, repeat, upload, waitForDashboard } from '../api.js';
 import { checkFirmware, compareVersions } from '../model/firmware.js';
 import { parseMarkdown } from '../model/markdown.js';
-import { ask, fmtBytes, fmtDuration, h, replace } from '../ui.js';
+import { ask, fmtBytes, fmtDuration, h, kvRows, replace } from '../ui.js';
 
 // The release notes (Markdown) as elements; never as HTML.
 function spansView(spans) {
@@ -27,6 +27,16 @@ function notesView(text) {
     if (b.type === 'rule') return h('hr');
     return h('p', null, spansView(b.spans));
   }));
+}
+
+// What is said during every installation, from the internet or from a file.
+const POWER_NOTE = "Keep the ignition on and don't disconnect power. Keep this page open.";
+
+// What a card shows while the dashboard restarts with the new firmware; `what` is installed.
+function restartingView(what) {
+  return [h('h2', null, 'Restarting'),
+    h('p', { class: 'muted' }, `${what} is installed. The dashboard restarts and tries it out. This page reconnects by itself.`),
+    h('p', { class: 'small muted' }, 'If your phone moved to another Wi-Fi, connect it to the dashboard Wi-Fi again.')];
 }
 
 // device.reset of /api/info: why the dashboard last started.
@@ -202,7 +212,7 @@ export async function mount(view, ctx) {
     const bar = h('div', { style: { width: `${Math.round(progress * 100)}%` } });
     replace(onlineHost, h('h2', null, `Installing ${target}`),
       h('div', { class: 'progress', role: 'progressbar' }, bar), h('p', { class: 'muted' }, text),
-      h('p', { class: 'small' }, "Keep the ignition on and don't disconnect power. Keep this page open."),
+      h('p', { class: 'small' }, POWER_NOTE),
       h('p', { class: 'small muted' }, 'The dashboard keeps working while it downloads. On a weak Wi-Fi it continues where the connection dropped; if it cannot finish, nothing changes.'));
     installHost.hidden = true;  // one update at a time
   }
@@ -210,24 +220,27 @@ export async function mount(view, ctx) {
   async function afterInstall() {
     stopFast();
     phase = 'restarting';
-    replace(onlineHost, h('h2', null, 'Restarting'),
-      h('p', { class: 'muted' }, `Version ${target} is installed. The dashboard restarts and tries it out. This page reconnects by itself.`),
-      h('p', { class: 'small muted' }, 'If your phone moved to another Wi-Fi, connect it to the dashboard Wi-Fi again.'));
+    replace(onlineHost, restartingView(`Version ${target}`));
+    await reconnect(target, 3000, onlineHost, 'Updates from the internet');
+  }
+
+  // After an installation: waits until the dashboard is back (asking from `firstMs` on: it has
+  // to restart first) and says so when `version` runs. If it stays away, `host` says that,
+  // under `title`.
+  async function reconnect(version, firstMs, host, title) {
     let after;
     try {
-      await new Promise((r) => setTimeout(r, 3000));
+      await new Promise((r) => setTimeout(r, firstMs));
       after = await waitForDashboard({ path: '/api/update' });
     } catch (e) {
+      replace(host, h('h2', null, title), h('div', { class: 'banner banner-warn', style: { margin: 0 } }, e.message));
+      return;
+    } finally {
       phase = 'idle';
       target = null;
       installHost.hidden = false;
-      replace(onlineHost, h('h2', null, 'Updates from the internet'), h('div', { class: 'banner banner-warn', style: { margin: 0 } }, e.message));
-      return;
     }
-    phase = 'idle';
-    installHost.hidden = false;
-    if (after.version === target) toast(`The dashboard runs ${after.version} now.`, 'ok', 6000);
-    target = null;
+    if (after.version === version) toast(`The dashboard runs ${after.version} now.`, 'ok', 6000);
     await refresh();
   }
 
@@ -311,21 +324,10 @@ export async function mount(view, ctx) {
       return;
     }
     phase = 'restarting';
-    renderInstall();
-    let after;
-    try {
-      await new Promise((r) => setTimeout(r, (res && res.restartInMs) || 2000));
-      after = await waitForDashboard({ path: '/api/update' });
-    } catch (e) {
-      phase = 'idle';
-      chosen = null;
-      replace(installHost, h('h2', null, 'Firmware'), h('div', { class: 'banner banner-warn', style: { margin: 0 } }, e.message));
-      return;
-    }
-    phase = 'idle';
     chosen = null;
-    if (after.version === res.version) toast(`The dashboard runs ${after.version} now.`, 'ok', 6000);
-    await refresh();
+    renderInstall();
+    const { version, restartInMs } = res || {};
+    await reconnect(version, restartInMs || 2000, installHost, 'Firmware');
   }
 
   let bar = null;
@@ -343,15 +345,13 @@ export async function mount(view, ctx) {
       barText = h('p', { class: 'muted' });
       replace(installHost, h('h2', null, 'Installing'),
         h('div', { class: 'progress', role: 'progressbar' }, bar), barText,
-        h('p', { class: 'small' }, "Keep the ignition on and don't disconnect power. Keep this page open."));
+        h('p', { class: 'small' }, POWER_NOTE));
       renderProgress();
       return;
     }
     if (phase === 'restarting' && target) return;  // the online card shows it
     if (phase === 'restarting') {
-      replace(installHost, h('h2', null, 'Restarting'),
-        h('p', { class: 'muted' }, 'The firmware is installed. The dashboard restarts and tries it out. This page reconnects by itself.'),
-        h('p', { class: 'small muted' }, 'If your phone moved to another Wi-Fi, connect it to the dashboard Wi-Fi again.'));
+      replace(installHost, restartingView('The firmware'));
       return;
     }
     const input = h('input', { type: 'file', accept: '.bin,application/octet-stream', class: 'hidden', onchange: () => choose(input.files[0]) });
@@ -382,7 +382,6 @@ export async function mount(view, ctx) {
   }
 
   function renderDevice() {
-    const open = deviceHost.open;
     const fw = info.firmware;
     const dev = info.device;
     const rows = [
@@ -398,10 +397,9 @@ export async function mount(view, ctx) {
     ];
     replace(deviceHost,
       h('summary', null, 'Device'),
-      h('dl', { class: 'kv small' }, rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
+      h('dl', { class: 'kv small' }, kvRows(rows)),
       h('div', { class: 'row end', style: { marginTop: '12px' } },
         h('button', { class: 'danger', onclick: restart }, 'Restart dashboard')));
-    deviceHost.open = open;
   }
 
   async function restart() {

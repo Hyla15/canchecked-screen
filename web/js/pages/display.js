@@ -637,7 +637,6 @@ export async function mount(view, ctx) {
     off();
     document.removeEventListener('visibilitychange', onVisible);
     saveBar.remove();
-    schedulePreview.flush = () => {};
     dirtyNow = () => false;
   };
 }

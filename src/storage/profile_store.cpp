@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "app/app_state.h"
 #include "dashcore/profile.h"
 #include "dashcore/seed_record.h"
 #include "fs_util.h"
@@ -20,11 +21,6 @@ constexpr const char* kIndexPath = "/profiles/index.json";
 constexpr const char* kBuiltinsPath = "/profiles/builtins.json";  // dash::parseSeedRecord
 constexpr const char* kJournal = "commit.json";
 constexpr const char* kStagedSuffix = ".new";
-constexpr size_t kCheckCapacity = 64;  // value slots when checking a profile (as app::kSlotCount)
-
-std::string pathOf(const std::string& id, const char* file) {
-    return std::string(kRoot) + "/" + id + "/" + file;
-}
 
 std::string dirOf(const std::string& id) { return std::string(kRoot) + "/" + id; }
 
@@ -32,17 +28,15 @@ bool validId(const std::string& id) { return dash::isValidProfileId(id); }
 
 // Every message that can reach the page is a whole sentence, like the other API errors;
 // the details of a check in dashcore ("signals.json: no messages") go in brackets.
-constexpr const char* kBadId = "A profile id uses a to z, 0 to 9, _ and -, at most 32 characters.";
 constexpr const char* kListNotSaved = "The profile list could not be saved.";
 
 std::string noSuchProfile(const std::string& id) { return "There is no profile '" + id + "'."; }
 
-bool inIndex(const Index& idx, const std::string& id) {
-    for (const IndexEntry& e : idx.profiles) {
-        if (e.id == id) return true;
-    }
-    return false;
+std::vector<IndexEntry>::iterator findEntry(Index& idx, const std::string& id) {
+    return std::find_if(idx.profiles.begin(), idx.profiles.end(), [&](const IndexEntry& e) { return e.id == id; });
 }
+
+bool inIndex(Index& idx, const std::string& id) { return findEntry(idx, id) != idx.profiles.end(); }
 
 std::string cannotUse(const std::string& why) { return "The profile cannot be used (" + why + ")."; }
 
@@ -92,6 +86,8 @@ std::string serializeIndex(const Index& idx) {
     return out;
 }
 
+bool writeIndex(const Index& idx) { return storage::writeFileAtomic(kIndexPath, serializeIndex(idx)); }
+
 bool parseIndex(const std::string& text, Index& out, int& schema, std::string& err) {
     JsonDocument doc;
     DeserializationError e = deserializeJson(doc, text);
@@ -112,14 +108,14 @@ bool parseIndex(const std::string& text, Index& out, int& schema, std::string& e
 }
 
 bool writeSeed(const seed::Profile& p, std::string& err) {
-    const std::string dir = std::string(kRoot) + "/" + p.id;
+    const std::string dir = dirOf(p.id);
     if (!storage::makeDirs(dir.c_str())) {
         err = "Cannot create " + dir + ".";
         return false;
     }
     for (size_t i = 0; i < p.fileCount; ++i) {
         const seed::File& f = p.files[i];
-        const std::string path = pathOf(p.id, f.name);
+        const std::string path = filePath(p.id, f.name);
         if (!storage::writeFileAtomic(path.c_str(), f.data, f.size)) {
             err = "Cannot write " + path + ".";
             return false;
@@ -179,10 +175,52 @@ bool build(const char* profileJson, size_t profileLen, const char* mappingJson, 
     return true;
 }
 
+// The profile `id` from its files on LittleFS.
+bool loadStored(const std::string& id, const std::vector<dash::ValueSource>& extra, size_t capacity,
+                dash::ProfileRuntime& out, std::string& problem) {
+    std::string profileJson;
+    std::string mappingJson;
+    const std::string signalsPath = filePath(id, "signals.json");
+    File signals;
+    if (LittleFS.exists(signalsPath.c_str())) signals = LittleFS.open(signalsPath.c_str(), "r");
+    if (!storage::readFile(filePath(id, "profile.json").c_str(), profileJson) ||
+        !storage::readFile(filePath(id, "mapping.json").c_str(), mappingJson) || !signals) {
+        problem = "Files of profile '" + id + "' are missing.";
+        return false;
+    }
+    storage::FileSource src(signals);
+    std::string why;
+    const bool ok = build(profileJson.data(), profileJson.size(), mappingJson.data(), mappingJson.size(), src, extra,
+                          capacity, out, why);
+    signals.close();
+    if (!ok) problem = "Profile '" + id + "' cannot be used (" + why + ").";
+    return ok;
+}
+
+// A built-in profile, from the firmware itself.
+bool loadSeed(const seed::Profile& p, const std::vector<dash::ValueSource>& extra, size_t capacity,
+              dash::ProfileRuntime& out, std::string& err) {
+    const seed::File* profileJson = seedFile(p, "profile.json");
+    const seed::File* mappingJson = seedFile(p, "mapping.json");
+    const seed::File* signalsJson = seedFile(p, "signals.json");
+    if (!profileJson || !mappingJson || !signalsJson) {
+        err = "The built-in profile is incomplete.";
+        return false;
+    }
+    dash::MemorySource src(reinterpret_cast<const char*>(signalsJson->data), signalsJson->size);
+    std::string why;
+    if (build(reinterpret_cast<const char*>(profileJson->data), profileJson->size,
+              reinterpret_cast<const char*>(mappingJson->data), mappingJson->size, src, extra, capacity, out, why)) {
+        return true;
+    }
+    err = "The built-in profile cannot be used (" + why + ").";
+    return false;
+}
+
 // The version of `file` a commit of `files` would leave behind.
 std::string effectivePath(const std::string& id, const std::string& file,
                           const std::vector<std::string>& files) {
-    return contains(files, file) ? pathOf(id, file.c_str()) + kStagedSuffix : pathOf(id, file.c_str());
+    return contains(files, file) ? stagedPath(id, file) : filePath(id, file);
 }
 
 // Builds the profile as it will be after the commit, to refuse one that cannot load.
@@ -220,7 +258,7 @@ bool checkProfile(const std::string& id, const std::vector<std::string>& files,
     storage::FileSource src(signals);
     dash::ProfileRuntime rt;
     const bool ok = build(profileJson.data(), profileJson.size(), mappingJson.data(), mappingJson.size(),
-                          src, {}, kCheckCapacity, rt, why);
+                          src, {}, app::kSlotCount, rt, why);
     signals.close();
     if (ok) warnings = rt.warnings;
     else err = cannotUse(why);
@@ -231,8 +269,8 @@ bool checkProfile(const std::string& id, const std::vector<std::string>& files,
 // version was renamed already (an interrupted commit being finished).
 bool applyStaged(const std::string& id, const std::vector<std::string>& files, std::string& err) {
     for (const std::string& f : files) {
-        const std::string final = pathOf(id, f.c_str());
-        const std::string staged = final + kStagedSuffix;
+        const std::string final = filePath(id, f);
+        const std::string staged = stagedPath(id, f);
         if (!exists(staged)) continue;
         if (exists(final) && !LittleFS.remove(final.c_str())) {
             err = "Cannot replace " + final + ".";
@@ -263,12 +301,12 @@ bool writeJournal(const std::string& id, const std::vector<std::string>& files) 
     for (const std::string& f : files) list.add(f);
     std::string text;
     serializeJson(doc, text);
-    return storage::writeFileAtomic(pathOf(id, kJournal).c_str(), text);
+    return storage::writeFileAtomic(filePath(id, kJournal).c_str(), text);
 }
 
 bool readJournal(const std::string& id, std::vector<std::string>& files) {
     std::string text;
-    if (!storage::readFile(pathOf(id, kJournal).c_str(), text)) return false;
+    if (!storage::readFile(filePath(id, kJournal).c_str(), text)) return false;
     JsonDocument doc;
     if (deserializeJson(doc, text)) return false;
     files.clear();
@@ -281,13 +319,9 @@ bool readJournal(const std::string& id, std::vector<std::string>& files) {
 
 // Adds the profile to the index, or updates its name. Leaves `active` alone.
 void upsertIndex(Index& idx, const std::string& id, const std::string& name) {
-    for (IndexEntry& e : idx.profiles) {
-        if (e.id == id) {
-            e.name = name;
-            return;
-        }
-    }
-    idx.profiles.push_back({id, name});
+    const auto entry = findEntry(idx, id);
+    if (entry != idx.profiles.end()) entry->name = name;
+    else idx.profiles.push_back({id, name});
 }
 
 // After a power loss: finishes a commit that wrote its journal, and removes uploads that
@@ -310,17 +344,16 @@ void recover(Index& idx, std::string& log) {
                 // The commit may have stopped before the index got the profile or its new name.
                 dash::ProfileMeta meta;
                 std::string text;
-                if (storage::readFile(pathOf(id, "profile.json").c_str(), text) &&
+                if (storage::readFile(filePath(id, "profile.json").c_str(), text) &&
                     dash::parseProfileMeta(text.data(), text.size(), meta, err) && meta.id == id) {
-                    bool listed = false;
-                    for (const IndexEntry& e : idx.profiles) listed = listed || (e.id == id && e.name == meta.name);
-                    if (!listed) {
+                    const auto entry = findEntry(idx, id);
+                    if (entry == idx.profiles.end() || entry->name != meta.name) {
                         upsertIndex(idx, id, meta.name);
                         indexChanged = true;
                     }
                     known = true;
                 }
-                journals.push_back(pathOf(id, kJournal));
+                journals.push_back(filePath(id, kJournal));
                 log += "; finished the interrupted update of profile '" + id + "'";
             } else {
                 log += "; profile '" + id + "': " + err;
@@ -333,7 +366,7 @@ void recover(Index& idx, std::string& log) {
         }
         discardStaged(id, {});
     }
-    if (indexChanged && !storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+    if (indexChanged && !writeIndex(idx)) {
         log += "; cannot write index.json";
         return;  // the journals stay: the next start tries again
     }
@@ -374,7 +407,7 @@ void addNewSeeds(Index& idx, std::string& log) {
         done.push_back(step.id);
     }
     if (!added.empty()) {
-        if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+        if (!writeIndex(idx)) {
             log += "; cannot write index.json, built-in profiles not added";
             return;  // their directories go at the next start, and they are added again
         }
@@ -403,7 +436,7 @@ bool ensureSeeded(std::string& log) {
         Index idx;
         idx.active = first.id;
         idx.profiles.push_back({first.id, seedName(first)});
-        if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+        if (!writeIndex(idx)) {
             log = "cannot write index.json";
             return false;
         }
@@ -451,13 +484,12 @@ bool readIndex(Index& out, std::string& err) {
 bool setActive(const std::string& id, std::string& err) {
     Index idx;
     if (!readIndex(idx, err)) return false;
-    const bool known = inIndex(idx, id);
-    if (!known) {
+    if (!inIndex(idx, id)) {
         err = noSuchProfile(id);
         return false;
     }
     idx.active = id;
-    if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+    if (!writeIndex(idx)) {
         err = kListNotSaved;
         return false;
     }
@@ -474,47 +506,16 @@ bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
             problem = "Safe mode: the stored profile is not used.";
         } else if (!validId(idx.active)) {
             problem = "The profile list names no valid active profile.";
-        } else {
-            std::string profileJson;
-            std::string mappingJson;
-            const std::string signalsPath = pathOf(idx.active, "signals.json");
-            File signals;
-            if (LittleFS.exists(signalsPath.c_str())) signals = LittleFS.open(signalsPath.c_str(), "r");
-            if (!storage::readFile(pathOf(idx.active, "profile.json").c_str(), profileJson) ||
-                !storage::readFile(pathOf(idx.active, "mapping.json").c_str(), mappingJson) ||
-                !signals) {
-                problem = "Files of profile '" + idx.active + "' are missing.";
-            } else {
-                storage::FileSource src(signals);
-                bool ok = build(profileJson.data(), profileJson.size(), mappingJson.data(),
-                                mappingJson.size(), src, extra, capacity, out, problem);
-                signals.close();
-                if (ok) return true;
-                problem = "Profile '" + idx.active + "' cannot be used (" + problem + ").";
-            }
+        } else if (loadStored(idx.active, extra, capacity, out, problem)) {
+            return true;
         }
     }
 
     // Fall back to the built-in copy, so the dashboard keeps working.
-    const seed::Profile* sp = findSeed(idx.active);
-    if (sp == nullptr) sp = &seed::kProfiles[0];
     result.fromSeed = true;
     result.problem = problem;
-    const seed::File* pf = seedFile(*sp, "profile.json");
-    const seed::File* mf = seedFile(*sp, "mapping.json");
-    const seed::File* sf = seedFile(*sp, "signals.json");
-    if (!pf || !mf || !sf) {
-        err = "The built-in profile is incomplete.";
-        return false;
-    }
-    dash::MemorySource src(reinterpret_cast<const char*>(sf->data), sf->size);
-    std::string why;
-    if (build(reinterpret_cast<const char*>(pf->data), pf->size,
-              reinterpret_cast<const char*>(mf->data), mf->size, src, extra, capacity, out, why)) {
-        return true;
-    }
-    err = "The built-in profile cannot be used (" + why + ").";
-    return false;
+    const seed::Profile* copy = findSeed(idx.active);
+    return loadSeed(copy != nullptr ? *copy : seed::kProfiles[0], extra, capacity, out, err);
 }
 
 bool list(Index& index, std::vector<Summary>& out, std::string& err) {
@@ -526,7 +527,7 @@ bool list(Index& index, std::vector<Summary>& out, std::string& err) {
         s.active = e.id == index.active;
         std::string text;
         std::string why;
-        if (!storage::readFile(pathOf(e.id, "profile.json").c_str(), text)) {
+        if (!storage::readFile(filePath(e.id, "profile.json").c_str(), text)) {
             s.problem = "Its profile.json is missing.";
         } else if (!dash::parseProfileSummary(text.data(), text.size(), s.info, why)) {
             s.problem = "Its profile.json cannot be read (" + why + ").";
@@ -537,15 +538,13 @@ bool list(Index& index, std::vector<Summary>& out, std::string& err) {
     return true;
 }
 
-std::string filePath(const std::string& id, const std::string& file) { return pathOf(id, file.c_str()); }
+std::string filePath(const std::string& id, const std::string& file) { return dirOf(id) + "/" + file; }
 
-std::string stagedPath(const std::string& id, const std::string& file) {
-    return pathOf(id, file.c_str()) + kStagedSuffix;
-}
+std::string stagedPath(const std::string& id, const std::string& file) { return filePath(id, file) + kStagedSuffix; }
 
 bool prepareStaging(const std::string& id, std::string& err) {
     if (!validId(id)) {
-        err = kBadId;
+        err = dash::kProfileIdRule;
         return false;
     }
     if (!storage::makeDirs(dirOf(id).c_str())) {
@@ -559,7 +558,7 @@ bool commit(const std::string& id, const std::vector<std::string>& files, Commit
             std::string& err) {
     result = CommitResult{};
     if (!validId(id)) {
-        err = kBadId;
+        err = dash::kProfileIdRule;
         return false;
     }
     for (const std::string& f : files) {
@@ -592,11 +591,11 @@ bool commit(const std::string& id, const std::vector<std::string>& files, Commit
         if (!applyStaged(id, files, err)) return false;  // the journal finishes it at the next start
     }
     upsertIndex(idx, id, meta.name);
-    if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+    if (!writeIndex(idx)) {
         err = "The profile list could not be saved; the dashboard finishes the change at its next start.";
         return false;
     }
-    LittleFS.remove(pathOf(id, kJournal).c_str());
+    LittleFS.remove(filePath(id, kJournal).c_str());
     result.created = !known;
     return true;
 }
@@ -604,9 +603,8 @@ bool commit(const std::string& id, const std::vector<std::string>& files, Commit
 bool remove(const std::string& id, std::string& err) {
     Index idx;
     if (!readIndex(idx, err)) return false;
-    auto it = std::find_if(idx.profiles.begin(), idx.profiles.end(),
-                           [&](const IndexEntry& e) { return e.id == id; });
-    if (it == idx.profiles.end()) {
+    const auto entry = findEntry(idx, id);
+    if (entry == idx.profiles.end()) {
         err = noSuchProfile(id);
         return false;
     }
@@ -614,9 +612,9 @@ bool remove(const std::string& id, std::string& err) {
         err = "This is the active profile. Switch to another profile first.";
         return false;
     }
-    idx.profiles.erase(it);
+    idx.profiles.erase(entry);
     // Index first: a directory that is not in the index is removed at the next start.
-    if (!storage::writeFileAtomic(kIndexPath, serializeIndex(idx))) {
+    if (!writeIndex(idx)) {
         err = kListNotSaved;
         return false;
     }
@@ -675,7 +673,7 @@ bool addBuiltin(const std::string& id, CommitResult& result, std::string& err) {
 bool setCanSettings(uint32_t bitrate, bool autoBitrate, std::string& err) {
     Index idx;
     if (!readIndex(idx, err)) return false;
-    const std::string path = pathOf(idx.active, "profile.json");
+    const std::string path = filePath(idx.active, "profile.json");
     std::string text;
     if (!storage::readFile(path.c_str(), text)) {
         err = "Cannot read " + path + ".";
@@ -683,7 +681,7 @@ bool setCanSettings(uint32_t bitrate, bool autoBitrate, std::string& err) {
     }
     std::string updated;
     std::string why;
-    // No clock yet (NTP arrives with WiFi in phase 3): updatedAt stays as it is.
+    // updatedAt stays as it is: the signals and the mapping did not change.
     if (!dash::updateProfileCan(text, bitrate, autoBitrate, nullptr, updated, why)) {
         err = "The CAN settings cannot be stored in the profile (" + why + ").";
         return false;

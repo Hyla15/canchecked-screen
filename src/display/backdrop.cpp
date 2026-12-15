@@ -90,10 +90,18 @@ Backdrop::~Backdrop() = default;
 
 void Backdrop::clear() {
     pixels_.reset();
+    dropPicture();
+    dropCritter();
+}
+
+void Backdrop::dropPicture() {
     file_.reset();
     fileBytes_ = 0;
     fileId_ = 0;
     anim_.reset();
+}
+
+void Backdrop::dropCritter() {
     sheet_.reset();
     boxes_.clear();
     shown_.clear();
@@ -164,19 +172,7 @@ bool Backdrop::loadFile(uint8_t id, uint32_t files) {
     return true;
 }
 
-namespace {
-
 // Puts the runs of a frame into the backdrop, enlarged, and notes which bands changed.
-struct FramePainter {
-    Backdrop* self;
-    int x0, y0, scale;
-    // Per band of 32 screen rows: the changed columns (x1 <= x0: none).
-    std::vector<int16_t>* bandX0;
-    std::vector<int16_t>* bandX1;
-};
-
-}  // namespace
-
 bool Backdrop::drawFrame(uint16_t frame, std::vector<Rect>* changed) {
     struct Ctx {
         Backdrop* self;
@@ -266,11 +262,7 @@ bool Backdrop::loadCritter(dash::Animal a, uint8_t size, const dash::CritterScre
         }
         return true;
     }
-    sheet_.reset();
-    boxes_.clear();
-    shown_.clear();
-    animal_ = dash::Animal::None;
-    critter_.begin(dash::Animal::None, screen, {}, 1);
+    dropCritter();
     size_t bytes = 0;
     const uint8_t* data = backdrop::critterData(a, bytes);
     if (data == nullptr) return false;
@@ -319,7 +311,6 @@ bool Backdrop::loadCritter(dash::Animal a, uint8_t size, const dash::CritterScre
 
 void Backdrop::build(DisplayDriver& display, const dash::PageBackground& b, uint16_t theme, int16_t dx, int16_t dy,
                      const std::vector<Rect>& occupied, uint32_t files) {
-    display_ = &display;
     const Viewport& vp = display.viewport();
     const uint8_t rotation = display.rotation();
     const bool resized = rotation != rotation_ || vp.width() != screenW_ || vp.height() != screenH_;
@@ -330,7 +321,6 @@ void Backdrop::build(DisplayDriver& display, const dash::PageBackground& b, uint
     panelH_ = (rotation & 1) ? screenW_ : screenH_;
     dx_ = dx;
     dy_ = dy;
-    bg_ = b;
     const bool picture = b.usesFile();
     darkenMul_ = picture ? uint16_t(256 - (std::min<int>(b.darken, dash::kMaxDarken) * 256 + 50) / 100) : 256;
     color_ = darkened(theme);
@@ -358,10 +348,7 @@ void Backdrop::build(DisplayDriver& display, const dash::PageBackground& b, uint
         if (!drawFrame(frame_, nullptr)) app::logf("[display] background %u: frame %u is broken", unsigned(b.file), unsigned(frame_));
         frameDueMs_ = millis() + anim_->frameMs;
     } else if (!picture) {
-        file_.reset();
-        anim_.reset();
-        fileBytes_ = 0;
-        fileId_ = 0;
+        dropPicture();
     }
 
     dash::CritterScreen screen;
@@ -372,11 +359,7 @@ void Backdrop::build(DisplayDriver& display, const dash::PageBackground& b, uint
         drawDecor();
         tickDueMs_ = millis() + dash::kCritterTickMs;
     } else if (b.animal == dash::Animal::None) {
-        sheet_.reset();
-        boxes_.clear();
-        shown_.clear();
-        animal_ = dash::Animal::None;
-        critter_.begin(dash::Animal::None, screen, {}, 1);
+        dropCritter();
     }
     app::logf("[display] background: %s%s%s, %u KB PSRAM", dash::backgroundTypeName(b.type),
               animal_ != dash::Animal::None ? " with the " : "", dash::animalName(animal_),

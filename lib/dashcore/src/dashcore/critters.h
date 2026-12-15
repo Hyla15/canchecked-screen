@@ -113,7 +113,6 @@ public:
     void begin(Animal animal, const CritterScreen& screen, const std::vector<Rect>& occupied, uint32_t seed,
                const CritterBox* boxes = nullptr, uint8_t size = kCritterDefaultSize);
     bool active() const;
-    Animal animal() const;
     // The page's items moved: the animal looks for spots among the new ones from now on.
     void setOccupied(const std::vector<Rect>& occupied);
 
@@ -130,7 +129,6 @@ public:
     bool startJoke(const char* name);
 
     // For tests.
-    uint32_t ticks() const;
     bool busy() const;  // a joke or reaction is still going
     size_t props() const;
 

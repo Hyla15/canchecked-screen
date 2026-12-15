@@ -14,6 +14,12 @@ int JsonScanner::rawPeek() {
     return peeked_;
 }
 
+int JsonScanner::rawGet() {
+    const int c = rawPeek();
+    peeked_ = -2;
+    return c;
+}
+
 int JsonScanner::peek() {
     while (isSpace(rawPeek())) peeked_ = -2;
     return rawPeek();
@@ -49,13 +55,11 @@ bool JsonScanner::readString(std::string& out) {
     if (peek() != '"') return fail("expected a string");
     get();
     for (;;) {
-        int c = rawPeek();
-        peeked_ = -2;
+        int c = rawGet();
         if (c < 0) return fail("unterminated string");
         if (c == '"') return true;
         if (c == '\\') {
-            int n = rawPeek();
-            peeked_ = -2;
+            int n = rawGet();
             if (n < 0) return fail("unterminated string");
             if (n != '"' && n != '\\') out.push_back('\\');
             out.push_back(static_cast<char>(n));
@@ -76,14 +80,12 @@ bool JsonScanner::captureValue(std::string* out) {
         int depth = 0;
         bool inString = false;
         for (;;) {
-            int ch = rawPeek();
-            peeked_ = -2;
+            int ch = rawGet();
             if (ch < 0) return fail("unexpected end of input");
             if (!append(out, ch)) return false;
             if (inString) {
                 if (ch == '\\') {
-                    int n = rawPeek();
-                    peeked_ = -2;
+                    int n = rawGet();
                     if (n < 0) return fail("unterminated string");
                     if (!append(out, n)) return false;
                 } else if (ch == '"') {
@@ -107,14 +109,12 @@ bool JsonScanner::captureValue(std::string* out) {
         get();
         if (!append(out, '"')) return false;
         for (;;) {
-            int ch = rawPeek();
-            peeked_ = -2;
+            int ch = rawGet();
             if (ch < 0) return fail("unterminated string");
             if (!append(out, ch)) return false;
             if (ch == '"') return true;
             if (ch == '\\') {
-                int n = rawPeek();
-                peeked_ = -2;
+                int n = rawGet();
                 if (n < 0) return fail("unterminated string");
                 if (!append(out, n)) return false;
             }

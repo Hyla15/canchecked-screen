@@ -14,11 +14,11 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { frameKey } from '../web/js/dbc/can_id.js';
 import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
 import { autoMap } from '../web/js/profile/automap.js';
+import { isMain, root } from './cli.mjs';
 
-export const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const OUT = 'src/sim/generated/sim_ecus.h';
 export const LOCAL_OUT = 'src/sim/generated/sim_ecus_local.h';
 
@@ -32,8 +32,6 @@ export const ECUS = [
   { id: 'emu', name: 'ECUMaster EMU Black', dbc: 'test/fixtures/ECUMaster_EMU_Black_CAN_stream.dbc', periods: {} },
   { id: 'haltech', name: 'Haltech Broadcast V2', dbc: 'test/fixtures/Haltech_Broadcast_V2.dbc', periods: {} },
 ];
-
-const frameKey = (id, ext) => `${ext ? 'x' : ''}${id}`;
 
 /** GenMsgCycleTime per message ("x" before the id of an extended one), from the DBC text. */
 export function cycleTimes(text) {
@@ -214,24 +212,17 @@ function main() {
   }
   const text = renderSimEcus();
   const path = join(root, OUT);
-  const same = existsSync(path) && readFileSync(path, 'utf8') === text;
-  if (process.argv.includes('--check')) {
-    if (!same) {
-      console.error(`${OUT} is out of date. Run: node tools/make_sim_ecus.mjs`);
-      process.exit(1);
-    }
+  if (existsSync(path) && readFileSync(path, 'utf8') === text) {
     console.log(`${OUT} is up to date.`);
     return;
   }
-  if (same) {
-    console.log(`${OUT} is up to date.`);
-    return;
+  if (process.argv.includes('--check')) {
+    console.error(`${OUT} is out of date. Run: node tools/make_sim_ecus.mjs`);
+    process.exit(1);
   }
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
   console.log(`Wrote ${OUT}`);
 }
 
-const invokedDirectly = process.argv[1]
-  && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
-if (invokedDirectly) main();
+if (isMain(import.meta.url)) main();

@@ -19,7 +19,7 @@ class Backdrop;
 // animal) or one colour (the theme's, an alert's, the flash).
 struct Fill {
     const Backdrop* backdrop = nullptr;  // set: the backdrop's pixels
-    uint16_t color = 0;                  // otherwise this colour
+    uint16_t color = 0;                  // otherwise this colour; with a backdrop, the one around its picture
 
     bool operator==(const Fill& o) const { return backdrop == o.backdrop && (backdrop != nullptr || color == o.color); }
     bool operator!=(const Fill& o) const { return !(*this == o); }
@@ -94,6 +94,8 @@ private:
     Rect screenRect() const { return Rect{0, 0, screenW_, screenH_}; }
     bool gifFrames() const { return anim_ != nullptr && anim_->frameCount > 1 && file_ != nullptr; }
     bool loadFile(uint8_t id, uint32_t files);
+    void dropPicture();
+    void dropCritter();
     bool loadCritter(dash::Animal a, uint8_t size, const dash::CritterScreen& screen,
                      const std::vector<Rect>& occupied);
     void fillBase(uint16_t rgb565);
@@ -105,14 +107,12 @@ private:
     void paintCritter(uint16_t* buf, int bw, int bh, const Rect& spriteArea, const Rect& area,
                       const dash::CritterSprite& s) const;
 
-    DisplayDriver* display_ = nullptr;
     uint8_t rotation_ = 0;
     int16_t screenW_ = 0, screenH_ = 0;  // logical
     int16_t panelW_ = 0, panelH_ = 0;    // the buffer's
     int16_t dx_ = 0, dy_ = 0;
     uint16_t color_ = 0;
     uint16_t darkenMul_ = 256;           // 256: as it is
-    dash::PageBackground bg_;
 
     psram::Ptr<uint16_t> pixels_;  // panel orientation, panel byte order
 

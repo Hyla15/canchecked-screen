@@ -242,29 +242,13 @@ bool DisplayDriver::createSprite(lgfx::LGFX_Sprite& s, int16_t w, int16_t h, boo
     return false;
 }
 
-void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area) {
-    if (!ready_ || area.empty()) return;
-    const Rect pr = dash::rotateToPanel(area, rotation_, panelW_, panelH_);
-    const auto* src = static_cast<const uint8_t*>(s.getBuffer());
-    if (src == nullptr || pr.x < 0 || pr.y < 0 || pr.x + pr.w > panelW_ || pr.y + pr.h > panelH_) return;
-
-    // The sprite buffer is RGB565 in the panel's byte order (big-endian), row by row.
-    const size_t rowBytes = size_t(pr.w) * 2;
-    int16_t rowsPerBand = int16_t(bounceBytes_ / rowBytes);
-    if (rowsPerBand > 1) rowsPerBand = int16_t(rowsPerBand & ~1);  // keep bands even
-    if (rowsPerBand < 1) return;
-    for (int16_t row = 0; row < pr.h; row = int16_t(row + rowsPerBand)) {
-        const int16_t rows = int16_t(pr.h - row < rowsPerBand ? pr.h - row : rowsPerBand);
-        std::memcpy(bounce_, src + size_t(row) * rowBytes, size_t(rows) * rowBytes);
-        if (!sendBand(pr.x, int16_t(pr.y + row), pr.w, rows)) return;
-    }
-}
+void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area) { push(s, area, Rect{0, 0, area.w, area.h}); }
 
 void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area, const Rect& part) {
     if (!ready_ || area.empty() || part.empty()) return;
     const Rect pr = dash::rotateToPanel(area, rotation_, panelW_, panelH_);
-    // The sprite's buffer is pr.w x pr.h in the panel's orientation; `part` maps into it
-    // the way the area maps onto the panel.
+    // The sprite's buffer is RGB565 in the panel's byte order (big-endian), pr.w x pr.h in the
+    // panel's orientation; `part` maps into it the way the area maps onto the panel.
     const Rect br = dash::rotateToPanel(part, rotation_, pr.w, pr.h);
     const auto* src = static_cast<const uint8_t*>(s.getBuffer());
     if (src == nullptr || br.x < 0 || br.y < 0 || br.x + br.w > pr.w || br.y + br.h > pr.h) return;
@@ -275,13 +259,15 @@ void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area, const Rect& par
     const size_t stride = size_t(pr.w) * 2;
     const size_t rowBytes = size_t(br.w) * 2;
     int16_t rowsPerBand = int16_t(bounceBytes_ / rowBytes);
-    if (rowsPerBand > 1) rowsPerBand = int16_t(rowsPerBand & ~1);
+    if (rowsPerBand > 1) rowsPerBand = int16_t(rowsPerBand & ~1);  // keep bands even
     if (rowsPerBand < 1) return;
     for (int16_t row = 0; row < br.h; row = int16_t(row + rowsPerBand)) {
         const int16_t rows = int16_t(br.h - row < rowsPerBand ? br.h - row : rowsPerBand);
-        for (int16_t r = 0; r < rows; ++r) {
-            std::memcpy(bounce_ + size_t(r) * rowBytes, src + size_t(br.y + row + r) * stride + size_t(br.x) * 2,
-                        rowBytes);
+        const uint8_t* from = src + size_t(br.y + row) * stride + size_t(br.x) * 2;
+        if (rowBytes == stride) {  // whole rows: one block
+            std::memcpy(bounce_, from, size_t(rows) * rowBytes);
+        } else {
+            for (int16_t r = 0; r < rows; ++r) std::memcpy(bounce_ + size_t(r) * rowBytes, from + size_t(r) * stride, rowBytes);
         }
         if (!sendBand(dx, int16_t(dy + row), br.w, rows)) return;
     }

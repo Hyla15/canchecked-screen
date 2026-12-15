@@ -1,7 +1,6 @@
 #include "background.h"
 
-#include <cstring>
-#include <initializer_list>
+#include "text_util.h"
 
 namespace dash {
 
@@ -15,14 +14,7 @@ const char* backgroundTypeName(BackgroundType t) {
 }
 
 bool backgroundTypeFromName(const char* name, BackgroundType& out) {
-    if (name == nullptr) return false;
-    for (BackgroundType t : {BackgroundType::Theme, BackgroundType::Picture, BackgroundType::Gif}) {
-        if (std::strcmp(name, backgroundTypeName(t)) == 0) {
-            out = t;
-            return true;
-        }
-    }
-    return false;
+    return enumFromName(name, backgroundTypeName, 0, size_t(BackgroundType::Gif) + 1, out);
 }
 
 const char* animalName(Animal a) {
@@ -36,21 +28,14 @@ const char* animalName(Animal a) {
 }
 
 bool animalFromName(const char* name, Animal& out) {
-    if (name == nullptr) return false;
-    for (Animal a : {Animal::Raccoon, Animal::Cat, Animal::Monkey}) {
-        if (std::strcmp(name, animalName(a)) == 0) {
-            out = a;
-            return true;
-        }
-    }
-    return false;
+    // Not None: it has no name.
+    return enumFromName(name, animalName, size_t(Animal::Raccoon), size_t(Animal::Monkey) + 1, out);
 }
 
 bool PageBackground::operator==(const PageBackground& o) const {
     if (type != o.type || animal != o.animal) return false;
     if (animal != Animal::None && animalSize != o.animalSize) return false;
-    const bool file1 = type == BackgroundType::Picture || type == BackgroundType::Gif;
-    return !file1 || (file == o.file && darken == o.darken);
+    return !hasPicture() || (file == o.file && darken == o.darken);
 }
 
 bool backgroundStill(const StillWhileDriving& s, bool haveSpeed, float speed, bool haveRpm, float rpm) {

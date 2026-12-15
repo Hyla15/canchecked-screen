@@ -6,9 +6,9 @@ import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../../web/js/dbc/parse
 import { autoMap } from '../../web/js/profile/automap.js';
 import {
   buildMapping, updateMapping, effectiveSignal, setChannel, setOverrideField, overrideOf, checkManual,
-  putManual, removeManual, parseCanId, normalizeMapping, mappedChannels, followUnit,
+  putManual, removeManual, normalizeMapping, mappedChannels, followUnit,
 } from '../../web/js/profile/mapping.js';
-import { root } from '../../tools/make_profile.mjs';
+import { root } from '../../tools/cli.mjs';
 
 const me14Text = decodeDbcBytes(readFileSync(join(root, 'test/fixtures/ME1_4.dbc')));
 const layerOf = (text) => toSignalsLayer(parseDbc(text));
@@ -112,6 +112,8 @@ test('corrections: fields, message move and reset', () => {
   assert.equal(e.sig.factor, 0.1);
   assert.equal(e.msg, 772);
   assert.throws(() => setOverrideField(m, ref, 'name', 'X'));
+  setOverrideField(m, ref, 'factor', undefined);  // nothing to take back
+  assert.deepEqual(m.overrides, []);
 });
 
 test('manual signals: check, add, rename, map and remove', () => {
@@ -147,14 +149,6 @@ test('a manual signal is not touched by a new DBC', () => {
   const { mapping, changes } = updateMapping(m, me14, { oldSignals: me14 });
   assert.equal(mapping.channels.map.signal, 'Boost');
   assert.deepEqual(changes, []);
-});
-
-test('CAN identifiers as typed', () => {
-  assert.equal(parseCanId('0x360'), 0x360);
-  assert.equal(parseCanId('360h'), 0x360);
-  assert.equal(parseCanId(' 864 '), 864);
-  assert.ok(Number.isNaN(parseCanId('0x')));
-  assert.ok(Number.isNaN(parseCanId('12g')));
 });
 
 test('effective layer: corrections, moves and own signals', async () => {

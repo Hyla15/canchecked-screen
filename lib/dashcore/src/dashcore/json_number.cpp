@@ -7,10 +7,8 @@
 namespace dash {
 namespace {
 
-#ifndef DASH_JSON_NUMBER_STEPS
-#define DASH_JSON_NUMBER_STEPS 2
-#endif
-constexpr int kSteps = DASH_JSON_NUMBER_STEPS;
+// How many floats to either side of the stored one to look at (see jsonNumber).
+constexpr int kSteps = 2;
 
 // Fewest significant digits that read back as exactly `f`; the text is left in `buf`.
 int shortestFloatText(float f, char* buf, size_t size) {

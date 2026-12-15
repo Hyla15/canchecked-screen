@@ -65,10 +65,11 @@ int16_t ValueWidget::barPixels(const dash::ValueReading& reading) const {
 }
 
 bool ValueWidget::setColors(uint16_t valueColor, const Fill& background) {
-    const uint16_t solid = background.backdrop != nullptr ? background.backdrop->color() : background.color;
-    if (valueColor == style_.valueColor && background == background_ && solid == style_.background) return false;
+    if (valueColor == style_.valueColor && background == background_ && background.color == style_.background) {
+        return false;
+    }
     style_.valueColor = valueColor;
-    style_.background = solid;
+    style_.background = background.color;
     background_ = background;
     dialOk_ = false;  // the dial's background (and an alert text's colour) changed
     return true;

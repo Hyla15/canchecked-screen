@@ -2,7 +2,7 @@
 // phone hotspot for internet. Internet is never needed for the dashboard itself.
 
 import { api, repeat } from '../api.js';
-import { ask, field, h, passwordInput, replace, segmented, switchRow } from '../ui.js';
+import { ask, field, h, kvRows, passwordInput, replace, segmented, switchRow } from '../ui.js';
 
 const STA_TEXT = {
   off: 'Not used',
@@ -58,6 +58,14 @@ export async function mount(view, ctx) {
     editing = true;
   }
 
+  // Back to the settings the dashboard has.
+  function reset() {
+    editing = false;
+    resetForm();
+    renderHome();
+    renderAp();
+  }
+
   function renderStatus() {
     const st = data.status;
     const sta = st.sta;
@@ -71,7 +79,7 @@ export async function mount(view, ctx) {
       rows.push(['Address there', `http://${sta.ip}/`]);
       rows.push(['Signal', `${signal(sta.rssi)} (${sta.rssi} dBm)`]);
     }
-    const parts = [h('h2', null, 'Status'), h('dl', { class: 'kv small' }, rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]))];
+    const parts = [h('h2', null, 'Status'), h('dl', { class: 'kv small' }, kvRows(rows))];
     if (sta.enabled && sta.problem) {
       parts.push(h('div', { class: 'banner banner-warn', style: { margin: '12px 0 0' } }, sta.problem,
         sta.retryInS ? ` Next try in ${sta.retryInS} s.` : ''));
@@ -136,7 +144,7 @@ export async function mount(view, ctx) {
         h('p', { class: 'small muted' }, 'The dashboard uses the same radio channel as that network, so its own Wi-Fi may hop to another channel. Phones reconnect by themselves.'));
     }
     body.push(h('div', { class: 'row end', style: { marginTop: '12px' } },
-      h('button', { onclick: () => { editing = false; resetForm(); renderHome(); renderAp(); } }, 'Reset'),
+      h('button', { onclick: reset }, 'Reset'),
       h('button', { class: 'primary', onclick: () => saveHome() }, 'Save')));
     replace(homeHost, h('div', { class: 'stack' }, body));
   }
@@ -157,7 +165,6 @@ export async function mount(view, ctx) {
 
   function renderAp() {
     const f = form;
-    const open = apHost.open;
     const ssid = h('input', { type: 'text', value: f.apSsid, maxLength: 32, autocapitalize: 'off', spellcheck: false,
       oninput: () => { edit(); f.apSsid = ssid.value; } });
     const pw = passwordInput({ value: f.apPassword, maxLength: 63, placeholder: 'Unchanged', oninput: () => { edit(); f.apPassword = pw.input.value; } });
@@ -177,9 +184,8 @@ export async function mount(view, ctx) {
         f.apMode === 'timeout' ? field('Minutes after start', minutes, 'It stays on while a phone is connected. The serial console command "wifi reset" brings it back.') : null,
         field('Name on the network', host, `The page is also at http://${f.hostname || 'mx5dash'}.local/ (a to z, 0 to 9 and -).`),
         h('div', { class: 'row end' },
-          h('button', { onclick: () => { editing = false; resetForm(); renderHome(); renderAp(); } }, 'Reset'),
+          h('button', { onclick: reset }, 'Reset'),
           h('button', { class: 'primary', onclick: () => saveAp() }, 'Save'))));
-    apHost.open = open;
   }
 
   async function saveAp() {

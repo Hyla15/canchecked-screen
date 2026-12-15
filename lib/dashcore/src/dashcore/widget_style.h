@@ -1,7 +1,8 @@
 #pragma once
 
 #include <cstdint>
-#include <cstring>
+
+#include "text_util.h"
 
 // How a value is drawn in its place on the screen (display.json: a page's "styles" per
 // slot, a custom item's "style"):
@@ -24,14 +25,7 @@ inline const char* widgetStyleName(WidgetStyle s) {
 }
 
 inline bool widgetStyleFromName(const char* name, WidgetStyle& out) {
-    if (name == nullptr) return false;
-    for (WidgetStyle s : {WidgetStyle::Number, WidgetStyle::Gauge, WidgetStyle::Both}) {
-        if (std::strcmp(name, widgetStyleName(s)) == 0) {
-            out = s;
-            return true;
-        }
-    }
-    return false;
+    return enumFromName(name, widgetStyleName, 0, size_t(WidgetStyle::Both) + 1, out);
 }
 
 inline bool hasDial(WidgetStyle s) { return s != WidgetStyle::Number; }

@@ -21,7 +21,6 @@ namespace dash {
 
 constexpr int kScreenSchema = 1;
 
-// One value the user wants available on screen, with optional display overrides.
 // How an alert shows, from mild to severe.
 enum class AlertStyle : uint8_t {
     Number,      // the value's number in the alert colour
@@ -59,6 +58,7 @@ struct AlertRule {
 constexpr size_t kMaxAlertsPerValue = 4;
 constexpr size_t kMaxAlertText = 20;  // bytes (UTF-8)
 
+// One value the user wants available on screen, with optional display overrides.
 struct ScreenValue {
     std::string key;    // ValueSource key: "rpm", "768:RPM", "x419360254:Name"
     bool enabled = true;
@@ -93,17 +93,15 @@ struct LayoutState {
     bool autoAssign = true;
     std::vector<std::string> assign;  // explicit: value key per layout slot ("" = empty)
     LayoutSettings settings;
-    std::vector<WidgetStyle> styles;  // per layout slot; missing: Number
-};
-
-struct PageConfig {
-    std::string layout = "big1small4";
-    bool autoAssign = true;
-    std::vector<std::string> assign;  // explicit: value key per layout slot ("" = empty)
-    LayoutSettings settings;
     // How each layout slot draws its value (JSON "styles"), whatever value it gets. Shorter
     // than the slots: the rest are Number.
     std::vector<WidgetStyle> styles;
+};
+
+// A page: the layout it shows now, and what it keeps of the others.
+struct PageConfig : LayoutState {
+    PageConfig() { layout = "big1small4"; }
+
     // Layouts this page used before, with their assignment and settings, so switching back
     // restores them (JSON "saved"). Never holds the current layout.
     std::vector<LayoutState> saved;

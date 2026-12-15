@@ -7,6 +7,18 @@
 
 namespace sim {
 
+// A CAN ID in one number, as it is kept in NVS: bit 31 is set for an extended ID.
+struct PackedId {
+    static constexpr uint32_t kExtended = 0x80000000u;
+
+    uint32_t bits = 0;
+
+    static constexpr PackedId of(uint32_t id, bool ext) { return PackedId{id | (ext ? kExtended : 0)}; }
+    constexpr uint32_t id() const { return bits & ~kExtended; }
+    constexpr bool ext() const { return (bits & kExtended) != 0; }
+    constexpr bool operator==(const PackedId& o) const { return bits == o.bits; }
+};
+
 // What the simulator keeps in NVS, so after a reset or power loss it carries on as before.
 struct Settings {
     static constexpr size_t kMaxSkip = 16;
@@ -21,10 +33,8 @@ struct Settings {
     bool running = true;       // false after `stop`
     bool noise = false;        // also send IDs that are not in the DBC
     uint8_t skipCount = 0;
-    uint32_t skip[kMaxSkip] = {};  // left-out message IDs; bit 31 set for an extended one
+    PackedId skip[kMaxSkip] = {};  // left-out message IDs
 };
-
-constexpr uint32_t kSkipExtended = 0x80000000u;
 
 Settings loadSettings();
 void saveSettings(const Settings& s);

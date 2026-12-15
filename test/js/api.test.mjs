@@ -1,6 +1,112 @@
-import { test, mock } from 'node:test';
+// Talking to the dashboard (web/js/api.js): requests, uploads, errors and polling.
+
 import assert from 'node:assert/strict';
-import { repeat, requestInit } from '../../web/js/api.js';
+import { afterEach, mock, test } from 'node:test';
+
+import { startDashboard } from './mock_dashboard.mjs';
+import { ApiError, api, download, repeat, requestInit, upload, waitForDashboard } from '../../web/js/api.js';
+
+let dash = null;
+afterEach(() => {
+  if (dash) dash.stop();
+  dash = null;
+});
+
+const NOT_REACHABLE = { name: 'Error', message: 'The dashboard is not reachable. Check the Wi-Fi connection.', status: 0 };
+
+test('api gives the answer, or an error with the words and status of the dashboard', async () => {
+  dash = await startDashboard({ server: false });
+  dash.answers['GET /api/device'] = { json: { brightness: 200 } };
+  assert.deepEqual(await api('GET', '/api/device'), { brightness: 200 });
+
+  dash.answers['PUT /api/wifi'] = { status: 400, json: { ok: false, error: 'The password is too short.' } };
+  await assert.rejects(api('PUT', '/api/wifi', { a: 1 }), (e) => e instanceof ApiError && e.status === 400 && e.message === 'The password is too short.');
+  assert.deepEqual(dash.requests.at(-1), { method: 'PUT', path: '/api/wifi', body: { a: 1 } });
+
+  dash.answers['GET /api/device'] = { status: 503, bytes: '<html>' };
+  await assert.rejects(api('GET', '/api/device'), { message: 'The dashboard answered 503.', status: 503 });
+  dash.answers['GET /api/device'] = { bytes: '' };
+  assert.equal(await api('GET', '/api/device'), null, 'an answer without JSON');
+
+  dash.offline = true;
+  await assert.rejects(api('GET', '/api/device'), NOT_REACHABLE);
+});
+
+test('api gives up after its time', async () => {
+  globalThis.fetch = (path, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  try {
+    await assert.rejects(api('GET', '/api/slow', undefined, { timeout: 5 }), NOT_REACHABLE);
+    await assert.rejects(download('/api/slow', { timeout: 5 }), NOT_REACHABLE);
+  } finally {
+    delete globalThis.fetch;
+  }
+});
+
+test('download gives bytes or text, with the same errors as api', async () => {
+  dash = await startDashboard({ server: false });
+  dash.answers['GET /api/profiles/file'] = { bytes: 'VERSION' };
+  assert.deepEqual(await download('/api/profiles/file?id=a'), new TextEncoder().encode('VERSION'));
+  assert.equal(await download('/api/profiles/file?id=a', { as: 'text' }), 'VERSION');
+  await assert.rejects(download('/api/startup/custom'), { message: 'Not found.', status: 404 });
+  dash.answers['GET /api/startup/custom'] = { status: 500, bytes: 'oops' };
+  await assert.rejects(download('/api/startup/custom'), { message: 'The dashboard answered 500.', status: 500 });
+  dash.offline = true;
+  await assert.rejects(download('/api/startup/custom'), NOT_REACHABLE);
+});
+
+test('upload follows the progress and gives the answer', async () => {
+  dash = await startDashboard({ server: false });
+  dash.answers['POST /api/update'] = { json: { ok: true, version: '1.2.3' } };
+  const progress = [];
+  const file = new Uint8Array(1000).fill(7);
+  assert.deepEqual(await upload('/api/update', file, (p) => progress.push(p)), { ok: true, version: '1.2.3' });
+  assert.deepEqual(progress, [0.5, 1]);
+  assert.deepEqual(dash.requests[0].body, file);
+  assert.deepEqual(await upload('/api/update', file), { ok: true, version: '1.2.3' }, 'without a listener');
+
+  dash.answers['PUT /api/background/a'] = { status: 507, json: { ok: false, error: 'Not enough room.' } };
+  await assert.rejects(upload('/api/background/a', file, null, { method: 'PUT' }), { message: 'Not enough room.', status: 507 });
+  dash.answers['PUT /api/background/a'] = { status: 500, bytes: 'oops' };
+  await assert.rejects(upload('/api/background/a', file, null, { method: 'PUT' }), { message: 'The dashboard answered 500.', status: 500 });
+  dash.offline = true;
+  await assert.rejects(upload('/api/update', file), {
+    message: 'The connection broke off during the upload. Nothing was changed; try again.', status: 0,
+  });
+});
+
+test('an upload says what it is, and gives up after ten minutes', async () => {
+  let xhr;
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    headers = {};
+    constructor() { xhr = this; }
+    open() {}
+    setRequestHeader(name, value) { this.headers[name] = value; }
+    send() { setTimeout(() => this.ontimeout(), 0); }
+  };
+  try {
+    await assert.rejects(upload('/api/update', new Uint8Array(1)), { message: 'The upload took too long. Nothing was changed; try again.', status: 0 });
+    assert.equal(xhr.headers['Content-Type'], 'application/octet-stream');
+    assert.equal(xhr.timeout, 600000);
+    xhr.upload.onprogress({ lengthComputable: false });
+  } finally {
+    delete globalThis.XMLHttpRequest;
+  }
+});
+
+test('waitForDashboard asks until it answers, and stops hoping after its tries', async () => {
+  dash = await startDashboard({ server: false });
+  dash.answers['GET /api/update'] = () => (dash.requests.length < 3 ? { status: 503 } : { json: { version: '2' } });
+  assert.deepEqual(await waitForDashboard({ delay: 1 }), { version: '2' });
+  assert.equal(dash.requests.length, 3);
+  dash.offline = true;
+  await assert.rejects(waitForDashboard({ path: '/api/info', tries: 2, delay: 1 }), {
+    message: 'The dashboard did not come back. Reconnect to its Wi-Fi and reload this page.', status: 0,
+  });
+  assert.equal(dash.requests.length, 5);
+});
 
 // The dashboard refuses a change without application/json or application/octet-stream
 // (dashcore/request_guard): every change the page sends must carry one.

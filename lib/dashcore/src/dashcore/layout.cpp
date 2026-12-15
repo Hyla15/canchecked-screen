@@ -12,6 +12,14 @@ std::vector<const Layout*>& registry() {
     return layouts;
 }
 
+// The value `key` in display.json's list, -1 if it is not there.
+int screenValueOf(const ScreenConfig& screen, const std::string& key) {
+    for (size_t i = 0; i < screen.values.size(); ++i) {
+        if (screen.values[i].key == key) return int(i);
+    }
+    return -1;
+}
+
 }  // namespace
 
 bool Layout::supports(const Viewport& vp) const {
@@ -84,19 +92,12 @@ std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig
                                         const ScreenConfig& screen, const ValueCatalog& catalog) {
     std::vector<AssignedValue> out(meta.slots.size());
 
-    auto screenIndexOf = [&](const std::string& key) {
-        for (size_t i = 0; i < screen.values.size(); ++i) {
-            if (screen.values[i].key == key) return int(i);
-        }
-        return -1;
-    };
-
     if (!page.autoAssign) {
         for (size_t i = 0; i < out.size() && i < page.assign.size(); ++i) {
             const std::string& key = page.assign[i];
             if (key.empty()) continue;
             out[i].slot = catalog.findKey(key);
-            out[i].screenValue = screenIndexOf(key);
+            out[i].screenValue = screenValueOf(screen, key);
         }
         return out;
     }
@@ -159,12 +160,7 @@ std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const Screen
         const CustomItem& item = layout.items[i];
         if (item.type != CustomItemType::Value) continue;
         out[i].slot = catalog.findKey(item.key);
-        for (size_t v = 0; v < screen.values.size(); ++v) {
-            if (screen.values[v].key == item.key) {
-                out[i].screenValue = int(v);
-                break;
-            }
-        }
+        out[i].screenValue = screenValueOf(screen, item.key);
     }
     return out;
 }

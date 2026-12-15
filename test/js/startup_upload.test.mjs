@@ -84,6 +84,15 @@ test('GIF: refused, cut off, without trailer, stopped early', () => {
   assert.throws(() => decodeGif(gif.slice(0, 20)), /cut off/);
   assert.equal(decodeGif(makeGif({ width: 1, height: 1, palette: [RED, GREEN], frames: [{ indices: [1] }], trailer: false })).frames.length, 1);
   assert.equal(decodeGif(gif, { maxMs: 400 }).frames.length, 1, 'the first frame already lasts 500 ms');
+  const broken = (at, value) => { const b = gif.slice(); b[at] = value; return b; };
+  const image = gif.indexOf(0x2c);
+  assert.throws(() => decodeGif(broken(image, 0x55)), /The GIF is broken/);
+  assert.throws(() => decodeGif(broken(image + 10, 1)), /The GIF is broken/, 'code size');
+  assert.throws(() => decodeGif(broken(image + 12, 0xff)), /The GIF is broken/, 'a code that is not there yet');
+  assert.throws(() => decodeGif(broken(10, 0)), /The GIF has no colours|broken/);
+  assert.throws(() => decodeGif(broken(7, 0xff)), /The GIF is too large/);
+  const many = makeGif({ width: 1, height: 1, palette: [RED, GREEN], frames: Array.from({ length: 1001 }, () => ({ indices: [1], delay: 2 })) });
+  assert.throws(() => decodeGif(many), /too large: use a smaller or shorter one/);
 });
 
 // ---- making the animation -------------------------------------------------------------

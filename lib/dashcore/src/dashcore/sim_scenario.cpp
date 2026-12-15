@@ -1,7 +1,8 @@
 #include "sim_scenario.h"
 
-#include <cctype>
 #include <cmath>
+
+#include "text_util.h"
 
 namespace dash {
 namespace sim {
@@ -104,17 +105,7 @@ const char* scenarioName(Scenario s) {
 }
 
 bool scenarioFromName(const char* name, Scenario& out) {
-    if (name == nullptr) return false;
-    for (size_t i = 0; i < kScenarioCount; ++i) {
-        const char* a = kNames[i];
-        const char* b = name;
-        while (*a && *b && std::tolower(static_cast<unsigned char>(*b)) == *a) ++a, ++b;
-        if (*a == '\0' && *b == '\0') {
-            out = Scenario(i);
-            return true;
-        }
-    }
-    return false;
+    return enumFromName(name, scenarioName, 0, kScenarioCount, out, NameCase::Ignore);
 }
 
 Channel limitsChannel(uint32_t tMs) {

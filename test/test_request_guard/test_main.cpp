@@ -65,6 +65,12 @@ void test_almost_addresses_are_names() {
     TEST_ASSERT_FALSE(isOwnHost("0001.2.3.4", "mx5dash"));
 }
 
+void test_spaces_around_the_host() {
+    TEST_ASSERT_TRUE(isOwnHost(" \tmx5dash.local \t", "mx5dash"));
+    TEST_ASSERT_TRUE(isApiContentType("\tapplication/json\t; charset=utf-8"));
+    TEST_ASSERT_FALSE(isOwnHost("[fe80::1", "mx5dash"));  // not closed
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_content_types_of_the_page_pass);
@@ -73,5 +79,6 @@ int main(int, char**) {
     RUN_TEST(test_own_names_pass);
     RUN_TEST(test_other_names_fail);
     RUN_TEST(test_almost_addresses_are_names);
+    RUN_TEST(test_spaces_around_the_host);
     return UNITY_END();
 }
