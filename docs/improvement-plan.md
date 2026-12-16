@@ -253,6 +253,12 @@ The most important part for driving, and where the biggest functional gaps are.
 <a id="al2"></a>
 ### AL2 – An optional condition and duration (P1)
 
+**Done 2026-12-16** with step 4. The field `if` holds `key`, `when` and `limit`, and that value is
+decoded also when no page shows it. In the editor: "Only if RPM is above 500", and "For at least 2 s".
+A condition that cannot be read is dropped with a warning and the alert works without it: rather an
+alert too often than one that never comes. A condition on the RPM starts at 500, with the engine
+running.
+
 - **Wrong:** a rule has one limit. "Too lean under full throttle", an example in the original
   assignment, cannot be made. "Oil pressure below 1 bar" flashes at every ignition-on before the
   engine runs, which teaches you to ignore it.
@@ -281,6 +287,9 @@ own layout, and tells "off in the value list" from "not in the value list".
 - **Check:** two native tests; the preview on the Display tab must show the same.
 
 ### Smaller alert items (P3)
+
+**Done 2026-12-16**, both, with step 4. The CAN tab still lists a float that is not a number, as
+`--`. A bit alert that was already made on such a wide mask stays, with a warning in the editor.
 
 | ID | Wrong | Fix |
 |---|---|---|
@@ -708,8 +717,9 @@ the repository itself has no licence file, and without one nobody may use it.
 Each package can be done on its own, except where noted. All of them go on one branch.
 
 **Where it stands (2026-12-16):** steps 0 to 3 are built, pushed on the branch `improvement-plan`,
-and on the board. The next one is step 4, and it starts with a question to the user: how AL1 shows
-(see "First ask" there). For whoever goes on, also on another computer:
+and on the board. Of step 4, AL2, AL4 and AL5 are built and pushed, not on the board yet. AL1 starts
+with a question to the user: how it shows (see "First ask" there). For whoever goes on, also on
+another computer:
 
 - Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
 - The board is on the home network, with the hotspot on its list too. It asks for the page's password
@@ -767,7 +777,9 @@ and on the board. The next one is step 4, and it starts with a question to the u
    messages without a bus error, keeps the screen's pace, and is still closed on the home network
    without a key. Still to be seen there by the user: a value that is switched off goes from a page
    of your own, and from one with values chosen by hand.
-4. **Alerts:** AL2, then AL1. AL4 and AL5 with them.
+4. **Alerts:** AL2, then AL1. AL4 and AL5 with them. **AL2, AL4 and AL5 built 2026-12-16**: both test
+   suites pass, the firmware builds, and the editor was looked at in a browser with the mock server.
+   Not on the board yet. AL1 waits for the user's choice of how it shows.
 5. **Backup:** NEW1. Before anything that touches storage.
 6. **Safe updates and storage:** FW1, ST1, NEW3.
 7. **Web page:** WEB2 to WEB11, SEC5, SEC6.

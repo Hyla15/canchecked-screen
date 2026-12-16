@@ -49,6 +49,8 @@ the power during and after an update (see [simulator.md](simulator.md), bench te
   - A knob click (or the Live tab) stops the flashing; the value keeps its colour until the
     alert is over.
   - No buzzer.
+  - Since 2026-12-16 an alert can ask for more: only if one other value is above or below a limit
+    too, and only when it lasts (up to a minute). One condition, no and/or.
 - **Sniffer** (CAN tab): every CAN ID with its latest bytes, rate and count; changed bytes
   light up; tap for the signals decoded with the DBC.
 - **Updates from GitHub**, only with internet on the Network tab:
