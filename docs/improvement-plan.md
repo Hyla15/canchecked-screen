@@ -248,7 +248,7 @@ with the cat), 40 s per scenario of the simulator. The screen keeps the same pac
 The first build had the strip's sprite in internal RAM: 47 KB free instead of 105. It is in PSRAM now.
 Not measured: the pace while the strip shows.
 
-The user tried it the same day: the height and the text of the strip are right. Five things were not,
+The user tried it the same day: the height and the text of the strip are right. Six things were not,
 all fixed since:
 
 - A number that should turn black stayed red, also on a GIF: the dashboard compared the alert's colour
@@ -256,6 +256,8 @@ all fixed since:
   at the background any more (`valueColors` in `alerts.h`). A block of white behind such a number was
   built first; the user did not want it.
 - The strip of that alert was black on black. Its two colours change places then (`stripColors`).
+- While the screen flashed, the number of that value took the alert's colour between the flashes. An
+  alert colours one thing now: the number, its background, or the screen.
 - "For at least 60 s" was read as "stay on for at least 60 s", while it meant "only after 60 s". The
   editor now says "Comes on after", and "Then stays at least" is a new field (`keepMs`).
 - The whole screen could flash in a colour, but not keep it: the style `screen`.
