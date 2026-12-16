@@ -1169,8 +1169,8 @@ void test_alert_over_the_whole_screen() {
     TEST_ASSERT_TRUE(bench.ev.state(0).style == AlertStyle::Background);
 }
 
-// An alert colour that is (about) the same as what it lies on must still be seen.
-void test_alert_colors_can_be_seen() {
+// An alert's colour is taken as it was chosen, whatever the page's background is.
+void test_alert_colors() {
     constexpr uint32_t kBlack = 0x000000, kWhite = 0xFFFFFF, kRed = 0xFF0000;
     const auto alert = [](AlertStyle style, uint32_t color) {
         AlertState a;
@@ -1179,40 +1179,34 @@ void test_alert_colors_can_be_seen() {
         a.color = color;
         return a;
     };
-    const Behind black;
-    ValueColors c = valueColors(AlertState{}, kRed, black);
-    TEST_ASSERT_EQUAL_HEX32(kRed, c.number);
-    TEST_ASSERT_FALSE(c.filled);
-    TEST_ASSERT_EQUAL_HEX32(kNoColor, c.alertBehind);
-    TEST_ASSERT_EQUAL_HEX32(0x101010, valueColors(AlertState{}, 0x101010, black).number);  // the user's choice
-    c = valueColors(alert(AlertStyle::Number, 0xFFA500), kWhite, black);  // as it always was
-    TEST_ASSERT_EQUAL_HEX32(0xFFA500, c.number);
-    TEST_ASSERT_FALSE(c.filled);
-    c = valueColors(alert(AlertStyle::Number, kBlack), kRed, black);  // black on black
-    TEST_ASSERT_EQUAL_HEX32(kBlack, c.number);
-    TEST_ASSERT_TRUE(c.filled);
-    TEST_ASSERT_EQUAL_HEX32(kWhite, c.fill);
-    TEST_ASSERT_EQUAL_HEX32(kWhite, c.alertBehind);
-    c = valueColors(alert(AlertStyle::Background, kRed), kWhite, black);
-    TEST_ASSERT_EQUAL_HEX32(kRed, c.fill);
-    TEST_ASSERT_EQUAL_HEX32(kWhite, c.number);
-
     const uint32_t colors[] = {kBlack, 0x202020, 0x808080, kWhite, kRed, 0x00FF00, 0x0000FF, 0xFFFF00, 0x400000};
     for (uint32_t page : colors) {
         Behind behind;
         behind.color = page;
         for (uint32_t rgb : colors) {
-            for (uint32_t base : {kWhite, kRed, kBlack}) {
-                if (!standsOut(base, page)) continue;  // a page that cannot be read anyway
-                for (AlertStyle style : {AlertStyle::Number, AlertStyle::Background, AlertStyle::Flash}) {
-                    c = valueColors(alert(style, rgb), base, behind);
-                    TEST_ASSERT_TRUE(standsOut(c.number, c.filled ? c.fill : page));
-                    TEST_ASSERT_TRUE(c.filled ? standsOut(c.fill, page) : standsOut(c.number, base));
+            for (bool onFace : {false, true}) {
+                for (AlertStyle style : {AlertStyle::Number, AlertStyle::Flash}) {
+                    const ValueColors c = valueColors(alert(style, rgb), kRed, behind, onFace);
+                    TEST_ASSERT_EQUAL_HEX32(rgb, c.number);
+                    TEST_ASSERT_FALSE(c.filled);
+                    TEST_ASSERT_EQUAL_HEX32(kNoColor, c.alertBehind);
                 }
             }
-            const Behind covered = coveredBy(rgb, behind, false);
-            TEST_ASSERT_TRUE(standsOut(covered.color, page));
-            TEST_ASSERT_TRUE(standsOut(valueColors(AlertState{}, kRed, covered).number, covered.color));
+            ValueColors c = valueColors(alert(AlertStyle::Background, rgb), kRed, behind);
+            TEST_ASSERT_TRUE(c.filled);
+            TEST_ASSERT_EQUAL_HEX32(rgb, c.fill);
+            TEST_ASSERT_EQUAL_HEX32(rgb, c.alertBehind);
+            TEST_ASSERT_TRUE(standsOut(c.number, rgb));  // also a red number on red
+
+            // The whole screen: the numbers without an alert of their own can still be read.
+            const Behind covered = coveredBy(rgb, /*flashing=*/false);
+            TEST_ASSERT_EQUAL_HEX32(rgb, covered.color);
+            c = valueColors(AlertState{}, kRed, covered);
+            TEST_ASSERT_FALSE(c.filled);
+            TEST_ASSERT_TRUE(standsOut(c.number, rgb));
+            TEST_ASSERT_EQUAL_HEX32(rgb, c.alertBehind);
+            TEST_ASSERT_EQUAL_HEX32(kBlack, valueColors(alert(AlertStyle::Number, kBlack), kRed, covered).number);
+
             for (const Behind& b : {behind, covered}) {
                 c = stripColors(rgb, b);
                 TEST_ASSERT_TRUE(standsOut(c.fill, b.color));  // a bar from edge to edge
@@ -1220,15 +1214,18 @@ void test_alert_colors_can_be_seen() {
             }
         }
     }
-
+    const Behind black;
+    TEST_ASSERT_EQUAL_HEX32(0x101010, valueColors(AlertState{}, 0x101010, black).number);  // without an alert
     // The digits of a dial lie on its own face, whatever is around it.
-    c = valueColors(alert(AlertStyle::Number, kBlack), kWhite, black, /*face=*/kBlack);
-    TEST_ASSERT_EQUAL_HEX32(kWhite, c.number);
-    TEST_ASSERT_EQUAL_HEX32(kWhite, c.fill);
-    c = valueColors(AlertState{}, kWhite, coveredBy(kWhite, black, false), kBlack);
-    TEST_ASSERT_EQUAL_HEX32(kWhite, c.number);
+    TEST_ASSERT_EQUAL_HEX32(kWhite, valueColors(AlertState{}, kWhite, coveredBy(kWhite, false), true).number);
 
     for (uint32_t v = 0; v <= 0xFFFF; ++v) TEST_ASSERT_EQUAL(v, toRgb565(toRgb888(uint16_t(v))));
+
+    // The see-through colour is never one that is drawn in: a black number on a dark GIF.
+    TEST_ASSERT_EQUAL_HEX16(0x0001, unusedNear(0x0000, {kBlack, kWhite}));
+    const uint16_t dark = unusedNear(0x0001, {kBlack, kWhite});
+    TEST_ASSERT_TRUE(dark != 0x0000 && dark != 0x0001);
+    TEST_ASSERT_FALSE(standsOut(toRgb888(dark), kBlack));
 }
 
 void test_alert_strip() {
@@ -1770,7 +1767,7 @@ int main(int, char**) {
     RUN_TEST(test_alert_that_shows_for_a_time);
     RUN_TEST(test_alert_that_stays_for_a_time);
     RUN_TEST(test_alert_over_the_whole_screen);
-    RUN_TEST(test_alert_colors_can_be_seen);
+    RUN_TEST(test_alert_colors);
     RUN_TEST(test_alert_strip);
     RUN_TEST(test_alert_choices_in_the_file);
     RUN_TEST(test_alert_condition_in_the_file);

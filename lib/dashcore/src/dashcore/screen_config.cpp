@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -343,6 +344,17 @@ void LayoutSettings::set(const std::string& key, double value) {
         }
     }
     items_.emplace_back(key, value);
+}
+
+uint16_t unusedNear(uint16_t c, const std::vector<uint32_t>& used) {
+    const auto isUsed = [&](uint16_t color) {
+        return std::any_of(used.begin(), used.end(), [&](uint32_t rgb) { return toRgb565(rgb) == color; });
+    };
+    for (uint16_t d = 1; d < 32; ++d) {  // the lowest bits of blue, green and red
+        const uint16_t color = uint16_t(c ^ ((d & 1) | (d & 2) << 4 | (d & 4) << 9 | (d & 8) >> 2 | (d & 16) << 2));
+        if (!isUsed(color)) return color;
+    }
+    return uint16_t(c ^ 1);
 }
 
 uint32_t textColorOn(uint32_t rgb) {

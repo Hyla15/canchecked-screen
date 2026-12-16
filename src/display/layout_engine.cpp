@@ -48,6 +48,16 @@ bool readFresh(int slot, uint32_t nowMs, float& value) {
     return r.state == dash::ValueState::Fresh;
 }
 
+// The colours (0xRRGGBB) that texts, alerts and the strip are drawn in.
+std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen) {
+    const dash::Theme& t = screen.theme;
+    std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
+    for (const dash::ScreenValue& v : screen.values) {
+        for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
+    }
+    return out;
+}
+
 // `color` of a text that has no alert itself, as it can be read on `behind`.
 uint16_t readable(uint16_t color, const dash::Behind& behind) {
     return dash::toRgb565(dash::valueColors(dash::AlertState{}, dash::toRgb888(color), behind).number);
@@ -85,9 +95,7 @@ void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, dash::Wi
         }
         // Its own look, or the default look of display.json.
         const dash::GaugeLook& l = look != nullptr ? *look : screen.gaugeLook;
-        const dash::LookColors colors = dash::lookColors(l, screen.theme);
-        item->widget.setGauge(drawAs, d.scale, zones, l, colors);
-        if (item->widget.gauge()) item->face = colors[dash::LookRole::Face];
+        item->widget.setGauge(drawAs, d.scale, zones, l, dash::lookColors(l, screen.theme));
     }
     widgets_.push_back(&item->widget);
     items_.push_back(std::move(item));
@@ -210,14 +218,13 @@ void LayoutEngine::rebuild() {
     stripValue_ = -1;
     widgets_.push_back(&strip_);
 
-    // From the bottom up. The text's soft edges fade into the see-through colour: one bit off
-    // the background's, so that nothing is drawn in it by accident.
+    // From the bottom up. The text's soft edges fade into the see-through colour: close to the
+    // background's, but not a colour that something is drawn in, which would not show then.
     backdrop_.build(*display_, page.background, dash::toRgb565(screen.theme.background), dx, dy, occupied_, backgrounds_);
     app::status.bgBytes.store(uint32_t(backdrop_.memoryBytes()));
     page_ = dash::Behind{};
     page_.color = dash::toRgb888(backdrop_.averageColor());
-    page_.plain = !backdrop_.hasPicture();
-    seeThrough_ = uint16_t(backdrop_.averageColor() ^ 1);
+    seeThrough_ = dash::unusedNear(backdrop_.averageColor(), usedColors(screen));
     compositor_.begin(*display_, display_->panelShape(), display_->rotation(), backdrop_, seeThrough_);
     bool memoryOk = true;
     for (CanvasWidget* w : widgets_) {
@@ -274,9 +281,9 @@ void LayoutEngine::update(uint32_t nowMs) {
 dash::Behind LayoutEngine::showAlertColor(uint32_t nowMs, bool& animationWaits) {
     uint32_t rgb = 0;
     dash::Behind behind = page_;
-    if (alerts_.wholeScreen(rgb)) behind = dash::coveredBy(rgb, behind, /*flashing=*/false);
+    if (alerts_.wholeScreen(rgb)) behind = dash::coveredBy(rgb, /*flashing=*/false);
     const bool flash = alerts_.flash(rgb);
-    if (flash && dash::flashOn(nowMs)) behind = dash::coveredBy(rgb, behind, /*flashing=*/true);
+    if (flash && dash::flashOn(nowMs)) behind = dash::coveredBy(rgb, /*flashing=*/true);
     if (behind.covered) {
         compositor_.showColor(dash::toRgb565(behind.color));
     } else {
@@ -291,7 +298,8 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
     for (auto& item : items_) {
         const dash::AlertState a =
             item->screenValue >= 0 ? alerts_.state(size_t(item->screenValue)) : dash::AlertState{};
-        item->widget.setColors(dash::valueColors(a, dash::toRgb888(item->baseValue), behind, item->face), seeThrough_);
+        item->widget.setColors(dash::valueColors(a, dash::toRgb888(item->baseValue), behind, item->widget.onFace()),
+                               seeThrough_);
         item->widget.setAlertText(a.active ? a.text : nullptr);
         const dash::ValueReading raw = app::values.read(item->slot, nowMs, app::kStaleAfterMs);
         item->smoother.feed(raw, nowMs);

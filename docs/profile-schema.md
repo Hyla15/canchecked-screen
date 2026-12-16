@@ -625,10 +625,10 @@ If the file is missing, the defaults apply.
   - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page (see
     `otherPages`).
     Between the flashes the value's number shows in that colour.
-  - A colour that would be lost on what lies behind it (black on a black page, or a number that has
-    that colour already) still shows: the number gets a block of black or white behind it, and a
-    background, a strip or a whole screen turns white or black. The other texts turn black or white
-    where they would be lost on an alert's colour.
+  - An alert's colour is taken as it is, whatever the page's background is: a black number on a black
+    page cannot be seen. Only the strip changes its two colours round where it would be lost. Texts
+    that are not in an alert's colour themselves turn black or white where that colour lies behind
+    them and would hide them.
   - When several alerts of a value are on, `flash` beats `screen`, which beats `background`,
     which beats `number`. Between two of the same style, the last in the list wins.
   - An alert stays on for 1 s after the value is back, against flicker.

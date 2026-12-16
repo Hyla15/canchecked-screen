@@ -159,6 +159,9 @@ inline uint32_t toRgb888(uint16_t c) {
     return (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
 }
 
+// A colour (RGB565) next to `c` that none of `used` (0xRRGGBB) has on the panel.
+uint16_t unusedNear(uint16_t c, const std::vector<uint32_t>& used);
+
 // Black or white: what can be read best on `rgb`.
 uint32_t textColorOn(uint32_t rgb);
 // Whether `rgb` can be told from `behind` at a glance.

@@ -28,39 +28,28 @@ bool coversScreen(AlertStyle s) { return s == AlertStyle::Screen || s == AlertSt
 
 }  // namespace
 
-Behind coveredBy(uint32_t alert, const Behind& page, bool flashing) {
+Behind coveredBy(uint32_t alert, bool flashing) {
     Behind out;
-    out.color = page.plain && !standsOut(alert, page.color) ? textColorOn(alert) : alert;
+    out.color = alert;
     out.covered = true;
     out.flashing = flashing;
     return out;
 }
 
-ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind, uint32_t face) {
-    const bool dial = face != kNoColor;
+ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind, bool onFace) {
     ValueColors out;
     // The page's own colours stay as they were chosen; only a theme with both the same needs help.
-    const bool keeps = dial || (!behind.covered && base != behind.color);
+    const bool keeps = onFace || (!behind.covered && base != behind.color);
     out.number = keeps ? base : readableOn(base, behind.color);
     if (behind.covered) out.alertBehind = behind.color;
     if (!a.active) return out;
     if (a.style == AlertStyle::Background) {
-        const bool lost = behind.plain && !standsOut(a.color, behind.color);
         out.filled = true;
-        out.fill = lost ? textColorOn(a.color) : a.color;
-        if (!dial) out.number = lost ? a.color : readableOn(base, a.color);
+        out.fill = out.alertBehind = a.color;
+        out.number = onFace ? base : readableOn(base, a.color);
     } else if (a.style == AlertStyle::Number || (a.style == AlertStyle::Flash && !behind.flashing)) {
-        // A flashing value also shows its number in colour between flashes. The block also tells
-        // it from the number's own colour: a red alert of a red number.
-        out.number = dial ? readableOn(a.color, face) : a.color;
-        out.filled = !standsOut(a.color, behind.color) || !standsOut(out.number, base);
-        out.fill = textColorOn(a.color);
-        if (out.filled && !standsOut(out.fill, behind.color)) {
-            if (!dial) out.number = out.fill;
-            out.fill = a.color;
-        }
+        out.number = a.color;  // a flashing value also shows its number in colour between flashes
     }
-    if (out.filled) out.alertBehind = out.fill;
     return out;
 }
 

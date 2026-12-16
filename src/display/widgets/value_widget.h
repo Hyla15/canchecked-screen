@@ -50,6 +50,8 @@ public:
                   const dash::GaugeLook& look, const dash::LookColors& colors);
     // True when it draws a dial: it then wants a reading every frame for the needle.
     bool gauge() const { return gauge_; }
+    // Whether the digits and the label lie on the dial's own face, and not on the background.
+    bool onFace() const { return gauge_ && colors_[dash::LookRole::Face] != dash::kNoColor; }
 
     // The colours of the number and what lies behind it, with or without an alert; not filled:
     // `seeThrough`. The label and the unit keep theirs, unless they would be lost. And the text
@@ -92,8 +94,6 @@ private:
     void drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& shape);
     void designValueShapes(int16_t position, std::vector<dash::GaugeShape>& out) const;
     uint16_t lookColor(dash::LookRole r) const;
-    // Whether the digits and the label lie on the dial's own face, and not on the background.
-    bool onFace() const { return gauge_ && colors_[dash::LookRole::Face] != dash::kNoColor; }
     uint16_t readable(uint16_t color) const;
     bool setAlertBehind(uint32_t color);
     void needleParts(int16_t position, std::vector<Rect>& parts) const;

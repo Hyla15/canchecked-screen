@@ -28,7 +28,6 @@ struct AlertState {
 // What lies behind the values now.
 struct Behind {
     uint32_t color = 0;     // 0xRRGGBB; of a picture: on average
-    bool plain = true;      // false: a picture, on which a block of any colour can be seen
     bool covered = false;   // an alert's colour over the whole screen instead of the page's background
     bool flashing = false;  // covered by a flash, for a moment
 };
@@ -41,17 +40,17 @@ struct ValueColors {
     uint32_t alertBehind = kNoColor;  // an alert's colour behind the label and the unit as well
 };
 
-// An alert that cannot be seen is none. So where its colour is about the same as what lies behind
-// it (black on black), black or white takes the place of one of the two:
+// The alert colour `alert` over the whole screen.
+Behind coveredBy(uint32_t alert, bool flashing);
 
-// The alert colour `alert` over the whole screen, instead of `page`.
-Behind coveredBy(uint32_t alert, const Behind& page, bool flashing);
+// The colours of a value with the alert `a` (or none), whose number is `base` otherwise. An
+// alert's colour is taken as it was chosen, whatever the page's background is. Only a text that
+// is not in an alert's colour itself turns black or white where such a colour would hide it.
+// `onFace`: the number lies on the face of a dial, and not on what is behind the value.
+ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind, bool onFace = false);
 
-// The colours of a value with the alert `a` (or none), whose number is `base` otherwise.
-// `face`: what the dial of a gauge has behind the number itself (kNoColor: nothing).
-ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind, uint32_t face = kNoColor);
-
-// The strip for a value that is not on the page: its fill, and the text in it (`number`).
+// The strip for a value that is not on the page: its fill, and the text in it (`number`). The
+// two change places where the strip would not be seen (a black one on a black page).
 ValueColors stripColors(uint32_t alert, const Behind& behind);
 
 // Checks the alert rules of the screen values (display.json "values[].alerts"). Values

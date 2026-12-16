@@ -58,9 +58,9 @@ the power during and after an update (see [simulator.md](simulator.md), bench te
     whether it shows on other pages at all (yes), and whether it stays as long as it lasts (yes) or
     disappears after a number of seconds.
   - Since 2026-12-16 an alert can also stay on for a time at least, also when the value is back
-    sooner. And a colour that would be lost on what is behind it (a black number on a black page)
-    gets black or white with it, so that it shows: before, the dashboard left such an alert out
-    without a word.
+    sooner. And an alert's colour is taken as it is, without a look at the background: the dashboard used
+    to leave a black number out on a black page, and on a GIF. A block of white behind such a number
+    was built and taken out again: the user did not want it.
 - **Sniffer** (CAN tab): every CAN ID with its latest bytes, rate and count; changed bytes
   light up; tap for the signals decoded with the DBC.
 - **Updates from GitHub**, only with internet on the Network tab:
