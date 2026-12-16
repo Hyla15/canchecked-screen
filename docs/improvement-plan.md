@@ -248,13 +248,14 @@ with the cat), 40 s per scenario of the simulator. The screen keeps the same pac
 The first build had the strip's sprite in internal RAM: 47 KB free instead of 105. It is in PSRAM now.
 Not measured: the pace while the strip shows.
 
-The user tried it the same day: the height and the text of the strip are right. Four things were not,
-all fixed since (not on the board yet):
+The user tried it the same day: the height and the text of the strip are right. Five things were not,
+all fixed since:
 
-- An alert in black on a black page showed nothing: the number went back to its own colour without a
-  word, and the strip was black on black. A colour that would be lost now gets black or white with it
-  (`valueColors`, `stripColors` and `coveredBy` in `alerts.h`). So does an alert in the colour the
-  number already has.
+- A number that should turn black stayed red, also on a GIF: the dashboard compared the alert's colour
+  with the page's, and went back to the number's own colour where they were the same. It does not look
+  at the background any more (`valueColors` in `alerts.h`). A block of white behind such a number was
+  built first; the user did not want it.
+- The strip of that alert was black on black. Its two colours change places then (`stripColors`).
 - "For at least 60 s" was read as "stay on for at least 60 s", while it meant "only after 60 s". The
   editor now says "Comes on after", and "Then stays at least" is a new field (`keepMs`).
 - The whole screen could flash in a colour, but not keep it: the style `screen`.
@@ -753,8 +754,8 @@ the repository itself has no licence file, and without one nobody may use it.
 Each package can be done on its own, except where noted. All of them go on one branch.
 
 **Where it stands (2026-12-16):** steps 0 to 3 are built, pushed on the branch `improvement-plan`,
-and on the board. So is step 4, except for what the user asked after seeing it (AL1): that is built
-and pushed, and waits for their OK to flash it. The next one is step 5. For whoever goes on, also on another computer:
+and on the board. So is step 4, with what the user asked after seeing it (AL1); they still have to
+look at that. The next one is step 5. For whoever goes on, also on another computer:
 
 - Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
 - The board is on the home network, with the hotspot on its list too. It asks for the page's password
@@ -815,8 +816,8 @@ and pushed, and waits for their OK to flash it. The next one is step 5. For whoe
 4. **Alerts:** AL2, then AL1. AL4 and AL5 with them. **AL2, AL4 and AL5 built 2026-12-16**: both test
    suites pass, the firmware builds, and the editor was looked at in a browser with the mock server.
    AL1 built the same day, after the user's choice. On the board: the screen keeps its pace, and the
-   new page is served. The user saw the strip there and asked for more (see AL1): built, and still
-   to be flashed.
+   new page is served. The user saw the strip there and asked for more (see AL1): that is on
+   the board as well, and still to be seen there by the user.
 5. **Backup:** NEW1. Before anything that touches storage.
 6. **Safe updates and storage:** FW1, ST1, NEW3.
 7. **Web page:** WEB2 to WEB11, SEC5, SEC6.
