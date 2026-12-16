@@ -227,8 +227,7 @@ The most important part for driving, and where the biggest functional gaps are.
 <a id="al1"></a>
 ### AL1 – Say what is wrong, on every page (P1)
 
-**Built 2026-12-16** with step 4, and on the board; the strip itself is still to be seen there by the
-user, with an alert of a value that is not on the page. The user chose the strip at the bottom,
+**Built 2026-12-16** with step 4, and on the board. The user chose the strip at the bottom,
 as long as the alert lasts, and asked for two choices per alert: "Show on other pages too"
 (`otherPages`, on by default; off: nothing shows on a page without the value, also no flash) and
 "Show as long as it lasts" (`showMs`, on by default; off: gone after a number of seconds). The strip
@@ -248,6 +247,19 @@ with the cat), 40 s per scenario of the simulator. The screen keeps the same pac
 
 The first build had the strip's sprite in internal RAM: 47 KB free instead of 105. It is in PSRAM now.
 Not measured: the pace while the strip shows.
+
+The user tried it the same day: the height and the text of the strip are right. Four things were not,
+all fixed since (not on the board yet):
+
+- An alert in black on a black page showed nothing: the number went back to its own colour without a
+  word, and the strip was black on black. A colour that would be lost now gets black or white with it
+  (`valueColors`, `stripColors` and `coveredBy` in `alerts.h`). So does an alert in the colour the
+  number already has.
+- "For at least 60 s" was read as "stay on for at least 60 s", while it meant "only after 60 s". The
+  editor now says "Comes on after", and "Then stays at least" is a new field (`keepMs`).
+- The whole screen could flash in a colour, but not keep it: the style `screen`.
+- Only seen while building: the label and the unit can be lost on an alert's colour as well. They turn
+  black or white then.
 
 - **Wrong:**
   - A `flash` alert for a value that is not on the current page turns the screen red without
@@ -276,7 +288,7 @@ Not measured: the pace while the strip shows.
 ### AL2 – An optional condition and duration (P1)
 
 **Done 2026-12-16** with step 4. The field `if` holds `key`, `when` and `limit`, and that value is
-decoded also when no page shows it. In the editor: "Only if RPM is above 500", and "For at least 2 s".
+decoded also when no page shows it. In the editor: "Only if RPM is above 500", and "Comes on after 2 s".
 A condition that cannot be read is dropped with a warning and the alert works without it: rather an
 alert too often than one that never comes. A condition on the RPM starts at 500, with the engine
 running.
@@ -741,8 +753,8 @@ the repository itself has no licence file, and without one nobody may use it.
 Each package can be done on its own, except where noted. All of them go on one branch.
 
 **Where it stands (2026-12-16):** steps 0 to 3 are built, pushed on the branch `improvement-plan`,
-and on the board. So is step 4; the user still has to see the strip of AL1 there. The next one is
-step 5. For whoever goes on, also on another computer:
+and on the board. So is step 4, except for what the user asked after seeing it (AL1): that is built
+and pushed, and waits for their OK to flash it. The next one is step 5. For whoever goes on, also on another computer:
 
 - Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
 - The board is on the home network, with the hotspot on its list too. It asks for the page's password
@@ -803,7 +815,8 @@ step 5. For whoever goes on, also on another computer:
 4. **Alerts:** AL2, then AL1. AL4 and AL5 with them. **AL2, AL4 and AL5 built 2026-12-16**: both test
    suites pass, the firmware builds, and the editor was looked at in a browser with the mock server.
    AL1 built the same day, after the user's choice. On the board: the screen keeps its pace, and the
-   new page is served. Still to be seen there by the user: the strip.
+   new page is served. The user saw the strip there and asked for more (see AL1): built, and still
+   to be flashed.
 5. **Backup:** NEW1. Before anything that touches storage.
 6. **Safe updates and storage:** FW1, ST1, NEW3.
 7. **Web page:** WEB2 to WEB11, SEC5, SEC6.
