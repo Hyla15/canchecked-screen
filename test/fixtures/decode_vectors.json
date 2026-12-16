@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "about": "Shared decode vectors, checked by test/js/vectors.test.mjs (JS) and test/test_profile (C++). Expected values are worked out by hand, not generated. expect null = signal does not fit in the frame.",
+  "about": "Shared decode vectors, checked by test/js/vectors.test.mjs (JS) and test/test_profile (C++). Expected values are worked out by hand, not generated. expect null = no value: the signal does not fit in the frame, or the float is NaN or infinite.",
   "signals": [
     { "name": "ME442 RPM", "sig": { "start": 0, "len": 16, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 8, "data": "D0 07 00 00 00 00 00 00", "expect": 2000 },
     { "name": "ME442 CLT positive", "sig": { "start": 32, "len": 16, "order": "intel", "signed": true, "type": "int", "factor": 0.1, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 55 03 00 00", "expect": 85.3 },
@@ -25,7 +25,10 @@
     { "name": "Float64 Intel 1.5", "sig": { "start": 0, "len": 64, "order": "intel", "signed": false, "type": "float64", "factor": 1, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 00 00 F8 3F", "expect": 1.5 },
     { "name": "Does not fit: Intel past dlc", "sig": { "start": 8, "len": 16, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 2, "data": "00 00", "expect": null },
     { "name": "Does not fit: Motorola past dlc", "sig": { "start": 7, "len": 16, "order": "motorola", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 1, "data": "00", "expect": null },
-    { "name": "Does not fit: Intel past bit 63", "sig": { "start": 60, "len": 8, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 00 00 00 00", "expect": null }
+    { "name": "Does not fit: Intel past bit 63", "sig": { "start": 60, "len": 8, "order": "intel", "signed": false, "type": "int", "factor": 1, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 00 00 00 00", "expect": null },
+    { "name": "Float32 NaN", "sig": { "start": 0, "len": 32, "order": "intel", "signed": false, "type": "float32", "factor": 1, "offset": 0 }, "dlc": 4, "data": "00 00 C0 7F", "expect": null },
+    { "name": "Float32 minus infinity", "sig": { "start": 0, "len": 32, "order": "intel", "signed": false, "type": "float32", "factor": 1, "offset": 0 }, "dlc": 4, "data": "00 00 80 FF", "expect": null },
+    { "name": "Float64 NaN", "sig": { "start": 0, "len": 64, "order": "intel", "signed": false, "type": "float64", "factor": 1, "offset": 0 }, "dlc": 8, "data": "00 00 00 00 00 00 F8 7F", "expect": null }
   ],
   "profiles": {
     "me442": [

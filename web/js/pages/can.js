@@ -4,7 +4,7 @@
 
 import { api } from '../api.js';
 import { frameKey, idText } from '../dbc/can_id.js';
-import { decodeSignal, hexToBytes } from '../dbc/decode.js';
+import { decodeSignal, extractBits, hexToBytes } from '../dbc/decode.js';
 import { bitNames } from '../model/screen.js';
 import { loadSignals } from '../model/signals.js';
 import { h, kvRows, replace, switchRow } from '../ui.js';
@@ -19,7 +19,8 @@ export function numText(v) {
 }
 
 // Decoded signals of one frame: [{ name, value, unit, text }]. `text` names the active
-// bits of a bit mask or the value-table entry, when the DBC has them.
+// bits of a bit mask or the value-table entry, when the DBC has them. `value` is null for a
+// float that is not a number.
 export function decodeFrame(message, bytes, dlc) {
   if (!message) return [];
   const out = [];
@@ -29,7 +30,10 @@ export function decodeFrame(message, bytes, dlc) {
       if (!sw || decodeSignal(bytes, dlc, sw) !== sig.mux.value) continue;
     }
     const value = decodeSignal(bytes, dlc, sig);
-    if (value === null) continue;
+    if (value === null) {
+      if (extractBits(bytes, dlc, sig) !== null) out.push({ name: sig.name, value, unit: sig.unit || '', text: '' });
+      continue;
+    }
     // Value tables and bit names in a DBC refer to the raw value, before factor and offset.
     const raw = sig.factor ? Math.round((value - sig.offset) / sig.factor) : value;
     let text = '';

@@ -1,6 +1,7 @@
 #include "decode_table.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace dash {
 
@@ -54,7 +55,9 @@ size_t DecodeTable::decode(const CanFrame& f, ValueTable& values, uint32_t nowMs
         }
         double v = 0;
         if (!decodePhysical(f.data, f.dlc, e.layout, v)) continue;
-        values.set(e.slot, float(e.convert.apply(v)), nowMs);
+        const float value = float(e.convert.apply(v));
+        if (!std::isfinite(value)) continue;  // more than a float holds
+        values.set(e.slot, value, nowMs);
         ++written;
     }
     return written;

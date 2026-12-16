@@ -671,6 +671,12 @@ void test_float_signals() {
     rt.table.decode(makeFrame(2, false, "00 00 00 00 00 00 D0 BF"), values, 5);  // -0.25
     assertClose(3.0, values.read(size_t(rt.catalog.find(f)), 5, 500).value, "F");
     assertClose(-0.25, values.read(size_t(rt.catalog.find(d)), 5, 500).value, "D");
+    // Not a number, or more than a float holds (1e300): no reading, the last one goes stale.
+    TEST_ASSERT_EQUAL(0, rt.table.decode(makeFrame(1, false, "00 00 C0 7F"), values, 600));
+    TEST_ASSERT_EQUAL(0, rt.table.decode(makeFrame(2, false, "9C 75 00 88 3C E4 37 7E"), values, 600));
+    for (const ValueSource& s : {f, d}) {
+        TEST_ASSERT_TRUE(values.read(size_t(rt.catalog.find(s)), 600, 500).state == ValueState::Stale);
+    }
 }
 
 void test_signal_outside_the_frame_is_reported() {

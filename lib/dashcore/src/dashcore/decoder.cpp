@@ -1,5 +1,6 @@
 #include "decoder.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace dash {
@@ -79,7 +80,7 @@ bool decodePhysical(const uint8_t* data, uint8_t dlc, const SignalLayout& l, dou
         float f = 0;
         std::memcpy(&f, &b32, sizeof f);
         value = double(f) * l.factor + l.offset;
-        return true;
+        return std::isfinite(value);
     }
     if (l.type == ValueType::Float64 && l.length == 64) {
         uint64_t bits = 0;
@@ -87,7 +88,7 @@ bool decodePhysical(const uint8_t* data, uint8_t dlc, const SignalLayout& l, dou
         double d = 0;
         std::memcpy(&d, &bits, sizeof d);
         value = d * l.factor + l.offset;
-        return true;
+        return std::isfinite(value);
     }
     if (l.isSigned) {
         int64_t raw = 0;
