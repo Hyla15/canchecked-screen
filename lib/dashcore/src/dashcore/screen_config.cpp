@@ -80,6 +80,13 @@ void readGaugeEnd(JsonVariantConst v, bool& has, float& out) {
     has = true;
 }
 
+// A time in milliseconds, cut to `most`; 0 for what is not one.
+uint32_t readMs(JsonVariantConst v, uint32_t most) {
+    const double ms = jsonNumber(v, 0);
+    if (!(ms > 0)) return 0;
+    return ms < most ? uint32_t(ms) : most;
+}
+
 // The condition of an alert ("if"); false when it is not complete.
 bool readCondition(JsonVariantConst v, AlertCondition& out) {
     ValueSource probe;
@@ -338,6 +345,12 @@ void LayoutSettings::set(const std::string& key, double value) {
     items_.emplace_back(key, value);
 }
 
+uint32_t textColorOn(uint32_t rgb) {
+    // How light the colour looks, 0..255.
+    const uint32_t light = (299 * ((rgb >> 16) & 0xFF) + 587 * ((rgb >> 8) & 0xFF) + 114 * (rgb & 0xFF)) / 1000;
+    return light >= 140 ? 0x000000 : 0xFFFFFF;
+}
+
 std::vector<ValueSource> ScreenConfig::sources() const {
     std::vector<ValueSource> out;
     auto addKey = [&](const std::string& key) {
@@ -441,8 +454,9 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                     warnings.push_back("display.json: the condition of an alert of " + v.key +
                                        " is not complete; the alert works without it");
                 }
-                const double forMs = jsonNumber(a["forMs"], 0);
-                if (forMs > 0) r.forMs = forMs < kMaxAlertForMs ? uint32_t(forMs) : kMaxAlertForMs;
+                r.forMs = readMs(a["forMs"], kMaxAlertForMs);
+                r.showMs = readMs(a["showMs"], kMaxAlertShowMs);
+                r.otherPages = a["otherPages"] | true;
                 v.alerts.push_back(r);
             }
             cfg.values.push_back(v);
@@ -593,6 +607,8 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
                     c["limit"] = r.onlyIf.limit;
                 }
                 if (r.forMs > 0) a["forMs"] = r.forMs;
+                if (r.showMs > 0) a["showMs"] = r.showMs;
+                if (!r.otherPages) a["otherPages"] = false;
             }
         }
     }

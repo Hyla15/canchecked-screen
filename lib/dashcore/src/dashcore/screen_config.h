@@ -58,10 +58,13 @@ struct AlertRule {
     std::string text;           // optional: shown instead of the label while active
     AlertCondition onlyIf;      // optional: only while this is true as well
     uint32_t forMs = 0;         // how long all of it must last first
+    uint32_t showMs = 0;        // how long it shows at most; 0: until it is over
+    bool otherPages = true;     // shows while a page without this value is up too
 
     bool operator==(const AlertRule& o) const {
         return when == o.when && limit == o.limit && style == o.style && color == o.color &&
-               bit == o.bit && text == o.text && onlyIf == o.onlyIf && forMs == o.forMs;
+               bit == o.bit && text == o.text && onlyIf == o.onlyIf && forMs == o.forMs &&
+               showMs == o.showMs && otherPages == o.otherPages;
     }
     bool operator!=(const AlertRule& o) const { return !(*this == o); }
 };
@@ -69,6 +72,7 @@ struct AlertRule {
 constexpr size_t kMaxAlertsPerValue = 4;
 constexpr size_t kMaxAlertText = 20;  // bytes (UTF-8)
 constexpr uint32_t kMaxAlertForMs = 60000;
+constexpr uint32_t kMaxAlertShowMs = 600000;
 
 // One value the user wants available on screen, with optional display overrides.
 struct ScreenValue {
@@ -146,6 +150,9 @@ struct Theme {
 inline uint16_t toRgb565(uint32_t rgb) {
     return uint16_t(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
 }
+
+// Black or white: what can be read best on `rgb`.
+uint32_t textColorOn(uint32_t rgb);
 
 // How often the values redraw, 0 (calm) .. 10 (as fast as the screen updates).
 constexpr uint8_t kRefreshMax = 10;

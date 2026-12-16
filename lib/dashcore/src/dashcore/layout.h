@@ -135,4 +135,11 @@ struct ValueDisplay {
 ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
                         const ValueCatalog& catalog);
 
+// A reading as the screen writes it: "--" when it is not fresh, and never "-0".
+std::string valueText(const ValueReading& reading, uint8_t decimals);
+
+// Where an alert of a value that is not on the page shows: a strip across the screen, over the
+// lowest values and above the status line. On a round screen its ends are cut off.
+Rect alertStripRect(const Viewport& vp);
+
 }  // namespace dash

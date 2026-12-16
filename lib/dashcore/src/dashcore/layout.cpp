@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+
+#include "layouts/layout_util.h"
 
 namespace dash {
 namespace {
@@ -211,6 +214,22 @@ ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
     d.sample = makeSample(e, d.decimals);
     d.scale = gaugeScaleFor(e, v);
     return d;
+}
+
+std::string valueText(const ValueReading& reading, uint8_t decimals) {
+    if (reading.state != ValueState::Fresh) return "--";
+    double v = double(reading.value);
+    // Avoid "-0" / "-0.0" for values that round to zero.
+    if (std::fabs(v) < 0.5 * std::pow(10.0, -int(decimals))) v = 0.0;
+    char text[16];
+    snprintf(text, sizeof text, "%.*f", int(decimals), v);
+    return text;
+}
+
+Rect alertStripRect(const Viewport& vp) {
+    const int16_t h = layout_util::even(std::max(24, int(vp.height() * 0.135f)));
+    const int16_t bottom = int16_t(layout_util::statusRect(vp).y - 2);  // the pixel shift moves the line
+    return alignEvenInward(Rect{0, int16_t(bottom - h), vp.width(), h});
 }
 
 }  // namespace dash

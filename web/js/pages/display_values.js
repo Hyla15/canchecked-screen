@@ -4,9 +4,10 @@
 
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
-import { field, focusOn, h, replace } from '../ui.js';
+import { field, focusOn, h, replace, switchRow } from '../ui.js';
 import {
-  ALERT_STYLES, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_TEXT, addAlert, addValue, addableValues,
+  ALERT_SHOW_S, ALERT_STYLES, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT,
+  addAlert, addValue, addableValues,
   alertSummary, bitNames, conditionValues, findSignalDef, moveItem, removeAlert, removeValue, setAlert,
   setAlertCondition, setValueEnabled, setValueOverride, tooWideForBits, valueDisplay,
 } from '../model/screen.js';
@@ -230,11 +231,21 @@ export function createValuesCard({ st, changed }) {
               h('span', { class: 'muted' }, 's')),
             h('div', { class: 'row' }, style),
             h('div', { class: 'row' }, textInput),
+            switchRow('Show as long as it lasts', !a.showMs, (on) => {
+              setAlert(d, i, j, 'showS', on ? null : ALERT_SHOW_S);
+              edited();
+              draw();
+            }),
+            a.showMs ? h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'At most'),
+              numberField(a.showMs / 1000, 'Seconds it shows at most', (text) => setAlert(d, i, j, 'showS', text), { min: 1, max: MAX_ALERT_SHOW_S }),
+              h('span', { class: 'muted' }, 's')) : null,
+            switchRow('Show on other pages too', a.otherPages !== false, (on) => { setAlert(d, i, j, 'otherPages', on); edited(); },
+              'On a page without this value: in a strip at the bottom of the screen.'),
             h('div', { class: 'row' }, color, h('span', { class: 'grow small muted' }, 'Colour'),
               h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
         }),
         list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
-        list.length ? h('p', { class: 'small muted' }, 'Works on every page, whichever page is shown. An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). When several alerts are on, the strongest wins: flash, then background, then number. A click on the knob (or the middle button on the Live tab) stops the flashing until the alert is over. The text replaces the label while the alert is on.') : null,
+        list.length ? h('p', { class: 'small muted' }, 'An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). When several alerts are on, the strongest wins: flash, then background, then number. A click on the knob (or the middle button on the Live tab) stops the flashing until the alert is over. The text replaces the label while the alert is on.') : null,
         v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
     };
     draw();

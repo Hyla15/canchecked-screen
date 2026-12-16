@@ -175,6 +175,25 @@ test('the condition and duration of an alert', async () => {
   assert.deepEqual(conditionValues(cfg, catalog, 'clt').map((c) => c.label), ['RPM', 'Gear', 'afr'], 'not the value itself');
 });
 
+test('how long an alert shows, and on which pages', async () => {
+  const { addAlert, alertSummary, setAlert } = await import('../../web/js/model/screen.js');
+  const cfg = config();
+  addAlert(cfg, 1);
+  const a = cfg.values[1].alerts[0];
+  const asBefore = { ...a };
+  assert.equal(alertSummary([a]), 'above 0');
+  assert.ok(setAlert(cfg, 1, 0, 'showS', '2,5'));
+  assert.equal(a.showMs, 2500);
+  for (const bad of ['', '0', '-1', '601', 'x']) assert.equal(setAlert(cfg, 1, 0, 'showS', bad), false, bad);
+  assert.equal(a.showMs, 2500);
+  assert.ok(setAlert(cfg, 1, 0, 'otherPages', false));
+  assert.equal(a.otherPages, false);
+  assert.equal(alertSummary([a, { when: 'below', limit: 5 }]), 'above 0 (at most 2.5 s, only on its own page), below 5');
+  assert.ok(setAlert(cfg, 1, 0, 'showS', null));
+  assert.ok(setAlert(cfg, 1, 0, 'otherPages', true));
+  assert.deepEqual(a, asBefore, 'the defaults are not written');
+});
+
 test('bit alerts, alert text and DBC bit names', async () => {
   const { addAlert, setAlert, alertSummary, bitNames, findSignalDef, truncateUtf8 } = await import('../../web/js/model/screen.js');
   const { readFileSync } = await import('node:fs');

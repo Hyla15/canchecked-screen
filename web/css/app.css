@@ -195,7 +195,7 @@ button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
 
 /* Alert rules */
 .alert-rule { border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: var(--bg); }
-.alert-rule .row + .row { margin-top: 8px; }
+.alert-rule > * + * { margin-top: 8px; }
 .alert-rule select, .alert-rule input[type="number"], .alert-rule input[type="text"] { width: auto; flex: 1 1 110px; min-width: 0; }
 
 /* Release notes (Markdown, web/js/model/markdown.js) */

@@ -463,6 +463,33 @@ test('an alert only if another value is there too, and only when it lasts', asyn
   assert.throws(() => control(list(), 'Limit of the condition'));
 });
 
+test('an alert for a time, and only on the pages with its value', async () => {
+  await open(['Values (']);
+  byText(list(), 'button', /^CLT/).click();
+  press(list(), '+ Add alert');
+  press(list(), '+ Add alert');
+  const alerts = () => draft().values.find((v) => v.key === 'clt').alerts;
+  const all = (label) => [...list().querySelectorAll('label')].filter((l) => l.textContent.startsWith(label)).map((l) => l.querySelector('input'));
+  assert.deepEqual(all('Show as long as it lasts').map((s) => s.checked), [true, true], 'the default');
+  assert.deepEqual(all('Show on other pages too').map((s) => s.checked), [true, true], 'the default');
+  assert.throws(() => control(list(), 'Seconds it shows at most'));
+
+  all('Show as long as it lasts')[1].click();
+  assert.equal(alerts()[1].showMs, 10000);
+  const seconds = control(list(), 'Seconds it shows at most');
+  enter(seconds, '0');
+  assert.equal(seconds.style.outline, '2px solid var(--danger)');
+  enter(seconds, '5');
+  all('Show on other pages too')[1].click();
+  const plain = { when: 'above', limit: 0, style: 'number', color: '#FF0000' };
+  const saved = (await save()).values.find((v) => v.key === 'clt').alerts;
+  assert.deepEqual(saved, [plain, { ...plain, showMs: 5000, otherPages: false }], 'each alert has its own');
+
+  all('Show as long as it lasts')[1].click();
+  all('Show on other pages too')[1].click();
+  assert.deepEqual(alerts(), [plain, plain]);
+});
+
 test('alerts on a bit mask use the names of the DBC', async () => {
   await open(['Values (']);
   enter(control(list(), 'Value to add'), 'protection_flags');

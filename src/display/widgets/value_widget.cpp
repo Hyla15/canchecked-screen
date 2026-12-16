@@ -4,15 +4,13 @@
 #include <cmath>
 #include <cstring>
 
-namespace {
+#include "dashcore/layout.h"
 
-constexpr const char* kDegree = "\xC2\xB0";  // UTF-8 degree sign; the GFX fonts lack it
+namespace {
 
 constexpr uint16_t kBarTrack = 0x2104;
 constexpr uint16_t kBarWarn = 0xFD20;
 constexpr uint16_t kBarHigh = 0xF800;
-
-bool startsWithDegree(const char* s) { return s && std::strncmp(s, kDegree, 2) == 0; }
 
 }  // namespace
 
@@ -107,7 +105,7 @@ void ValueWidget::computeFontScale() {
     const float sampleW = float(s.textWidth(sample_));
     s.setTextSize(labelScale_);
     s.setFont(style_.labelFont);
-    const float unitW = float(drawUnit(0, 0, 0, /*measureOnly=*/true));
+    const float unitW = float(drawOwnUnit(0, 0, 0, /*measureOnly=*/true));
     const float avail = float(area_.w) * 0.96f - unitW;
 
     float byHeight = fontH > 0 ? float(valueH) * 0.85f / fontH : 1.0f;
@@ -116,35 +114,12 @@ void ValueWidget::computeFontScale() {
     if (valueScale_ < 0.5f) valueScale_ = 0.5f;
 }
 
-// Draws (or measures) the unit at `x` with its baseline at `baseline`, using the label
-// font. A leading degree sign is drawn as a small ring. Returns the width in pixels.
-int16_t ValueWidget::drawUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly) {
+// drawUnit() for its own unit, in the label font.
+int16_t ValueWidget::drawOwnUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly) {
     if (unit_[0] == '\0') return 0;
-    lgfx::LGFX_Sprite& s = sprite_;
-    s.setFont(style_.labelFont);
-    s.setTextSize(labelScale_);
-    const char* rest = unit_;
-    int16_t width = 0;
-    const int16_t fh = int16_t(s.fontHeight());
-    if (startsWithDegree(unit_)) {
-        const int16_t r = int16_t(fh * 0.14f) < 2 ? 2 : int16_t(fh * 0.14f);
-        if (!measureOnly) {
-            const int16_t cy = int16_t(baseline - fh * 0.62f);
-            s.drawCircle(x + r, cy, r, color);
-            s.drawCircle(x + r, cy, r - 1, color);
-        }
-        width = int16_t(2 * r + r / 2 + 1);
-        rest += 2;
-    }
-    if (*rest) {
-        if (!measureOnly) {
-            s.setTextColor(color);
-            s.setTextDatum(lgfx::textdatum_t::baseline_left);
-            s.drawString(rest, x + width, baseline);
-        }
-        width = int16_t(width + s.textWidth(rest));
-    }
-    return width;
+    sprite_.setFont(style_.labelFont);
+    sprite_.setTextSize(labelScale_);
+    return drawUnit(unit_, x, baseline, color, measureOnly);
 }
 
 void ValueWidget::useValueFont() {
@@ -154,7 +129,7 @@ void ValueWidget::useValueFont() {
 
 // Where the value with its unit goes, centred in `box`: as wide as they are, as high as the box.
 Rect ValueWidget::placeDigits(const Rect& box) {
-    const int16_t unitW = drawUnit(0, 0, 0, /*measureOnly=*/true);
+    const int16_t unitW = drawOwnUnit(0, 0, 0, /*measureOnly=*/true);
     useValueFont();
     const int16_t w = int16_t(sprite_.textWidth(shown_) + unitGap() + unitW);
     return Rect{int16_t(box.x + (box.w - w) / 2), box.y, w, box.h};
@@ -172,7 +147,7 @@ void ValueWidget::drawDigits(const Rect& place, uint16_t valueColor, uint16_t un
     s.setTextColor(valueColor);
     s.setTextDatum(lgfx::textdatum_t::baseline_left);
     s.drawString(shown_, place.x, baseline);
-    drawUnit(unitX, baseline, unitColor, /*measureOnly=*/false);
+    drawOwnUnit(unitX, baseline, unitColor, /*measureOnly=*/false);
 }
 
 // The part of the number to draw again now that it goes to `place`: all of it, or, when it
@@ -243,17 +218,8 @@ void ValueWidget::drawNumber() {
 
 // Takes a reading; true when it changes what is shown.
 bool ValueWidget::take(const dash::ValueReading& reading, const dash::ValueReading* needle) {
-    char text[sizeof shown_];
+    const std::string text = dash::valueText(reading, decimals_);
     const bool fresh = reading.state == dash::ValueState::Fresh;
-    if (fresh) {
-        double v = double(reading.value);
-        // Avoid "-0" / "-0.0" for values that round to zero.
-        const double halfStep = 0.5 * std::pow(10.0, -int(decimals_));
-        if (std::fabs(v) < halfStep) v = 0.0;
-        snprintf(text, sizeof text, "%.*f", int(decimals_), v);
-    } else {
-        strlcpy(text, "--", sizeof text);
-    }
 
     const int16_t barPx = barPixels(reading);
     int16_t needlePos = -1;
@@ -264,10 +230,10 @@ bool ValueWidget::take(const dash::ValueReading& reading, const dash::ValueReadi
         }
     }
     if (drawnOnce_ && fresh == shownFresh_ && barPx == shownBarPx_ && needlePos == shownNeedle_ &&
-        std::strcmp(text, shown_) == 0) {
+        text == shown_) {
         return false;
     }
-    strlcpy(shown_, text, sizeof shown_);
+    strlcpy(shown_, text.c_str(), sizeof shown_);
     shownFresh_ = fresh;
     shownBarPx_ = barPx;
     shownNeedle_ = needlePos;

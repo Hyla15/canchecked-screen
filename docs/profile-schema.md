@@ -607,9 +607,17 @@ If the file is missing, the defaults apply.
     alert works without it.
   - `forMs` (optional, at most 60000): the alert (with its condition) must last this long, in
     milliseconds, before it comes on. Missing or 0: at once.
+  - `showMs` (optional, at most 600000): the alert shows this long at most, in milliseconds, also
+    when it is still true. It shows again after it has been over. Missing or 0: as long as it lasts.
+  - `otherPages` (optional, default `true`): the alert also shows while a page without this value
+    is up: in a strip at the bottom of the screen, in the alert's colour, with its `text` (or the
+    value's label) and the value. With more than one, the strongest style comes first, then the
+    order of `values`. `false`: nothing shows of it on those pages, also no flash; `showMs` counts
+    from the first page that does show it.
   - `number`: the number turns that colour.
   - `background`: the background of that value turns that colour.
-  - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page.
+  - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page (see
+    `otherPages`).
     Between the flashes the value's number shows in that colour.
   - When several alerts of a value are on, `flash` beats `background`, which beats
     `number`. Between two of the same style, the last in the list wins.
@@ -630,8 +638,9 @@ If the file is missing, the defaults apply.
   fields when it saves the file itself.
   Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file;
   firmware before the startup screen does the same with `startup`.
-  Firmware before `if` and `forMs` shows such an alert without its condition and at once, and
-  drops both when it saves the file itself.
+  Firmware before `if`, `forMs`, `showMs` and `otherPages` shows such an alert without its
+  condition, at once, as long as it lasts and on every page, and drops them when it saves the file
+  itself.
   Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
   it with a warning.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update

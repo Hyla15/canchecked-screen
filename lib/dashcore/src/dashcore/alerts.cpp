@@ -44,11 +44,18 @@ void AlertEvaluator::configure(const std::vector<ScreenValue>& values, const Val
     values_ = std::move(next);
 }
 
+void AlertEvaluator::setPage(const std::vector<size_t>& indexes) {
+    for (Watched& w : values_) w.onPage = false;
+    for (size_t i : indexes) {
+        if (i < values_.size()) values_[i].onPage = true;
+    }
+}
+
 size_t AlertEvaluator::acknowledge() {
     size_t n = 0;
     for (Watched& w : values_) {
         for (Rule& r : w.rules) {
-            if (r.active && r.rule.style == AlertStyle::Flash && !r.acked) {
+            if (w.shows(r) && r.rule.style == AlertStyle::Flash && !r.acked) {
                 r.acked = true;
                 ++n;
             }
@@ -79,7 +86,13 @@ void AlertEvaluator::update(const ValueTable& table, uint32_t nowMs, uint32_t st
             if (on) r.lastTrueMs = nowMs;
             // Missing data ends an alert at once: "--" in alarm colours would be misleading.
             r.active = fresh && (on || (r.active && !msElapsed(nowMs, r.lastTrueMs, kAlertHoldMs)));
-            if (!r.active) r.acked = false;  // the next time it is new again
+            if (!r.active) r.acked = r.seen = r.timeUp = false;  // the next time it is new again
+            // Its time starts when it can be seen: not on a page that does not show it.
+            if (r.active && !r.seen && w.hasRoomFor(r)) {
+                r.seen = true;
+                r.seenSinceMs = nowMs;
+            }
+            if (r.seen && r.rule.showMs > 0 && msElapsed(nowMs, r.seenSinceMs, r.rule.showMs)) r.timeUp = true;
         }
     }
 }
@@ -87,20 +100,22 @@ void AlertEvaluator::update(const ValueTable& table, uint32_t nowMs, uint32_t st
 AlertState AlertEvaluator::state(size_t index) const {
     AlertState out;
     if (index >= values_.size()) return out;
-    for (const Rule& r : values_[index].rules) {
-        if (!r.active) continue;
+    const Watched& w = values_[index];
+    for (const Rule& r : w.rules) {
+        if (!w.shows(r)) continue;
         const AlertStyle style = r.acked ? AlertStyle::Background : r.rule.style;
         if (!out.active || uint8_t(style) >= uint8_t(out.style)) {
             out.active = true;
             out.style = style;
             out.color = r.rule.color;
             out.text = r.rule.text.empty() ? nullptr : r.rule.text.c_str();
+            out.bit = r.rule.when == AlertWhen::Bit ? r.rule.bit : -1;
         }
         out.acknowledged = out.acknowledged || r.acked;
     }
     if (out.active && out.text == nullptr) {  // the strongest rule has no text: any other's
-        for (const Rule& r : values_[index].rules) {
-            if (r.active && !r.rule.text.empty()) {
+        for (const Rule& r : w.rules) {
+            if (w.shows(r) && !r.rule.text.empty()) {
                 out.text = r.rule.text.c_str();
                 break;
             }
@@ -118,6 +133,19 @@ bool AlertEvaluator::flash(uint32_t& color) const {
         }
     }
     return false;
+}
+
+int AlertEvaluator::offPage() const {
+    int found = -1;
+    AlertStyle strongest = AlertStyle::Number;
+    for (size_t i = 0; i < values_.size(); ++i) {
+        if (values_[i].onPage) continue;
+        const AlertState s = state(i);
+        if (!s.active || (found >= 0 && uint8_t(s.style) <= uint8_t(strongest))) continue;
+        found = int(i);
+        strongest = s.style;
+    }
+    return found;
 }
 
 }  // namespace dash

@@ -98,7 +98,7 @@ private:
     int16_t barHeight() const;
     int16_t barWidth() const;
     int16_t barPixels(const dash::ValueReading& reading) const;
-    int16_t drawUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly);
+    int16_t drawOwnUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly);
 
     const char* label_ = "";
     const char* unit_ = "";

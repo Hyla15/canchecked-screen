@@ -200,6 +200,14 @@ void LayoutEngine::rebuild() {
     } else {
         name = "no layout for this screen";  // only the background
     }
+    std::vector<size_t> onPage;
+    for (const auto& item : items_) {
+        if (item->screenValue >= 0) onPage.push_back(size_t(item->screenValue));
+    }
+    alerts_.setPage(onPage);
+    strip_.setup(display_);  // over the values
+    stripValue_ = -1;
+    widgets_.push_back(&strip_);
 
     // From the bottom up. The text's soft edges fade into the see-through colour: one bit off
     // the background's, so that nothing is drawn in it by accident.
@@ -261,6 +269,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     updateValues(nowMs, behind, flashing);
     updateStatus(nowMs);
     updateClock(behind);
+    updateAlertStrip(nowMs);
     updateShiftLights(nowMs);
     updateBackground(nowMs, flashAlert);
     compositor_.flush();
@@ -321,6 +330,39 @@ void LayoutEngine::updateClock(uint16_t behind) {
         dash::clockUnknown(clockSeconds_, text, sizeof text);
     }
     clock_.update(text, readable(clockColor_, behind, clockColor_));
+}
+
+void LayoutEngine::updateAlertStrip(uint32_t nowMs) {
+    const int index = alerts_.offPage();
+    if (index < 0) {
+        strip_.hide();
+        stripValue_ = -1;
+        return;
+    }
+    if (index != stripValue_) {
+        const dash::ScreenConfig& screen = rt_->screen;
+        stripValue_ = index;
+        stripSlot_ = rt_->profile.catalog.findKey(screen.values[size_t(index)].key);
+        dash::AssignedValue a;
+        a.slot = stripSlot_;
+        a.screenValue = index;
+        stripDisplay_ = dash::displayFor(a, screen, rt_->profile.catalog);
+        stripSmoother_.setInterval(dash::refreshIntervalMs(screen.refresh));
+    }
+    const dash::AlertState a = alerts_.state(size_t(index));
+    AlertStripWidget::Content c;
+    c.text = a.text != nullptr ? a.text : stripDisplay_.label;
+    c.fill = dash::toRgb565(a.color);
+    c.color = dash::toRgb565(dash::textColorOn(a.color));
+    if (a.bit < 0) {
+        stripSmoother_.feed(app::values.read(size_t(stripSlot_), nowMs, app::kStaleAfterMs), nowMs);
+        c.value = dash::valueText(stripSmoother_.shown(), stripDisplay_.decimals);
+        c.unit = stripDisplay_.unit;
+        c.sample = stripDisplay_.sample;
+    } else if (a.text == nullptr) {
+        c.value = "bit " + std::to_string(a.bit);
+    }
+    strip_.show(c);
 }
 
 void LayoutEngine::updateStatus(uint32_t nowMs) {

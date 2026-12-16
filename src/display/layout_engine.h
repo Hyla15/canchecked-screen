@@ -12,6 +12,7 @@
 #include "dashcore/value_smoother.h"
 #include "backdrop.h"
 #include "display_driver.h"
+#include "widgets/alert_strip_widget.h"
 #include "widgets/clock_widget.h"
 #include "widgets/status_widget.h"
 #include "widgets/value_widget.h"
@@ -30,6 +31,9 @@
 //
 // The shift lights (display.json "shiftLight") are dots along the top edge, on every page,
 // always in front of everything else.
+//
+// An alert of a value that the page does not have shows in a strip over the lowest values
+// (AlertStripWidget), as long as it is on. An alert can also be only for the pages with its value.
 //
 // A value whose place has the style "gauge" or "both" (a page's "styles", a custom item's
 // "style") is an analog dial in the design of its look (a custom item's "look", otherwise
@@ -73,6 +77,7 @@ private:
     void updateValues(uint32_t nowMs, uint16_t behind, bool flashing);
     void updateStatus(uint32_t nowMs);
     void updateClock(uint16_t behind);
+    void updateAlertStrip(uint32_t nowMs);
     void updateShiftLights(uint32_t nowMs);
     void updateBackground(uint32_t nowMs, bool flash);
 
@@ -86,6 +91,11 @@ private:
     std::vector<std::unique_ptr<Item>> items_;
     StatusWidget status_;
     ClockWidget clock_;
+    AlertStripWidget strip_;
+    int stripValue_ = -1;          // the value in it, as in display.json "values"; -1: none
+    int stripSlot_ = -1;
+    dash::ValueDisplay stripDisplay_;
+    dash::ValueSmoother stripSmoother_;
     std::vector<CanvasWidget*> widgets_;  // everything on the page, in drawing order
     std::vector<Rect> occupied_;   // their places without the pixel shift, for the animal
     bool clockSeconds_ = false;
