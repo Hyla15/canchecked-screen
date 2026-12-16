@@ -17,7 +17,7 @@ all up over the dashboard's own Wi-Fi, and installs firmware updates the same wa
 
 See also:
 - [docs/spec.md](docs/spec.md): the full plan;
-- [docs/hardware.md](docs/hardware.md): wiring;
+- [docs/hardware.md](docs/hardware.md): wiring, power in the car;
 - [docs/profile-schema.md](docs/profile-schema.md): the file formats;
 - [docs/web-api.md](docs/web-api.md): the web interface's API and the update procedure;
 - [docs/roadmap.md](docs/roadmap.md): the phases as agreed;
