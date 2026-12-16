@@ -204,6 +204,8 @@ void LayoutEngine::rebuild() {
     } else {
         name = "no layout for this screen";  // only the background
     }
+    notice_.setup(display_);  // over the values
+    widgets_.push_back(&notice_);
 
     // From the bottom up. The text's soft edges fade into the see-through colour: one bit off
     // the background's, so that nothing is drawn in it by accident.
@@ -268,6 +270,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     updateValues(nowMs, behind, flashing);
     updateStatus(nowMs);
     updateClock(behind);
+    updateNotice(flashAlert);
     updateShiftLights(nowMs);
     updateBackground(nowMs, flashAlert);
     compositor_.flush();
@@ -328,6 +331,19 @@ void LayoutEngine::updateClock(uint16_t behind) {
         dash::clockUnknown(clockSeconds_, text, sizeof text);
     }
     clock_.update(text, readable(clockColor_, behind, clockColor_));
+}
+
+void LayoutEngine::updateNotice(bool flashAlert) {
+    const uint32_t number = net::noticeNumber();
+    if (number != noticeNumber_) {
+        noticeNumber_ = number;
+        noticeText_ = net::notice();
+    }
+    if (noticeText_.visible && !flashAlert) {
+        notice_.show(noticeText_.top.c_str(), noticeText_.bottom.c_str(), noticeText_.problem ? kAmber : kBlue);
+    } else {
+        notice_.hide();
+    }
 }
 
 void LayoutEngine::updateStatus(uint32_t nowMs) {

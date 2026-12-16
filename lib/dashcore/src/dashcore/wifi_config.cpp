@@ -37,7 +37,29 @@ void readText(JsonVariantConst v, std::string& out) {
     if (v.is<const char*>()) out = v.as<const char*>();
 }
 
+// A network of the file, onto the list; one without a name is none.
+void readNetwork(JsonObjectConst o, std::vector<WifiNetwork>& out) {
+    WifiNetwork n;
+    readText(o["ssid"], n.ssid);
+    readText(o["password"], n.password);
+    if (!n.ssid.empty() && out.size() < kMaxNetworks) out.push_back(n);
+}
+
 }  // namespace
+
+const WifiNetwork* WifiConfig::network(const std::string& ssid) const {
+    for (const WifiNetwork& n : networks) {
+        if (n.ssid == ssid) return &n;
+    }
+    return nullptr;
+}
+
+bool WifiConfig::hasOpenNetwork() const {
+    for (const WifiNetwork& n : networks) {
+        if (n.password.empty()) return true;
+    }
+    return false;
+}
 
 const char* apModeName(ApMode m) { return m == ApMode::Timeout ? "timeout" : "always"; }
 
@@ -51,18 +73,20 @@ std::string checkWifiConfig(const WifiConfig& cfg) {
     if (cfg.apMinutes < 1 || cfg.apMinutes > 240) {
         return "The access point time must be 1 to 240 minutes.";
     }
-    if (cfg.staEnabled && (cfg.staSsid.empty() || cfg.staSsid.size() > 32)) {
-        return "Enter the name of the network to join (up to 32 characters).";
-    }
-    if (cfg.staSsid.size() > 32) return "The network name can have at most 32 characters.";
-    if (cfg.staPassword.size() > 64) return "The network password can have at most 64 characters.";
-    if (!cfg.staPassword.empty() && cfg.staPassword.size() < 8) {
-        return "A Wi-Fi password has at least 8 characters (leave it empty for an open network).";
+    if (cfg.staEnabled && cfg.networks.empty()) return "Add a network first.";
+    if (cfg.networks.size() > kMaxNetworks) return "Three networks at most: remove one first.";
+    for (const WifiNetwork& n : cfg.networks) {
+        if (n.ssid.empty() || n.ssid.size() > 32) return "Enter the name of the network to join (up to 32 characters).";
+        if (cfg.network(n.ssid) != &n) return "That network is on the list twice.";
+        if (n.password.size() > 64) return "The network password can have at most 64 characters.";
+        if (!n.password.empty() && n.password.size() < 8) {
+            return "A Wi-Fi password has at least 8 characters (leave it empty for an open network).";
+        }
     }
     if (cfg.page.open && !cfg.page.hasPassword()) {
         return "Choose a password for the page before you open it on another network.";
     }
-    if (cfg.page.open && cfg.staEnabled && cfg.staPassword.empty()) {
+    if (cfg.page.open && cfg.staEnabled && cfg.hasOpenNetwork()) {
         return "The page cannot be open on a network without a Wi-Fi password: anybody can join it.";
     }
     if (!hostnameOk(cfg.hostname)) {
@@ -82,9 +106,10 @@ bool parseWifiConfig(const char* json, size_t len, WifiConfig& out, std::string&
     readMode(ap["mode"], cfg.apMode);
     if (ap["minutes"].is<int>()) cfg.apMinutes = uint16_t(ap["minutes"].as<int>());
     JsonObjectConst sta = root["sta"];
-    cfg.staEnabled = sta["enabled"] | false;
-    readText(sta["ssid"], cfg.staSsid);
-    readText(sta["password"], cfg.staPassword);
+    // The first one where firmware with room for one network has it, so that still reads the file.
+    readNetwork(sta, cfg.networks);
+    for (JsonObjectConst other : sta["others"].as<JsonArrayConst>()) readNetwork(other, cfg.networks);
+    cfg.staEnabled = (sta["enabled"] | false) && !cfg.networks.empty();
     JsonObjectConst page = root["page"];
     cfg.page.open = page["open"] | false;
     readText(page["salt"], cfg.page.salt);
@@ -93,7 +118,7 @@ bool parseWifiConfig(const char* json, size_t len, WifiConfig& out, std::string&
     readText(page["key"], cfg.page.key);
     // Never open without its locks; and not a reason to refuse the file, which would bring the
     // default Wi-Fi password back.
-    if (!cfg.page.hasPassword() || (cfg.staEnabled && cfg.staPassword.empty())) cfg.page.open = false;
+    if (!cfg.page.hasPassword() || (cfg.staEnabled && cfg.hasOpenNetwork())) cfg.page.open = false;
     readText(root["hostname"], cfg.hostname);
 
     const std::string problem = checkWifiConfig(cfg);
@@ -115,8 +140,18 @@ std::string serializeWifiConfig(const WifiConfig& cfg) {
     ap["minutes"] = cfg.apMinutes;
     JsonObject sta = doc["sta"].to<JsonObject>();
     sta["enabled"] = cfg.staEnabled;
-    sta["ssid"] = cfg.staSsid;
-    sta["password"] = cfg.staPassword;
+    const WifiNetwork none;
+    const WifiNetwork& first = cfg.networks.empty() ? none : cfg.networks.front();
+    sta["ssid"] = first.ssid;
+    sta["password"] = first.password;
+    if (cfg.networks.size() > 1) {
+        JsonArray others = sta["others"].to<JsonArray>();
+        for (size_t i = 1; i < cfg.networks.size(); ++i) {
+            JsonObject o = others.add<JsonObject>();
+            o["ssid"] = cfg.networks[i].ssid;
+            o["password"] = cfg.networks[i].password;
+        }
+    }
     JsonObject page = doc["page"].to<JsonObject>();
     page["open"] = cfg.page.open;
     if (cfg.page.hasPassword()) {
@@ -161,9 +196,16 @@ bool applyWifiChange(WifiConfig& cfg, const char* json, size_t len, SetPagePassw
     JsonObjectConst sta = doc["sta"];
     if (!sta.isNull()) {
         if (sta["enabled"].is<bool>()) next.staEnabled = sta["enabled"].as<bool>();
-        readText(sta["ssid"], next.staSsid);
-        if (next.staSsid != cfg.staSsid) next.staPassword.clear();  // other network, other password
-        readText(sta["password"], next.staPassword);
+        if (sta["networks"].is<JsonArrayConst>()) {
+            next.networks.clear();
+            for (JsonObjectConst o : sta["networks"].as<JsonArrayConst>()) {
+                WifiNetwork n;
+                readText(o["ssid"], n.ssid);
+                if (const WifiNetwork* saved = cfg.network(n.ssid)) n.password = saved->password;
+                readText(o["password"], n.password);
+                next.networks.push_back(n);
+            }
+        }
     }
     JsonObjectConst page = doc["page"];
     if (!page.isNull()) {

@@ -17,7 +17,7 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
 | The device is on | What it needs |
 |---|---|
 | The dashboard's own Wi-Fi: the connection runs from `192.168.4.x` to `192.168.4.1` | Nothing more: the Wi-Fi password is the lock (the Network tab warns while it is still the default). |
-| The home network or hotspot | Closed until "Open the page from this network too" is on (Network tab). Then the key that logging in gives, for a `GET` as well. |
+| The home network or hotspot | Closed until "Open the page from these networks too" is on (Network tab). Then the key that logging in gives, for a `GET` as well. |
 
 **On the dashboard's own Wi-Fi** what is left to stop is another website that the phone has open:
 
@@ -45,7 +45,7 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
   page's password once more, as `"pagePassword"`; wrong ones count as for the login. Who may open
   the page (`page`): refused (`403`), only from the dashboard's own Wi-Fi. So a phone that was left
   unlocked cannot lock you out.
-- Not on a network without a Wi-Fi password, and the dashboard does not stay on a network that
+- Not with a network without a Wi-Fi password on the list, and the dashboard does not stay on a network that
   uses `192.168.4.x` itself: its devices could not be told from phones on the own Wi-Fi.
 - There is no HTTPS: whoever is on the same network and listens in while you log in can learn the
   password. Use it on your own network or hotspot, not on a shared one.
@@ -172,9 +172,10 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 | Request | Body / answer |
 |---|---|
 | `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason`; memory, storage), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
-| `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `page`: `open`, `hasPassword`; `hostname`), `status`, and `ownWifi`: whether this request came over the dashboard's own Wi-Fi. Passwords are never sent back. |
-| `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. What another network can change: [Security](#security). |
+| `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `networks` (`ssid`, `hasPassword`); `page`: `open`, `hasPassword`; `hostname`), `status`, and `ownWifi`: whether this request came over the dashboard's own Wi-Fi. In `status.sta`: `state` (`off`, `searching`, `connecting`, `connected`, `waiting`), `ssid` (the network it is on, or tried last), `ip`, `rssi`, `problem`, `retryInS`, and `waitsForPhones`: no tries now, as a phone is on the dashboard's own Wi-Fi. Passwords are never sent back. |
+| `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "networks": [{"ssid": "Home"}, {"ssid": "Phone", "password": "..."}]}}`: `networks` is the whole list, three at most. A password that is left out is kept; for a network that was not on the list it means an open one. The dashboard applies the change 0.4 s after the answer, stays on a network that is still on the list, and otherwise tries at once. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. What another network can change: [Security](#security). |
 | `POST /api/login` | `{"password": "..."}`: the key for a device on another network, see [Security](#security). |
+| `POST /api/wifi/join` | `{"ssid": "Phone"}`: to this network of the list now, also when it is on another one. When that fails, it goes on with the others. 404 when it is not on the list. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
 | `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`) and `online` (see below). |
 | `POST /api/update` | Body: the raw `firmware.bin`. See below. |

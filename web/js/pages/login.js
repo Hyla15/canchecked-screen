@@ -13,7 +13,7 @@ export function lockCard(lock, onOpen) {
     return h('section', { class: 'card stack' },
       h('h2', null, 'The page is closed on this network'),
       h('p', null, 'Anybody on this network could change the dashboard, so the page only opens here after you allow it.'),
-      h('p', { class: 'muted' }, 'Connect this device to the dashboard\'s own Wi-Fi, open http://192.168.4.1/ and turn on "Open the page from this network too" on the Network tab.'),
+      h('p', { class: 'muted' }, 'Connect this device to the dashboard\'s own Wi-Fi, open http://192.168.4.1/ and turn on "Open the page from these networks too" on the Network tab.'),
       h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: onOpen }, 'Try again')));
   }
   const pw = passwordInput({ autocomplete: 'current-password', maxLength: 64, onkeydown: (e) => { if (e.key === 'Enter') submit(); } });

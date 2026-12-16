@@ -33,7 +33,7 @@ See also:
 Nothing needs internet: the page is built into the firmware.
 
 From your home network or a phone's hotspot the page is closed, because anybody on that network
-could change the dashboard. Turn on "Open the page from this network too" on the Network tab (on
+could change the dashboard. Turn on "Open the page from these networks too" on the Network tab (on
 the dashboard's own Wi-Fi) and choose a password; each device then logs in once.
 
 | Tab | What it does |
@@ -42,7 +42,7 @@ the dashboard's own Wi-Fi) and choose a password; each device then logs in once.
 | **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Each place shows its value as a number, an analog gauge with a needle, or a gauge with the number in it; mix them on one page. Gauges come in five designs (Classic, Sport, Ring, Segments, Vintage), each with its own colours and options, chosen per gauge on your own layout; one look is the default for the rest. The gauge scale is set per value, and its alert limits colour the scale. Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. The value list (on/off, label, unit, decimals, gauge scale, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC); number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click skips it. Background and colours: the colours, and per page a picture or GIF from the phone (darkened if you like) and a pixel-art raccoon, cat or monkey in five sizes that lives between the values and reacts to the car; the values always come first. Screen: brightness, rotation, refresh speed 0–10, pixel shift. Edits stay a draft until Save, also across a reload. |
 | **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete; a deleted built-in profile can be added again. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
 | **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
-| **Network** | Optional home network or phone hotspot, for updates from the internet, and whether the page opens there too. Settings of the dashboard's own Wi-Fi. |
+| **Network** | Optional: up to three home networks and phone hotspots, for updates from the internet, and whether the page opens there too. The screen shows the page's address for 30 seconds after joining one. Settings of the dashboard's own Wi-Fi. |
 | **Update** | With internet: the dashboard finds new releases on GitHub by itself and installs one after two confirmations. Without: install `firmware.bin` from the phone. Both are checked first; a new firmware that does not start properly is rolled back by itself. |
 
 A click on the knob (or the middle button on the Live tab) stops a flashing alert; the value
@@ -178,7 +178,7 @@ src/display/    driver of the panel, layout engine, page background
 src/storage/    profiles on LittleFS, seed profiles, file helpers
 src/tasks/      FreeRTOS tasks: CAN (high priority), display, serial log, console, net
 src/config/     device configuration on LittleFS
-src/net/        Wi-Fi: access point with captive DNS, optional home network, mDNS
+src/net/        Wi-Fi: access point with captive DNS, optional home networks, mDNS
 src/web/        HTTP server, WebSocket live data, JSON API, uploads of pictures and animations
 src/ota/        firmware upload with checks, rollback bookkeeping, updates from GitHub
 src/input/      navigation actions (the web page now, a knob later)

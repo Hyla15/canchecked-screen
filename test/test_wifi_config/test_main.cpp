@@ -46,8 +46,7 @@ void test_round_trip() {
     cfg.apMode = ApMode::Timeout;
     cfg.apMinutes = 15;
     cfg.staEnabled = true;
-    cfg.staSsid = "Phone hotspot";
-    cfg.staPassword = "hotspot-pass";
+    cfg.networks = {{"Phone hotspot", "hotspot-pass"}, {"Home", "home-pass-1"}, {"Garage", "garage-pass"}};
     const std::string text = serializeWifiConfig(cfg);
     WifiConfig back;
     std::string err;
@@ -57,8 +56,35 @@ void test_round_trip() {
     TEST_ASSERT_EQUAL(int(ApMode::Timeout), int(back.apMode));
     TEST_ASSERT_EQUAL(15, back.apMinutes);
     TEST_ASSERT_TRUE(back.staEnabled);
-    TEST_ASSERT_EQUAL_STRING("Phone hotspot", back.staSsid.c_str());
-    TEST_ASSERT_EQUAL_STRING("hotspot-pass", back.staPassword.c_str());
+    TEST_ASSERT_TRUE(back.networks == cfg.networks);
+}
+
+// Firmware with room for one network must still read the file: it falls back to the default
+// Wi-Fi password when it does not.
+void test_the_first_network_is_where_older_firmware_has_it() {
+    const char* const old = R"({"schema":1,"sta":{"enabled":true,"ssid":"Home","password":"home-pass-1"}})";
+    WifiConfig cfg;
+    std::string err;
+    TEST_ASSERT_TRUE(parseWifiConfig(old, strlen(old), cfg, err));
+    TEST_ASSERT_TRUE(cfg.staEnabled);
+    TEST_ASSERT_EQUAL(1, int(cfg.networks.size()));
+    TEST_ASSERT_TRUE(cfg.networks[0] == (WifiNetwork{"Home", "home-pass-1"}));
+    cfg.networks.push_back({"Phone", "hotspot-pass"});
+    std::string text;
+    for (char c : serializeWifiConfig(cfg)) {
+        if (c != ' ' && c != '\r' && c != '\n') text.push_back(c);
+    }
+    TEST_ASSERT_TRUE(text.find(R"("sta":{"enabled":true,"ssid":"Home","password":"home-pass-1",)") != std::string::npos);
+
+    // On without a network is off, and what does not fit is left out.
+    const char* const none = R"({"sta":{"enabled":true,"ssid":"","password":""}})";
+    TEST_ASSERT_TRUE(parseWifiConfig(none, strlen(none), cfg, err));
+    TEST_ASSERT_FALSE(cfg.staEnabled);
+    TEST_ASSERT_EQUAL(0, int(cfg.networks.size()));
+    const char* const five = R"({"sta":{"enabled":true,"ssid":"A","others":[{"ssid":"B"},5,{"ssid":"C"},{"ssid":"D"},{"ssid":"E"}]}})";
+    TEST_ASSERT_TRUE(parseWifiConfig(five, strlen(five), cfg, err));
+    TEST_ASSERT_EQUAL(int(kMaxNetworks), int(cfg.networks.size()));
+    TEST_ASSERT_EQUAL_STRING("C", cfg.networks[2].ssid.c_str());
 }
 
 void test_bad_file_is_refused() {
@@ -75,17 +101,22 @@ void test_bad_file_is_refused() {
 void test_change_keeps_passwords_that_are_left_out() {
     WifiConfig cfg;
     std::string err;
-    TEST_ASSERT_TRUE_MESSAGE(apply(cfg, R"({"sta":{"enabled":true,"ssid":"Home","password":"home-pass-1"}})", err), err.c_str());
-    TEST_ASSERT_EQUAL_STRING("home-pass-1", cfg.staPassword.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(apply(cfg, R"({"sta":{"enabled":true,"networks":[{"ssid":"Home","password":"home-pass-1"}]}})", err), err.c_str());
+    TEST_ASSERT_EQUAL_STRING("home-pass-1", cfg.network("Home")->password.c_str());
 
-    // Same network, no password field: the password stays.
-    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"enabled":false,"ssid":"Home"}})", err));
+    // On the list already, no password field: the password stays. A new one without: open.
+    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"enabled":false}})", err));
     TEST_ASSERT_FALSE(cfg.staEnabled);
-    TEST_ASSERT_EQUAL_STRING("home-pass-1", cfg.staPassword.c_str());
+    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"networks":[{"ssid":"Open cafe"},{"ssid":"Home"}]}})", err));
+    TEST_ASSERT_EQUAL_STRING("home-pass-1", cfg.network("Home")->password.c_str());
+    TEST_ASSERT_EQUAL_STRING("", cfg.network("Open cafe")->password.c_str());
+    TEST_ASSERT_TRUE(cfg.hasOpenNetwork());
+    TEST_ASSERT_TRUE(cfg.network("open cafe") == nullptr);
 
-    // Another network without a password: the old password is not reused.
-    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"ssid":"Open cafe"}})", err));
-    TEST_ASSERT_EQUAL_STRING("", cfg.staPassword.c_str());
+    // Off the list, and its password is gone.
+    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"networks":[]}})", err));
+    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"networks":[{"ssid":"Home"}]}})", err));
+    TEST_ASSERT_EQUAL_STRING("", cfg.network("Home")->password.c_str());
 
     // The access point password stays when only the mode changes.
     TEST_ASSERT_TRUE(apply(cfg, R"({"ap":{"mode":"timeout","minutes":5}})", err));
@@ -103,7 +134,9 @@ void test_change_is_checked_and_atomic() {
 
     TEST_ASSERT_FALSE(apply(cfg, R"({"sta":{"enabled":true}})", err));  // no network name
     TEST_ASSERT_FALSE(cfg.staEnabled);
-    TEST_ASSERT_FALSE(apply(cfg, R"({"sta":{"ssid":"Home","password":"short"}})", err));
+    TEST_ASSERT_FALSE(apply(cfg, R"({"sta":{"networks":[{"ssid":"Home","password":"short"}]}})", err));
+    TEST_ASSERT_FALSE(apply(cfg, R"({"sta":{"networks":[5]}})", err));
+    TEST_ASSERT_EQUAL(0, int(cfg.networks.size()));
     TEST_ASSERT_FALSE(apply(cfg, R"({"ap":{"mode":"sometimes"}})", err));
     TEST_ASSERT_FALSE(apply(cfg, R"({"ap":{"minutes":0}})", err));
     TEST_ASSERT_FALSE(apply(cfg, R"([1,2])", err));
@@ -127,14 +160,19 @@ void test_every_rule_has_its_message() {
     const std::string minutes = "The access point time must be 1 to 240 minutes.";
     TEST_ASSERT_EQUAL_STRING(minutes.c_str(), problem([](WifiConfig& c) { c.apMinutes = 0; }).c_str());
     TEST_ASSERT_EQUAL_STRING(minutes.c_str(), problem([](WifiConfig& c) { c.apMinutes = 241; }).c_str());
-    TEST_ASSERT_EQUAL_STRING("Enter the name of the network to join (up to 32 characters).",
-                             problem([](WifiConfig& c) { c.staEnabled = true; }).c_str());
-    TEST_ASSERT_EQUAL_STRING("The network name can have at most 32 characters.",
-                             problem([](WifiConfig& c) { c.staSsid = std::string(33, 'a'); }).c_str());
+    TEST_ASSERT_EQUAL_STRING("Add a network first.", problem([](WifiConfig& c) { c.staEnabled = true; }).c_str());
+    const std::string ssid = "Enter the name of the network to join (up to 32 characters).";
+    TEST_ASSERT_EQUAL_STRING(ssid.c_str(), problem([](WifiConfig& c) { c.networks = {{"", ""}}; }).c_str());
+    TEST_ASSERT_EQUAL_STRING(ssid.c_str(),
+                             problem([](WifiConfig& c) { c.networks = {{std::string(33, 'a'), ""}}; }).c_str());
+    TEST_ASSERT_EQUAL_STRING("Three networks at most: remove one first.",
+                             problem([](WifiConfig& c) { c.networks = {{"a", ""}, {"b", ""}, {"c", ""}, {"d", ""}}; }).c_str());
+    TEST_ASSERT_EQUAL_STRING("That network is on the list twice.",
+                             problem([](WifiConfig& c) { c.networks = {{"a", ""}, {"b", ""}, {"a", "12345678"}}; }).c_str());
     TEST_ASSERT_EQUAL_STRING("The network password can have at most 64 characters.",
-                             problem([](WifiConfig& c) { c.staPassword = std::string(65, 'a'); }).c_str());
+                             problem([](WifiConfig& c) { c.networks = {{"a", std::string(65, 'a')}}; }).c_str());
     TEST_ASSERT_EQUAL_STRING("A Wi-Fi password has at least 8 characters (leave it empty for an open network).",
-                             problem([](WifiConfig& c) { c.staPassword = "1234567"; }).c_str());
+                             problem([](WifiConfig& c) { c.networks = {{"a", "1234567"}}; }).c_str());
     const std::string host = "The host name may only use a-z, 0-9 and '-' (up to 32 characters).";
     for (const char* bad : {"", "-dash", "dash-", "Dash", "my dash", "dash.local", "dash_1",
                             "a23456789012345678901234567890123"}) {
@@ -217,13 +255,13 @@ void test_page_stays_closed_on_a_network_without_password() {
     const std::string refused = "The page cannot be open on a network without a Wi-Fi password: anybody can join it.";
     WifiConfig cfg;
     std::string err;
-    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"enabled":true,"ssid":"Open cafe"}})", err));
+    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"enabled":true,"networks":[{"ssid":"Open cafe"}]}})", err));
     TEST_ASSERT_FALSE(apply(cfg, R"({"page":{"open":true,"password":"garage door"}})", err));
     TEST_ASSERT_EQUAL_STRING(refused.c_str(), err.c_str());
-    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"ssid":"Home","password":"home-pass-1"},"page":{"open":true,"password":"garage door"}})", err));
-    TEST_ASSERT_FALSE(apply(cfg, R"({"sta":{"ssid":"Open cafe"}})", err));
+    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"networks":[{"ssid":"Home","password":"home-pass-1"}]},"page":{"open":true,"password":"garage door"}})", err));
+    TEST_ASSERT_FALSE(apply(cfg, R"({"sta":{"networks":[{"ssid":"Home"},{"ssid":"Open cafe"}]}})", err));
     TEST_ASSERT_EQUAL_STRING(refused.c_str(), err.c_str());
-    TEST_ASSERT_EQUAL_STRING("Home", cfg.staSsid.c_str());
+    TEST_ASSERT_EQUAL(1, int(cfg.networks.size()));
 }
 
 void test_the_name_on_the_network_is_kept() {
@@ -255,6 +293,7 @@ void test_page_access_in_the_file() {
         R"({"ap":{"password":"my own password"},"page":{"open":true,"salt":"aa","hash":"bb","rounds":5}})",
         R"({"ap":{"password":"my own password"},"page":{"open":true,"salt":"aa","key":"bb","rounds":5}})",
         R"({"ap":{"password":"my own password"},"sta":{"enabled":true,"ssid":"Open cafe"},"page":{"open":true,"salt":"aa","hash":"bb","key":"cc","rounds":5}})",
+        R"({"ap":{"password":"my own password"},"sta":{"enabled":true,"ssid":"Home","password":"home-pass-1","others":[{"ssid":"Open cafe"}]},"page":{"open":true,"salt":"aa","hash":"bb","key":"cc","rounds":5}})",
     };
     for (const char* json : closed) {
         TEST_ASSERT_TRUE_MESSAGE(parseWifiConfig(json, strlen(json), back, err), json);
@@ -267,6 +306,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_defaults_are_valid);
     RUN_TEST(test_round_trip);
+    RUN_TEST(test_the_first_network_is_where_older_firmware_has_it);
     RUN_TEST(test_bad_file_is_refused);
     RUN_TEST(test_change_keeps_passwords_that_are_left_out);
     RUN_TEST(test_change_is_checked_and_atomic);

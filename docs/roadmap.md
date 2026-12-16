@@ -291,6 +291,19 @@ Decided without the user, the most careful choice each time:
   on the dashboard's own Wi-Fi.
 - **No HTTPS:** without a real certificate every phone shows a warning.
 
+## Home network and hotspot (asked 2026-12-16)
+
+- **The address shows on the screen** for 30 seconds after joining, in a strip over the values:
+  without it nobody can find the page on a hotspot. When joining does not work, the reason shows
+  there, once; not after the dashboard has been on a network, so driving away from home says
+  nothing. An alert that flashes the screen comes first.
+- **Three networks** instead of one. The strongest is joined and kept until it is gone: no
+  switching while it works. "Connect" on the Network tab goes to another one at once.
+- **It tries again every 20 seconds**, as a phone shows its hotspot only for a short time, and
+  not while a phone is on the dashboard's own Wi-Fi, as looking for networks can interrupt it.
+- **The switch and the page's password count for all of them.** One network without a Wi-Fi
+  password on the list keeps the page closed on every one.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 (and 16 when no

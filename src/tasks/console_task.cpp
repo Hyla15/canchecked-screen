@@ -210,6 +210,8 @@ void printWifi() {
     } else {
         Serial.printf("Network:      '%s' %s %s%s\n", s.staSsid.c_str(), net::staStateName(s.sta),
                       s.staIp.c_str(), s.staProblem.empty() ? "" : (" - " + s.staProblem).c_str());
+        Serial.printf("On the list:  %u network%s%s\n", unsigned(c.networks.size()), c.networks.size() == 1 ? "" : "s",
+                      s.staWaitsForPhones ? "; no tries while a phone is on the access point" : "");
     }
     // What the radio itself reports, to tell a settings problem from a radio problem.
     wifi_mode_t mode = WIFI_MODE_NULL;

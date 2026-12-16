@@ -181,7 +181,7 @@ const state = {
   },
   wifi: {
     ap: { ssid: 'MX5-Dash', password: 'mx5dashboard', mode: 'always', minutes: 10 },
-    sta: { enabled: false, ssid: '', password: '' }, hostname: 'mx5dash',
+    sta: { enabled: false, networks: [], joined: '' }, hostname: 'mx5dash',
     page: { open: false, password: '', key: '' },
   },
   liveKey: randomBytes(16).toString('hex'),
@@ -393,12 +393,18 @@ function live() {
   });
 }
 
+// The networks the mock can join, strongest first.
+const IN_RANGE = { Home: { ip: '192.168.1.57', rssi: -61 }, "Phone's hotspot": { ip: '192.168.43.7', rssi: -63 } };
+
 function wifiStatus() {
   const w = state.wifi;
-  const sta = { enabled: w.sta.enabled, state: 'off', ssid: w.sta.ssid, ip: '', rssi: 0, problem: '', retryInS: 0 };
+  const known = (ssid) => w.sta.networks.some((n) => n.ssid === ssid);
+  const sta = { enabled: w.sta.enabled, state: 'off', ssid: '', ip: '', rssi: 0, problem: '', retryInS: 0, waitsForPhones: false };
   if (w.sta.enabled) {
-    if (w.sta.ssid === 'Home') Object.assign(sta, { state: 'connected', ip: '192.168.1.57', rssi: -61 });
-    else Object.assign(sta, { state: 'waiting', problem: `Network '${w.sta.ssid}' not found. Is it on and in range?`, retryInS: 24 });
+    // The one it was told to join or is on; otherwise the strongest of the list.
+    const there = known(w.sta.joined) && IN_RANGE[w.sta.joined] ? w.sta.joined : Object.keys(IN_RANGE).find(known);
+    if (there) Object.assign(sta, { state: 'connected', ssid: there, ...IN_RANGE[there] });
+    else Object.assign(sta, { state: 'waiting', ssid: w.sta.networks[0].ssid, problem: 'Network not found. Is it switched on and in range?', retryInS: elsewhere ? 14 : 0, waitsForPhones: !elsewhere });
   }
   return {
     ap: { on: true, ssid: w.ap.ssid, ip: '192.168.4.1', clients: elsewhere ? 0 : 1, offInS: 0, defaultPassword: w.ap.password === 'mx5dashboard' },
@@ -858,7 +864,7 @@ const routes = {
   'GET /api/wifi': () => ({
     settings: {
       ap: { ssid: state.wifi.ap.ssid, mode: state.wifi.ap.mode, minutes: state.wifi.ap.minutes, defaultPassword: state.wifi.ap.password === 'mx5dashboard' },
-      sta: { enabled: state.wifi.sta.enabled, ssid: state.wifi.sta.ssid, hasPassword: !!state.wifi.sta.password },
+      sta: { enabled: state.wifi.sta.enabled, networks: state.wifi.sta.networks.map((n) => ({ ssid: n.ssid, hasPassword: !!n.password })) },
       page: { open: state.wifi.page.open, hasPassword: !!state.wifi.page.password },
       hostname: state.wifi.hostname,
     },
@@ -877,8 +883,18 @@ const routes = {
       Object.assign(w.ap, p.ap);
     }
     if (p.sta) {
-      if (p.sta.ssid !== undefined && p.sta.ssid !== w.sta.ssid && p.sta.password === undefined) w.sta.password = '';
-      Object.assign(w.sta, p.sta);
+      if (p.sta.enabled !== undefined) w.sta.enabled = !!p.sta.enabled;
+      if (p.sta.networks) {
+        const saved = (ssid) => (w.sta.networks.find((n) => n.ssid === ssid) || { password: '' }).password;
+        w.sta.networks = p.sta.networks.map((n) => ({ ssid: n.ssid || '', password: n.password === undefined ? saved(n.ssid) : n.password }));
+      }
+      const list = w.sta.networks;
+      const problem = (w.sta.enabled && !list.length && 'Add a network first.') ||
+        (list.length > 3 && 'Three networks at most: remove one first.') ||
+        (list.some((n) => !n.ssid || n.ssid.length > 32) && 'Enter the name of the network to join (up to 32 characters).') ||
+        (new Set(list.map((n) => n.ssid)).size < list.length && 'That network is on the list twice.') ||
+        (list.some((n) => n.password && n.password.length < 8) && 'A Wi-Fi password has at least 8 characters (leave it empty for an open network).');
+      if (problem) return [400, { ok: false, error: problem }];
     }
     if (p.hostname !== undefined) {
       if (!/^[a-z0-9-]{1,32}$/.test(p.hostname)) return [400, { ok: false, error: 'The name may only use a to z, 0 to 9 and -.' }];
@@ -893,9 +909,16 @@ const routes = {
       }
     }
     if (w.page.open && !w.page.password) return [400, { ok: false, error: 'Choose a password for the page before you open it on another network.' }];
-    if (w.page.open && w.sta.enabled && !w.sta.password) return [400, { ok: false, error: 'The page cannot be open on a network without a Wi-Fi password: anybody can join it.' }];
+    if (w.page.open && w.sta.enabled && w.sta.networks.some((n) => !n.password)) return [400, { ok: false, error: 'The page cannot be open on a network without a Wi-Fi password: anybody can join it.' }];
     if (JSON.stringify(w.page) !== JSON.stringify(state.wifi.page)) newLiveKey();
     state.wifi = w;
+    return { ok: true };
+  },
+  'POST /api/wifi/join': async (req) => {
+    const { ssid } = await json(req);
+    const { sta } = state.wifi;
+    if (!sta.enabled || !sta.networks.some((n) => n.ssid === ssid)) return [404, { ok: false, error: 'That network is not on the list.' }];
+    sta.joined = ssid;
     return { ok: true };
   },
   'POST /api/wifi/scan': () => {

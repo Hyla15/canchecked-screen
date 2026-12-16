@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Wi-Fi settings: /config/wifi.json (see docs/profile-schema.md).
 //
@@ -16,6 +17,7 @@ constexpr int kWifiSchema = 1;
 constexpr const char* kDefaultApSsid = "MX5-Dash";
 constexpr const char* kDefaultApPassword = "mx5dashboard";
 constexpr const char* kDefaultHostname = "mx5dash";
+constexpr size_t kMaxNetworks = 3;
 constexpr size_t kMinPagePassword = 8;
 constexpr size_t kMaxPagePassword = 64;
 
@@ -44,6 +46,15 @@ struct PageAccess {
 // crypto, so not in this library). False when it could not.
 using SetPagePassword = bool (*)(const std::string& password, PageAccess& out);
 
+// A home network or phone hotspot the dashboard may join.
+struct WifiNetwork {
+    std::string ssid;
+    std::string password;  // empty: open network
+
+    bool operator==(const WifiNetwork& o) const { return ssid == o.ssid && password == o.password; }
+    bool operator!=(const WifiNetwork& o) const { return !(*this == o); }
+};
+
 struct WifiConfig {
     std::string apSsid = kDefaultApSsid;
     std::string apPassword = kDefaultApPassword;
@@ -51,10 +62,14 @@ struct WifiConfig {
     uint16_t apMinutes = 10;
 
     bool staEnabled = false;
-    std::string staSsid;
-    std::string staPassword;  // empty: open network
+    std::vector<WifiNetwork> networks;  // the dashboard joins the strongest (wifi_join.h)
 
-    PageAccess page;
+    // The network with this name on the list; nullptr when it is not.
+    const WifiNetwork* network(const std::string& ssid) const;
+    // Whether one of them has no password, so anybody can join it.
+    bool hasOpenNetwork() const;
+
+    PageAccess page;  // counts for the whole list
 
     std::string hostname = kDefaultHostname;  // mDNS: <hostname>.local
 };
@@ -65,11 +80,11 @@ bool parseWifiConfig(const char* json, size_t len, WifiConfig& out, std::string&
 std::string serializeWifiConfig(const WifiConfig& cfg);
 
 // Applies a change from the web interface:
-//   {"ap":{"ssid","password","mode","minutes"},"sta":{"enabled","ssid","password"},
+//   {"ap":{"ssid","password","mode","minutes"},"sta":{"enabled","networks":[{"ssid","password"}]},
 //    "page":{"open","password"},"hostname"}
-// Every field is optional. A password that is left out stays as it is, except that a new
-// network name without a password clears the old network's password. The result is
-// checked; on an error `cfg` is unchanged and `err` says what is wrong.
+// Every field is optional; "networks" is the whole list. A password that is left out stays as
+// it is; for a network that was not on the list it means an open one. The result is checked; on
+// an error `cfg` is unchanged and `err` says what is wrong.
 bool applyWifiChange(WifiConfig& cfg, const char* json, size_t len, SetPagePassword setPagePassword,
                      std::string& err);
 

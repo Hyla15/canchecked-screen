@@ -714,7 +714,9 @@ Each package can be done on its own, except where noted. All of them go on one b
    the switch off and on, nothing is answered and no live values are sent without logging in; the
    user logged in on the phone. The home network comes after the stop below.
 2. **Hotspot:** NET1 with part 2 of the test, then NET2. Needs the board on USB and the user's
-   hotspot.
+   hotspot. **Built 2026-12-16**, both together, as they share the rules for joining
+   (`lib/dashcore/src/dashcore/wifi_join.h`); with it WF1. Part 2 of the test is still to do on the
+   board.
 
    **STOP – required.** When step 2 is done and pushed, tell the user: "Put the laptop and the
    board back on the home network, and tell me when that is done." Then **wait for the answer**. Do

@@ -175,7 +175,7 @@ ElsewhereNeeds needs(const std::string& json) { return wifiChangeNeeds(json.data
 
 void test_the_locks_need_more_on_another_network() {
     const auto nothing = ElsewhereNeeds::Nothing, password = ElsewhereNeeds::PagePassword, own = ElsewhereNeeds::OwnWifi;
-    TEST_ASSERT_TRUE(needs(R"({"sta":{"enabled":true,"ssid":"Phone","password":"12345678"}})") == nothing);
+    TEST_ASSERT_TRUE(needs(R"({"sta":{"enabled":true,"networks":[{"ssid":"Phone","password":"12345678"}]}})") == nothing);
     TEST_ASSERT_TRUE(needs(R"({"ap":{"password":"12345678"}})") == password);
     TEST_ASSERT_TRUE(needs(R"({"ap":{},"sta":{"enabled":false}})") == password);
     TEST_ASSERT_TRUE(needs(R"({"hostname":"other"})") == password);

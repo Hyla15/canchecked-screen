@@ -32,7 +32,8 @@ This file adds what is easy to get wrong.
   (opening one of the dashboard's JSON files), `json_scan.h` (reading JSON as a stream),
   `line_reader.h` (a line typed on the serial console), `viewport.h` (rectangles, turning them
   with the screen), `pixels.h` (blocks of pixels as the panel takes them), `anim_clock.h` (the
-  pace of an animation), `fast_code.h` (include it last in a file with loops per pixel).
+  pace of an animation), `wifi_join.h` (which network, when, and what the screen says about it),
+  `fast_code.h` (include it last in a file with loops per pixel).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs and the animals; also the encoder (the simulator in C++, the mock server in
   JS). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,

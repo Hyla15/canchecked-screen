@@ -39,6 +39,7 @@ void putWifiStatus(JsonObject o) {
     sta["rssi"] = s.staRssi;
     sta["problem"] = s.staProblem;
     sta["retryInS"] = s.staRetryInS;
+    sta["waitsForPhones"] = s.staWaitsForPhones;
     o["channel"] = s.channel;
     o["hostname"] = s.hostname;
 }
@@ -97,8 +98,12 @@ esp_err_t getWifi(httpd_req_t* req) {
     ap["defaultPassword"] = c.apPassword == dash::kDefaultApPassword;
     JsonObject sta = set["sta"].to<JsonObject>();
     sta["enabled"] = c.staEnabled;
-    sta["ssid"] = c.staSsid;
-    sta["hasPassword"] = !c.staPassword.empty();
+    JsonArray networks = sta["networks"].to<JsonArray>();
+    for (const dash::WifiNetwork& n : c.networks) {
+        JsonObject o = networks.add<JsonObject>();
+        o["ssid"] = n.ssid;
+        o["hasPassword"] = !n.password.empty();
+    }
     JsonObject page = set["page"].to<JsonObject>();
     page["open"] = c.page.open;
     page["hasPassword"] = c.page.hasPassword();
@@ -162,6 +167,15 @@ esp_err_t postLogin(httpd_req_t* req) {
     doc["ok"] = true;
     doc["key"] = net::config().page.key;
     return sendJson(req, doc);
+}
+
+// POST /api/wifi/join {"ssid":"..."}: to this network of the list now.
+esp_err_t postJoin(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body, 512)) return ESP_OK;
+    std::string err;
+    if (!net::join(body["ssid"] | "", err)) return sendError(req, "404 Not Found", err);
+    return sendOk(req);
 }
 
 esp_err_t postScan(httpd_req_t* req) {
@@ -272,6 +286,7 @@ void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/login", HTTP_POST, postLogin);
     route(s, "/api/wifi", HTTP_GET, getWifi);
     route(s, "/api/wifi", HTTP_PUT, putWifi);
+    route(s, "/api/wifi/join", HTTP_POST, postJoin);
     route(s, "/api/wifi/scan", HTTP_POST, postScan);
     route(s, "/api/wifi/scan", HTTP_GET, getScan);
     route(s, "/api/update", HTTP_GET, getUpdate);

@@ -15,7 +15,7 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 ```
 /config/device.json            hardware: pins, panel, CAN mode (src/config/device_config.h)
 /config/display.json           screen configuration (this document, below)
-/config/wifi.json              Wi-Fi: the dashboard's access point, optional home network
+/config/wifi.json              Wi-Fi: the dashboard's access point, optional home networks
 /config/update.json            an installed update waiting to prove itself (firmware only)
 /config/update_last.json       result of the last update, shown on the Update tab
 /profiles/index.json           list of profiles and the active one
@@ -632,7 +632,7 @@ If the file is missing, the defaults apply.
 {
   "schema": 1,
   "ap": { "ssid": "MX5-Dash", "password": "mx5dashboard", "mode": "always", "minutes": 10 },
-  "sta": { "enabled": false, "ssid": "", "password": "" },
+  "sta": { "enabled": true, "ssid": "Home", "password": "…", "others": [{ "ssid": "Phone", "password": "…" }] },
   "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 10000, "key": "c0…" },
   "hostname": "mx5dash"
 }
@@ -643,14 +643,18 @@ If the file is missing, the defaults apply.
   - `mode` `timeout`: it turns off `minutes` after start, but only while no phone is
     connected.
   - The serial command `wifi reset` restores the defaults.
-- **`sta`:** an optional home network or phone hotspot. The password may be empty (open
-  network) or 8–64 characters.
-  - The dashboard retries after 10, 30, 60 and then every 120 s.
+- **`sta`:** optional home networks and phone hotspots, three at most: the first in `ssid` and
+  `password`, the rest in `others`. So firmware from before the list reads the first one. A
+  password may be empty (open network) or 8–64 characters.
+  - The dashboard joins the strongest one it sees, and stays on it until it is gone. When one does
+    not work, it tries another one first.
+  - It tries again every 20 s, but not while a phone is on its own Wi-Fi: looking for networks can
+    interrupt that phone. After a start, a change or a lost connection it always tries once.
   - Its own network stays on.
 - **`page`:** the web page on the home network or hotspot (see [web-api.md](web-api.md),
   Security). Missing: closed.
-  - `open`: the page opens there, after logging in. Needs a password, and a network with a Wi-Fi
-    password; otherwise the dashboard reads it as `false`.
+  - `open`: the page opens there, after logging in. Needs a password, and a Wi-Fi password
+    on every network of the list; otherwise the dashboard reads it as `false`.
   - `salt`, `hash`, `rounds`: PBKDF2 (HMAC-SHA-256) of the page's password, in hex; the salt goes
     in as its hex text. The password itself is not kept.
   - `key`: what logging in gives, 32 random bytes in hex; a new one with every new password.

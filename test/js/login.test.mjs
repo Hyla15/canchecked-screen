@@ -95,7 +95,7 @@ test('logged in, but the locks themselves need more', async () => {
   assert.equal(await put({ ap: { minutes: 20 } }), 403, 'the password once more');
   assert.equal(await put({ hostname: 'other', pagePassword: 'garden door' }), 403);
   assert.equal(await put({ ap: { minutes: 20 }, pagePassword: 'garage door' }), 200);
-  assert.equal(await put({ sta: { enabled: true, ssid: 'Phone', password: 'hunter22' } }), 200);
+  assert.equal(await put({ sta: { enabled: true, networks: [{ ssid: 'Phone', password: 'hunter22' }] } }), 200);
   assert.equal((await ask('POST', '/api/demo', { on: true }, key)).status, 200);
   assert.equal((await ask('POST', '/api/update/install', { version: '0.4.0' }, key)).status, 403, 'the default Wi-Fi password');
 });
