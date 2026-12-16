@@ -36,7 +36,6 @@ std::vector<ScanEntry> scanList;
 bool scanRunning = false;
 uint32_t scanDoneMs = 0;
 std::string joinRequest;  // join(), until the net task has it
-Notice noticeShown;
 
 // Net task only.
 dash::WifiConfig applied;  // what the radio uses
@@ -52,7 +51,6 @@ std::string wanted;         // the network somebody asked for, until it was trie
 std::string failedSsid;     // what did not work the last time: first another one
 size_t unseenTurn = 0;      // which one to try when none is seen
 bool staAsked = false;      // somebody waits for the next try, so a phone on the access point does not stop it
-dash::JoinNotice joinNotice;
 uint32_t staTryStartMs = 0;
 uint32_t staNextTryMs = 0;
 uint8_t staLoginFailures = 0;  // failed logins in a row
@@ -62,7 +60,6 @@ uint32_t lastStatusMs = 0;
 // Set by the Wi-Fi event callback (Arduino event task).
 std::atomic<bool> changed{false};
 std::atomic<uint32_t> changedAtMs{0};
-std::atomic<uint32_t> noticeChanges{0};
 std::atomic<uint32_t> accessChanges{0};
 std::atomic<bool> scanRequested{false};
 std::atomic<bool> evGotIp{false};
@@ -101,18 +98,6 @@ std::string reasonText(int reason, uint8_t loginFailures) {
             return "Network not found. Is it switched on and in range?";
         case 0: return "No answer from the network.";
         default: return "Could not connect (reason " + std::to_string(reason) + ").";
-    }
-}
-
-dash::JoinProblem problemOf(int reason, uint8_t loginFailures) {
-    if (loginFailed(reason)) {
-        return loginFailures >= kLoginFailuresForPassword ? dash::JoinProblem::Password : dash::JoinProblem::Login;
-    }
-    switch (reason) {
-        case WIFI_REASON_NO_AP_FOUND:
-        case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY: return dash::JoinProblem::NotFound;
-        case 0: return dash::JoinProblem::NoAnswer;
-        default: return dash::JoinProblem::Other;
     }
 }
 
@@ -227,7 +212,6 @@ void stopSta() {
     failedSsid.clear();
     staLoginFailures = 0;
     staProblem.clear();
-    joinNotice.restart();
 }
 
 void setMode(bool ap, bool staWanted) {
@@ -272,25 +256,25 @@ void apply(const dash::WifiConfig& next, uint32_t now, bool first) {
     if (staChanged && applied.staEnabled) startSta(now);
 }
 
-// The network was not joined: say why, and try again later.
-void joinFailed(uint32_t now, const std::string& problem, dash::JoinProblem why) {
+// The network was not joined: say why, and try again later; `soon` for once more at once.
+void joinFailed(uint32_t now, const std::string& problem, bool soon) {
     staProblem = problem;
     sta = StaState::Waiting;
     failedSsid = current.ssid;
     staNextTryMs = now + dash::kJoinAgainMs;
-    if (why == dash::JoinProblem::Login) {
-        trySoon(now);  // once more: then it is clear whether it is the password
+    if (soon) {
+        trySoon(now);
     } else if (!wanted.empty()) {
         wanted.clear();
         if (applied.networks.size() > 1) trySoon(now);  // on with the others
     }
-    joinNotice.failed(current.ssid, why, now);
     app::logf("[wifi] '%s': %s", current.ssid.c_str(), problem.c_str());
 }
 
 void joinFailed(uint32_t now, int reason) {
     staLoginFailures = loginFailed(reason) ? uint8_t(staLoginFailures + 1) : 0;
-    joinFailed(now, reasonText(reason, staLoginFailures), problemOf(reason, staLoginFailures));
+    // The first failed login once more: then it is clear whether it is the password.
+    joinFailed(now, reasonText(reason, staLoginFailures), staLoginFailures == 1);
 }
 
 // The search is done: the strongest network that is on the list. None: one of them all the same,
@@ -313,7 +297,7 @@ void handleSta(uint32_t now) {
         staLoginFailures = 0;
         joinFailed(now, "This network uses the same addresses as the dashboard's own Wi-Fi (192.168.4.x), so the "
                         "dashboard cannot stay on it. Choose other addresses in the router.",
-                   dash::JoinProblem::SameAddresses);
+                   false);
     } else if (gotIp) {
         const std::string ip = WiFi.localIP().toString().c_str();
         sta = StaState::Connected;
@@ -321,7 +305,6 @@ void handleSta(uint32_t now) {
         failedSsid.clear();
         staLoginFailures = 0;
         staProblem.clear();
-        joinNotice.joined(current.ssid, ip, now);
         app::logf("[wifi] joined '%s' as %s", current.ssid.c_str(), ip.c_str());
     }
     if (evDisconnected.exchange(false)) {
@@ -332,7 +315,6 @@ void handleSta(uint32_t now) {
             staNextTryMs = now + kReconnectAfterLossMs;
             staAsked = true;
             staProblem = "Connection lost; reconnecting.";
-            joinNotice.lost();
         } else if (sta == StaState::Connecting && reason != WIFI_REASON_ASSOC_LEAVE) {
             joinFailed(now, reason);
         }
@@ -380,21 +362,6 @@ void handleScan(uint32_t now) {
     scanList = std::move(found);
     scanRunning = false;
     scanDoneMs = now;
-}
-
-// Hands the display task what it has to say, when that is something else than before.
-void updateNotice(uint32_t now) {
-    Notice n;
-    if (joinNotice.visible(now)) n = Notice{true, joinNotice.problem(), joinNotice.top(), joinNotice.bottom()};
-    if (n.visible == noticeShown.visible && n.problem == noticeShown.problem && n.top == noticeShown.top &&
-        n.bottom == noticeShown.bottom) {
-        return;
-    }
-    {
-        Lock l;
-        noticeShown = n;
-    }
-    noticeChanges.fetch_add(1);
 }
 
 void updateStatus(uint32_t now) {
@@ -504,7 +471,6 @@ void loop(uint32_t now) {
     handleSta(now);
     handleApTimeout(now);
     handleScan(now);
-    updateNotice(now);
     if (dash::msElapsed(now, lastStatusMs, kStatusPeriodMs)) {
         lastStatusMs = now;
         updateStatus(now);
@@ -542,14 +508,6 @@ bool join(const std::string& ssid, std::string& err) {
     }
     applySoon();
     return true;
-}
-
-uint32_t noticeNumber() { return noticeChanges.load(); }
-
-Notice notice() {
-    if (mutex == nullptr) return Notice{};
-    Lock l;
-    return noticeShown;
 }
 
 bool resetToDefaults(std::string& err) { return useSettings(dash::WifiConfig{}, err); }

@@ -39,25 +39,4 @@ void cutUtf8(std::string& text, size_t maxBytes) {
     text.resize(cut);
 }
 
-std::string asciiText(const std::string& utf8) {
-    std::string out;
-    out.reserve(utf8.size());
-    for (size_t i = 0; i < utf8.size();) {
-        const unsigned char c = static_cast<unsigned char>(utf8[i]);
-        if (c < 0x80) {
-            out.push_back(c < 0x20 || c == 0x7F ? '?' : char(c));
-            ++i;
-            continue;
-        }
-        size_t end = i + 1;  // its continuation bytes go with it
-        while (end < utf8.size() && (static_cast<unsigned char>(utf8[end]) & 0xC0) == 0x80) ++end;
-        const std::string one = utf8.substr(i, end - i);
-        if (one == "\xE2\x80\x98" || one == "\xE2\x80\x99") out.push_back('\'');
-        else if (one == "\xE2\x80\x9C" || one == "\xE2\x80\x9D") out.push_back('"');
-        else out.push_back('?');
-        i = end;
-    }
-    return out;
-}
-
 }  // namespace dash

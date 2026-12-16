@@ -344,7 +344,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
     idIn.addEventListener('change', applyId);
     extIn.addEventListener('change', applyId);
     rows.push(h('div', { style: { gridColumn: '1 / -1' } },
-      h('label', { class: 'field' }, h('span', null, 'CAN ID'), idIn),
+      field('CAN ID', idIn),
       h('label', { class: 'switch small' }, h('span', { class: 'grow small muted' }, 'Extended (29-bit) ID'), extIn),
       origLine(idText(ref.msg, ref.ext), 'msg')));
 
@@ -371,7 +371,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
       if (f === 'order') shown = orderText(orig.order);
       else if (f === 'signed') shown = orig.signed ? 'signed' : 'unsigned';
       else if (f === 'unit') shown = orig.unit ? orig.unit : '(none)';
-      rows.push(h('div', null, h('label', { class: 'field' }, h('span', null, label), input), origLine(String(shown), f)));
+      rows.push(h('div', null, field(label, input), origLine(String(shown), f)));
     }
     return h('div', { class: 'edit stack' },
       h('div', { class: 'grid2' }, rows),

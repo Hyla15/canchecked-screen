@@ -133,6 +133,17 @@ test('on a touch screen nothing opens the keyboard but a tap on the field', asyn
     assert.equal(document.activeElement.tagName, 'DIV', 'also not after a mistake');
     byText(document.body, 'button', 'Cancel').click();
     assert.equal(await answer, null);
+
+    // A browser gives a tap on the text of a label to the control in it, unless that is stopped.
+    const input = h('input', { type: 'text' });
+    const named = field('Name', h('div', null, input), 'Any name.');
+    const stopped = (el) => el.fire('click').defaultPrevented;
+    assert.equal(stopped(byText(named, 'div', 'Any name.')), true);
+    assert.equal(stopped(byText(named, 'span', 'Name')), true);
+    assert.equal(stopped(named), true);
+    assert.equal(stopped(input), false);
+    delete globalThis.matchMedia;
+    assert.equal(stopped(byText(named, 'span', 'Name')), false, 'with a mouse it is handy');
   } finally {
     delete globalThis.matchMedia;
     behind.remove();

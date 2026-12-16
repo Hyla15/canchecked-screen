@@ -74,15 +74,6 @@ void test_parse_hex_color() {
     TEST_ASSERT_EQUAL_HEX32(0xFF4A1C, rgb);
 }
 
-void test_ascii_text_for_the_screen() {
-    TEST_ASSERT_EQUAL_STRING("", asciiText("").c_str());
-    TEST_ASSERT_EQUAL_STRING("Home 2.4 ~!", asciiText("Home 2.4 ~!").c_str());
-    TEST_ASSERT_EQUAL_STRING("Sam's 'iPhone' \"15\"",
-                             asciiText("Sam\xE2\x80\x99s \xE2\x80\x98iPhone\xE2\x80\x99 \xE2\x80\x9C" "15\xE2\x80\x9D").c_str());
-    TEST_ASSERT_EQUAL_STRING("Caf? ?", asciiText("Caf\xC3\xA9 \xF0\x9F\x9A\x97").c_str());
-    TEST_ASSERT_EQUAL_STRING("?a?", asciiText("\x01" "a\xE2\x80").c_str());  // control, cut off
-}
-
 void test_cut_utf8() {
     std::string s = "oil";
     cutUtf8(s, 3);  // fits
@@ -164,7 +155,6 @@ int main(int, char**) {
     RUN_TEST(test_hex_digit);
     RUN_TEST(test_parse_hex_color);
     RUN_TEST(test_cut_utf8);
-    RUN_TEST(test_ascii_text_for_the_screen);
     RUN_TEST(test_parse_json_object);
     RUN_TEST(test_parse_json_file_checks_the_schema);
     RUN_TEST(test_line_reader_gives_whole_lines);

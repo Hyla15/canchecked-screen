@@ -245,6 +245,8 @@ The most important part for driving, and where the biggest functional gaps are.
   compositor writes to the panel while a page is shown.
 - **Take along:** "DEMO" is only in the status line. A layout of your own without a status line
   shows invented values with no sign of it. Show DEMO in the same strip.
+- **First ask** (noted 2026-12-16): NET1 had such a strip for the address of the page, and the user
+  did not want it over the values. Let them choose how this one shows before building it.
 - **Check:** native tests for the choice; the strip itself on the board. Compare `stats` before
   and after, as CLAUDE.md describes.
 
@@ -410,6 +412,8 @@ Decided 2026-12-16: the dashboard is meant for use in other countries too, so th
     while one is (this also settles WF1).
   - On the Network tab, next to the name: 2.4 GHz only, the iPhone setting, keep the hotspot screen
     open until it has joined, and copy the name exactly.
+- **Changed 2026-12-16, after trying it:** no strip on the screen. It lay over the start animation
+  and the values. The address is on the Network tab, and `http://mx5dash.local/` works on an iPhone.
 - **Check:** part 2 of the test below.
 
 <a id="net1-test"></a>
@@ -463,6 +467,18 @@ needed. The address on the screen stays in any case: without it nobody can find 
 6. Look for an update on the phone.
 7. The same steps 3 to 5 on the home network, which works today and must keep working. Do this one
    after the required stop between steps 2 and 3 of [the order of work](#order-of-work).
+
+**Done 2026-12-16, on the board:**
+
+- 1: joined by itself 3 seconds after the start; the user read the right address on the screen.
+- 2: joined 20 to 30 seconds after the hotspot was on again (seen by the user). The board itself needed
+  2 seconds once it tried.
+- 3: the page files load, `/api/info` and all other requests give `401`, `/ws` sends nothing.
+- 4: the sixth wrong password was refused for a minute. Not yet looked at: the page on the
+  dashboard's own Wi-Fi at that moment; that goes with the home network.
+- 5: still logged in after closing the browser; another browser logs in itself. Another network was
+  chosen from the phone, and the board was on it 2 seconds later.
+- 6: the board looked for an update over the hotspot and found none. Not yet seen on the phone.
 
 For step 5 the user chooses the page's password and types it. A script that needs the key gets it
 from an environment variable the user sets, not from the command line or a file.
@@ -715,8 +731,8 @@ Each package can be done on its own, except where noted. All of them go on one b
    user logged in on the phone. The home network comes after the stop below.
 2. **Hotspot:** NET1 with part 2 of the test, then NET2. Needs the board on USB and the user's
    hotspot. **Built 2026-12-16**, both together, as they share the rules for joining
-   (`lib/dashcore/src/dashcore/wifi_join.h`); with it WF1. Part 2 of the test is still to do on the
-   board.
+   (`lib/dashcore/src/dashcore/wifi_join.h`); with it WF1. Part 2 of the test was done on the board,
+   results under [the test](#net1-test).
 
    **STOP – required.** When step 2 is done and pushed, tell the user: "Put the laptop and the
    board back on the home network, and tell me when that is done." Then **wait for the answer**. Do

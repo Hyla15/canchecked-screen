@@ -40,8 +40,4 @@ bool parseHexColor(const char* text, uint32_t& rgb);
 // Cuts UTF-8 text to at most `maxBytes`, never in the middle of a character.
 void cutUtf8(std::string& text, size_t maxBytes);
 
-// For the screen, whose fonts only have ASCII: curved quotes become straight ones (an iPhone's
-// name often has one), any other character outside ASCII a '?'.
-std::string asciiText(const std::string& utf8);
-
 }  // namespace dash

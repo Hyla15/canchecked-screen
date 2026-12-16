@@ -58,13 +58,14 @@ export function toast(message, kind = 'info', ms = 3500) {
   setTimeout(() => t.remove(), ms);
 }
 
+const touchScreen = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
 // Puts the focus on `el`. On a touch screen not on something to type in: that opens the keyboard,
 // and there it only opens for a tap on the field itself. Returns whether `el` got it.
 export function focusOn(el) {
   const typing = el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' ||
     (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'file', 'button'].includes(el.type));
-  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  if (typing && touch) return false;
+  if (typing && touchScreen()) return false;
   el.focus();
   return true;
 }
@@ -192,8 +193,13 @@ export function switchRow(label, checked, onchange, hint) {
     input);
 }
 
+// A control with its label above it and a hint below. On a touch screen only a tap on the control
+// itself counts: a tap on the text beside it would open the keyboard too.
 export function field(label, input, hint) {
-  return h('label', { class: 'field' }, h('span', null, label), input,
+  const onclick = (e) => {
+    if (touchScreen() && !input.contains(e.target)) e.preventDefault();
+  };
+  return h('label', { class: 'field', onclick }, h('span', null, label), input,
     hint ? h('div', { class: 'small muted', style: { marginTop: '4px' } }, hint) : null);
 }
 

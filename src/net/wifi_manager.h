@@ -75,17 +75,6 @@ bool change(const char* json, size_t len, std::string& err);
 // with the others.
 bool join(const std::string& ssid, std::string& err);
 
-// What the screen says about the network (dash::JoinNotice). `number` changes with it, so the
-// text is only needed then.
-struct Notice {
-    bool visible = false;
-    bool problem = false;
-    std::string top;
-    std::string bottom;
-};
-uint32_t noticeNumber();
-Notice notice();
-
 // Back to the default access point; the home network is switched off.
 bool resetToDefaults(std::string& err);
 
