@@ -60,6 +60,7 @@ export async function mount(view, ctx) {
   let timer = null;
   let fast = null;     // stops the polling while the dashboard checks or downloads
   let target = null;   // version being installed
+  let lost = null;     // the card that says the dashboard did not come back, until it answers
 
   const resultHost = h('div');
   const onlineHost = h('section', { class: 'card' });
@@ -77,9 +78,11 @@ export async function mount(view, ctx) {
     try {
       [state, info] = await Promise.all([api('GET', '/api/update'), api('GET', '/api/info')]);
     } catch (e) {
-      if (phase === 'idle') replace(installHost, h('h2', null, 'Firmware'), h('p', { class: 'muted' }, e.message));
+      // A card that says what to do about it keeps saying that.
+      if (phase === 'idle' && lost !== installHost) replace(installHost, h('h2', null, 'Firmware'), h('p', { class: 'muted' }, e.message));
       return;
     }
+    lost = null;
     renderResult();
     const o = state.online || {};
     if (phase === 'idle' && (o.state === 'downloading' || o.state === 'installed') && o.latest) {
@@ -233,13 +236,14 @@ export async function mount(view, ctx) {
 
   // After an installation: waits until the dashboard is back (asking from `firstMs` on: it has
   // to restart first) and says so when `version` runs. If it stays away, `host` says that,
-  // under `title`.
+  // under `title`, until it answers after all.
   async function reconnect(version, firstMs, host, title) {
     let after;
     try {
       await new Promise((r) => setTimeout(r, firstMs));
       after = await waitForDashboard({ path: '/api/update' });
     } catch (e) {
+      lost = host;
       replace(host, h('h2', null, title), h('div', { class: 'banner banner-warn', style: { margin: 0 } }, e.message));
       return;
     } finally {

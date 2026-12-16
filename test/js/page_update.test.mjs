@@ -285,14 +285,22 @@ test('a file installed, and the dashboard does not come back', async () => {
   await confirm();
   await until(() => title(install()) === 'Restarting');
   dash.offline = true;
+  const says = () => hasText(install(), 'div', /^The dashboard did not come back\./);
   const real = globalThis.setTimeout;
   globalThis.setTimeout = (fn) => real(fn, 0);
   try {
-    await until(() => hasText(install(), 'div', /^The dashboard did not come back\./), 'giving up', 15000);
+    await until(says, 'giving up', 15000);
+    assert.equal(title(install()), 'Firmware');
+    // The page keeps asking; what to do stays there until the dashboard answers.
+    const asked = dash.asked('GET /api/update').length;
+    await until(() => dash.asked('GET /api/update').length > asked + 2, 'asking again', 15000);
+    assert.ok(says());
+    dash.offline = false;
+    await until(() => title(install()) === 'Install a file', 'the dashboard is back', 15000);
+    assert.ok(!says());
   } finally {
     globalThis.setTimeout = real;
   }
-  assert.equal(title(install()), 'Firmware');
 });
 
 // ---- the rest ------------------------------------------------------------------------------------------
