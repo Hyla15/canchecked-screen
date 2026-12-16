@@ -80,6 +80,9 @@ extern QueueHandle_t rawLogQueue;  // dash::CanFrame items, filled only in LogMo
 extern Status status;
 extern Requests requests;
 
+// The reading of `slot` (-1: none) into `value`, when it is fresh.
+bool readFresh(int slot, uint32_t nowMs, float& value);
+
 void init(const DeviceConfig& initial);
 
 DeviceConfig getConfig();

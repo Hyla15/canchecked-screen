@@ -4,6 +4,7 @@
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
+#include <esp_random.h>
 #include <freertos/FreeRTOS.h>
 
 #include <algorithm>
@@ -29,7 +30,8 @@ constexpr uint32_t kStatusPeriodMs = 500;
 constexpr uint32_t kScanKeepMs = 60000;
 constexpr uint8_t kLoginFailuresForPassword = 2;
 
-SemaphoreHandle_t mutex = nullptr;  // guards everything below that other tasks read
+SemaphoreHandle_t changeMutex = nullptr;  // one change of the settings at a time
+SemaphoreHandle_t mutex = nullptr;        // guards everything below that other tasks read
 dash::WifiConfig settings;          // saved settings
 Status cachedStatus;
 std::vector<ScanEntry> scanList;
@@ -62,6 +64,9 @@ std::atomic<bool> changed{false};
 std::atomic<uint32_t> changedAtMs{0};
 std::atomic<uint32_t> accessChanges{0};
 std::atomic<bool> scanRequested{false};
+std::atomic<bool> passwordRequested{false};
+std::atomic<uint32_t> shownPassword{0};  // passwordToShow()
+std::atomic<bool> evPhoneJoined{false};
 std::atomic<bool> evGotIp{false};
 std::atomic<bool> evDisconnected{false};
 std::atomic<int> evReason{0};
@@ -110,20 +115,20 @@ void onEvent(arduino_event_id_t event, arduino_event_info_t info) {
             evReason.store(info.wifi_sta_disconnected.reason);
             evDisconnected.store(true);
             break;
+        case ARDUINO_EVENT_WIFI_AP_STACONNECTED: evPhoneJoined.store(true); break;
         default: break;
     }
 }
 
-bool loadSettings(dash::WifiConfig& out) {
-    std::string text;
-    if (!storage::readFile(kPath, text)) return true;  // first start: defaults
-    std::string err;
-    if (!dash::parseWifiConfig(text.data(), text.size(), out, err)) {
-        app::logf("[wifi] %s; using the default access point", err.c_str());
-        out = dash::WifiConfig{};
-        return false;
+// The saved settings; those of a first start when there are none, or when they cannot be read.
+dash::WifiConfig loadSettings() {
+    dash::WifiConfig cfg;
+    std::string text, err;
+    if (storage::readFile(kPath, text) && !dash::parseWifiConfig(text.data(), text.size(), cfg, err)) {
+        app::logf("[wifi] %s; starting with new settings", err.c_str());
+        return dash::WifiConfig{};
     }
-    return true;
+    return cfg;
 }
 
 bool saveSettings(const dash::WifiConfig& cfg) {
@@ -140,6 +145,7 @@ void startAp(const dash::WifiConfig& cfg) {
         return;
     }
     apOn = true;
+    evPhoneJoined.store(false);  // that was with the old settings
     if (!dnsOn) {
         dnsOn = dns.start(53, "*", ip);
     }
@@ -238,7 +244,8 @@ void apply(const dash::WifiConfig& next, uint32_t now, bool first) {
     const bool staChanged = first || (!stays && (next.staEnabled != applied.staEnabled || !wanted.empty() ||
                                                  next.networks != applied.networks || sta == StaState::Waiting));
     if (stays) wanted.clear();
-    const bool keepAp = first || apOn;  // a timed-out access point stays off until restart
+    // One that timed out stays off until the next start, unless somebody needs its new password.
+    const bool keepAp = first || apOn || next.apPasswordNew;
     const bool nameChanged = !first && next.hostname != applied.hostname;
     applied = next;
 
@@ -333,7 +340,7 @@ void handleSta(uint32_t now) {
 void handleApTimeout(uint32_t now) {
     if (!apOn || applied.apMode != dash::ApMode::Timeout) return;
     if (!dash::msElapsed(now, bootMs, uint32_t(applied.apMinutes) * 60000u)) return;
-    if (phonesOnAp() > 0) return;  // someone is using it: keep it
+    if (phonesOnAp() > 0 || applied.apPasswordNew) return;  // someone is using it, or is about to
     stopAp();
     setMode(false, applied.staEnabled);
 }
@@ -375,7 +382,6 @@ void updateStatus(uint32_t now) {
         const uint32_t up = dash::msAge(now, bootMs);
         s.apOffInS = up < end ? (end - up + 999) / 1000 : 1;
     }
-    s.apDefaultPassword = applied.apPassword == dash::kDefaultApPassword;
     s.staEnabled = applied.staEnabled;
     s.sta = sta;
     s.staSsid = current.ssid;
@@ -401,25 +407,56 @@ void applySoon() {
     changed.store(true);
 }
 
-// Saves `next` and makes it the settings in use (the net task applies them).
-bool useSettings(const dash::WifiConfig& next, std::string& err) {
+// Makes `next` the settings that every task sees.
+void publish(const dash::WifiConfig& next) {
+    Lock l;
+    if (settings.page != next.page) accessChanges.fetch_add(1);
+    if (!next.apPasswordNew) {
+        shownPassword.store(0);
+    } else if (shownPassword.load() == 0 || settings.apSsid != next.apSsid || settings.apPassword != next.apPassword) {
+        static uint32_t count = 0;
+        shownPassword.store(++count);
+    }
+    settings = next;
+}
+
+// Lets `change(settings, err)` change the settings, saves them and has the net task apply them.
+template <class Change>
+bool changeSettings(Change change, std::string& err) {
     if (mutex == nullptr) {
         err = "Wi-Fi is not running.";
         return false;
     }
+    app::Lock one(changeMutex);
+    dash::WifiConfig next = config();
+    if (!change(next, err)) return false;
     if (!saveSettings(next)) {
         err = "The settings could not be saved.";
         return false;
     }
-    bool access;
-    {
-        Lock l;
-        access = settings.page != next.page;
-        settings = next;
-    }
-    if (access) accessChanges.fetch_add(1);
+    publish(next);
     applySoon();
     return true;
+}
+
+void makeNewPassword() {
+    std::string err;
+    const auto change = [](dash::WifiConfig& cfg, std::string&) {
+        cfg.newApPassword(esp_random);
+        return true;
+    };
+    app::logf("[wifi] %s", changeSettings(change, err) ? "new password for the access point" : err.c_str());
+}
+
+// A phone is on the access point with the password that the dashboard made: the screen does not
+// have to show it any more.
+void passwordUsed() {
+    app::Lock one(changeMutex);
+    dash::WifiConfig next = config();
+    if (next.apPassword != applied.apPassword) return;  // there is another one already
+    applied.apPasswordNew = next.apPasswordNew = false;
+    if (!saveSettings(next)) app::logf("[wifi] not saved that the password is in use: the next start shows it again");
+    publish(next);
 }
 
 }  // namespace
@@ -436,13 +473,11 @@ const char* staStateName(StaState s) {
 }
 
 void begin() {
-    if (mutex == nullptr) mutex = xSemaphoreCreateMutex();
-    dash::WifiConfig cfg;
-    loadSettings(cfg);
-    {
-        Lock l;
-        settings = cfg;
+    if (mutex == nullptr) {
+        changeMutex = xSemaphoreCreateMutex();
+        mutex = xSemaphoreCreateMutex();
     }
+    dash::WifiConfig cfg = loadSettings();
     bootMs = millis();
     WiFi.persistent(false);  // settings live in wifi.json, not in the Wi-Fi NVS
     WiFi.setAutoReconnect(false);
@@ -452,6 +487,14 @@ void begin() {
     WiFi.setSleep(false);
     WiFi.setHostname(cfg.hostname.c_str());
     WiFi.onEvent(onEvent);
+    if (cfg.hasDefaultPassword()) {
+        WiFi.mode(WIFI_STA);  // esp_random() can be foretold while the radio is off
+        cfg.newApPassword(esp_random);
+        const bool saved = saveSettings(cfg);
+        app::logf("[wifi] the access point has a password of its own now: see the screen%s",
+                  saved ? "" : ". It could not be saved: the next start makes another one");
+    }
+    publish(cfg);
     apply(cfg, bootMs, true);
     started = true;
     updateStatus(bootMs);
@@ -468,6 +511,8 @@ void loop(uint32_t now) {
         }
         apply(next, now, false);
     }
+    if (passwordRequested.exchange(false)) makeNewPassword();
+    if (evPhoneJoined.exchange(false) && applied.apPasswordNew && phonesOnAp() > 0) passwordUsed();
     handleSta(now);
     handleApTimeout(now);
     handleScan(now);
@@ -492,8 +537,11 @@ dash::WifiConfig config() {
 uint32_t accessGeneration() { return accessChanges.load(); }
 
 bool change(const char* json, size_t len, std::string& err) {
-    dash::WifiConfig next = config();
-    return dash::applyWifiChange(next, json, len, setPagePassword, err) && useSettings(next, err);
+    return changeSettings(
+        [&](dash::WifiConfig& cfg, std::string& problem) {
+            return dash::applyWifiChange(cfg, json, len, setPagePassword, problem);
+        },
+        err);
 }
 
 bool join(const std::string& ssid, std::string& err) {
@@ -510,7 +558,19 @@ bool join(const std::string& ssid, std::string& err) {
     return true;
 }
 
-bool resetToDefaults(std::string& err) { return useSettings(dash::WifiConfig{}, err); }
+bool resetToDefaults(std::string& err) {
+    return changeSettings(
+        [](dash::WifiConfig& cfg, std::string&) {
+            cfg = dash::WifiConfig{};
+            cfg.newApPassword(esp_random);
+            return true;
+        },
+        err);
+}
+
+void requestNewPassword() { passwordRequested.store(true); }
+
+uint32_t passwordToShow() { return shownPassword.load(); }
 
 void requestScan() { scanRequested.store(true); }
 

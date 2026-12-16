@@ -685,7 +685,7 @@ If the file is missing, the defaults apply.
 ```json
 {
   "schema": 1,
-  "ap": { "ssid": "MX5-Dash", "password": "mx5dashboard", "mode": "always", "minutes": 10 },
+  "ap": { "ssid": "MX5-Dash", "password": "k7mhq2xw9d", "passwordNew": true, "mode": "always", "minutes": 10 },
   "sta": { "enabled": true, "ssid": "Home", "password": "…", "others": [{ "ssid": "Phone", "password": "…" }] },
   "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 10000, "key": "c0…" },
   "hostname": "mx5dash"
@@ -693,10 +693,14 @@ If the file is missing, the defaults apply.
 ```
 
 - **`ap`:** the dashboard's own network. The password must be 8–63 characters.
+  - The dashboard makes one itself when there is no file, when it cannot be read, or when the password
+    is still `mx5dashboard`, which every dashboard had up to version 0.8.0.
+  - `passwordNew`: the dashboard made it and no phone has used it yet, so the screen shows it.
+    Left out otherwise. Older firmware ignores it.
   - `mode` `always`: the network is always on.
   - `mode` `timeout`: it turns off `minutes` after start, but only while no phone is
     connected.
-  - The serial command `wifi reset` restores the defaults.
+  - The serial command `wifi reset` starts with new settings, and a new password.
 - **`sta`:** optional home networks and phone hotspots, three at most: the first in `ssid` and
   `password`, the rest in `others`. So firmware from before the list reads the first one. A
   password may be empty (open network) or 8–64 characters.

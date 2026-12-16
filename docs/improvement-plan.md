@@ -139,6 +139,14 @@ from a phone's hotspot, and be safe on all three.
 <a id="sec2"></a>
 ### SEC2 – No shared default Wi-Fi password (P1)
 
+**Built 2026-12-17** (step 8), complete; decisions in [roadmap.md](roadmap.md). Native tests for the
+password, the text of the code, when it shows and where it goes. On the board, with a test build that
+saved no Wi-Fi settings: the board still had the default and made its own. The screen was read back
+over USB and its QR code decoded (version 3, 6 pixels per dot, 4 dots of white around it). The
+simulator's ESP32 acted as a phone: refused with the old default and with a wrong password, connected in
+1.3 s with the one from the code, and the page came back on the screen. The same after `wifi reset`.
+**Open, for the user:** scan the code with an iPhone and an Android phone.
+
 - **Wrong:** every dashboard starts with `MX5-Dash` / `mx5dashboard`, printed in the README.
   There is no other login. Anyone within Wi-Fi range while the ignition is on can change
   everything and upload firmware. The Network tab only shows a message about it. A `wifi.json`
@@ -160,6 +168,11 @@ from a phone's hotspot, and be safe on all three.
 
 <a id="sec9"></a>
 ### SEC9 – A forgotten Wi-Fi password (P1)
+
+**Built 2026-12-17** (step 8). Native tests for all cases under Check. On the board, with a test build
+that counted a reset over USB as the power coming back: after five short starts the countdown, at its
+end a new password, and an engine that starts stops it. **Open, for the user:** the same with the real
+power, in the car or by unplugging the USB cable.
 
 Chosen 2026-12-16: switch the power off and on five times, then leave it on.
 
@@ -575,7 +588,7 @@ Report for each step: done on the board or not, and what was seen.
 |---|---|---|
 | WF1 (*measure*) | With a home network that is out of range, as in a car, the dashboard tries again every 2 minutes. Each try scans other channels and may interrupt the phone. | NET1 solves this: no tries while a phone is connected. |
 | ST2 | An unreadable `/profiles/index.json` makes the Profiles tab unusable, with no repair from the page. | Build the index again from the folders in `/profiles`. Unlikely; NEW1 covers most of it. |
-| FW2 | `buzzerPin` is stored and printed, and nothing uses it. The decision was: no buzzer. | Delete it (`src/config/device_config.*`). That frees GPIO16. |
+| FW2 | **Done 2026-12-17** with step 8. `buzzerPin` is stored and printed, and nothing uses it. The decision was: no buzzer. | Delete it (`src/config/device_config.*`). That frees GPIO16. |
 
 ## Web page
 
@@ -858,7 +871,8 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
    a test that fails on the page from before it. Looked at in a browser with the mock server: the CAN
    list, saving on the Display tab, the Update tab. A DBC with CAN FD messages keeps what fits in 8
    bytes; the rest is named in the notes. A damaged profile file says how much of it was left out.
-8. **Wi-Fi password per dashboard:** the complete SEC2, with the QR code, and SEC9.
+8. **Wi-Fi password per dashboard:** the complete SEC2, with the QR code, and SEC9. **Built
+   2026-12-17**, results with each item; FW2 went along.
 9. **Screen:** SC1, SC2.
 10. **Before the long test in the car:** NEW4, SEC4, and fix SC4 (measured: 1.0 s).
 11. **Peak values:** NEW5. Clearing them goes with the middle button on the Live tab; the knob can do
@@ -876,7 +890,7 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
 The plan is done after step 13. Then the user tests it in the car. **Only after that, and only when
 the user asks:** the knob (NEW2). Do not start on it, and do not add code for it in advance.
 
-SC3, ST2 and FW2 have no place of their own: do them with a package that touches the
+SC3 and ST2 have no place of their own: do them with a package that touches the
 same file.
 
 Still open from the other documents, and only possible with the board, a phone or the car: the

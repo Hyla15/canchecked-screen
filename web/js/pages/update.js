@@ -78,12 +78,6 @@ export async function mount(view, ctx) {
     backup.el.inert = p !== 'idle' && p !== 'backup';
   }
 
-  // The dashboard refuses new firmware while anybody can know its Wi-Fi password.
-  const defaultPassword = () => !!(info && info.wifi && info.wifi.ap && info.wifi.ap.defaultPassword);
-  const passwordFirst = () => h('div', { class: 'banner banner-warn', style: { margin: '12px 0 0' } },
-    'Choose your own password for the dashboard Wi-Fi first. With the default one, anybody near the car could install firmware.',
-    h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/network' }, 'Open Network')));
-
   async function refresh() {
     try {
       [state, info] = await Promise.all([api('GET', '/api/update'), api('GET', '/api/info')]);
@@ -156,8 +150,7 @@ export async function mount(view, ctx) {
           h('summary', null, 'What is new'), notesView(L.notes));
         parts.push(notes);
       }
-      if (defaultPassword()) parts.push(passwordFirst());
-      else parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
+      parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
       if (!o.internet) parts.push(h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'The dashboard lost its internet connection. Connect it again on the Network tab to install.'));
     } else if (!o.internet) {
       parts.push(h('p', { class: 'small muted' }, 'The dashboard has no internet now. To get updates from GitHub, connect it to a home network or a phone hotspot on the Network tab. It then looks for a new version by itself.'),
@@ -418,15 +411,11 @@ export async function mount(view, ctx) {
         const note = cmp > 0 ? 'newer than' : (cmp === 0 ? 'the same as' : 'older than');
         parts.push(h('div', { class: `banner ${cmp > 0 ? 'banner-ok' : 'banner-warn'}`, style: { margin: '12px 0 0' } },
           `Dashboard firmware ${c.id.version}, ${note} the running ${state.version}.`));
-        if (defaultPassword()) {
-          parts.push(passwordFirst());
-        } else {
-          parts.push(h('div', { class: 'row end', style: { marginTop: '12px' } },
-            h('button', { class: 'primary', onclick: install }, 'Install')));
-        }
+        parts.push(h('div', { class: 'row end', style: { marginTop: '12px' } },
+          h('button', { class: 'primary', onclick: install }, 'Install')));
       }
     }
-    if (state && state.previous && !defaultPassword()) {
+    if (state && state.previous) {
       parts.push(h('div', { class: 'row between', style: { marginTop: '12px' } },
         h('span', { class: 'small muted' }, `The previous firmware, ${state.previous.version}, is still on the dashboard.`),
         h('button', { class: 'small', onclick: goBack }, `Go back to ${state.previous.version}`)));

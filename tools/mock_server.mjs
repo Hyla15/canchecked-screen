@@ -180,7 +180,7 @@ const state = {
     startup: { animation: 'raccoon', seconds: 3 },
   },
   wifi: {
-    ap: { ssid: 'MX5-Dash', password: 'mx5dashboard', mode: 'always', minutes: 10 },
+    ap: { ssid: 'MX5-Dash', password: 'mockpassword', mode: 'always', minutes: 10 },
     sta: { enabled: false, networks: [], joined: '' }, hostname: 'mx5dash',
     page: { open: false, password: '', key: '' },
   },
@@ -410,7 +410,7 @@ function wifiStatus() {
     else Object.assign(sta, { state: 'waiting', ssid: w.sta.networks[0].ssid, problem: 'Network not found. Is it switched on and in range?', retryInS: elsewhere ? 14 : 0, waitsForPhones: !elsewhere });
   }
   return {
-    ap: { on: true, ssid: w.ap.ssid, ip: '192.168.4.1', clients: elsewhere ? 0 : 1, offInS: 0, defaultPassword: w.ap.password === 'mx5dashboard' },
+    ap: { on: true, ssid: w.ap.ssid, ip: '192.168.4.1', clients: elsewhere ? 0 : 1, offInS: 0 },
     sta, channel: 1, hostname: w.hostname,
   };
 }
@@ -517,9 +517,6 @@ function refusal(req, path) {
   if (elsewhere) {
     if (change && path === '/api/login') return null;
     if (req.headers['x-dash-key'] !== w.page.key) return error(401, 'Log in first.', { lock: 'login' });
-  }
-  if (change && ['/api/update', '/api/update/install', '/api/update/previous'].includes(path) && w.ap.password === 'mx5dashboard') {
-    return error(403, "The dashboard's Wi-Fi still has its default password, so anybody near the car could install firmware. Set your own on the Network tab first.");
   }
   return null;
 }
@@ -875,7 +872,7 @@ const routes = {
   },
   'GET /api/wifi': () => ({
     settings: {
-      ap: { ssid: state.wifi.ap.ssid, mode: state.wifi.ap.mode, minutes: state.wifi.ap.minutes, defaultPassword: state.wifi.ap.password === 'mx5dashboard' },
+      ap: { ssid: state.wifi.ap.ssid, mode: state.wifi.ap.mode, minutes: state.wifi.ap.minutes },
       sta: { enabled: state.wifi.sta.enabled, networks: state.wifi.sta.networks.map((n) => ({ ssid: n.ssid, hasPassword: !!n.password })) },
       page: { open: state.wifi.page.open, hasPassword: !!state.wifi.page.password },
       hostname: state.wifi.hostname,
@@ -892,6 +889,7 @@ const routes = {
     const w = structuredClone(state.wifi);
     if (p.ap) {
       if (p.ap.password !== undefined && (p.ap.password.length < 8 || p.ap.password.length > 63)) return [400, { ok: false, error: "The dashboard's Wi-Fi password must be 8 to 63 characters." }];
+      if (p.ap.password === 'mx5dashboard') return [400, { ok: false, error: 'Every dashboard once had that password: choose another one.' }];
       Object.assign(w.ap, p.ap);
     }
     if (p.sta) {

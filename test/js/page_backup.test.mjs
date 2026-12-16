@@ -84,7 +84,7 @@ test('back up, change everything, put it back: as it was', async () => {
   assert.match(file.name, /^dashboard-\d{4}-\d\d-\d\d\.backup\.json$/);
   await bench.toasted('Saved as a file.');
   assert.deepEqual(changes(), [], 'a backup changes nothing');
-  assert.ok(!/password|mx5dashboard|MX5-Dash/i.test(file.text), 'nothing of the Wi-Fi in it');
+  assert.ok(!/password|MX5-Dash/i.test(file.text), 'nothing of the Wi-Fi in it');
 
   await call('PUT', '/api/screen', { ...screen, values: [{ key: 'rpm' }], pages: [{ layout: 'grid6' }], pixelShift: false });
   await call('PUT', '/api/device', { brightness: 10, rotation: 0 });

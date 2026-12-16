@@ -25,12 +25,18 @@ See also:
 
 ## Web interface
 
-1. Connect the phone to the Wi-Fi **MX5-Dash** (password `mx5dashboard`). Change it on the
-   Network tab: until you do, the page installs no new firmware.
+1. At its first start the dashboard makes a Wi-Fi password of its own. The screen shows it with a QR
+   code: scan that with the phone's camera to connect to **MX5-Dash**. It disappears once a phone is
+   connected, and while the engine runs. The Network tab has room for a password you choose.
 2. The page opens by itself on most phones. Otherwise go to `http://192.168.4.1/` or
    `http://mx5dash.local/`.
 
 Nothing needs internet: the page is built into the firmware.
+
+**Forgot the password?** Switch the ignition on, wait for the screen, and switch it off again: five
+times, each time on for less than 10 seconds. The sixth time leave it on. The screen counts down from
+30 and then shows a new password; switching the ignition off, or starting the engine, keeps the old
+one. Only the password changes.
 
 From your home network or a phone's hotspot the page is closed, because anybody on that network
 could change the dashboard. Turn on "Open the page from these networks too" on the Network tab (on
@@ -136,7 +142,7 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `layouts`, `layout <id>`, `page <n>` | list layouts, set the layout of the current page (its previous setup is kept), switch page |
 | `nav left\|right\|up\|down\|click` | same as the knob: page back/forward, brighter/dimmer |
 | `wifi` | Wi-Fi status, with the dashboard Wi-Fi password |
-| `wifi reset` | dashboard Wi-Fi back to MX5-Dash / mx5dashboard, home network off |
+| `wifi reset` | dashboard Wi-Fi back to MX5-Dash with a new password (on the screen), home network off |
 | `wifi scan` | the networks the dashboard can see (checks the radio and antenna) |
 | `shift on\|off` | pixel shift against AMOLED burn-in |
 | `bright 0-255` | display brightness |

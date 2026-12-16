@@ -15,7 +15,10 @@ namespace dash {
 
 constexpr int kWifiSchema = 1;
 constexpr const char* kDefaultApSsid = "MX5-Dash";
+// What every dashboard had up to version 0.8.0, and what the settings start with. It is never
+// used: the firmware makes a password of its own first (newApPassword).
 constexpr const char* kDefaultApPassword = "mx5dashboard";
+constexpr size_t kNewApPasswordLength = 10;
 constexpr const char* kDefaultHostname = "mx5dash";
 constexpr size_t kMaxNetworks = 3;
 constexpr size_t kMinPagePassword = 8;
@@ -58,11 +61,17 @@ struct WifiNetwork {
 struct WifiConfig {
     std::string apSsid = kDefaultApSsid;
     std::string apPassword = kDefaultApPassword;
+    bool apPasswordNew = false;  // the dashboard made it and no phone has used it: the screen shows it
     ApMode apMode = ApMode::Always;
     uint16_t apMinutes = 10;
 
     bool staEnabled = false;
     std::vector<WifiNetwork> networks;  // the dashboard joins the strongest (wifi_join.h)
+
+    bool hasDefaultPassword() const { return apPassword == kDefaultApPassword; }
+    // Another password for the dashboard's own Wi-Fi, to show on the screen: letters and digits
+    // that cannot be taken for one another. `random` gives 32 random bits.
+    void newApPassword(uint32_t (*random)());
 
     // The network with this name on the list; nullptr when it is not.
     const WifiNetwork* network(const std::string& ssid) const;

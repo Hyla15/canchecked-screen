@@ -28,6 +28,13 @@ struct LogLine {
 };
 }  // namespace
 
+bool readFresh(int slot, uint32_t nowMs, float& value) {
+    if (slot < 0) return false;
+    const dash::ValueReading r = values.read(size_t(slot), nowMs, kStaleAfterMs);
+    value = r.value;
+    return r.state == dash::ValueState::Fresh;
+}
+
 void init(const DeviceConfig& initial) {
     sharedConfig = initial;
     configMutex = xSemaphoreCreateMutex();

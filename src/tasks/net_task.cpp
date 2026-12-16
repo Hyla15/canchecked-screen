@@ -7,6 +7,7 @@
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
+#include "app/short_starts.h"
 #include "clock/wallclock.h"
 #include "dashcore/ms_time.h"
 #include "net/wifi_manager.h"
@@ -31,6 +32,7 @@ void netTask(void*) {
         web::tick(now);
         app::flushPendingSaves(now);
         app::crashGuardTick(now);
+        app::shortStartsTick(now);
         ota::confirmIfPending(now, web::startedMs());
         online::loop(now);
         wallclock::loop(now, net::status().sta == net::StaState::Connected);

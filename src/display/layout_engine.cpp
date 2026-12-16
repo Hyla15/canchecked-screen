@@ -40,14 +40,6 @@ ValueWidget::Style styleFor(dash::WidgetKind kind, const Rect& r, const dash::Th
     return s;
 }
 
-// The reading of `slot` (-1: none) into `value`, when it is fresh.
-bool readFresh(int slot, uint32_t nowMs, float& value) {
-    if (slot < 0) return false;
-    const dash::ValueReading r = app::values.read(size_t(slot), nowMs, app::kStaleAfterMs);
-    value = r.value;
-    return r.state == dash::ValueState::Fresh;
-}
-
 // The colours (0xRRGGBB) that texts, alerts and the strip are drawn in.
 std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen) {
     const dash::Theme& t = screen.theme;
@@ -318,8 +310,8 @@ void LayoutEngine::updateShiftLights(uint32_t nowMs) {
 void LayoutEngine::updateBackground(uint32_t nowMs, bool waits) {
     if (!backdrop_.animated()) return;
     float rpm = 0, speed = 0;
-    const bool haveRpm = readFresh(moodRpmSlot_, nowMs, rpm);
-    const bool haveSpeed = readFresh(speedSlot_, nowMs, speed);
+    const bool haveRpm = app::readFresh(moodRpmSlot_, nowMs, rpm);
+    const bool haveSpeed = app::readFresh(speedSlot_, nowMs, speed);
     const bool still = waits || dash::backgroundStill(rt_->screen.stillWhileDriving, haveSpeed, speed, haveRpm, rpm);
     const dash::CarMood mood = dash::carMood(haveRpm, rpm, haveSpeed, speed, rpmSlot_ >= 0 && shiftLight_.flashing());
     const bool car = moodRpmSlot_ >= 0 || speedSlot_ >= 0;

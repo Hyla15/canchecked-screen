@@ -6,7 +6,6 @@
 #include <atomic>
 
 #include "app/app_state.h"
-#include "dashcore/crash_guard.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/rtc_count.h"
 
@@ -19,8 +18,20 @@ uint32_t crashes = 0;
 esp_reset_reason_t reason = ESP_RST_UNKNOWN;
 bool countCleared = false;
 
-dash::ResetCause causeOf(esp_reset_reason_t r) {
+const char* crashName(esp_reset_reason_t r) {
     switch (r) {
+        case ESP_RST_PANIC: return "a crash";
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT: return "the watchdog";
+        default: return "a reset";
+    }
+}
+
+}  // namespace
+
+dash::ResetCause resetCause() {
+    switch (esp_reset_reason()) {
         case ESP_RST_POWERON: return dash::ResetCause::PowerOn;
         case ESP_RST_SW: return dash::ResetCause::Software;
         case ESP_RST_PANIC:
@@ -35,21 +46,9 @@ dash::ResetCause causeOf(esp_reset_reason_t r) {
     }
 }
 
-const char* crashName(esp_reset_reason_t r) {
-    switch (r) {
-        case ESP_RST_PANIC: return "a crash";
-        case ESP_RST_INT_WDT:
-        case ESP_RST_TASK_WDT:
-        case ESP_RST_WDT: return "the watchdog";
-        default: return "a reset";
-    }
-}
-
-}  // namespace
-
 void beginSafeMode() {
     reason = esp_reset_reason();
-    crashes = dash::CrashGuard::countAfterReset(causeOf(reason), rtcCrashes.valid(), rtcCrashes.count);
+    crashes = dash::CrashGuard::countAfterReset(resetCause(), rtcCrashes.valid(), rtcCrashes.count);
     rtcCrashes.set(crashes);
     safe.store(dash::CrashGuard::safeMode(crashes));
     if (safe.load()) {

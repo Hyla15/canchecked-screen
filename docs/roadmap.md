@@ -297,8 +297,8 @@ Decided without the user, the most careful choice each time:
   puts the cursor in one by itself there, a tap on the text beside a field does nothing, and when
   the browser does it (Safari did, in the Dashboard Wi-Fi card while that was drawn again every few
   seconds) the field loses it again at once.
-- **The dashboard's own Wi-Fi needs no login:** its password is the lock. So no firmware is
-  installed over the web page while that is still the default one.
+- **The dashboard's own Wi-Fi needs no login:** its password is the lock, so every
+  dashboard has one of its own ([below](#the-dashboards-wi-fi-password-2026-12-17)).
 - **Another website** open on the phone can no longer read or change anything: only the
   dashboard's exact names are accepted, the live values need a key, and the WebSocket takes no
   commands.
@@ -338,8 +338,21 @@ Decided without the user, the most careful choice each time:
 - **Back to the previous firmware** by hand, on the Update tab. With the same two questions as an
   install, and the warning that an older version also lacks the newer locks on the page.
 
+## The dashboard's Wi-Fi password (2026-12-17)
+
+- **Every dashboard makes its own** at the first start: 10 letters and digits that cannot be taken for
+  one another. One that still had the shared default, or whose `wifi.json` cannot be read, gets one
+  too. The old default cannot be chosen any more, so nothing asks about it either.
+- **The screen shows it with a QR code** until a phone has connected with it, at every start again.
+  Not while the engine runs (the gauges go first), not for longer than 10 minutes (a still
+  picture burns into the screen), and a knob click takes it away. The access point stays on until then.
+- **Forgotten** (chosen 2026-12-16): the ignition on and off five times, each time on for less than 10 s,
+  and then left on. A countdown of 30 s, and a new password; never the old one, so it cannot be copied
+  unnoticed. Only starts after the power was off count. The ignition off, a running engine or the knob
+  stops it. A profile without an RPM cannot tell that the engine runs: there only the ignition stops it.
+
 ## Later
 
-- Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 (and 16 when no
-  buzzer is used; not 7, the touch interrupt, see [hardware.md](hardware.md)). A rotary encoder with push needs 3 pins, a 5-way switch 5; an I2C
+- Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16
+  (not 7, the touch interrupt, see [hardware.md](hardware.md)). A rotary encoder with push needs 3 pins, a 5-way switch 5; an I2C
   version shares the touch bus (GPIO47/48) and needs no extra pins.

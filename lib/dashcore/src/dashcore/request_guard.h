@@ -65,11 +65,10 @@ struct ApiRequest {
 
 enum class Verdict : uint8_t {
     Allow,
-    WrongHost,        // own Wi-Fi, but under another name than the dashboard's
-    WrongType,        // a change with a content type another website can send
-    Closed,           // other network: the page is not open there
-    NeedsLogin,       // other network: no key, or not the right one
-    DefaultPassword,  // no new firmware while anybody can know the Wi-Fi password
+    WrongHost,   // own Wi-Fi, but under another name than the dashboard's
+    WrongType,   // a change with a content type another website can send
+    Closed,      // other network: the page is not open there
+    NeedsLogin,  // other network: no key, or not the right one
 };
 
 Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi);

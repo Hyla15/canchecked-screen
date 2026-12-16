@@ -118,10 +118,6 @@ export async function mount(view, ctx) {
       parts.push(h('div', { class: 'banner banner-warn', style: { margin: '12px 0 0' } }, sta.problem,
         sta.waitsForPhones ? ' It tries again when no phone is on the dashboard\'s own Wi-Fi.' : sta.retryInS ? ` Next try in ${sta.retryInS} s.` : ''));
     }
-    if (st.ap.defaultPassword) {
-      parts.push(h('div', { class: 'banner banner-info', style: { margin: '12px 0 0' } },
-        'The dashboard Wi-Fi still has its default password. Anyone near the car who knows it can change the settings: set your own under Dashboard Wi-Fi below.'));
-    }
     replace(statusHost, ...parts);
   }
 
@@ -349,7 +345,7 @@ export async function mount(view, ctx) {
     replace(apForm,
       h('p', { class: 'small muted' }, 'The network the dashboard makes itself, for this page. Without internet.'),
       field('Network name', ssid),
-      field('New password', pw.el, '8 to 63 characters. Leave empty to keep the current one.'),
+      field('New password', pw.el, '8 to 63 characters. Leave empty to keep the current one. Forgotten? Switch the ignition on and off five times, each time on for a few seconds, and leave it on the sixth time: the screen then offers a new one.'),
       field('When is it on', segmented([
         { value: 'always', label: 'Always' }, { value: 'timeout', label: 'After start only' },
       ], f.apMode, (m) => { edit(); f.apMode = m; renderAp(); })),

@@ -3,6 +3,7 @@
 #include <unity.h>
 
 #include <cstring>
+#include <set>
 #include <string>
 
 #include <dashcore/wifi_config.h>
@@ -59,8 +60,8 @@ void test_round_trip() {
     TEST_ASSERT_TRUE(back.networks == cfg.networks);
 }
 
-// Firmware with room for one network must still read the file: it falls back to the default
-// Wi-Fi password when it does not.
+// Firmware with room for one network must still read the file: it starts with new settings when
+// it does not.
 void test_the_first_network_is_where_older_firmware_has_it() {
     const char* const old = R"({"schema":1,"sta":{"enabled":true,"ssid":"Home","password":"home-pass-1"}})";
     WifiConfig cfg;
@@ -302,8 +303,74 @@ void test_page_access_in_the_file() {
     }
 }
 
+// Random numbers for a test: a plain xorshift.
+uint32_t randomState = 1;
+uint32_t testRandom() {
+    randomState ^= randomState << 13;
+    randomState ^= randomState >> 17;
+    randomState ^= randomState << 5;
+    return randomState;
+}
+
+void test_a_password_of_its_own() {
+    std::set<char> seen;
+    std::set<std::string> passwords;
+    for (int i = 0; i < 500; ++i) {
+        WifiConfig cfg;
+        cfg.apSsid = "Dash";
+        TEST_ASSERT_TRUE(cfg.hasDefaultPassword());
+        cfg.newApPassword(testRandom);
+        TEST_ASSERT_FALSE(cfg.hasDefaultPassword());
+        TEST_ASSERT_TRUE(cfg.apPasswordNew);
+        TEST_ASSERT_EQUAL(int(kNewApPasswordLength), int(cfg.apPassword.size()));
+        TEST_ASSERT_EQUAL_STRING("", checkWifiConfig(cfg).c_str());
+        TEST_ASSERT_EQUAL_STRING("Dash", cfg.apSsid.c_str());  // nothing else changes
+        seen.insert(cfg.apPassword.begin(), cfg.apPassword.end());
+        passwords.insert(cfg.apPassword);
+    }
+    TEST_ASSERT_EQUAL(500, int(passwords.size()));
+    TEST_ASSERT_EQUAL(31, int(seen.size()));  // every letter and digit that is allowed, and no other
+    for (const char lookAlike : {'0', 'o', 'O', '1', 'l', 'I', 'i'}) TEST_ASSERT_EQUAL(0, int(seen.count(lookAlike)));
+}
+
+// The screen shows the password until a phone has used it, also after a restart.
+void test_a_new_password_is_remembered_as_new() {
+    WifiConfig cfg, back;
+    std::string err;
+    cfg.newApPassword(testRandom);
+    const auto again = [&] {
+        const std::string text = serializeWifiConfig(cfg);
+        TEST_ASSERT_TRUE_MESSAGE(parseWifiConfig(text.data(), text.size(), back, err), err.c_str());
+        TEST_ASSERT_EQUAL_STRING(cfg.apPassword.c_str(), back.apPassword.c_str());
+    };
+    again();
+    TEST_ASSERT_TRUE(back.apPasswordNew);
+    TEST_ASSERT_TRUE(apply(cfg, R"({"ap":{"mode":"timeout"}})", err));
+    TEST_ASSERT_TRUE(cfg.apPasswordNew);
+    TEST_ASSERT_TRUE(apply(cfg, R"({"ap":{"password":"my own password"}})", err));
+    TEST_ASSERT_FALSE(cfg.apPasswordNew);  // whoever chose it knows it
+    again();
+    TEST_ASSERT_FALSE(back.apPasswordNew);
+}
+
+void test_the_old_default_password_cannot_be_chosen() {
+    WifiConfig cfg;
+    cfg.apPassword = "my own password";
+    std::string err;
+    TEST_ASSERT_FALSE(apply(cfg, R"({"ap":{"password":"mx5dashboard"}})", err));
+    TEST_ASSERT_EQUAL_STRING("Every dashboard once had that password: choose another one.", err.c_str());
+    TEST_ASSERT_EQUAL_STRING("my own password", cfg.apPassword.c_str());
+    // A file that has it is read, with everything else in it.
+    const char* const old = R"({"ap":{"password":"mx5dashboard"},"sta":{"enabled":true,"ssid":"Home"}})";
+    TEST_ASSERT_TRUE(parseWifiConfig(old, strlen(old), cfg, err));
+    TEST_ASSERT_TRUE(cfg.hasDefaultPassword() && cfg.staEnabled);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_a_password_of_its_own);
+    RUN_TEST(test_a_new_password_is_remembered_as_new);
+    RUN_TEST(test_the_old_default_password_cannot_be_chosen);
     RUN_TEST(test_defaults_are_valid);
     RUN_TEST(test_round_trip);
     RUN_TEST(test_the_first_network_is_where_older_firmware_has_it);

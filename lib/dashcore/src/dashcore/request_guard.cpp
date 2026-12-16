@@ -69,9 +69,6 @@ Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi) {
         if (req.change && req.route == "/api/login") return Verdict::Allow;
         if (!sameSecret(req.key, wifi.page.key)) return Verdict::NeedsLogin;
     }
-    const bool installs = req.route == "/api/update" || req.route == "/api/update/install" ||
-                          req.route == "/api/update/previous";
-    if (req.change && installs && wifi.apPassword == kDefaultApPassword) return Verdict::DefaultPassword;
     return Verdict::Allow;
 }
 

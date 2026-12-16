@@ -100,7 +100,6 @@ feeding the rest of the 3V3 rail. Waveshare's product page: "SH1.0 RTC battery h
 - **Termination:** a CAN bus needs 120 Ω at both ends (≈ 60 Ω measured between CANH and CANL
   with power off). Many SN65HVD230 breakouts have a 120 Ω resistor fitted. Check how the
   ME442 side is terminated before adding or removing one.
-- Optional buzzer on **GPIO16**, through a transistor (do not drive a buzzer directly).
 
 ## Power in the car
 

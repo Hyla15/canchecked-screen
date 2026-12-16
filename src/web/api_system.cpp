@@ -30,7 +30,6 @@ void putWifiStatus(JsonObject o) {
     ap["ip"] = s.apIp;
     ap["clients"] = s.apClients;
     ap["offInS"] = s.apOffInS;
-    ap["defaultPassword"] = s.apDefaultPassword;
     JsonObject sta = o["sta"].to<JsonObject>();
     sta["enabled"] = s.staEnabled;
     sta["state"] = net::staStateName(s.sta);
@@ -95,7 +94,6 @@ esp_err_t getWifi(httpd_req_t* req) {
     ap["ssid"] = c.apSsid;
     ap["mode"] = dash::apModeName(c.apMode);
     ap["minutes"] = c.apMinutes;
-    ap["defaultPassword"] = c.apPassword == dash::kDefaultApPassword;
     JsonObject sta = set["sta"].to<JsonObject>();
     sta["enabled"] = c.staEnabled;
     JsonArray networks = sta["networks"].to<JsonArray>();

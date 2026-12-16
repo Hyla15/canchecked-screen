@@ -192,18 +192,6 @@ void test_the_wifi_settings_on_another_network() {
     VERDICT(Allow, withKey(put("/api/wifi/scan", false), "the key"), cfg);
 }
 
-void test_no_new_firmware_with_the_default_password() {
-    WifiConfig cfg = wifi(true);
-    cfg.apPassword = kDefaultApPassword;
-    for (const char* route : {"/api/update", "/api/update/install", "/api/update/previous"}) {
-        VERDICT(DefaultPassword, put(route, true), cfg);
-        VERDICT(DefaultPassword, withKey(put(route, false), "the key"), cfg);
-    }
-    VERDICT(Allow, get("/api/update", true), cfg);
-    VERDICT(Allow, put("/api/update/check", true), cfg);
-    VERDICT(Allow, put("/api/wifi", true), cfg);  // to set another one
-}
-
 void test_five_wrong_passwords_pause_for_a_minute() {
     for (const uint32_t start : {0u, 5000u, 0xFFFFFF00u}) {  // also across the wrap of millis()
         LoginLimit limit;
@@ -246,7 +234,6 @@ int main(int, char**) {
     RUN_TEST(test_another_network_needs_the_key);
     RUN_TEST(test_the_locks_need_more_on_another_network);
     RUN_TEST(test_the_wifi_settings_on_another_network);
-    RUN_TEST(test_no_new_firmware_with_the_default_password);
     RUN_TEST(test_five_wrong_passwords_pause_for_a_minute);
     RUN_TEST(test_a_right_password_starts_the_count_again);
     return UNITY_END();

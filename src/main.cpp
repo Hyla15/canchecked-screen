@@ -12,6 +12,7 @@
 #include "app/firmware_info.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
+#include "app/short_starts.h"
 #include "clock/wallclock.h"
 #include "config/device_config.h"
 #include "dashcore/ms_time.h"
@@ -97,6 +98,7 @@ void setup() {
     input::init();
     printBootReport(cfg, fsOk);
     app::beginSafeMode();
+    app::beginShortStarts();
     wallclock::begin(cfg);
     loadProfile(fsOk);
     ota::begin();

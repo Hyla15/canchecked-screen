@@ -288,11 +288,11 @@ test('CAN: without a catalog the IDs still show', async () => {
 const wifi = (settings = {}, status = {}) => ({
   json: {
     settings: {
-      ap: { ssid: 'MX5-Dash', mode: 'always', minutes: 10, defaultPassword: false }, sta: { enabled: false, networks: [] },
+      ap: { ssid: 'MX5-Dash', mode: 'always', minutes: 10 }, sta: { enabled: false, networks: [] },
       hostname: 'mx5dash', ...settings,
     },
     status: {
-      ap: { on: true, ssid: 'MX5-Dash', ip: '192.168.4.1', clients: 1, offInS: 0, defaultPassword: false },
+      ap: { on: true, ssid: 'MX5-Dash', ip: '192.168.4.1', clients: 1, offInS: 0 },
       sta: { enabled: false, state: 'off', ssid: '', ip: '', rssi: 0, problem: '', retryInS: 0, waitsForPhones: false }, hostname: 'mx5dash', ...status,
     },
   },
@@ -307,7 +307,6 @@ test('Network: the state of both networks', async () => {
   assert.equal(canRow('Dashboard Wi-Fi'), 'MX5-Dash (1 device on it)');
   assert.equal(canRow('Address'), 'http://192.168.4.1/  or  http://mx5dash.local/');
   assert.equal(canRow('Home network'), 'Not used');
-  assert.ok(view.textContent.includes('still has its default password'));
 
   const sta = (extra) => ({ enabled: true, ssid: 'Home', ip: '10.0.0.7', rssi: -60, problem: '', retryInS: 0, state: 'connected', ...extra });
   dash.answers['GET /api/wifi'] = wifi({}, { sta: sta(), ap: { on: true, ssid: 'A', ip: '192.168.4.1', clients: 0, offInS: 61 } });

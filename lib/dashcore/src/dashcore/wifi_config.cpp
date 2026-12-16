@@ -47,6 +47,18 @@ void readNetwork(JsonObjectConst o, std::vector<WifiNetwork>& out) {
 
 }  // namespace
 
+void WifiConfig::newApPassword(uint32_t (*random)()) {
+    static const char kLetters[] = "abcdefghjkmnpqrstuvwxyz23456789";  // not i, l, o, 0 and 1
+    constexpr uint32_t kCount = sizeof kLetters - 1;
+    static_assert(kCount == 31, "five random bits choose one, and 31 again");
+    apPassword.clear();
+    while (apPassword.size() < kNewApPasswordLength) {
+        const uint32_t i = random() & 31;
+        if (i < kCount) apPassword.push_back(kLetters[i]);
+    }
+    apPasswordNew = true;
+}
+
 const WifiNetwork* WifiConfig::network(const std::string& ssid) const {
     for (const WifiNetwork& n : networks) {
         if (n.ssid == ssid) return &n;
@@ -103,6 +115,7 @@ bool parseWifiConfig(const char* json, size_t len, WifiConfig& out, std::string&
     JsonObjectConst ap = root["ap"];
     readText(ap["ssid"], cfg.apSsid);
     readText(ap["password"], cfg.apPassword);
+    cfg.apPasswordNew = ap["passwordNew"] | false;
     readMode(ap["mode"], cfg.apMode);
     if (ap["minutes"].is<int>()) cfg.apMinutes = uint16_t(ap["minutes"].as<int>());
     JsonObjectConst sta = root["sta"];
@@ -116,8 +129,8 @@ bool parseWifiConfig(const char* json, size_t len, WifiConfig& out, std::string&
     readText(page["hash"], cfg.page.hash);
     cfg.page.rounds = page["rounds"] | 0u;
     readText(page["key"], cfg.page.key);
-    // Never open without its locks; and not a reason to refuse the file, which would bring the
-    // default Wi-Fi password back.
+    // Never open without its locks; and not a reason to refuse the file, which would start all of
+    // the Wi-Fi settings again.
     if (!cfg.page.hasPassword() || (cfg.staEnabled && cfg.hasOpenNetwork())) cfg.page.open = false;
     readText(root["hostname"], cfg.hostname);
 
@@ -136,6 +149,7 @@ std::string serializeWifiConfig(const WifiConfig& cfg) {
     JsonObject ap = doc["ap"].to<JsonObject>();
     ap["ssid"] = cfg.apSsid;
     ap["password"] = cfg.apPassword;
+    if (cfg.apPasswordNew) ap["passwordNew"] = true;
     ap["mode"] = apModeName(cfg.apMode);
     ap["minutes"] = cfg.apMinutes;
     JsonObject sta = doc["sta"].to<JsonObject>();
@@ -179,7 +193,14 @@ bool applyWifiChange(WifiConfig& cfg, const char* json, size_t len, SetPagePassw
     JsonObjectConst ap = doc["ap"];
     if (!ap.isNull()) {
         readText(ap["ssid"], next.apSsid);
-        readText(ap["password"], next.apPassword);
+        if (ap["password"].is<const char*>()) {
+            next.apPassword = ap["password"].as<const char*>();
+            next.apPasswordNew = false;
+            if (next.hasDefaultPassword()) {
+                err = "Every dashboard once had that password: choose another one.";
+                return false;
+            }
+        }
         if (!ap["mode"].isNull() && !readMode(ap["mode"], next.apMode)) {
             err = "Unknown access point mode.";
             return false;

@@ -33,7 +33,6 @@ struct Status {
     std::string apIp;
     uint8_t apClients = 0;
     uint32_t apOffInS = 0;  // timeout mode: seconds until the access point goes off (0 = never)
-    bool apDefaultPassword = false;
 
     bool staEnabled = false;
     StaState sta = StaState::Off;
@@ -75,8 +74,15 @@ bool change(const char* json, size_t len, std::string& err);
 // with the others.
 bool join(const std::string& ssid, std::string& err);
 
-// Back to the default access point; the home network is switched off.
+// All settings back to how they started, with a new password for the access point.
 bool resetToDefaults(std::string& err);
+
+// Another password for the access point, and nothing else: the net task makes it in a moment.
+void requestNewPassword();
+
+// Counts the passwords that the dashboard made for its access point, for the screen; 0 when there
+// is none to show: a phone has used it, or somebody chose one.
+uint32_t passwordToShow();
 
 void requestScan();
 // Networks found by the last scan, strongest first. `running` while scanning.

@@ -52,7 +52,7 @@ void printHelp() {
         "  panel <auto|co5300|sh8601>   display controller, auto = detect (reboots)\n"
         "  offset <x> <y> | auto        display RAM offset (reboots)\n"
         "  wifi                         Wi-Fi status, with the access point password\n"
-        "  wifi reset                   default access point (MX5-Dash), home network off\n"
+        "  wifi reset                   access point MX5-Dash with a new password, home network off\n"
         "  wifi scan                    list the networks the dashboard can see\n"
         "  reboot                       restart the dashboard\n"
         "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
@@ -573,7 +573,7 @@ bool cmdOffset(char* xText, char* yText) {
 bool cmdWifi(char* what, char*) {
     if (what && is(what, "reset")) {
         std::string err;
-        Serial.println(net::resetToDefaults(err) ? "Wi-Fi back to the default access point." : err.c_str());
+        Serial.println(net::resetToDefaults(err) ? "Wi-Fi back to MX5-Dash, with a new password: see the screen, or 'wifi'." : err.c_str());
     } else if (what && is(what, "scan")) {
         scanWifi();
     } else {
