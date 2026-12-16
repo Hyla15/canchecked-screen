@@ -59,6 +59,10 @@ void loop(uint32_t nowMs);
 Status status();
 dash::WifiConfig config();
 
+// Counts the changes of who may use the page on other networks (dash::PageAccess): what was
+// given out before the last one counts no more.
+uint32_t accessGeneration();
+
 // Checks and saves a change from the web interface (see dash::applyWifiChange). The net
 // task applies it within a moment.
 bool change(const char* json, size_t len, std::string& err);

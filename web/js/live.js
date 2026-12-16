@@ -13,8 +13,13 @@ export function reconnectDelay(attempt) {
 export const SILENCE_MS = 8000;
 
 export class LiveConnection {
-  constructor(url) {
+  // `getKey()`: the live key of the dashboard (GET /api/info), a promise. It goes as the first
+  // message; the dashboard sends nothing before it, so another website that opens this
+  // connection gets no values.
+  constructor(url, getKey) {
     this.url = url;
+    this.getKey = getKey;
+    this.paused = false;
     this.ws = null;
     this.state = 'connecting';
     this.attempt = 0;
@@ -48,12 +53,17 @@ export class LiveConnection {
     return () => this.stateListeners.delete(fn);
   }
 
-  send(obj) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(obj));
-      return true;
-    }
-    return false;
+  // No connection until resume(): the dashboard does not let this device in.
+  pause() {
+    this.paused = true;
+    clearTimeout(this.timer);
+    this.drop();
+    this.setState('paused');
+  }
+
+  resume() {
+    this.paused = false;
+    this.reconnectNow();
   }
 
   setState(s) {
@@ -64,6 +74,7 @@ export class LiveConnection {
 
   connect() {
     clearTimeout(this.timer);
+    if (this.paused) return;
     let ws;
     try {
       ws = new WebSocket(this.url);
@@ -77,6 +88,7 @@ export class LiveConnection {
       this.attempt = 0;
       this.lastAt = Date.now();
       this.setState('open');
+      this.sendKey(ws);
     };
     ws.onmessage = (e) => {
       let msg;
@@ -93,6 +105,16 @@ export class LiveConnection {
     ws.onerror = () => { try { ws.close(); } catch (e) { /* closing anyway */ } };
   }
 
+  async sendKey(ws) {
+    try {
+      const key = await this.getKey();
+      // Firmware from before the key has none, and sends its values anyway.
+      if (key && this.ws === ws) ws.send(JSON.stringify({ t: 'key', key }));
+    } catch (e) {
+      if (this.ws === ws) ws.close();  // no answer: try again with a new connection
+    }
+  }
+
   scheduleReconnect() {
     this.setState('reconnecting');
     clearTimeout(this.timer);
@@ -101,12 +123,14 @@ export class LiveConnection {
 
   reconnectNow() {
     this.attempt = 0;
-    if (this.ws) {
-      const old = this.ws;
-      this.ws = null;
-      try { old.close(); } catch (e) { /* ignore */ }
-    }
+    this.drop();
     this.connect();
+  }
+
+  drop() {
+    const old = this.ws;
+    this.ws = null;
+    try { if (old) old.close(); } catch (e) { /* ignore */ }
   }
 
   checkSilence() {

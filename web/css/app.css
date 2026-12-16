@@ -73,7 +73,7 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .banner-info { background: rgba(77, 163, 255, 0.1); border: 1px solid rgba(77, 163, 255, 0.4); color: #bfdcff; }
 .banner .row { margin-top: 8px; }
 
-main { max-width: 720px; margin: 0 auto; padding: 12px 16px; }
+main, .locked { max-width: 720px; margin: 0 auto; padding: 12px 16px; }
 
 /* Cards */
 .card {

@@ -67,6 +67,12 @@ export async function mount(view, ctx) {
   const deviceHost = h('details', { class: 'card' });
   replace(view, resultHost, onlineHost, installHost, deviceHost);
 
+  // The dashboard refuses new firmware while anybody can know its Wi-Fi password.
+  const defaultPassword = () => !!(info && info.wifi && info.wifi.ap && info.wifi.ap.defaultPassword);
+  const passwordFirst = () => h('div', { class: 'banner banner-warn', style: { margin: '12px 0 0' } },
+    'Choose your own password for the dashboard Wi-Fi first. With the default one, anybody near the car could install firmware.',
+    h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/network' }, 'Open Network')));
+
   async function refresh() {
     try {
       [state, info] = await Promise.all([api('GET', '/api/update'), api('GET', '/api/info')]);
@@ -135,7 +141,8 @@ export async function mount(view, ctx) {
       if (L.notes) {
         parts.push(h('details', { class: 'notes' }, h('summary', null, 'What is new'), notesView(L.notes)));
       }
-      parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
+      if (defaultPassword()) parts.push(passwordFirst());
+      else parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
       if (!o.internet) parts.push(h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'The dashboard lost its internet connection. Connect it again on the Network tab to install.'));
     } else if (!o.internet) {
       parts.push(h('p', { class: 'small muted' }, 'The dashboard has no internet now. To get updates from GitHub, connect it to a home network or a phone hotspot on the Network tab. It then looks for a new version by itself.'),
@@ -374,8 +381,12 @@ export async function mount(view, ctx) {
         const note = cmp > 0 ? 'newer than' : (cmp === 0 ? 'the same as' : 'older than');
         parts.push(h('div', { class: `banner ${cmp > 0 ? 'banner-ok' : 'banner-warn'}`, style: { margin: '12px 0 0' } },
           `Dashboard firmware ${c.id.version}, ${note} the running ${state.version}.`));
-        parts.push(h('div', { class: 'row end', style: { marginTop: '12px' } },
-          h('button', { class: 'primary', onclick: install }, 'Install')));
+        if (defaultPassword()) {
+          parts.push(passwordFirst());
+        } else {
+          parts.push(h('div', { class: 'row end', style: { marginTop: '12px' } },
+            h('button', { class: 'primary', onclick: install }, 'Install')));
+        }
       }
     }
     replace(installHost, h('div', { class: 'stack' }, parts));

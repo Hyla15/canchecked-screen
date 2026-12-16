@@ -1,15 +1,51 @@
 // JSON API of the dashboard (see docs/web-api.md).
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, lock = '') {
     super(message);
     this.status = status;
+    this.lock = lock;  // "login" or "closed": this device may not use the page (see onLocked)
   }
+}
+
+// On another network than the dashboard's own, every request needs the key that logging in
+// gives. It goes in a header, which a browser never sends by itself: a cookie would go along
+// with a request that another website starts. Kept on this device until a new password.
+const KEY = 'dash.key';
+let key = null;  // null: not read from the storage yet
+
+function keyHeader() {
+  if (key === null) {
+    try {
+      key = localStorage.getItem(KEY) || '';
+    } catch (e) {
+      key = '';  // storage blocked: logged in until the page is closed
+    }
+  }
+  return key ? { 'X-Dash-Key': key } : {};
+}
+
+export function setKey(value) {
+  key = value;
+  try {
+    localStorage.setItem(KEY, value);
+  } catch (e) {
+    // storage blocked
+  }
+}
+
+// `fn(lock)` is called when the dashboard refuses a request because this device has to log in
+// ("login") or because the page is closed on its network ("closed").
+let locked = () => {};
+export function onLocked(fn) {
+  locked = fn;
 }
 
 // The error for an answer that is none: `data` is the dashboard's JSON, which says why, or null.
 function refused(data, status) {
-  return new ApiError((data && data.error) || `The dashboard answered ${status}.`, status);
+  const lock = (data && data.lock) || '';
+  if (lock) locked(lock);
+  return new ApiError((data && data.error) || `The dashboard answered ${status}.`, status, lock);
 }
 
 // fetch(), with an error that says what to check when there is no answer.
@@ -34,7 +70,7 @@ async function jsonOf(res) {
 // application/json, also without a body: the dashboard refuses changes of any other type,
 // the kind another website could send through this browser (docs/web-api.md, Security).
 export function requestInit(method, body, signal) {
-  const init = { method, signal, cache: 'no-store', headers: {} };
+  const init = { method, signal, cache: 'no-store', headers: keyHeader() };
   if (method !== 'GET' && method !== 'HEAD') init.headers['Content-Type'] = 'application/json';
   if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body);
   return init;
@@ -62,6 +98,7 @@ export function upload(path, file, onProgress, { method = 'POST' } = {}) {
     const xhr = new XMLHttpRequest();
     xhr.open(method, path);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    for (const [name, value] of Object.entries(keyHeader())) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
     xhr.onload = () => {
       let data = null;
@@ -81,7 +118,7 @@ export async function download(path, { as = 'bytes', timeout = 20000 } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   try {
-    const res = await reach(path, { cache: 'no-store', signal: ctrl.signal });
+    const res = await reach(path, requestInit('GET', undefined, ctrl.signal));
     if (!res.ok) throw refused(await jsonOf(res), res.status);
     return as === 'text' ? await res.text() : new Uint8Array(await res.arrayBuffer());
   } finally {

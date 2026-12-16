@@ -2,6 +2,8 @@
 
 #include <cstddef>
 
+#include "ms_time.h"
+
 namespace dash {
 namespace {
 
@@ -17,26 +19,6 @@ std::string trimLower(const std::string& s) {
     return out;
 }
 
-bool isIpv4(const std::string& s) {
-    int parts = 0;
-    size_t i = 0;
-    while (i <= s.size()) {
-        size_t digits = 0;
-        unsigned value = 0;
-        while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
-            value = value * 10 + unsigned(s[i] - '0');
-            if (++digits > 3) return false;
-            ++i;
-        }
-        if (digits == 0 || value > 255) return false;
-        ++parts;
-        if (i == s.size()) break;
-        if (s[i] != '.') return false;
-        ++i;
-    }
-    return parts == 4;
-}
-
 }  // namespace
 
 bool isApiContentType(const std::string& contentType) {
@@ -48,16 +30,60 @@ bool isApiContentType(const std::string& contentType) {
 bool isOwnHost(const std::string& hostHeader, const std::string& hostname) {
     std::string host = trimLower(hostHeader);
     if (host.empty()) return true;
-    if (host[0] == '[') return host.find(']') != std::string::npos;  // IPv6 address
-    const size_t colon = host.rfind(':');
+    const size_t colon = host.find(':');
     if (colon != std::string::npos) host.resize(colon);
     if (!host.empty() && host.back() == '.') host.pop_back();  // "mx5dash.local."
-    if (host.empty()) return false;
-    if (isIpv4(host)) return true;
+    if (host == "192.168.4.1") return true;
     const std::string name = trimLower(hostname);
-    if (name.empty()) return false;
-    return host == name || (host.size() > name.size() + 1 && host.compare(0, name.size(), name) == 0 &&
-                            host[name.size()] == '.');
+    return !name.empty() && (host == name || host == name + ".local");
+}
+
+bool onOwnWifi(uint32_t local, uint32_t peer) {
+    return local == kOwnWifiAddress && (peer & kOwnWifiMask) == (kOwnWifiAddress & kOwnWifiMask);
+}
+
+bool overlapsOwnWifi(uint32_t address, uint32_t mask) {
+    const uint32_t both = mask & kOwnWifiMask;
+    return address != 0 && (address & both) == (kOwnWifiAddress & both);
+}
+
+bool sameSecret(const std::string& given, const std::string& expected) {
+    if (expected.empty() || given.size() != expected.size()) return false;
+    unsigned char differs = 0;
+    for (size_t i = 0; i < expected.size(); ++i) {
+        differs = static_cast<unsigned char>(differs | (given[i] ^ expected[i]));
+    }
+    return differs == 0;
+}
+
+Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi) {
+    if (req.ownWifi) {
+        if (!isOwnHost(req.host, wifi.hostname)) return Verdict::WrongHost;
+    } else if (!wifi.page.open) {
+        return Verdict::Closed;
+    }
+    if (req.change && !isApiContentType(req.contentType)) return Verdict::WrongType;
+    if (!req.ownWifi) {
+        if (req.change && req.route == "/api/login") return Verdict::Allow;
+        if (!sameSecret(req.key, wifi.page.key)) return Verdict::NeedsLogin;
+        if (req.change && req.route == "/api/wifi") return Verdict::OwnWifiOnly;
+    }
+    const bool installs = req.route == "/api/update" || req.route == "/api/update/install";
+    if (req.change && installs && wifi.apPassword == kDefaultApPassword) return Verdict::DefaultPassword;
+    return Verdict::Allow;
+}
+
+uint32_t LoginLimit::waitMs(uint32_t nowMs) {
+    if (wrong_ < kTries) return 0;
+    const uint32_t age = msAge(nowMs, lastMs_);
+    if (age < kPauseMs) return kPauseMs - age;
+    wrong_ = 0;
+    return 0;
+}
+
+void LoginLimit::wrong(uint32_t nowMs) {
+    ++wrong_;
+    lastMs_ = nowMs;
 }
 
 }  // namespace dash

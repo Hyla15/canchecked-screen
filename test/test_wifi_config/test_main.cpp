@@ -2,6 +2,7 @@
 
 #include <unity.h>
 
+#include <cstring>
 #include <string>
 
 #include <dashcore/wifi_config.h>
@@ -13,8 +14,19 @@ void tearDown() {}
 
 namespace {
 
+// What the firmware does with PBKDF2 and random numbers (src/net/page_password.cpp).
+int passwordsMade = 0;
+bool fakePassword(const std::string& password, PageAccess& out) {
+    if (password == "cannot save") return false;
+    out.salt = "5a17";
+    out.hash = "hash of " + password;
+    out.rounds = 7;
+    out.key = "key " + std::to_string(++passwordsMade);
+    return true;
+}
+
 bool apply(WifiConfig& cfg, const std::string& json, std::string& err) {
-    return applyWifiChange(cfg, json.data(), json.size(), err);
+    return applyWifiChange(cfg, json.data(), json.size(), fakePassword, err);
 }
 
 }  // namespace
@@ -173,6 +185,73 @@ void test_changes_that_are_refused() {
     }
 }
 
+void test_page_on_other_networks_needs_a_password() {
+    WifiConfig cfg;
+    std::string err;
+    TEST_ASSERT_FALSE(cfg.page.open);
+    TEST_ASSERT_FALSE(apply(cfg, R"({"page":{"open":true}})", err));
+    TEST_ASSERT_EQUAL_STRING("Choose a password for the page before you open it on another network.", err.c_str());
+    for (const char* password : {"1234567", "12345678901234567890123456789012345678901234567890123456789012345"}) {
+        const std::string json = std::string(R"({"page":{"open":true,"password":")") + password + "\"}}";
+        TEST_ASSERT_FALSE(apply(cfg, json, err));
+        TEST_ASSERT_EQUAL_STRING("The password for the page must be 8 to 64 characters.", err.c_str());
+    }
+    TEST_ASSERT_FALSE(apply(cfg, R"({"page":{"open":true,"password":"cannot save"}})", err));
+    TEST_ASSERT_EQUAL_STRING("The password could not be saved.", err.c_str());
+    TEST_ASSERT_FALSE(cfg.page.open);
+
+    TEST_ASSERT_TRUE_MESSAGE(apply(cfg, R"({"page":{"open":true,"password":"garage door"}})", err), err.c_str());
+    TEST_ASSERT_TRUE(cfg.page.open);
+    const std::string key = cfg.page.key;
+    // Off and on again: the same password, and who logged in stays logged in.
+    TEST_ASSERT_TRUE(apply(cfg, R"({"page":{"open":false}})", err));
+    TEST_ASSERT_TRUE(apply(cfg, R"({"page":{"open":true,"password":""}})", err));
+    TEST_ASSERT_EQUAL_STRING(key.c_str(), cfg.page.key.c_str());
+    // A new password: another key, so everybody has to log in again.
+    TEST_ASSERT_TRUE(apply(cfg, R"({"page":{"password":"another one"}})", err));
+    TEST_ASSERT_TRUE(cfg.page.open);
+    TEST_ASSERT_TRUE(key != cfg.page.key);
+}
+
+void test_page_stays_closed_on_a_network_without_password() {
+    const std::string refused = "The page cannot be open on a network without a Wi-Fi password: anybody can join it.";
+    WifiConfig cfg;
+    std::string err;
+    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"enabled":true,"ssid":"Open cafe"}})", err));
+    TEST_ASSERT_FALSE(apply(cfg, R"({"page":{"open":true,"password":"garage door"}})", err));
+    TEST_ASSERT_EQUAL_STRING(refused.c_str(), err.c_str());
+    TEST_ASSERT_TRUE(apply(cfg, R"({"sta":{"ssid":"Home","password":"home-pass-1"},"page":{"open":true,"password":"garage door"}})", err));
+    TEST_ASSERT_FALSE(apply(cfg, R"({"sta":{"ssid":"Open cafe"}})", err));
+    TEST_ASSERT_EQUAL_STRING(refused.c_str(), err.c_str());
+    TEST_ASSERT_EQUAL_STRING("Home", cfg.staSsid.c_str());
+}
+
+void test_page_access_in_the_file() {
+    WifiConfig cfg;
+    std::string err;
+    TEST_ASSERT_TRUE(apply(cfg, R"({"page":{"open":true,"password":"garage door"}})", err));
+    const std::string text = serializeWifiConfig(cfg);
+    WifiConfig back;
+    TEST_ASSERT_TRUE_MESSAGE(parseWifiConfig(text.data(), text.size(), back, err), err.c_str());
+    TEST_ASSERT_TRUE(back.page == cfg.page);
+    TEST_ASSERT_TRUE(back.page != WifiConfig{}.page);
+
+    // A file of older firmware has none of it, and a damaged one never opens the page or
+    // brings the default Wi-Fi password back.
+    const char* const closed[] = {
+        R"({"ap":{"password":"my own password"}})",
+        R"({"ap":{"password":"my own password"},"page":{"open":true}})",
+        R"({"ap":{"password":"my own password"},"page":{"open":true,"salt":"aa","hash":"bb","rounds":5}})",
+        R"({"ap":{"password":"my own password"},"page":{"open":true,"salt":"aa","key":"bb","rounds":5}})",
+        R"({"ap":{"password":"my own password"},"sta":{"enabled":true,"ssid":"Open cafe"},"page":{"open":true,"salt":"aa","hash":"bb","key":"cc","rounds":5}})",
+    };
+    for (const char* json : closed) {
+        TEST_ASSERT_TRUE_MESSAGE(parseWifiConfig(json, strlen(json), back, err), json);
+        TEST_ASSERT_FALSE_MESSAGE(back.page.open, json);
+        TEST_ASSERT_EQUAL_STRING("my own password", back.apPassword.c_str());
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_defaults_are_valid);
@@ -183,5 +262,8 @@ int main(int, char**) {
     RUN_TEST(test_every_rule_has_its_message);
     RUN_TEST(test_files_that_are_no_settings);
     RUN_TEST(test_changes_that_are_refused);
+    RUN_TEST(test_page_on_other_networks_needs_a_password);
+    RUN_TEST(test_page_stays_closed_on_a_network_without_password);
+    RUN_TEST(test_page_access_in_the_file);
     return UNITY_END();
 }

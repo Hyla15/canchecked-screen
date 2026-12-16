@@ -1,0 +1,47 @@
+// What shows instead of the page when the dashboard keeps it locked: this device is not on the
+// dashboard's own Wi-Fi. Either the password for the page is asked, or it is closed here.
+
+import { api, setKey } from '../api.js';
+import { field, h, passwordInput } from '../ui.js';
+
+const OWN_WIFI = 'On the dashboard\'s own Wi-Fi the page opens without a password.';
+
+// `lock`: "login" or "closed" (ApiError.lock). `onOpen` is called once the page may be used, or
+// is worth another try.
+export function lockCard(lock, onOpen) {
+  if (lock === 'closed') {
+    return h('section', { class: 'card stack' },
+      h('h2', null, 'The page is closed on this network'),
+      h('p', null, 'Anybody on this network could change the dashboard, so the page only opens here after you allow it.'),
+      h('p', { class: 'muted' }, 'Connect this device to the dashboard\'s own Wi-Fi, open http://192.168.4.1/ and turn on "Open the page from this network too" on the Network tab.'),
+      h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: onOpen }, 'Try again')));
+  }
+  const pw = passwordInput({ autocomplete: 'current-password', maxLength: 64, onkeydown: (e) => { if (e.key === 'Enter') submit(); } });
+  const message = h('p', { class: 'small', role: 'alert', style: { color: 'var(--danger)' }, hidden: true });
+  const button = h('button', { class: 'primary', onclick: submit }, 'Log in');
+
+  async function submit() {
+    if (button.disabled) return;
+    button.disabled = true;
+    message.hidden = true;
+    try {
+      const { key } = await api('POST', '/api/login', { password: pw.input.value });
+      if (key) setKey(key);
+      onOpen();
+    } catch (e) {
+      message.textContent = e.message;
+      message.hidden = false;
+      pw.input.focus();
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  return h('section', { class: 'card stack' },
+    h('h2', null, 'Log in'),
+    h('p', { class: 'muted' }, 'This device is not on the dashboard\'s own Wi-Fi. Enter the password you chose for the page on the Network tab; this device is remembered.'),
+    field('Password for the page', pw.el),
+    message,
+    h('div', { class: 'row end' }, button),
+    h('p', { class: 'small muted' }, OWN_WIFI));
+}

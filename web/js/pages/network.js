@@ -48,7 +48,9 @@ export async function mount(view, ctx) {
 
   function resetForm() {
     const s = data.settings;
+    const page = s.page || {};
     form = {
+      pageOpen: !!page.open, pagePassword: '',
       apSsid: s.ap.ssid, apPassword: '', apMode: s.ap.mode, apMinutes: s.ap.minutes,
       staEnabled: s.sta.enabled, staSsid: s.sta.ssid, staPassword: '', hostname: s.hostname,
     };
@@ -75,6 +77,7 @@ export async function mount(view, ctx) {
     ];
     if (st.ap.on && st.ap.offInS > 0) rows.push(['Turns off in', `${Math.ceil(st.ap.offInS / 60)} min (if nobody is connected)`]);
     rows.push(['Home network', sta.enabled ? `${STA_TEXT[sta.state] || sta.state}${sta.ssid ? `: ${sta.ssid}` : ''}` : STA_TEXT.off]);
+    if (sta.enabled) rows.push(['This page there', (data.settings.page || {}).open ? 'Open, with its password' : 'Closed']);
     if (sta.state === 'connected') {
       rows.push(['Address there', `http://${sta.ip}/`]);
       rows.push(['Signal', `${signal(sta.rssi)} (${sta.rssi} dBm)`]);
@@ -86,9 +89,17 @@ export async function mount(view, ctx) {
     }
     if (st.ap.defaultPassword) {
       parts.push(h('div', { class: 'banner banner-info', style: { margin: '12px 0 0' } },
-        'The dashboard Wi-Fi still has its default password. Anyone near the car who knows it can change the settings: set your own under Dashboard Wi-Fi below.'));
+        'The dashboard Wi-Fi still has its default password. Anyone near the car who knows it can change the settings: set your own ',
+        data.ownWifi === false ? 'on that Wi-Fi.' : 'under Dashboard Wi-Fi below.'));
     }
     replace(statusHost, ...parts);
+  }
+
+  // The settings hold the locks, so the dashboard only takes them from its own Wi-Fi.
+  function elsewhere(title) {
+    if (data.ownWifi !== false) return null;
+    return [h('h2', null, title), h('p', { class: 'small muted' },
+      `To change this, connect to the dashboard's own Wi-Fi (${data.settings.ap.ssid}) and open http://${data.status.ap.ip}/.`)];
   }
 
   async function startScan() {
@@ -108,14 +119,40 @@ export async function mount(view, ctx) {
     renderHome();
   }
 
+  // Whether this page also opens on the home network or hotspot.
+  function pageAccess(f) {
+    const saved = data.settings.page || {};
+    const sameNetwork = f.staSsid === data.settings.sta.ssid && data.settings.sta.hasPassword;
+    const secured = !!f.staPassword || sameNetwork;
+    const pw = passwordInput({ value: f.pagePassword, maxLength: 64, placeholder: saved.hasPassword ? 'Unchanged (saved)' : 'At least 8 characters',
+      oninput: () => { edit(); f.pagePassword = pw.input.value; } });
+    const toggle = switchRow('Open the page from this network too', f.pageOpen, (on) => { edit(); f.pageOpen = on; renderHome(); },
+      secured || f.pageOpen ? 'With a password of its own, asked once per device. Off: the page only opens on the dashboard\'s own Wi-Fi.'
+        : 'Only on a network with a Wi-Fi password: anybody can join one without.');
+    toggle.querySelector('input').disabled = !secured && !f.pageOpen;
+    if (!f.pageOpen) return [toggle];
+    return [toggle, field('Password for the page', pw.el, 'Not your Wi-Fi password. A new one logs every device out. Only use this on a network you trust: the page has no encryption of its own.')];
+  }
+
   function renderHome() {
+    const note = elsewhere('Home network or hotspot');
+    if (note) {
+      replace(homeHost, note);
+      return;
+    }
     const f = form;
     const hasPassword = data.settings.sta.hasPassword && f.staSsid === data.settings.sta.ssid;
     const ssid = h('input', { type: 'text', value: f.staSsid, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, maxLength: 32,
       oninput: () => { edit(); f.staSsid = ssid.value; } });
     const pw = passwordInput({ value: f.staPassword, maxLength: 64,
       placeholder: hasPassword ? 'Unchanged (saved)' : 'Empty for an open network',
-      oninput: () => { edit(); f.staPassword = pw.input.value; } });
+      oninput: () => {
+        edit();
+        const had = !!f.staPassword;
+        f.staPassword = pw.input.value;
+        if (had !== !!f.staPassword) replace(accessHost, pageAccess(f));  // only with a Wi-Fi password
+      } });
+    const accessHost = h('div', { class: 'stack' }, pageAccess(f));
 
     const scanList = h('div');
     if (scan) {
@@ -141,7 +178,8 @@ export async function mount(view, ctx) {
         h('div', { class: 'row' }, h('button', { class: 'small', disabled: scan && scan.running, onclick: startScan }, scan && scan.running ? 'Searching…' : 'Search for networks')),
         scanList,
         field('Password', pw.el),
-        h('p', { class: 'small muted' }, 'The dashboard uses the same radio channel as that network, so its own Wi-Fi may hop to another channel. Phones reconnect by themselves.'));
+        h('p', { class: 'small muted' }, 'The dashboard uses the same radio channel as that network, so its own Wi-Fi may hop to another channel. Phones reconnect by themselves.'),
+        accessHost);
     }
     body.push(h('div', { class: 'row end', style: { marginTop: '12px' } },
       h('button', { onclick: reset }, 'Reset'),
@@ -159,11 +197,19 @@ export async function mount(view, ctx) {
       }
       patch.sta.ssid = f.staSsid;
       if (f.staPassword) patch.sta.password = f.staPassword;
+      if (f.pageOpen && !f.pagePassword && !(data.settings.page || {}).hasPassword) {
+        toast('Choose a password for the page.', 'bad');
+        return;
+      }
+      patch.page = { open: f.pageOpen };
+      if (f.pageOpen && f.pagePassword) patch.page.password = f.pagePassword;
     }
     await put(patch, f.staEnabled ? 'Saved. The dashboard connects to that network now.' : 'Saved. The home network is no longer used.');
   }
 
   function renderAp() {
+    apHost.hidden = data.ownWifi === false;  // the other card says where
+    if (apHost.hidden) return;
     const f = form;
     const ssid = h('input', { type: 'text', value: f.apSsid, maxLength: 32, autocapitalize: 'off', spellcheck: false,
       oninput: () => { edit(); f.apSsid = ssid.value; } });

@@ -1,28 +1,96 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 
-// Which requests that change something the web API accepts (POST, PUT, DELETE). The page is
-// open to every device on the dashboard Wi-Fi (its password is the lock), but it must not
-// be usable from another website that the phone has open:
+#include "wifi_config.h"
+
+// Which requests the web API answers (docs/web-api.md, Security). Who is asking decides:
 //
-//  - Cross-site request forgery: a site can make the browser send a form or a "simple" fetch
-//    to http://192.168.4.1/ without asking. Such a request can only carry the content type
-//    of a form (application/x-www-form-urlencoded, multipart/form-data, text/plain) or none.
-//    The API therefore requires application/json or application/octet-stream: a browser
-//    sends those cross-site only after a CORS preflight, which the dashboard never allows.
-//  - DNS rebinding: a site points its own name at the dashboard's address, so its requests
-//    count as same-origin. The Host header then still names that site, so only the
-//    dashboard's own names and plain IP addresses are accepted.
+//  - On the dashboard's own Wi-Fi the Wi-Fi password is the lock. What is left to stop is
+//    another website that the phone has open:
+//     - Cross-site request forgery: a site can make the browser send a form or a "simple"
+//       fetch to http://192.168.4.1/ without asking. Such a request can only carry the content
+//       type of a form (application/x-www-form-urlencoded, multipart/form-data, text/plain) or
+//       none. A change therefore needs application/json or application/octet-stream: a browser
+//       sends those cross-site only after a CORS preflight, which the dashboard never allows.
+//     - DNS rebinding: a site points its own name at the dashboard's address, so its requests
+//       count as same-origin. The Host header then still names that site, so only the
+//       dashboard's own address and names are accepted, also to read.
+//  - On a home network or hotspot everybody on it can ask. The page is closed there until it is
+//    opened with a password of its own; after that every request needs the key that logging in
+//    gives, in a header. A browser never adds that header by itself, so it stops other websites
+//    too, and the names a router gives the dashboard (mx5dash.fritz.box) can work.
 namespace dash {
+
+// The dashboard's own network: 192.168.4.1 with leases in the same 192.168.4.x.
+constexpr uint32_t kOwnWifiAddress = 0xC0A80401u;
+constexpr uint32_t kOwnWifiMask = 0xFFFFFF00u;
+
+// IPv4 addresses as numbers, 192.168.4.1 = 0xC0A80401; 0 for what is not IPv4.
+//
+// True when a connection came in over the dashboard's own Wi-Fi: `local` is the dashboard's side
+// of it, `peer` the other. Both count: the network code also accepts a packet for 192.168.4.1
+// that comes in from the home network.
+bool onOwnWifi(uint32_t local, uint32_t peer);
+
+// True when a network that gave the dashboard `address` with `mask` shares addresses with its
+// own Wi-Fi: its devices could pass for phones on the own Wi-Fi, so the dashboard must not stay
+// on it.
+bool overlapsOwnWifi(uint32_t address, uint32_t mask);
 
 // True for application/json and application/octet-stream (parameters such as
 // "; charset=utf-8" allowed, case ignored).
 bool isApiContentType(const std::string& contentType);
 
-// True when the Host header (with or without port) names the dashboard: an IP address,
-// `hostname`, `hostname.local`, or `hostname.<anything>` (the name a home router's DNS
-// gives it, such as mx5dash.fritz.box). An empty header (HTTP/1.0) is accepted too.
+// True when the Host header (with or without port) names the dashboard on its own Wi-Fi:
+// 192.168.4.1, `hostname` or `hostname.local`. An empty header (HTTP/1.0) is accepted too: a
+// browser always sends one.
 bool isOwnHost(const std::string& hostHeader, const std::string& hostname);
+
+// Compares two secrets in a time that does not tell how much of them is the same. False when
+// `expected` is empty.
+bool sameSecret(const std::string& given, const std::string& expected);
+
+// A request for the API.
+struct ApiRequest {
+    bool ownWifi = false;      // onOwnWifi()
+    bool change = false;       // anything but a GET
+    std::string route;         // the path as the server knows it, without a query: "/api/wifi"
+    std::string host;          // headers; "" when left out
+    std::string contentType;
+    std::string key;           // X-Dash-Key
+};
+
+enum class Verdict : uint8_t {
+    Allow,
+    WrongHost,        // own Wi-Fi, but under another name than the dashboard's
+    WrongType,        // a change with a content type another website can send
+    Closed,           // other network: the page is not open there
+    NeedsLogin,       // other network: no key, or not the right one
+    OwnWifiOnly,      // the Wi-Fi settings hold the locks: only from the own Wi-Fi
+    DefaultPassword,  // no new firmware while anybody can know the Wi-Fi password
+};
+
+Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi);
+
+// Slows down guessing the page's password: after five wrong ones in a row every try is refused
+// for a minute, also a right one. Only for other networks, so nobody can lock out the
+// dashboard's own Wi-Fi.
+class LoginLimit {
+public:
+    static constexpr uint32_t kTries = 5;
+    static constexpr uint32_t kPauseMs = 60000;
+
+    // How long until the next try is looked at, 0: now.
+    uint32_t waitMs(uint32_t nowMs);
+    void wrong(uint32_t nowMs);
+    void right() { wrong_ = 0; }
+
+private:
+    uint32_t wrong_ = 0;
+    uint32_t lastMs_ = 0;  // of the last wrong one
+};
 
 }  // namespace dash

@@ -11,7 +11,9 @@
 #include "app/firmware_info.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
+#include "dashcore/request_guard.h"
 #include "http.h"
+#include "net/page_password.h"
 #include "net/wifi_manager.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
@@ -79,6 +81,7 @@ esp_err_t getInfo(httpd_req_t* req) {
     dev["fsUsed"] = LittleFS.usedBytes();
     dev["fsTotal"] = LittleFS.totalBytes();
     doc["demo"] = app::requests.demo.load();
+    doc["live"] = liveKey();
     putWifiStatus(doc["wifi"].to<JsonObject>());
     return sendJson(req, doc);
 }
@@ -96,7 +99,11 @@ esp_err_t getWifi(httpd_req_t* req) {
     sta["enabled"] = c.staEnabled;
     sta["ssid"] = c.staSsid;
     sta["hasPassword"] = !c.staPassword.empty();
+    JsonObject page = set["page"].to<JsonObject>();
+    page["open"] = c.page.open;
+    page["hasPassword"] = c.page.hasPassword();
     set["hostname"] = c.hostname;
+    doc["ownWifi"] = onOwnWifi(req);  // the only place these can be changed
     putWifiStatus(doc["status"].to<JsonObject>());
     return sendJson(req, doc);
 }
@@ -107,6 +114,31 @@ esp_err_t putWifi(httpd_req_t* req) {
     std::string err;
     if (!net::change(body.data(), body.size(), err)) return sendError(req, "400 Bad Request", err);
     return sendOk(req);
+}
+
+// POST /api/login {"password":"..."}: the key for a device on another network than the
+// dashboard's own. On the own Wi-Fi nobody needs one, and nothing is checked or counted.
+esp_err_t postLogin(httpd_req_t* req) {
+    static dash::LoginLimit limit;  // server task only
+    if (onOwnWifi(req)) return sendOk(req);
+    JsonDocument body;
+    if (!readJson(req, body, 512)) return ESP_OK;
+    const uint32_t wait = limit.waitMs(millis());
+    if (wait > 0) {
+        return sendError(req, "429 Too Many Requests",
+                         "Too many wrong passwords. Try again in " + std::to_string((wait + 999) / 1000) + " s.");
+    }
+    const dash::PageAccess page = net::config().page;
+    if (!net::isPagePassword(body["password"] | "", page)) {
+        limit.wrong(millis());
+        app::logf("[web] wrong password for the page");
+        return sendError(req, "403 Forbidden", "That is not the password.");
+    }
+    limit.right();
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["key"] = page.key;
+    return sendJson(req, doc);
 }
 
 esp_err_t postScan(httpd_req_t* req) {
@@ -214,6 +246,7 @@ esp_err_t postRestart(httpd_req_t* req) {
 
 void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/info", HTTP_GET, getInfo);
+    route(s, "/api/login", HTTP_POST, postLogin);
     route(s, "/api/wifi", HTTP_GET, getWifi);
     route(s, "/api/wifi", HTTP_PUT, putWifi);
     route(s, "/api/wifi/scan", HTTP_POST, postScan);

@@ -12,6 +12,8 @@
 #include "app/app_state.h"
 #include "app/lock.h"
 #include "dashcore/ms_time.h"
+#include "dashcore/request_guard.h"
+#include "page_password.h"
 #include "storage/fs_util.h"
 
 namespace net {
@@ -49,6 +51,7 @@ uint32_t lastStatusMs = 0;
 
 // Set by the Wi-Fi event callback (Arduino event task).
 std::atomic<bool> changed{false};
+std::atomic<uint32_t> accessChanges{0};
 std::atomic<bool> scanRequested{false};
 std::atomic<bool> evGotIp{false};
 std::atomic<bool> evDisconnected{false};
@@ -60,6 +63,11 @@ struct Lock : app::Lock {
 };
 
 IPAddress apIp() { return IPAddress(kApIp[0], kApIp[1], kApIp[2], kApIp[3]); }
+
+// As dashcore/request_guard.h counts: 192.168.4.1 = 0xC0A80401.
+uint32_t asNumber(const IPAddress& a) {
+    return uint32_t(a[0]) << 24 | uint32_t(a[1]) << 16 | uint32_t(a[2]) << 8 | a[3];
+}
 
 // A failed login: a wrong password, but just as well a weak signal or a busy router.
 bool loginFailed(int reason) {
@@ -176,11 +184,16 @@ void apply(const dash::WifiConfig& next, uint32_t now, bool first) {
     const bool staChanged = first || next.staEnabled != applied.staEnabled ||
                             next.staSsid != applied.staSsid || next.staPassword != applied.staPassword;
     const bool keepAp = first || apOn;  // a timed-out access point stays off until restart
+    const bool nameChanged = !first && next.hostname != applied.hostname;
     applied = next;
 
     if (staChanged) stopSta();
     setMode(keepAp, applied.staEnabled);
     if (keepAp && (apChanged || !apOn)) startAp(applied);
+    if (mdnsOn && nameChanged) {  // the page only answers to the new name (dash::isOwnHost)
+        MDNS.end();
+        mdnsOn = false;
+    }
     if (!mdnsOn) {
         mdnsOn = MDNS.begin(applied.hostname.c_str());
         if (mdnsOn) MDNS.addService("http", "tcp", 80);
@@ -189,18 +202,30 @@ void apply(const dash::WifiConfig& next, uint32_t now, bool first) {
 }
 
 // The network was not joined: say why, and try again later.
-void joinFailed(uint32_t now, int reason) {
+void joinFailed(uint32_t now, const std::string& problem) {
     ++staFailures;
-    staLoginFailures = loginFailed(reason) ? uint8_t(staLoginFailures + 1) : 0;
-    staProblem = reasonText(reason, staLoginFailures);
+    staProblem = problem;
     sta = StaState::Waiting;
     staNextTryMs = now + retryDelayMs(staFailures);
+}
+
+void joinFailed(uint32_t now, int reason) {
+    staLoginFailures = loginFailed(reason) ? uint8_t(staLoginFailures + 1) : 0;
+    joinFailed(now, reasonText(reason, staLoginFailures));
 }
 
 void handleSta(uint32_t now) {
     if (!applied.staEnabled) return;
 
-    if (evGotIp.exchange(false)) {
+    const bool gotIp = evGotIp.exchange(false);
+    if (gotIp && dash::overlapsOwnWifi(asNumber(WiFi.localIP()), asNumber(WiFi.subnetMask()))) {
+        // Its devices could not be told from phones on the own Wi-Fi, which need no password.
+        WiFi.disconnect(false, false);
+        staLoginFailures = 0;
+        joinFailed(now, "This network uses the same addresses as the dashboard's own Wi-Fi (192.168.4.x), so the "
+                        "dashboard cannot stay on it. Choose other addresses in the router.");
+        app::logf("[wifi] '%s': %s", applied.staSsid.c_str(), staProblem.c_str());
+    } else if (gotIp) {
         sta = StaState::Connected;
         staFailures = 0;
         staLoginFailures = 0;
@@ -312,10 +337,13 @@ bool useSettings(const dash::WifiConfig& next, std::string& err) {
         err = "The settings could not be saved.";
         return false;
     }
+    bool access;
     {
         Lock l;
+        access = settings.page != next.page;
         settings = next;
     }
+    if (access) accessChanges.fetch_add(1);
     changed.store(true);
     return true;
 }
@@ -385,9 +413,11 @@ dash::WifiConfig config() {
     return settings;
 }
 
+uint32_t accessGeneration() { return accessChanges.load(); }
+
 bool change(const char* json, size_t len, std::string& err) {
     dash::WifiConfig next = config();
-    return dash::applyWifiChange(next, json, len, err) && useSettings(next, err);
+    return dash::applyWifiChange(next, json, len, setPagePassword, err) && useSettings(next, err);
 }
 
 bool resetToDefaults(std::string& err) { return useSettings(dash::WifiConfig{}, err); }

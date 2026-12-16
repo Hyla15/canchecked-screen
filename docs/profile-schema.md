@@ -633,6 +633,7 @@ If the file is missing, the defaults apply.
   "schema": 1,
   "ap": { "ssid": "MX5-Dash", "password": "mx5dashboard", "mode": "always", "minutes": 10 },
   "sta": { "enabled": false, "ssid": "", "password": "" },
+  "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 10000, "key": "c0…" },
   "hostname": "mx5dash"
 }
 ```
@@ -646,9 +647,17 @@ If the file is missing, the defaults apply.
   network) or 8–64 characters.
   - The dashboard retries after 10, 30, 60 and then every 120 s.
   - Its own network stays on.
+- **`page`:** the web page on the home network or hotspot (see [web-api.md](web-api.md),
+  Security). Missing: closed.
+  - `open`: the page opens there, after logging in. Needs a password, and a network with a Wi-Fi
+    password; otherwise the dashboard reads it as `false`.
+  - `salt`, `hash`, `rounds`: PBKDF2 (HMAC-SHA-256) of the page's password, in hex; the salt goes
+    in as its hex text. The password itself is not kept.
+  - `key`: what logging in gives, 32 random bytes in hex; a new one with every new password.
 - **`hostname`:** the name for `http://<hostname>.local/` (a–z, 0–9, -).
 
-The file holds the passwords in plain text. The API never sends them back.
+The file holds the Wi-Fi passwords in plain text. The API never sends them back, and gives the key
+only to a device that logs in.
 
 ## Layouts
 

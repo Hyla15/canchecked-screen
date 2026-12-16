@@ -263,6 +263,20 @@ test('install a file', async () => {
   assert.ok(hasText(install(), 'button', 'Choose file'), 'nothing chosen any more');
 });
 
+test('no new firmware while the Wi-Fi has its default password', async () => {
+  info.wifi = { ap: { defaultPassword: true } };
+  await openWith({ state: 'available', latest: RELEASE });
+  const says = (card) => hasText(card, 'div', /^Choose your own password for the dashboard Wi-Fi first\./);
+  assert.ok(says(online()));
+  assert.ok(!hasText(online(), 'button', 'Install 0.9.0'));
+  await choose(firmware('0.9.0'));
+  assert.ok(says(install()));
+  assert.ok(!hasText(install(), 'button', 'Install'));
+  info.wifi.ap.defaultPassword = false;
+  await until(() => hasText(online(), 'button', 'Install 0.9.0') && hasText(install(), 'button', 'Install'));
+  assert.ok(!says(online()) && !says(install()));
+});
+
 test('a file installed, and the dashboard does not come back', async () => {
   await bench.open(update);
   await choose(firmware('0.9.0'));

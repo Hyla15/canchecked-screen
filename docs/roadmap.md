@@ -269,6 +269,23 @@ Decided without the user, the most careful choice each time:
   pictures of eight pages, with the values moving, no shift light was incomplete; and after
   moving, the gauge designs, numbers and labels were the same to the pixel as drawn at once.
 
+## Locks on the web page (asked 2026-12-16)
+
+- **Asked:** the page must work from the dashboard's own Wi-Fi, from the home network and from a
+  phone's hotspot, and be safe on all three.
+- **Another network needs a password of its own:** off by default, turned on from the dashboard's
+  own Wi-Fi, asked once per device. A dashboard that was used over the home network before this
+  update is closed there until that is done.
+- **The dashboard's own Wi-Fi needs no login:** its password is the lock. So no firmware is
+  installed over the web page while that is still the default one.
+- **Another website** open on the phone can no longer read or change anything: only the
+  dashboard's exact names are accepted, the live values need a key, and the WebSocket takes no
+  commands.
+- **A network that uses `192.168.4.x` itself** is left again at once, with the reason on the
+  Network tab. Refusing only the password there was not enough: its devices could pass for phones
+  on the dashboard's own Wi-Fi.
+- **No HTTPS:** without a real certificate every phone shows a warning.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 (and 16 when no

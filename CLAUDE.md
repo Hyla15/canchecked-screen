@@ -19,7 +19,9 @@ This file adds what is easy to get wrong.
 - The web page without hardware: `node tools/mock_server.mjs` (`.claude/launch.json`:
   web-mock on 8466). The mock fixes the web build id when it starts, so after changing web
   files it reports "new software" until it is restarted. Like the firmware, it refuses
-  changes without `Content-Type: application/json` or `application/octet-stream` (415).
+  changes without `Content-Type: application/json` or `application/octet-stream` (415), and
+  with `--elsewhere` (web-mock-elsewhere on 8470) it answers as to a device that is not on the
+  dashboard's own Wi-Fi: closed, then a login.
 - `tools/embed_assets.py` only runs inside PlatformIO (it calls `Import("env")`).
 
 ## Where things go

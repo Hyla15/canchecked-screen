@@ -1,6 +1,6 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
-//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe]
+//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe] [--elsewhere]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
 // the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -9,9 +9,12 @@
 // sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
 // is active, so a profile that does not fit shows it. --silent accepts the WebSocket but
 // never sends on it, as a dashboard whose live messages do not arrive. --safe starts in safe
-// mode (after crashes in a row), until a save or a restart. No dependencies.
+// mode (after crashes in a row), until a save or a restart. --elsewhere answers as to a device on
+// another network than the dashboard's own Wi-Fi: the page is closed there until it is opened with
+// a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
+// dependencies.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
@@ -129,6 +132,7 @@ const ECUS = {
 const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
 const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
 const SILENT = args.includes('--silent');
+let elsewhere = args.includes('--elsewhere');  // not web::onOwnWifi()
 let safeMode = args.includes('--safe');  // as app::safeMode(): a save or a restart leaves it
 const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(root, ECUS[ECU])))));
 const carMap = autoMap(car).channels;  // which signal of the car carries which channel
@@ -178,7 +182,10 @@ const state = {
   wifi: {
     ap: { ssid: 'MX5-Dash', password: 'mx5dashboard', mode: 'always', minutes: 10 },
     sta: { enabled: false, ssid: '', password: '' }, hostname: 'mx5dash',
+    page: { open: false, password: '', key: '' },
   },
+  liveKey: randomBytes(16).toString('hex'),
+  wrongLogins: 0, wrongLoginAt: 0,
   scan: { running: false, at: 0, networks: [] },
   update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null },
   // Online update: a release "on GitHub", reachable once the mock has internet (Network tab:
@@ -475,6 +482,39 @@ function updateState() {
 }
 
 // ---- HTTP -----------------------------------------------------------------------------
+
+// As dash::checkRequest (dashcore/request_guard): the answer when a request is refused, or null.
+function refusal(req, path) {
+  const w = state.wifi;
+  const change = req.method !== 'GET';
+  const error = (status, text, extra) => [status, { ok: false, error: text, ...extra }];
+  if (!elsewhere) {
+    if (!isOwnHost(req)) return error(403, `The dashboard only answers at its own address: open http://192.168.4.1/ or http://${w.hostname}.local/.`);
+  } else if (!w.page.open) {
+    return error(403, 'This page is closed on this network.', { lock: 'closed' });
+  }
+  if (change && !isApiContentType(req.headers['content-type'])) {
+    return error(415, 'The dashboard only accepts changes sent by its own page (as application/json or application/octet-stream).');
+  }
+  if (elsewhere) {
+    if (change && path === '/api/login') return null;
+    if (req.headers['x-dash-key'] !== w.page.key) return error(401, 'Log in first.', { lock: 'login' });
+    if (change && path === '/api/wifi') return error(403, "The network settings can only be changed on the dashboard's own Wi-Fi.");
+  }
+  if (change && ['/api/update', '/api/update/install'].includes(path) && w.ap.password === 'mx5dashboard') {
+    return error(403, "The dashboard's Wi-Fi still has its default password, so anybody near the car could install firmware. Set your own on the Network tab first.");
+  }
+  return null;
+}
+
+// The names of the dashboard, and those of the mock itself: localhost or the address it was
+// reached at.
+function isOwnHost(req) {
+  const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  const { hostname } = state.wifi;
+  const own = String(req.socket.localAddress || '').replace('::ffff:', '');
+  return ['', '192.168.4.1', hostname, `${hostname}.local`, 'localhost', own, `[${own}]`].includes(host);
+}
 
 function send(res, status, obj) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -789,15 +829,36 @@ const routes = {
       psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL, crashesInARow: safeMode ? 3 : 0, safeMode,
       ...(safeMode ? { safeReason: '3 crashes in a row (the last: a crash)' } : {}),
     },
-    demo: state.demo, wifi: wifiStatus(),
+    demo: state.demo, live: state.liveKey, wifi: wifiStatus(),
   }),
+  // As src/web/api_system.cpp: five wrong passwords, then a minute's pause; not on the own Wi-Fi.
+  'POST /api/login': async (req) => {
+    if (!elsewhere) return { ok: true };
+    const { password } = await json(req);
+    const wait = state.wrongLogins >= 5 ? state.wrongLoginAt + 60000 - Date.now() : 0;
+    if (wait > 0) return [429, { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.` }];
+    if (state.wrongLogins >= 5) state.wrongLogins = 0;
+    if (password !== state.wifi.page.password) {
+      state.wrongLogins++;
+      state.wrongLoginAt = Date.now();
+      return [403, { ok: false, error: 'That is not the password.' }];
+    }
+    state.wrongLogins = 0;
+    return { ok: true, key: state.wifi.page.key };
+  },
+  // Mock only: the device moves to another network, or back to the dashboard's own Wi-Fi.
+  'POST /__elsewhere': async (req) => {
+    elsewhere = !!(await json(req)).on;
+    return { ok: true };
+  },
   'GET /api/wifi': () => ({
     settings: {
       ap: { ssid: state.wifi.ap.ssid, mode: state.wifi.ap.mode, minutes: state.wifi.ap.minutes, defaultPassword: state.wifi.ap.password === 'mx5dashboard' },
       sta: { enabled: state.wifi.sta.enabled, ssid: state.wifi.sta.ssid, hasPassword: !!state.wifi.sta.password },
+      page: { open: state.wifi.page.open, hasPassword: !!state.wifi.page.password },
       hostname: state.wifi.hostname,
     },
-    status: wifiStatus(),
+    ownWifi: !elsewhere, status: wifiStatus(),
   }),
   'PUT /api/wifi': async (req) => {
     const p = await json(req);
@@ -814,6 +875,17 @@ const routes = {
       if (!/^[a-z0-9-]{1,32}$/.test(p.hostname)) return [400, { ok: false, error: 'The name may only use a to z, 0 to 9 and -.' }];
       w.hostname = p.hostname;
     }
+    if (p.page) {
+      if (p.page.open !== undefined) w.page.open = !!p.page.open;
+      if (p.page.password) {
+        if (p.page.password.length < 8 || p.page.password.length > 64) return [400, { ok: false, error: 'The password for the page must be 8 to 64 characters.' }];
+        w.page.password = p.page.password;
+        w.page.key = randomBytes(32).toString('hex');
+      }
+    }
+    if (w.page.open && !w.page.password) return [400, { ok: false, error: 'Choose a password for the page before you open it on another network.' }];
+    if (w.page.open && w.sta.enabled && !w.sta.password) return [400, { ok: false, error: 'The page cannot be open on a network without a Wi-Fi password: anybody can join it.' }];
+    if (JSON.stringify(w.page) !== JSON.stringify(state.wifi.page)) newLiveKey();
     state.wifi = w;
     return { ok: true };
   },
@@ -897,9 +969,9 @@ const server = createServer(async (req, res) => {
     return;
   }
   const handler = routes[`${req.method} ${url.pathname}`];
-  if (handler && req.method !== 'GET' && !isApiContentType(req.headers['content-type'])) {
-    // As the dashboard (dashcore/request_guard): changes only from the page itself.
-    return fail(res, 415, 'The dashboard only accepts changes sent by its own page (as application/json or application/octet-stream).');
+  if (handler && url.pathname.startsWith('/api/')) {
+    const no = refusal(req, url.pathname);
+    if (no) return send(res, ...no);
   }
   if (handler) {
     try {
@@ -925,7 +997,10 @@ const server = createServer(async (req, res) => {
   if (!path.startsWith(WEB + sep)) return fail(res, 404, 'Not found.');
   try {
     const data = await readFile(path);
-    res.writeHead(200, { 'Content-Type': TYPES[extname(path)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, {
+      'Content-Type': TYPES[extname(path)] || 'application/octet-stream', 'Cache-Control': 'no-cache',
+      'Content-Security-Policy': "frame-ancestors 'none'",
+    });
     res.end(data);
   } catch (e) {
     fail(res, 404, 'Not found.');
@@ -934,7 +1009,14 @@ const server = createServer(async (req, res) => {
 
 // ---- WebSocket (just enough: text frames, no fragmentation) ---------------------------
 
-const sockets = new Set();
+const sockets = new Set();  // that gave the live key: the others get nothing
+
+// Whoever may use the page has changed: a page has to ask /api/info again.
+function newLiveKey() {
+  state.liveKey = randomBytes(16).toString('hex');
+  for (const s of sockets) s.destroy();
+  sockets.clear();
+}
 
 server.on('upgrade', (req, socket) => {
   if (Date.now() < state.downUntil || new URL(req.url, 'http://localhost').pathname !== '/ws') {
@@ -943,7 +1025,6 @@ server.on('upgrade', (req, socket) => {
   }
   const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-  sockets.add(socket);
   let buf = Buffer.alloc(0);
   socket.on('data', (chunk) => {
     buf = Buffer.concat([buf, chunk]);
@@ -963,7 +1044,9 @@ server.on('upgrade', (req, socket) => {
       if (op === 1) {
         try {
           const msg = JSON.parse(payload.toString('utf8'));
-          if (msg.t === 'nav') nav(msg.a);
+          if (msg.t !== 'key') continue;
+          if (msg.key === state.liveKey) sockets.add(socket);
+          else socket.destroy();
         } catch (e) { /* ignore */ }
       }
     }

@@ -59,6 +59,12 @@ std::string checkWifiConfig(const WifiConfig& cfg) {
     if (!cfg.staPassword.empty() && cfg.staPassword.size() < 8) {
         return "A Wi-Fi password has at least 8 characters (leave it empty for an open network).";
     }
+    if (cfg.page.open && !cfg.page.hasPassword()) {
+        return "Choose a password for the page before you open it on another network.";
+    }
+    if (cfg.page.open && cfg.staEnabled && cfg.staPassword.empty()) {
+        return "The page cannot be open on a network without a Wi-Fi password: anybody can join it.";
+    }
     if (!hostnameOk(cfg.hostname)) {
         return "The host name may only use a-z, 0-9 and '-' (up to 32 characters).";
     }
@@ -79,6 +85,15 @@ bool parseWifiConfig(const char* json, size_t len, WifiConfig& out, std::string&
     cfg.staEnabled = sta["enabled"] | false;
     readText(sta["ssid"], cfg.staSsid);
     readText(sta["password"], cfg.staPassword);
+    JsonObjectConst page = root["page"];
+    cfg.page.open = page["open"] | false;
+    readText(page["salt"], cfg.page.salt);
+    readText(page["hash"], cfg.page.hash);
+    cfg.page.rounds = page["rounds"] | 0u;
+    readText(page["key"], cfg.page.key);
+    // Never open without its locks; and not a reason to refuse the file, which would bring the
+    // default Wi-Fi password back.
+    if (!cfg.page.hasPassword() || (cfg.staEnabled && cfg.staPassword.empty())) cfg.page.open = false;
     readText(root["hostname"], cfg.hostname);
 
     const std::string problem = checkWifiConfig(cfg);
@@ -102,6 +117,14 @@ std::string serializeWifiConfig(const WifiConfig& cfg) {
     sta["enabled"] = cfg.staEnabled;
     sta["ssid"] = cfg.staSsid;
     sta["password"] = cfg.staPassword;
+    JsonObject page = doc["page"].to<JsonObject>();
+    page["open"] = cfg.page.open;
+    if (cfg.page.hasPassword()) {
+        page["salt"] = cfg.page.salt;
+        page["hash"] = cfg.page.hash;
+        page["rounds"] = cfg.page.rounds;
+        page["key"] = cfg.page.key;
+    }
     doc["hostname"] = cfg.hostname;
     std::string out;
     serializeJsonPretty(doc, out);
@@ -109,7 +132,8 @@ std::string serializeWifiConfig(const WifiConfig& cfg) {
     return out;
 }
 
-bool applyWifiChange(WifiConfig& cfg, const char* json, size_t len, std::string& err) {
+bool applyWifiChange(WifiConfig& cfg, const char* json, size_t len, SetPagePassword setPagePassword,
+                     std::string& err) {
     JsonDocument doc;
     DeserializationError e = deserializeJson(doc, json, len);
     if (e || !doc.is<JsonObjectConst>()) {
@@ -140,6 +164,22 @@ bool applyWifiChange(WifiConfig& cfg, const char* json, size_t len, std::string&
         readText(sta["ssid"], next.staSsid);
         if (next.staSsid != cfg.staSsid) next.staPassword.clear();  // other network, other password
         readText(sta["password"], next.staPassword);
+    }
+    JsonObjectConst page = doc["page"];
+    if (!page.isNull()) {
+        if (page["open"].is<bool>()) next.page.open = page["open"].as<bool>();
+        std::string password;
+        readText(page["password"], password);
+        if (!password.empty()) {
+            if (password.size() < kMinPagePassword || password.size() > kMaxPagePassword) {
+                err = "The password for the page must be 8 to 64 characters.";
+                return false;
+            }
+            if (!setPagePassword(password, next.page)) {
+                err = "The password could not be saved.";
+                return false;
+            }
+        }
     }
     const std::string problem = checkWifiConfig(next);
     if (!problem.empty()) {

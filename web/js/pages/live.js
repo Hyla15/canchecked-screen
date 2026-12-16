@@ -70,7 +70,6 @@ export async function mount(view, ctx) {
   }
 
   async function nav(action) {
-    if (live.send({ t: 'nav', a: action })) return;
     try {
       await api('POST', '/api/nav', { action });
     } catch (e) {

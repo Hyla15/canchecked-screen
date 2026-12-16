@@ -33,6 +33,7 @@ export async function startDashboard({ server = true, options = [] } = {}) {
 
   const dash = {
     requests: [], answers: {}, offline: false,
+    base, real: realFetch,  // the mock server itself, past the page
     waiting: 0,  // requests without an answer yet
     // The requests for `what` ("PUT /api/screen"), with their JSON bodies read.
     asked: (what) => dash.requests.filter((r) => `${r.method} ${r.path.split('?')[0]}` === what),
@@ -108,9 +109,8 @@ export function pageBench(dash) {
     navigated: [],  // the tabs the page sent the user to
     // The live connection as the page gets it; say() is the dashboard.
     live: {
-      sent: [], connected: true, listeners,
+      listeners,
       on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-      send(msg) { if (this.connected) this.sent.push(msg); return this.connected; },
       say(extra) {
         const msg = { t: 'live', gen: 1, pg: 1, page: 0, pages: 2, can: {}, v: [], ...extra };
         for (const fn of listeners) fn(msg);
