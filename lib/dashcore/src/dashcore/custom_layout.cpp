@@ -31,34 +31,4 @@ std::vector<Rect> arrangeCustom(const CustomLayout& layout, const Viewport& vp, 
     return out;
 }
 
-std::vector<std::vector<size_t>> overlapGroups(const std::vector<Rect>& rects) {
-    const size_t n = rects.size();
-    std::vector<size_t> parent(n);
-    for (size_t i = 0; i < n; ++i) parent[i] = i;
-    auto root = [&](size_t i) {
-        while (parent[i] != i) i = parent[i] = parent[parent[i]];
-        return i;
-    };
-    for (size_t i = 0; i < n; ++i) {
-        for (size_t j = i + 1; j < n; ++j) {
-            if (intersects(rects[i], rects[j])) {
-                const size_t a = root(i), b = root(j);
-                if (a != b) parent[std::max(a, b)] = std::min(a, b);
-            }
-        }
-    }
-    std::vector<std::vector<size_t>> groups;
-    std::vector<int> groupOf(n, -1);
-    for (size_t i = 0; i < n; ++i) {
-        if (rects[i].empty()) continue;
-        const size_t r = root(i);
-        if (groupOf[r] < 0) {
-            groupOf[r] = int(groups.size());
-            groups.emplace_back();
-        }
-        groups[size_t(groupOf[r])].push_back(i);
-    }
-    return groups;
-}
-
 }  // namespace dash

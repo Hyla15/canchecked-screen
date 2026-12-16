@@ -5,32 +5,16 @@ void CanvasWidget::place(DisplayDriver* display, const Rect& area) {
     area_ = alignEvenInward(area);
     drawnOnce_ = false;
     allocated_ = false;
-    shared_ = false;
-    target_ = nullptr;
     if (area_.empty()) sprite_.deleteSprite();
 }
 
-bool CanvasWidget::allocate() {
+bool CanvasWidget::addTo(dash::Compositor& screen) {
     if (display_ == nullptr || area_.empty()) return false;
     allocated_ = display_->createSprite(sprite_, area_.w, area_.h, spriteInPsram());
-    shared_ = false;
-    target_ = &sprite_;
-    canvasArea_ = area_;
-    ox_ = 0;
-    oy_ = 0;
-    if (allocated_) targetChanged();
-    return allocated_;
-}
-
-bool CanvasWidget::attach(lgfx::LGFX_Sprite* canvas, int16_t ox, int16_t oy, const Rect& canvasArea) {
-    if (canvas == nullptr || area_.empty()) return false;
-    sprite_.deleteSprite();
-    canvasArea_ = canvasArea;
-    shared_ = true;
-    target_ = canvas;
-    ox_ = ox;
-    oy_ = oy;
-    allocated_ = true;
-    targetChanged();
+    drawnOnce_ = false;
+    if (!allocated_) return false;
+    screen_ = &screen;
+    layer_ = screen.addLayer(display_->pixelsOf(sprite_, area_));
+    spriteReady();
     return true;
 }

@@ -499,29 +499,18 @@ tried.
   2, 4 or 8 frames, each shown that much longer. On the screen it is enlarged by whole pixels
   and centred. A GIF file is packed tighter than this format (the dashboard has to unpack it
   quickly), so a GIF of a few hundred KB can reach the limit.
-- **Drawing:** one full-screen buffer in PSRAM (466 × 466 × 2 = 425 KB) holds the
-  background, plus a strip of 48 rows to send it. Everything that used the background
-  colour draws its piece of the buffer: numbers, gauges (their cached dial includes it),
-  the status line, the clock, the shift lights, overlapping items and the edges outside
-  the circle. The pixel shift moves the background with the rest.
-  - A GIF plays with its own timing; an animal moves 10 steps a second. Only the parts
-    that changed are drawn again and sent; an item over a changed part is drawn again on
-    top of it.
-  - The values come first: each update of the screen (every 33 ms) draws the values, then
-    sends the background's changes in bands (48 rows; 16 where values lie over it, which
-    are drawn again there), at most 8 ms of them, and a band only if it should end within
-    30 ms of the update's start (by what bands have taken lately). What does not fit is
-    sent in the next update, at least one band every two updates; the animation slows
-    down or skips a step rather than holding up a needle. CAN is read by its own task with
-    a higher priority.
-  - A GIF that changes all over is heavy behind gauges: every band redraws the dials over
-    the new frame, and unpacking a full-screen frame takes about 75 ms. It then plays less
-    than a frame a second. A GIF where a small part moves, or a picture with an animal,
-    costs far less.
+- **Drawing:** the background lies under everything else; how the screen is put together is
+  under [Your own layout](#your-own-layout). It moves with the pixel shift.
+  - The frame of a GIF is kept in its own size (a byte per pixel), and enlarged and coloured
+    while the screen is put together. Only the parts that changed are sent; the numbers and
+    gauges over them are not drawn again.
+  - A GIF plays with its own timing, in step with the screen, which updates every 33 ms: at
+    most 30 frames a second. When the dashboard cannot keep up it leaves frames out, so the
+    GIF keeps its speed. An animal moves 10 steps a second.
   - An alert with the style `background` colours its value's area over the background.
     `flash` flashes the whole screen in the alert colour; the animation pauses and the
     background comes back after the flash.
-  - Without the PSRAM for the buffer the page shows its colour (logged).
+  - Without the PSRAM for the frame the page shows its colour (logged).
 - **`stillWhileDriving`** (root, for every page): `enabled` (default `false`), `speed`
   (0–300 km/h, default 10) and `rpm` (0–20000, default 2500). When enabled, the background
   stands still while the `speed` channel reads above `speed`, or, without a fresh speed
@@ -566,15 +555,15 @@ If the file is missing, the defaults apply.
     of `rpm`, and each next step comes one sixth of the rest later: three green pairs,
     two orange pairs, then the red dot in the middle. For 6500: green from 5200, orange
     from 5850, red from 6283.
-  - From `rpm` on, all dots flash (0.1 s on, 0.1 s off).
+  - From `rpm` on, all dots flash (0.1 s on, 0.1 s off), starting with all of them on at
+    the moment `rpm` is reached.
   - A step goes off only when the RPM is a quarter step below where it came on, so a
     needle on the edge does not flicker.
   - Missing or stale RPM, or a profile without `rpm`: all dots off.
   - Round screen: on a circle along the edge, 8° apart, the red one at the top. Rectangular
     screen: in a row along the top edge.
-  - A dot that is off draws nothing. A dot that overlaps a value, the status line or the
-    clock shares its sprite and is drawn on top of it (as overlapping items, see
-    [Layouts](#your-own-layout)).
+  - A dot that is off draws nothing. A dot that is on is always in front of everything else:
+    values, gauges, the status line, the clock and the background.
 - **`startup`:** the startup screen, shown once when the dashboard starts, before the
   first page.
   - `animation` (default `"raccoon"`): `"raccoon"`, `"cat"` or `"monkey"`, a pixel-art
@@ -701,17 +690,13 @@ The layout `custom` (format above) has no slots: each item has its own rectangle
   line and clock 32 × 16), overlap allowed. The editor marks items that overlap or stick out.
 - Switching from Advanced to Easy moves only the items that do not fit, to the nearest
   free place (smaller if needed), after asking.
-- **Drawing overlap:** items that overlap, directly or through others, share one sprite
-  (their bounding box; the shift-light dots count as items). When one of them changes, the
-  changed part (a needle where it was and is, digits, a dot, a piece of an animated
-  background) is cleared to the background and all of them are drawn there in item order,
-  then pushed at once, so nothing flickers. When no gauge has an earlier item under it
-  (a gauge under the shift lights, a number over a gauge), the group keeps a second sprite
-  with the background and the dials, so a change copies that and draws only needles,
-  digits and dots. Backgrounds are see-through, except an alert background: the page
-  background (colour, picture or animal) shows through. Items that overlap nothing draw on
-  their own, as in the other layouts. If PSRAM runs out for a shared sprite, its items draw
-  on their own.
+- **Drawing:** every item draws in a sprite of its own, only what is different. The screen is
+  put together from the bottom up (`dash::Compositor`): the page's background (colour,
+  picture, GIF, animal), the items in their order, and the shift lights over all of them. An
+  item is see-through where it has no text or dial, except with an alert background. Only the
+  areas where something changed are put together again, with everything that lies there, and
+  sent to the screen in strips; so nothing flickers, and what lies on top stays on top. An
+  item without memory for its sprite is left out (logged).
 
 ## Numbers
 

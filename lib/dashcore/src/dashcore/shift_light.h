@@ -38,14 +38,6 @@ int shiftDotStep(int i);
 // Colour of dot `i`, 0xRRGGBB.
 uint32_t shiftDotColor(int i);
 
-// Whether dot `i` is on at `level` (see ShiftLight::level), in the on or off half of the flash.
-inline bool shiftDotLit(int i, int level, bool flashOn) {
-    if (level > kShiftSteps) return flashOn;
-    return shiftDotStep(i) <= level;
-}
-
-inline bool shiftFlashOn(uint32_t nowMs) { return (nowMs / kShiftFlashHalfPeriodMs) % 2 == 0; }
-
 // A dot: centre and radius in logical screen pixels.
 struct ShiftDot {
     int16_t x = 0;
@@ -58,25 +50,27 @@ struct ShiftDot {
 // for the pixel shift.
 std::vector<ShiftDot> shiftLightDots(const Viewport& vp);
 
-// The area drawn for a dot: a square around it, even-aligned (AMOLED windows). All dots of
-// a screen get squares of the same size.
-Rect shiftDotRect(const ShiftDot& d);
-
-// Follows the RPM: which steps are on. A step goes off only when the RPM has dropped a
+// Follows the RPM: which dots are on. A step goes off only when the RPM has dropped a
 // quarter step below where it came on, so a needle on the edge does not make it flicker.
 class ShiftLight {
 public:
     void configure(const ShiftLightConfig& cfg);
     // Feeds the latest RPM. Missing or stale data, or switched off: everything off.
-    void update(const ValueReading& rpm);
+    void update(const ValueReading& rpm, uint32_t nowMs);
     // 0: off, 1..kShiftSteps: that many steps on, kShiftSteps + 1: at the shift RPM (flash).
     int level() const { return level_; }
+    bool flashing() const { return level_ > kShiftSteps; }
+    // Whether dot `i` is on, as of the last update. Every flash starts with all of them on, the
+    // moment the shift RPM is reached.
+    bool lit(int i) const;
 
 private:
     int levelAt(float rpm) const;
 
     ShiftLightConfig cfg_;
     int level_ = 0;
+    uint32_t flashMs_ = 0;  // how long it has been flashing
+    uint32_t flashSinceMs_ = 0;
 };
 
 }  // namespace dash

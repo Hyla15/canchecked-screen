@@ -1249,25 +1249,10 @@ Rect critterSpriteBox(const CritterSprite& s, const CritterBox* boxes) {
     return Rect{int16_t(x), int16_t(y), int16_t(int(std::ceil(maxX)) + 1 - x), int16_t(int(std::ceil(maxY)) + 1 - y)};
 }
 
-void mergeRects(std::vector<Rect>& out, int gap) {
-    for (bool merged = true; merged;) {
-        merged = false;
-        for (size_t i = 0; i < out.size() && !merged; ++i) {
-            for (size_t j = i + 1; j < out.size(); ++j) {
-                const Rect& a = out[i];
-                const Rect& b = out[j];
-                if (a.x - gap < b.x + b.w && b.x - gap < a.x + a.w && a.y - gap < b.y + b.h && b.y - gap < a.y + a.h) {
-                    const int x = std::min(a.x, b.x);
-                    const int y = std::min(a.y, b.y);
-                    out[i] = Rect{int16_t(x), int16_t(y), int16_t(std::max(a.x + a.w, b.x + b.w) - x),
-                                  int16_t(std::max(a.y + a.h, b.y + b.h) - y)};
-                    out.erase(out.begin() + long(j));
-                    merged = true;
-                    break;
-                }
-            }
-        }
-    }
+void mergeRects(std::vector<Rect>& rects, int gap) {
+    mergeRectsIf(rects, [gap](const Rect& a, const Rect& b) {
+        return a.x - gap < b.right() && b.x - gap < a.right() && a.y - gap < b.bottom() && b.y - gap < a.bottom();
+    });
 }
 
 void critterChangedAreas(const std::vector<CritterSprite>& before, const std::vector<CritterSprite>& after,

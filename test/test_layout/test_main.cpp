@@ -601,7 +601,7 @@ void test_custom_page_tolerant() {
     TEST_ASSERT_EQUAL(2, warnings.size());  // too many items; 5 ignored
 }
 
-void test_custom_arrange_and_groups() {
+void test_custom_arrange() {
     CustomLayout c;
     c.width = 466;
     c.height = 466;
@@ -638,21 +638,6 @@ void test_custom_arrange_and_groups() {
     std::vector<Rect> half = arrangeCustom(c, Viewport(233, 233, true), 0);
     TEST_ASSERT_EQUAL(32, half[1].x);  // 61 / 2 = 30.5 -> 31, aligned inward
     TEST_ASSERT_EQUAL(42, half[1].y);  // 81 / 2 = 40.5 -> 41, aligned inward
-
-    // Overlap groups: a chain A-B-D-C is one group; E alone; touching edges do not overlap.
-    const std::vector<Rect> rects = {
-        {0, 0, 10, 10}, {5, 5, 10, 10}, {20, 20, 6, 6}, {14, 14, 8, 8}, {100, 100, 10, 10}, {110, 100, 10, 10}, {},
-    };
-    const auto groups = overlapGroups(rects);
-    TEST_ASSERT_EQUAL(3, groups.size());
-    TEST_ASSERT_EQUAL(4, groups[0].size());
-    TEST_ASSERT_EQUAL(0, groups[0][0]);
-    TEST_ASSERT_EQUAL(3, groups[0][3]);
-    TEST_ASSERT_EQUAL(1, groups[1].size());
-    TEST_ASSERT_EQUAL(4, groups[1][0]);
-    TEST_ASSERT_EQUAL(5, groups[2][0]);
-    const Rect u = unite(rects[0], rects[2]);
-    TEST_ASSERT_EQUAL(26, u.w);
 }
 
 void test_custom_assign() {
@@ -700,6 +685,34 @@ void test_nav_actions_and_pages() {
     TEST_ASSERT_EQUAL(0, pageAfter(NavAction::Left, 5, 0));
 }
 
+// The corners of a round screen are left out; every pixel inside the circle is kept.
+void test_visible_part() {
+    const Viewport round(466, 466, true);
+    const Rect all = round.visiblePart(Rect{0, 0, 466, 466});
+    TEST_ASSERT_EQUAL(466, all.w);
+    TEST_ASSERT_EQUAL(466, all.h);
+    TEST_ASSERT_TRUE(round.visiblePart(Rect{0, 0, 30, 30}).empty());
+    for (int16_t y = 0; y < 466; y = int16_t(y + 16)) {
+        const Rect row{0, y, 466, int16_t(std::min(16, 466 - y))};
+        const Rect seen = round.visiblePart(row);
+        TEST_ASSERT_EQUAL(y, seen.y);
+        TEST_ASSERT_EQUAL(row.h, seen.h);
+        TEST_ASSERT_TRUE(seen.x % 2 == 0 && seen.w % 2 == 0);
+        TEST_ASSERT_TRUE(seen.x >= 0 && seen.right() <= 466);
+        for (int py = row.y; py < row.bottom(); ++py) {
+            for (int px = 0; px < 466; ++px) {
+                const bool inside = std::hypot(px + 0.5 - 233, py + 0.5 - 233) <= 233;
+                if (inside) TEST_ASSERT_TRUE(px >= seen.x && px < seen.right());
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(round.visiblePart(Rect{0, 0, 466, 16}).w < 200);
+
+    const Rect r = Viewport(480, 320, false).visiblePart(Rect{470, 0, 20, 10});
+    TEST_ASSERT_EQUAL(470, r.x);
+    TEST_ASSERT_EQUAL(10, r.w);  // a rectangular screen: only what sticks out is cut off
+}
+
 // A sprite created with the panel's orientation (w/h swapped for odd rotations) and
 // drawn with the screen's rotation must land, pixel for pixel, where the rotated screen
 // expects it when pushed unrotated to rotateToPanel(rect).
@@ -731,6 +744,14 @@ void test_rotate_to_panel_matches_sprite_rotation() {
                         rotatePointToPanel(int16_t(r.x + x), int16_t(r.y + y), rot, s[0], s[1], px, py);
                         TEST_ASSERT_EQUAL_INT(px, pr.x + sx);
                         TEST_ASSERT_EQUAL_INT(py, pr.y + sy);
+                        int16_t lx, ly;
+                        rotatePointFromPanel(px, py, rot, s[0], s[1], lx, ly);
+                        TEST_ASSERT_EQUAL_INT(r.x + x, lx);
+                        TEST_ASSERT_EQUAL_INT(r.y + y, ly);
+                        float mx, my;  // the middle of that pixel
+                        rotatePlaceToPanel(r.x + x + 0.5f, r.y + y + 0.5f, rot, s[0], s[1], mx, my);
+                        TEST_ASSERT_EQUAL_FLOAT(px + 0.5f, mx);
+                        TEST_ASSERT_EQUAL_FLOAT(py + 0.5f, my);
                     }
                 }
             }
@@ -1263,6 +1284,7 @@ int main(int, char**) {
     RUN_TEST(test_display_samples);
     RUN_TEST(test_screen_config_round_trip);
     RUN_TEST(test_screen_config_tolerates_bad_input);
+    RUN_TEST(test_visible_part);
     RUN_TEST(test_rotate_to_panel_matches_sprite_rotation);
     RUN_TEST(test_switch_layout_keeps_each_layouts_setup);
     RUN_TEST(test_screen_config_saved_theme_refresh_round_trip);
@@ -1270,7 +1292,7 @@ int main(int, char**) {
     RUN_TEST(test_styles_scales_needle_round_trip);
     RUN_TEST(test_custom_page_round_trip);
     RUN_TEST(test_custom_page_tolerant);
-    RUN_TEST(test_custom_arrange_and_groups);
+    RUN_TEST(test_custom_arrange);
     RUN_TEST(test_custom_assign);
     RUN_TEST(test_refresh_levels_and_colors);
     RUN_TEST(test_nav_actions_and_pages);

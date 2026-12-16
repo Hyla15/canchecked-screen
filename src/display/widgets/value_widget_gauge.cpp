@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 #include "value_widget.h"
 
@@ -25,40 +24,14 @@ int32_t px(float v) { return int32_t(std::lround(v)); }
 
 constexpr float kSpotMax = 12.0f;  // discs at least this large are drawn with fillSmoothCircle
 
-bool outsideClip(lgfx::LGFX_Sprite& s, int32_t x, int32_t y, int32_t w, int32_t h) {
-    return ValueWidget::clipMisses(s, x, y, w, h);
-}
-
-// Text centred on (x, y) with the sprite's font and size, unless it lies outside the clip.
-void centredText(lgfx::LGFX_Sprite& s, const char* text, int32_t x, int32_t y) {
-    const int32_t w = s.textWidth(text) + 4;
-    const int32_t h = s.fontHeight() + 4;
-    if (outsideClip(s, x - w / 2, y - h / 2, w, h)) return;
-    s.drawString(text, x, y);
-}
-
-// LovyanGFX's drawWedgeLine and drawSpot end by clearing the clip rectangle. This puts the
-// caller's back: a needle redrawn in its strip, the dial redrawn over a changed piece of the
-// background, overlapping items drawn only where something changed. Without them the rest is
-// drawn again outside the strip (slow, and antialiased edges darken with every redraw).
-class KeepClip {
-public:
-    explicit KeepClip(lgfx::LGFX_Sprite& s) : s_(s) { s.getClipRect(&x_, &y_, &w_, &h_); }
-    ~KeepClip() { s_.setClipRect(x_, y_, w_, h_); }
-
-private:
-    lgfx::LGFX_Sprite& s_;
-    int32_t x_, y_, w_, h_;
-};
-
-void wedge(lgfx::LGFX_Sprite& s, int32_t x0, int32_t y0, int32_t x1, int32_t y1, float r0, float r1, uint16_t c) {
-    const KeepClip keep(s);
-    s.drawWedgeLine(x0, y0, x1, y1, r0, r1, c);
-}
-
+// A disc with soft edges, unless it lies outside the sprite's clip rectangle. That holds all of
+// the disc or nothing of it: LovyanGFX's drawSpot ignores the rectangle, and clears it.
 void spot(lgfx::LGFX_Sprite& s, int32_t cx, int32_t cy, float r, uint16_t c) {
-    const KeepClip keep(s);
+    int32_t x, y, w, h;
+    s.getClipRect(&x, &y, &w, &h);
+    if (cx + r < x || cy + r < y || cx - r >= x + w || cy - r >= y + h) return;
     s.drawSpot(cx, cy, r, c);
+    s.setClipRect(x, y, w, h);
 }
 
 uint16_t to565(uint32_t rgb) { return dash::toRgb565(rgb); }
@@ -127,18 +100,17 @@ void ValueWidget::setGauge(dash::WidgetStyle style, const dash::GaugeScale& scal
     }
     baseValueColor_ = style_.valueColor;
     dialOk_ = false;
-    fullRedraw_ = true;
     drawnOnce_ = false;
     if (allocated_) computeFontScale();
 }
 
 uint16_t ValueWidget::lookColor(LookRole r) const {
     const uint32_t c = colors_[r];
-    return c == dash::kNoColor ? style_.background : to565(c);
+    return c == dash::kNoColor ? background_ : to565(c);
 }
 
 void ValueWidget::computeGaugeScale() {
-    lgfx::LGFX_Sprite& s = *target_;
+    lgfx::LGFX_Sprite& s = sprite_;
 
     // The label (with the unit when there are no digits), as large as its row allows.
     s.setFont(style_.labelFont);
@@ -181,14 +153,15 @@ float ValueWidget::needleFraction(int16_t position) const {
 
 // The static part of Classic: zones, the edge of the scale, ticks with their numbers, and the
 // label. The other designs: drawDesignDial().
-void ValueWidget::drawDial(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy) {
+void ValueWidget::drawDial(lgfx::LGFX_Sprite& s) {
+    s.fillScreen(background_);
     if (look_.design != GaugeDesign::Classic) {
-        drawDesignDial(s, ox, oy);
+        drawDesignDial(s);
         return;
     }
     const float r = geo_.r;
-    const int32_t cx = px(ox + geo_.cx);
-    const int32_t cy = px(oy + geo_.cy);
+    const int32_t cx = px(geo_.cx);
+    const int32_t cy = px(geo_.cy);
     const float start = geo_.start;
     const float end = geo_.start + geo_.sweep;
 
@@ -198,7 +171,7 @@ void ValueWidget::drawDial(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy) {
         if (geo_.half) {
             const float bottom = geo_.cy + geo_.bottom * r - 1;
             s.fillArc(cx, cy, px(r), 0, 180, 360, face);
-            s.fillRect(px(ox + geo_.cx - r), cy, px(2 * r), px(bottom - geo_.cy), face);
+            s.fillRect(px(geo_.cx - r), cy, px(2 * r), px(bottom - geo_.cy), face);
         } else {
             s.fillSmoothCircle(cx, cy, px(r), face);
         }
@@ -231,7 +204,7 @@ void ValueWidget::drawDial(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy) {
             dash::gaugePoint(geo_, a, r - 1, x0, y0);
             dash::gaugePoint(geo_, a, r - (major ? majorLen : minorLen), x1, y1);
             const float w = major ? majorW : minorW;
-            wedge(s, px(ox + x0), px(oy + y0), px(ox + x1), px(oy + y1), w, w, major ? majorColor : minorColor);
+            s.drawWedgeLine(px(x0), px(y0), px(x1), px(y1), w, w, major ? majorColor : minorColor);
         }
     }
 
@@ -247,28 +220,27 @@ void ValueWidget::drawDial(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy) {
             const float a = dash::gaugeAngle(geo_, dash::gaugeFraction(float(v), scale_));
             float x, y;
             dash::gaugePoint(geo_, a, at, x, y);
-            centredText(s, dash::gaugeTickText(ticks_, v).c_str(), px(ox + x), px(oy + y));
+            s.drawString(dash::gaugeTickText(ticks_, v).c_str(), px(x), px(y));
         }
-        if (ticks_.divisor == 1000) centredText(s, "x1000", cx, px(oy + geo_.cy - r * 0.38f));
+        if (ticks_.divisor == 1000) s.drawString("x1000", cx, px(geo_.cy - r * 0.38f));
     }
-    drawLabel(s, ox, oy);
+    drawLabel(s);
 }
 
 // The static part of Sport, Ring, Segments and Vintage.
-void ValueWidget::drawDesignDial(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy) {
+void ValueWidget::drawDesignDial(lgfx::LGFX_Sprite& s) {
     std::vector<dash::GaugeShape> shapes;
     dash::dialShapes(geo_, look_, colors_, scale_, zones_, shapes);
-    for (const dash::GaugeShape& shape : shapes) drawShape(s, ox, oy, shape);
-    drawLabel(s, ox, oy);
+    for (const dash::GaugeShape& shape : shapes) drawShape(s, shape);
+    drawLabel(s);
 }
 
 // The label, or an alert's text in the number's colour; a gauge without digits has its unit
 // beside it.
-void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy) {
+void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s) {
     const bool alertText = alertText_[0] != '\0';
     const char* label = alertText ? alertText_ : label_;
     if (label[0] == '\0') return;
-    if (outsideClip(s, ox + geo_.label.x - 4, oy + geo_.label.y - 4, geo_.label.w + 8, geo_.label.h + 8)) return;
     const bool withUnit = gaugeStyle_ == dash::WidgetStyle::Gauge && !alertText && unit_[0];
     s.setFont(style_.labelFont);
     s.setTextSize(labelScale_);
@@ -284,28 +256,28 @@ void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy) {
         s.setTextSize(scale);
         tw = s.textWidth(label);
     }
-    const int16_t x0 = int16_t(ox + geo_.label.x + (geo_.label.w - (tw + gap + unitW)) / 2);
-    const int16_t baseline = int16_t(oy + geo_.label.y + (geo_.label.h + s.fontHeight() * 0.72f) / 2);
+    const int16_t x0 = int16_t(geo_.label.x + (geo_.label.w - (tw + gap + unitW)) / 2);
+    const int16_t baseline = int16_t(geo_.label.y + (geo_.label.h + s.fontHeight() * 0.72f) / 2);
     s.setTextColor(alertText ? style_.valueColor : lookColor(LookRole::Label));
     s.setTextDatum(lgfx::textdatum_t::baseline_left);
     s.drawString(label, x0, baseline);
     if (withUnit) drawUnit(int16_t(x0 + tw + gap), baseline, lookColor(LookRole::Unit), /*measureOnly=*/false);
 }
 
-// One shape of dashcore's (widget coordinates, moved by ox, oy).
-void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy, const dash::GaugeShape& sh) {
-    const uint16_t c = sh.color == dash::kNoColor ? style_.background : to565(sh.color);
+// One shape of dashcore's (widget coordinates).
+void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& sh) {
+    const uint16_t c = sh.color == dash::kNoColor ? background_ : to565(sh.color);
     switch (sh.kind) {
         case dash::GaugeShape::Kind::Arc: {
             if (sh.a1 - sh.a0 < 0.05f) break;
-            s.fillArc(px(ox + geo_.cx), px(oy + geo_.cy), px(sh.r0), px(sh.r1), sh.a0, sh.a1, c);
+            s.fillArc(px(geo_.cx), px(geo_.cy), px(sh.r0), px(sh.r1), sh.a0, sh.a1, c);
             const float half = (sh.r0 - sh.r1) / 2;
             const float mid = (sh.r0 + sh.r1) / 2;
             for (int end = 0; end < 2; ++end) {
                 if (!(end == 0 ? sh.cap0 : sh.cap1)) continue;
                 float x, y;
                 dash::gaugePoint(geo_, end == 0 ? sh.a0 : sh.a1, mid, x, y);
-                spot(s, px(ox + x), px(oy + y), half, c);
+                spot(s, px(x), px(y), half, c);
             }
             break;
         }
@@ -314,17 +286,17 @@ void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy, const 
             // A whole radius, or a large disc (a face; half a pixel does not show there):
             // drawSpot computes every pixel, about 150 ms for a face of a big gauge.
             if ((r >= 1 && std::fabs(r - std::round(r)) < 0.01f) || r >= kSpotMax) {
-                s.fillSmoothCircle(px(ox + sh.x), px(oy + sh.y), px(r), c);
+                s.fillSmoothCircle(px(sh.x), px(sh.y), px(r), c);
             } else {
-                spot(s, px(ox + sh.x), px(oy + sh.y), r, c);
+                spot(s, px(sh.x), px(sh.y), r, c);
             }
             break;
         }
         case dash::GaugeShape::Kind::Line:
-            wedge(s, px(ox + sh.x), px(oy + sh.y), px(ox + sh.x1), px(oy + sh.y1), sh.t0, sh.t1, c);
+            s.drawWedgeLine(px(sh.x), px(sh.y), px(sh.x1), px(sh.y1), sh.t0, sh.t1, c);
             break;
         case dash::GaugeShape::Kind::Rect:
-            s.fillRect(px(ox + sh.x), px(oy + sh.y), px(sh.w), px(sh.h), c);
+            s.fillRect(px(sh.x), px(sh.y), px(sh.w), px(sh.h), c);
             break;
         case dash::GaugeShape::Kind::Num:
         case dash::GaugeShape::Kind::Text: {
@@ -338,53 +310,35 @@ void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy, const 
             if (sh.kind == dash::GaugeShape::Kind::Num) {
                 dash::gaugePoint(geo_, sh.a, sh.rIn - float(s.fontHeight()) * 0.85f, x, y);
             }
-            centredText(s, sh.text.c_str(), px(ox + x), px(oy + y));
+            s.drawString(sh.text.c_str(), px(x), px(y));
             break;
         }
     }
-}
-
-// Value and unit centred in a box, sharing a baseline (as the number style draws them).
-void ValueWidget::drawDigits(lgfx::LGFX_Sprite& s, int16_t x, int16_t y, int16_t w, int16_t h, bool fresh) {
-    const bool alert = style_.valueColor != baseValueColor_;
-    s.setFont(style_.valueFont);
-    s.setTextSize(valueScale_);
-    const int16_t valueW = int16_t(s.textWidth(shown_));
-    const int16_t fontH = int16_t(s.fontHeight());
-    const int16_t gap = unit_[0] ? int16_t(fontH * 0.08f) : 0;
-    const int16_t unitW = drawUnit(0, 0, 0, /*measureOnly=*/true);
-    const int16_t x0 = int16_t(x + (w - (valueW + gap + unitW)) / 2);
-    const int16_t baseline = int16_t(y + (h + fontH * 0.72f) / 2);
-    s.setFont(style_.valueFont);
-    s.setTextSize(valueScale_);
-    s.setTextColor(!fresh ? style_.staleColor : (alert ? style_.valueColor : lookColor(LookRole::Digits)));
-    s.setTextDatum(lgfx::textdatum_t::baseline_left);
-    s.drawString(shown_, x0, baseline);
-    drawUnit(int16_t(x0 + valueW + gap), baseline, fresh ? lookColor(LookRole::Unit) : style_.staleColor,
-             /*measureOnly=*/false);
 }
 
 void ValueWidget::designValueShapes(int16_t position, std::vector<dash::GaugeShape>& out) const {
     dash::ValueShapeColors vc;
     if (style_.valueColor != baseValueColor_) vc.alert = to888(style_.valueColor);
     vc.stale = to888(style_.staleColor);
-    vc.background = to888(style_.background);
+    vc.background = to888(background_);
     dash::valueShapes(geo_, look_, colors_, zones_, position >= 0, needleFraction(position), vc, out);
 }
 
-// What moves: the digits, and the needle and its hub (or the band, or the blocks). Without a
-// fresh value the needle rests at the start of the scale, dimmed. During an alert it takes
-// the alert's colour.
-void ValueWidget::drawNeedleAndDigits(lgfx::LGFX_Sprite& s, int16_t ox, int16_t oy) {
-    if (gaugeStyle_ == dash::WidgetStyle::Both && !geo_.number.empty() &&
-        !outsideClip(s, ox + geo_.number.x - 4, oy + geo_.number.y - 4, geo_.number.w + 8, geo_.number.h + 8)) {
-        drawDigits(s, int16_t(ox + geo_.number.x), int16_t(oy + geo_.number.y), geo_.number.w, geo_.number.h,
-                   shownFresh_);
-    }
+// The digits in the dial (style Both).
+void ValueWidget::drawGaugeDigits() {
+    const bool alert = style_.valueColor != baseValueColor_;
+    drawDigits(placeDigits(geo_.number), !shownFresh_ ? style_.staleColor : (alert ? style_.valueColor : lookColor(LookRole::Digits)),
+               shownFresh_ ? lookColor(LookRole::Unit) : style_.staleColor);
+}
+
+// The needle and its hub (or the band, or the blocks). Without a fresh value the needle rests at
+// the start of the scale, dimmed. During an alert it takes the alert's colour.
+void ValueWidget::drawNeedle() {
+    lgfx::LGFX_Sprite& s = sprite_;
     if (look_.design != GaugeDesign::Classic) {
         std::vector<dash::GaugeShape> shapes;
         designValueShapes(shownNeedle_, shapes);
-        for (const dash::GaugeShape& shape : shapes) drawShape(s, ox, oy, shape);
+        for (const dash::GaugeShape& shape : shapes) drawShape(s, shape);
         return;
     }
     const bool fresh = shownNeedle_ >= 0;
@@ -396,10 +350,10 @@ void ValueWidget::drawNeedleAndDigits(lgfx::LGFX_Sprite& s, int16_t ox, int16_t 
     dash::gaugePoint(geo_, a, r * kNeedleLength, tx, ty);
     dash::gaugePoint(geo_, a + 180.0f, r * kNeedleTail, bx, by);
     const float w = std::max(1.5f, r * 0.03f) * needleK(look_.needle);
-    wedge(s, px(ox + bx), px(oy + by), px(ox + tx), px(oy + ty), w, std::max(0.8f, w * 0.3f), color);
+    s.drawWedgeLine(px(bx), px(by), px(tx), px(ty), w, std::max(0.8f, w * 0.3f), color);
     const int32_t hub = std::max<int32_t>(3, px(r * kHub));
-    const int32_t cx = px(ox + geo_.cx);
-    const int32_t cy = px(oy + geo_.cy);
+    const int32_t cx = px(geo_.cx);
+    const int32_t cy = px(geo_.cy);
     s.fillSmoothCircle(cx, cy, hub, !fresh || alert ? color : lookColor(LookRole::Hub));
     if (hub >= 6) s.fillSmoothCircle(cx, cy, hub / 3, lookColor(LookRole::Face));
 }
@@ -428,36 +382,48 @@ private:
 
 }  // namespace
 
-// Pixels the needle at `position` covers (with its hub and antialiasing), in the widget.
-Rect ValueWidget::needleBox(int16_t position) const {
-    Box box;
+// Adds the pixels that the needle at `position` covers (with its hub and antialiasing) to
+// `parts`, in the widget: in short pieces, as a box around a slanted needle is mostly empty.
+void ValueWidget::needleParts(int16_t position, std::vector<Rect>& parts) const {
+    constexpr float kPieceLength = 40;
+    const auto addLine = [&](float x0, float y0, float x1, float y1, float room) {
+        const int n = std::max(1, int(std::ceil(std::hypot(x1 - x0, y1 - y0) / kPieceLength)));
+        const float dx = (x1 - x0) / n, dy = (y1 - y0) / n;
+        for (int i = 0; i < n; ++i) {
+            Box box;
+            box.add(x0 + dx * i, y0 + dy * i, room);
+            box.add(x0 + dx * (i + 1), y0 + dy * (i + 1), room);
+            parts.push_back(box.rect());
+        }
+    };
+    const auto addDisc = [&](float x, float y, float room) {
+        Box box;
+        box.add(x, y, room);
+        parts.push_back(box.rect());
+    };
     if (look_.design != GaugeDesign::Classic) {
         std::vector<dash::GaugeShape> shapes;
         designValueShapes(position, shapes);
         for (const dash::GaugeShape& sh : shapes) {
             if (sh.kind == dash::GaugeShape::Kind::Line) {
-                const float room = std::max(sh.t0, sh.t1) + 3;
-                box.add(sh.x, sh.y, room);
-                box.add(sh.x1, sh.y1, room);
+                addLine(sh.x, sh.y, sh.x1, sh.y1, std::max(sh.t0, sh.t1) + 3);
             } else if (sh.kind == dash::GaugeShape::Kind::Disc) {
-                box.add(sh.x, sh.y, sh.r + 3);
+                addDisc(sh.x, sh.y, sh.r + 3);
             }
         }
-        return box.rect();
+        return;
     }
     const float r = geo_.r;
     const float a = dash::gaugeAngle(geo_, needleFraction(position));
     float tx, ty, bx, by;
     dash::gaugePoint(geo_, a, r * kNeedleLength, tx, ty);
     dash::gaugePoint(geo_, a + 180.0f, r * kNeedleTail, bx, by);
-    const float room = std::max(1.5f, r * 0.03f) * needleK(look_.needle) + 3;
-    box.add(tx, ty, room);
-    box.add(bx, by, room);
-    box.add(geo_.cx, geo_.cy, std::max(3.0f, std::round(r * kHub)) + 2);
-    return box.rect();
+    addLine(bx, by, tx, ty, std::max(1.5f, r * 0.03f) * needleK(look_.needle) + 3);
+    addDisc(geo_.cx, geo_.cy, std::max(3.0f, std::round(r * kHub)) + 2);
 }
 
-// Ring and Segments: the part of the band between two positions (with the round end).
+// Ring and Segments: the part of the band between two positions, with the round end, and with
+// all of the round start or nothing of it (spot()).
 Rect ValueWidget::bandBox(int16_t from, int16_t to) const {
     float outer, inner;
     dash::bandRadii(geo_, look_, outer, inner);
@@ -487,102 +453,74 @@ Rect ValueWidget::bandBox(int16_t from, int16_t to) const {
         add(a1, r);
     }
     for (float q = std::ceil(a0 / 90.0f) * 90.0f; q < a1; q += 90.0f) add(q, outer);
-    return box.rect();
+    Box start;
+    float x, y;
+    dash::gaugePoint(geo_, geo_.start, (outer + inner) / 2, x, y);
+    start.add(x, y, (outer - inner) / 2 + 3);
+    return dash::intersects(box.rect(), start.rect()) ? dash::unite(box.rect(), start.rect()) : box.rect();
 }
 
-// Copies `r` (widget coordinates) from the dial's sprite into the widget's sprite.
-void ValueWidget::restoreFromDial(const Rect& r) {
-    backdrop::copy(sprite_, area_, dial_, area_, dash::offsetRect(r, area_.x, area_.y), display_->rotation());
-}
-
-// What moved since the gauge was drawn: the needle where it was and where it is now (or the
-// band between them), and the digits; widget coordinates, even-aligned outwards (AMOLED
-// windows), inside the widget. Empty: nothing.
-Rect ValueWidget::movedPart() const {
-    Rect dirty;
-    if (shownNeedle_ != drawnNeedle_) {
-        dirty = dash::designHasBand(look_.design) ? bandBox(drawnNeedle_, shownNeedle_)
-                                            : dash::unite(needleBox(drawnNeedle_), needleBox(shownNeedle_));
+// What to draw again since the last time. The needle goes over the digits, and both over the
+// clean dial, which has to come back under all of the needle: drawn over itself, its soft edges
+// would get harder every time.
+ValueWidget::GaugeChange ValueWidget::gaugeChange(bool everything) const {
+    constexpr size_t kPartCost = 800;  // in pixels: beginning to draw again somewhere else
+    const Rect all{0, 0, area_.w, area_.h};
+    const Rect& n = geo_.number;
+    const Rect digits = gaugeStyle_ == dash::WidgetStyle::Both && !n.empty()
+                            ? Rect{int16_t(n.x - 4), int16_t(n.y - 4), int16_t(n.w + 8), int16_t(n.h + 8)}
+                            : Rect{};
+    const auto onDigits = [&](const Rect& r) { return dash::intersects(r, digits); };
+    GaugeChange c;
+    if (everything) {
+        c.parts.push_back(all);
+        c.needle = all;
+        c.digits = !digits.empty();
+        return c;
     }
-    const bool digits = std::strcmp(drawnText_, shown_) != 0 || drawnFresh_ != shownFresh_;
-    if (digits && !geo_.number.empty()) dirty = dash::unite(dirty, geo_.number);
-    if (dirty.empty()) return Rect{};
-    return dash::alignEvenOutward(dirty, Rect{0, 0, area_.w, area_.h});
-}
-
-Rect ValueWidget::changedArea() const {
-    const Rect all = drawnArea();
-    if (!gauge_ || fullRedraw_) return all;
-    const Rect part = movedPart();
-    if (part.empty()) return all;  // something else changed (the bar of a number)
-    return Rect{int16_t(all.x + part.x), int16_t(all.y + part.y), part.w, part.h};
-}
-
-void ValueWidget::drawGauge(const Fill& canvas, bool push) {
-    lgfx::LGFX_Sprite& s = *target_;
-    const bool cached = !shared_ && dial_.getBuffer() != nullptr;
-    if (fullRedraw_ || !cached || !dialOk_) {
-        if (cached) {
-            if (!dialOk_) {
-                background_.paint(dial_, area_, area_);
-                drawDial(dial_, 0, 0);
-                dialOk_ = true;
-            }
-            std::memcpy(sprite_.getBuffer(), dial_.getBuffer(), size_t(area_.w) * area_.h * 2);
-        } else if (!shared_ || !dialKept_) {
-            paintBackground(s, canvas);
-            drawDial(s, ox_, oy_);
-        }  // otherwise the group has put the dial in the canvas already
-        drawNeedleAndDigits(s, ox_, oy_);
-        pushOwn(push);
-    } else {
-        // Only what moved.
-        const Rect part = movedPart();
-        if (!part.empty()) {
-            restoreFromDial(part);
-            s.setClipRect(part.x, part.y, part.w, part.h);
-            drawNeedleAndDigits(s, 0, 0);
-            s.clearClipRect();
-            if (push) display_->push(sprite_, area_, part);
+    const bool band = dash::designHasBand(look_.design);
+    const bool moved = shownNeedle_ != drawnNeedle_;
+    const bool text = textChanged() && !digits.empty();
+    if (band) {
+        if (moved) {
+            c.needle = bandBox(drawnNeedle_, shownNeedle_);
+            c.parts.push_back(c.needle);
         }
+    } else {
+        needleParts(shownNeedle_, c.parts);
+        if (moved) {
+            needleParts(drawnNeedle_, c.parts);
+        } else if (!text || std::none_of(c.parts.begin(), c.parts.end(), onDigits)) {
+            c.parts.clear();
+        }
+        if (!c.parts.empty()) c.needle = all;
     }
-    fullRedraw_ = false;
-    drawnNeedle_ = shownNeedle_;
-    strlcpy(drawnText_, shown_, sizeof drawnText_);
-    drawnFresh_ = shownFresh_;
+    if (text) c.parts.push_back(digits);
+    for (Rect& p : c.parts) p = dash::intersection(p, all);
+    if (!band) {  // a larger part could have more of a band in it than `needle`
+        dash::mergeRectsIf(c.parts, [](const Rect& a, const Rect& b) { return dash::betterTogether(a, b, kPartCost); });
+    }
+    c.digits = std::any_of(c.parts.begin(), c.parts.end(), onDigits);
+    return c;
 }
 
-void ValueWidget::drawDialInto(lgfx::LGFX_Sprite& s, const Fill& canvas) {
-    if (!allocated_ || !dialKept_) return;
-    paintBackground(s, canvas);  // an alert's background
-    drawDial(s, ox_, oy_);
-    dialOk_ = true;
-}
-
-void ValueWidget::redrawBackground(const Rect& part) {
-    if (!allocated_ || shared_) return;
-    if (!drawnOnce_ || fullRedraw_) {
-        draw(background_, /*push=*/false);  // all of it: the sprite is not up to date anyway
-        return;
-    }
-    const Rect changed = dash::intersection(part, area_);
-    if (changed.empty()) return;
-    const Rect rel = dash::offsetRect(changed, int16_t(-area_.x), int16_t(-area_.y));
-    const bool cached = gauge_ && dial_.getBuffer() != nullptr && dialOk_;
+void ValueWidget::drawGauge() {
+    const bool cached = dial_.getBuffer() != nullptr;  // without memory for it: the dial again each time
+    const GaugeChange c = gaugeChange(!drawnOnce_ || !cached);
     if (!cached) {
-        // Everything there again (a number, or a gauge without room for its dial).
-        sprite_.setClipRect(rel.x, rel.y, rel.w, rel.h);
-        draw(background_, /*push=*/false);
-        sprite_.clearClipRect();
-        return;
+        drawDial(sprite_);
+    } else {
+        if (!dialOk_) drawDial(dial_);
+        dialOk_ = true;
+        const dash::PixelBlock to = display_->pixelsOf(sprite_, area_), from = display_->pixelsOf(dial_, area_);
+        for (const Rect& p : c.parts) dash::copyPixels(to, from, display_->toPanel(dash::offsetRect(p, area_.x, area_.y)));
     }
-    // The dial there again over the new background, then what moves on top of it.
-    background_.paint(dial_, area_, changed);
-    dial_.setClipRect(rel.x, rel.y, rel.w, rel.h);
-    drawDial(dial_, 0, 0);
-    dial_.clearClipRect();
-    restoreFromDial(rel);
-    sprite_.setClipRect(rel.x, rel.y, rel.w, rel.h);
-    drawNeedleAndDigits(sprite_, 0, 0);
-    sprite_.clearClipRect();
+    if (c.digits) drawGaugeDigits();
+    if (!c.needle.empty()) {
+        sprite_.setClipRect(c.needle.x, c.needle.y, c.needle.w, c.needle.h);
+        drawNeedle();
+        sprite_.clearClipRect();
+    }
+    for (const Rect& p : c.parts) drawn(p);
+    drawnNeedle_ = shownNeedle_;
 }

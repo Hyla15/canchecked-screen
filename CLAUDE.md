@@ -28,7 +28,9 @@ This file adds what is easy to get wrong.
   is what needs the ESP32. Native tests read repository files with `test/support/repo_file.h`.
   Its building blocks: `text_util.h` (enum names, colours, cutting UTF-8), `json_doc.h`
   (opening one of the dashboard's JSON files), `json_scan.h` (reading JSON as a stream),
-  `line_reader.h` (a line typed on the serial console).
+  `line_reader.h` (a line typed on the serial console), `viewport.h` (rectangles, turning them
+  with the screen), `pixels.h` (blocks of pixels as the panel takes them), `anim_clock.h` (the
+  pace of an animation), `fast_code.h` (include it last in a file with loops per pixel).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs and the animals; also the encoder (the simulator in C++, the mock server in
   JS). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
@@ -54,20 +56,25 @@ This file adds what is easy to get wrong.
     a test in `test/js/`. The pages are tested too: `test/js/fake_browser.mjs` is the browser,
     `test/js/mock_dashboard.mjs` the mock server behind it (`pageBench` opens one tab).
 - The scripts in `tools/` share `tools/cli.mjs` (`root`, `isMain`).
-- Firmware: widgets on the screen derive from `CanvasWidget`
-  (`src/display/widgets/canvas_widget.h`). HTTP handlers use `src/web/http.h`, picture and
-  animation uploads `src/web/animation_upload.h`. Take a mutex with `app::Lock`
-  (`src/app/lock.h`), restart with `app::requestRestart`.
+- Firmware: the screen is put together by `dash::Compositor` (`compositor.h`): background,
+  widgets, shift lights. Widgets derive from `CanvasWidget`
+  (`src/display/widgets/canvas_widget.h`), draw in their own sprite and call `drawn()` after
+  it; nothing but the compositor writes to the panel while a page is shown. HTTP handlers use
+  `src/web/http.h`, picture and animation uploads `src/web/animation_upload.h`. Take a mutex
+  with `app::Lock` (`src/app/lock.h`), restart with `app::requestRestart`.
 - One place per rule: look for an existing helper before writing one, and when the same lines
   turn up twice, give them a name.
 
 ## The screen's timing
 
-- The display task updates every 33 ms. The values come first; the background and the animal
-  get the time that is left.
-- The panel only takes windows with even x, y, width and height (`alignEvenInward`).
+- The display task updates every 33 ms, and everything is drawn in each update. A GIF leaves
+  frames out when that takes longer (`AnimClock`).
+- The panel only takes windows with even x, y, width and height (`alignEvenInward`; the
+  compositor aligns what it sends).
 - Small sprites (clock, status line) stay in internal RAM; large ones and the background in
-  PSRAM. A sprite moved to PSRAM draws slower.
+  PSRAM. A sprite moved to PSRAM draws slower. Reading PSRAM (about 35 MB/s) is what takes
+  longest: do not read or copy what did not change, or what is see-through (`SparseBlock`).
+- A full screen takes 18 ms to send at least; every strip costs 0.1 ms on top.
 - Judge a speed change only by an A/B measurement on the board: build the old commit in a
   temporary worktree, flash it, run the same measurement, flash the new one, run it again.
   Older logs are not comparable. The console command `stats` shows how the screen keeps up.

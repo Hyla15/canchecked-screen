@@ -158,15 +158,15 @@ blinks while it sends.
 ## Display notes (AMOLED)
 
 - The panel is driven like the vendor demo (`waveshareteam/ESP32-S3-Touch-AMOLED-1.43`,
-  `lcd_bsp.c`): ESP-IDF `esp_lcd` QSPI panel IO (mode 0, 40 MHz, 32-bit command header),
-  the vendor's init sequence per controller, controller ID from register 0xDA (0x86 =
+  `lcd_bsp.c`): QSPI (mode 0, 40 MHz, 32-bit command header; with the SPI driver itself, not
+  ESP-IDF's slower `esp_lcd`), the vendor's init sequence per controller, controller ID from register 0xDA (0x86 =
   SH8601; the CO5300 does not answer, so it reads 0xFF). LovyanGFX only draws into sprites.
   Its own `Panel_CO5300` left this board's screen completely white, so it is not used.
 - Black background and only small areas redrawn: AMOLED pixels age with use, and a static
   dashboard runs for hours. The picture moves 2 px every 3 minutes (`shift on|off`).
 - Brightness is a panel command (`bright 0..255`), there is no backlight PWM.
-- The controller ignores drawing windows with odd x/y/width/height; widgets align their
-  areas to even pixels.
+- The controller ignores drawing windows with odd x/y/width/height; the compositor aligns
+  what it sends to even pixels.
 - Orientation: `rotate 0|90|180|270` (clockwise, reboots). The panel itself does not rotate:
   sprites are drawn rotated and sent as they are. Default 90: upright with the USB-C
   connector at the bottom. With the connector at the top use `rotate 270`.

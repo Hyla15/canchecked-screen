@@ -161,12 +161,13 @@ lib/dashcore/   platform-independent core, unit-tested on the host: decoder, pro
                 (streaming signals.json), decode table, value catalog and table, channels,
                 alerts, screen config, layout registry and layouts (layouts/), your own
                 layouts, gauges and their designs, shift lights, page backgrounds and their
-                animals, startup animations, request guard; for the simulator the
-                encoder, ECU scenarios and message schedule
+                animals, startup animations, the compositor (puts the screen together in
+                layers), request guard; for the simulator the encoder, ECU scenarios and
+                message schedule
 src/app/        shared state; runtime = active profile + screen config, swapped atomically
 src/can/        TWAI driver wrapper (ESP-IDF 5.5 node API), bitrate detection
 src/clock/      the time of day, kept in the board's RTC
-src/display/    LovyanGFX device from runtime config, layout engine, page background
+src/display/    driver of the panel, layout engine, page background
                 (backdrop), startup screen; widgets/: value (number or gauge), clock and
                 status line on one canvas base
 src/storage/    profiles on LittleFS, seed profiles, file helpers

@@ -1,32 +1,17 @@
 #pragma once
 
-#include <LovyanGFX.hpp>
-
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "app/psram.h"
+#include "dashcore/anim_clock.h"
 #include "dashcore/background.h"
 #include "dashcore/boot_anim.h"
+#include "dashcore/compositor.h"
 #include "dashcore/critters.h"
 #include "display_driver.h"
-
-class Backdrop;
-
-// What lies behind a widget: the page's backdrop (its picture or GIF, the vine and the
-// animal) or one colour (the theme's, an alert's, the flash).
-struct Fill {
-    const Backdrop* backdrop = nullptr;  // set: the backdrop's pixels
-    uint16_t color = 0;                  // otherwise this colour; with a backdrop, the one around its picture
-
-    bool operator==(const Fill& o) const { return backdrop == o.backdrop && (backdrop != nullptr || color == o.color); }
-    bool operator!=(const Fill& o) const { return !(*this == o); }
-
-    // Fills `area` (screen coordinates) of a sprite that covers `spriteArea` of the screen.
-    void paint(lgfx::LGFX_Sprite& s, const Rect& spriteArea, const Rect& area) const;
-};
 
 namespace backdrop {
 
@@ -37,28 +22,23 @@ std::string filePath(uint8_t id);
 // The built-in sprites of an animal ("DBA1", 48 x 48), for the web page's previews too.
 const uint8_t* critterData(dash::Animal a, size_t& size);
 
-// Copies `r` (screen coordinates) from `src`, which covers `srcArea`, to `dst`, which covers
-// `dstArea`. Both are sprites of DisplayDriver::createSprite with the screen's `rotation`.
-void copy(lgfx::LGFX_Sprite& dst, const Rect& dstArea, lgfx::LGFX_Sprite& src, const Rect& srcArea, const Rect& r,
-          uint8_t rotation);
-
 }  // namespace backdrop
 
 // The background of a page (display.json page "background"): the theme's colour, a picture or
-// a GIF (darkened), and an animal that walks over it.
+// a GIF (darkened), and an animal that walks over it. It lies under everything else: the
+// compositor (dashcore/compositor.h) asks for the piece it is putting together.
 //
-// A plain colour needs nothing: the widgets fill with it as before. Anything else is kept in
-// one full-screen buffer in PSRAM (the panel's orientation and byte order, so a widget's
-// piece is copied row by row) with the picture, the current GIF frame and the vine; the
-// animal is painted over it wherever a piece is asked for (paint()), so what lies under it
-// never has to be kept twice. The picture moves with the pixel shift (build()'s dx, dy).
+// Everything is kept the way the panel takes it (dashcore/pixels.h), so painting a piece is
+// copying rows: the picture or the GIF's current frame in its own size (it is enlarged while
+// it is painted), the monkey's vine, and the sprites of the animal. The picture moves with the
+// pixel shift (build()'s dx, dy).
 //
 // The animation (GIF frames, the animal's steps) advances in step(), which reports the areas
-// that changed; the layout engine redraws those, with the widgets on top, as its time allows.
-class Backdrop {
+// that changed.
+class Backdrop : public dash::PixelSource {
 public:
     Backdrop();
-    ~Backdrop();
+    ~Backdrop() override;
     Backdrop(const Backdrop&) = delete;
     Backdrop& operator=(const Backdrop&) = delete;
 
@@ -69,72 +49,81 @@ public:
     // memory is short (logged).
     void build(DisplayDriver& display, const dash::PageBackground& b, uint16_t theme, int16_t dx, int16_t dy,
                const std::vector<Rect>& occupied, uint32_t files);
-    // Frees everything (the colour stays).
-    void clear();
 
-    // Whether widgets paint their background from here (a picture or an animal), and whether
-    // it ever changes (a GIF with frames, an animal).
-    bool active() const { return pixels_ != nullptr; }
-    bool animated() const { return active() && (gifFrames() || critter_.active()); }
+    // Whether it ever changes (a GIF with frames, an animal).
+    bool animated() const { return gifFrames() || critter_.active(); }
     // The colour around the picture (darkened like it), or of the whole page without one.
     uint16_t color() const { return color_; }
+    // The colour it has on average.
+    uint16_t averageColor() const;
     // Bytes of PSRAM it holds now.
     size_t memoryBytes() const;
 
-    // Fills `area` (screen coordinates) of a sprite that covers `spriteArea`: the picture, the
-    // vine and the animal. Without pixels: the colour.
-    void paint(lgfx::LGFX_Sprite& s, const Rect& spriteArea, const Rect& area) const;
+    void paint(const dash::PixelBlock& dst) const override;
 
     // Advances the animation when it is due: `mood` the car's (nullptr: none), `still`: hold
-    // it (flash, driving). Adds the areas that changed (screen coordinates, even-aligned) to
-    // `changed`; true if it did.
-    bool step(uint32_t nowMs, const dash::CarMood* mood, bool still, std::vector<Rect>& changed);
+    // it (flash, driving). Called every `periodMs`. Adds the areas of the screen that changed
+    // to `changed`.
+    void step(uint32_t nowMs, uint32_t periodMs, const dash::CarMood* mood, bool still, std::vector<Rect>& changed);
 
 private:
-    Rect screenRect() const { return Rect{0, 0, screenW_, screenH_}; }
-    bool gifFrames() const { return anim_ != nullptr && anim_->frameCount > 1 && file_ != nullptr; }
+    // A sprite of the animal as it is on the panel now.
+    struct Figure {
+        Rect area;
+        const uint16_t* px = nullptr;  // in sheet_
+        dash::PixelMap map;
+    };
+
+    bool gifFrames() const { return picture_.px != nullptr && anim_.frameCount > 1; }
     bool loadFile(uint8_t id, uint32_t files);
+    bool placePicture(int16_t dx, int16_t dy);
     void dropPicture();
-    void dropCritter();
-    bool loadCritter(dash::Animal a, uint8_t size, const dash::CritterScreen& screen,
-                     const std::vector<Rect>& occupied);
-    void fillBase(uint16_t rgb565);
-    bool drawFrame(uint16_t frame, std::vector<Rect>* changed);
-    void drawDecor();
-    void put(int x, int y, uint16_t rgb565);  // base pixel, screen coordinates, CPU order
-    uint16_t* at(int x, int y) const;
+    bool drawFrame(std::vector<Rect>* changed);
+    bool placeAnimal(dash::Animal a, uint8_t size, const std::vector<Rect>& occupied);
+    bool loadSheet(dash::Animal a);
+    void dropAnimal();
+    void drawVine();
+    void placeFigures();
+    dash::CritterScreen critterScreen() const { return dash::CritterScreen{screen_.width(), screen_.height(), screen_.round()}; }
+    Rect toPanel(const Rect& r) const { return dash::rotateToPanel(r, rotation_, panelW_, panelH_); }
     uint16_t darkened(uint16_t rgb565) const;
-    void paintCritter(uint16_t* buf, int bw, int bh, const Rect& spriteArea, const Rect& area,
-                      const dash::CritterSprite& s) const;
+    // A darkened colour as the buffers hold it; never 0, which is see-through in some.
+    uint16_t paint565(uint16_t rgb565) const;
 
     uint8_t rotation_ = 0;
-    int16_t screenW_ = 0, screenH_ = 0;  // logical
-    int16_t panelW_ = 0, panelH_ = 0;    // the buffer's
+    Viewport screen_;                  // logical
+    int16_t panelW_ = 0, panelH_ = 0;
     int16_t dx_ = 0, dy_ = 0;
     uint16_t color_ = 0;
-    uint16_t darkenMul_ = 256;           // 256: as it is
+    uint16_t darkenMul_ = 256;         // 256: as it is
 
-    psram::Ptr<uint16_t> pixels_;  // panel orientation, panel byte order
-
-    // The picture or GIF: the file as it is stored, parsed.
+    // The picture or GIF: the file as it is stored, parsed (its palette in the colours that the
+    // panel gets), and the frame that is shown.
     psram::Ptr<uint8_t> file_;
     size_t fileBytes_ = 0;
     uint8_t fileId_ = 0;
     uint32_t fileVersion_ = 0;
-    std::unique_ptr<dash::BootAnim> anim_;
-    int16_t picX_ = 0, picY_ = 0;  // where it starts on screen (shifted)
-    int scale_ = 1;                // whole pixels per pixel of the picture
+    dash::BootAnim anim_;
+    psram::Ptr<uint8_t> framePixels_;  // indices in the palette
+    size_t framePixelCount_ = 0;
+    dash::EnlargedPicture picture_;    // framePixels_ on the panel; px nullptr: no picture
+    int16_t left_ = 0, top_ = 0;       // where it starts on the screen
     uint16_t frame_ = 0;
-    uint32_t frameDueMs_ = 0;
+    dash::AnimClock gifClock_;
 
-    // The animal: its sprites decoded (48 x 48 each, RGB565, 0 see-through), and what is shown.
+    // The animal: its sprites (48 x 48 each, paint565 colours, 0 see-through), the vine and
+    // what is shown.
     dash::Critter critter_;
     dash::Animal animal_ = dash::Animal::None;
     uint8_t animalSize_ = dash::kCritterDefaultSize;
     psram::Ptr<uint16_t> sheet_;
+    uint16_t sheetDarkenMul_ = 256;
     std::vector<dash::CritterBox> boxes_;
+    psram::Ptr<uint16_t> vinePixels_;
+    dash::PixelBlock vine_;            // vinePixels_ on the panel; px nullptr: no vine
     std::vector<dash::CritterSprite> shown_;
     std::vector<dash::CritterSprite> next_;
+    std::vector<Figure> figures_;      // shown_ on the panel
     std::vector<Rect> areas_;
-    uint32_t tickDueMs_ = 0;
+    dash::AnimClock animalClock_;
 };

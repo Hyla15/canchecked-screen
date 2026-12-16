@@ -250,11 +250,48 @@ void test_display_json() {
     TEST_ASSERT_EQUAL_UINT(1, warnings.size());
 }
 
+// A page's background: every frame of an animal after the one before, turned as the panel
+// is. The pixels are those of the runs, and all that differ lie in the areas it tells.
+void test_unpacks_turned_and_tells_what_changed() {
+    const std::vector<uint8_t> file = readRepoBytes("assets/boot/cat.anim");
+    BootAnim a;
+    std::string err;
+    TEST_ASSERT_TRUE(parseBootAnim(file.data(), file.size(), a, err));
+    for (uint8_t rotation = 0; rotation < 4; ++rotation) {
+        const int16_t w = int16_t((rotation & 1) ? a.height : a.width), h = int16_t((rotation & 1) ? a.width : a.height);
+        std::vector<uint8_t> px(size_t(w) * h, 0), before;
+        for (uint16_t f = 0; f < a.frameCount; ++f) {
+            before = px;
+            std::vector<Rect> changed;
+            TEST_ASSERT_TRUE(unpackBootAnimFrame(a, f, rotation, px.data(), &changed));
+            const std::vector<uint16_t> want = pixels(a, f);
+            for (int16_t y = 0; y < int16_t(a.height); ++y) {
+                for (int16_t x = 0; x < int16_t(a.width); ++x) {
+                    int16_t tx, ty;
+                    rotatePointToPanel(x, y, rotation, w, h, tx, ty);
+                    const size_t at = size_t(ty) * w + tx;
+                    TEST_ASSERT_EQUAL_HEX16(want[size_t(y) * a.width + x], a.palette[px[at]]);
+                    if (px[at] == before[at]) continue;
+                    bool told = false;
+                    for (const Rect& r : changed) told = told || intersects(r, Rect{x, y, 1, 1});
+                    TEST_ASSERT_TRUE(told);
+                }
+            }
+        }
+        std::vector<Rect> changed;  // the same frame again: nothing
+        TEST_ASSERT_TRUE(unpackBootAnimFrame(a, uint16_t(a.frameCount - 1), rotation, px.data(), &changed));
+        TEST_ASSERT_TRUE(changed.empty());
+    }
+    uint8_t none = 0;
+    TEST_ASSERT_FALSE(unpackBootAnimFrame(a, a.frameCount, 0, &none, nullptr));  // no such frame
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_reads_the_web_encoder_file);
     RUN_TEST(test_refuses_broken_files);
     RUN_TEST(test_the_animals);
+    RUN_TEST(test_unpacks_turned_and_tells_what_changed);
     RUN_TEST(test_display_json);
     return UNITY_END();
 }

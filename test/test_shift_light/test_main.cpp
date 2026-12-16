@@ -35,8 +35,6 @@ ShiftLight lightAt(int rpm) {
     return s;
 }
 
-bool even(int v) { return v % 2 == 0; }
-
 }  // namespace
 
 void test_steps_and_colours() {
@@ -60,69 +58,84 @@ void test_follows_the_rpm() {
         int level;
     } rising[] = {{0, 0}, {5199, 0}, {5200, 1}, {5500, 2}, {5900, 4}, {6283, 5}, {6284, 6}, {6499, 6}, {6500, 7}, {9000, 7}};
     for (const auto& c : rising) {
-        s.update(fresh(c.rpm));
+        s.update(fresh(c.rpm), 0);
         TEST_ASSERT_EQUAL_INT_MESSAGE(c.level, s.level(), std::to_string(c.rpm).c_str());
     }
     // Down again: a step goes off a quarter step (about 54 rpm here) below where it came on.
-    s.update(fresh(6460));
+    s.update(fresh(6460), 0);
     TEST_ASSERT_EQUAL_INT(7, s.level());
-    s.update(fresh(6440));
+    s.update(fresh(6440), 0);
     TEST_ASSERT_EQUAL_INT(6, s.level());
-    s.update(fresh(6490));  // back up, not yet at the shift RPM
+    s.update(fresh(6490), 0);  // back up, not yet at the shift RPM
     TEST_ASSERT_EQUAL_INT(6, s.level());
-    s.update(fresh(5160));
+    s.update(fresh(5160), 0);
     TEST_ASSERT_EQUAL_INT(1, s.level());
-    s.update(fresh(5140));
+    s.update(fresh(5140), 0);
     TEST_ASSERT_EQUAL_INT(0, s.level());
-    s.update(fresh(7000));  // a jump lights everything at once
+    s.update(fresh(7000), 0);  // a jump lights everything at once
     TEST_ASSERT_EQUAL_INT(7, s.level());
-    s.update(fresh(3000));  // and a drop puts everything out at once
+    s.update(fresh(3000), 0);  // and a drop puts everything out at once
     TEST_ASSERT_EQUAL_INT(0, s.level());
 }
 
 void test_off_without_data() {
     ShiftLight s = lightAt(6500);
-    s.update(fresh(7000));
+    s.update(fresh(7000), 0);
     TEST_ASSERT_EQUAL_INT(7, s.level());
     ValueReading stale = fresh(7000);
     stale.state = ValueState::Stale;
-    s.update(stale);
+    s.update(stale, 0);
     TEST_ASSERT_EQUAL_INT(0, s.level());
-    s.update(fresh(7000));
-    s.update(ValueReading{});
+    s.update(fresh(7000), 0);
+    s.update(ValueReading{}, 0);
     TEST_ASSERT_EQUAL_INT(0, s.level());
-    s.update(fresh(NAN));
+    s.update(fresh(NAN), 0);
     TEST_ASSERT_EQUAL_INT(0, s.level());
 
     ShiftLight off;  // switched off
-    off.update(fresh(9000));
+    off.update(fresh(9000), 0);
     TEST_ASSERT_EQUAL_INT(0, off.level());
 
     // A new shift RPM starts from scratch.
-    s.update(fresh(6400));
+    s.update(fresh(6400), 0);
     TEST_ASSERT_EQUAL_INT(6, s.level());
     ShiftLightConfig cfg;
     cfg.enabled = true;
     cfg.rpm = 8000;
     s.configure(cfg);
     TEST_ASSERT_EQUAL_INT(0, s.level());
-    s.update(fresh(6400));
+    s.update(fresh(6400), 0);
     TEST_ASSERT_EQUAL_INT(1, s.level());
 }
 
 void test_which_dots_are_lit() {
-    for (int i = 0; i < kShiftDots; ++i) {
-        TEST_ASSERT_FALSE(shiftDotLit(i, 0, true));
-        const bool outerThree = i <= 2 || i >= 8;
-        TEST_ASSERT_EQUAL(outerThree, shiftDotLit(i, 3, true));
-        TEST_ASSERT_TRUE(shiftDotLit(i, kShiftSteps, false));
-        TEST_ASSERT_TRUE(shiftDotLit(i, kShiftSteps + 1, true));
-        TEST_ASSERT_FALSE(shiftDotLit(i, kShiftSteps + 1, false));
+    ShiftLight s = lightAt(6500);
+    for (int step = 0; step <= kShiftSteps; ++step) {
+        s.update(fresh(step == 0 ? 1000 : shiftStepRpm(6500, step) + 1), 0);
+        TEST_ASSERT_FALSE(s.flashing());
+        for (int i = 0; i < kShiftDots; ++i) TEST_ASSERT_EQUAL(shiftDotStep(i) <= step, s.lit(i));
     }
-    TEST_ASSERT_TRUE(shiftFlashOn(0));
-    TEST_ASSERT_TRUE(shiftFlashOn(99));
-    TEST_ASSERT_FALSE(shiftFlashOn(100));
-    TEST_ASSERT_TRUE(shiftFlashOn(200));
+}
+
+// Whenever the shift RPM is reached, the flash starts with every dot on and then keeps its
+// rhythm; it does not depend on what time it is.
+void test_flash_starts_with_the_dots_on() {
+    for (uint32_t start : {0u, 150u, 4294967200u}) {  // the last one wraps around during the flash
+        ShiftLight s = lightAt(6500);
+        s.update(fresh(5000), start - 33);
+        for (uint32_t ms = 0; ms < 500; ms += 33) {
+            s.update(fresh(6600), start + ms);
+            TEST_ASSERT_TRUE(s.flashing());
+            for (int i = 0; i < kShiftDots; ++i) TEST_ASSERT_EQUAL(ms / 100 % 2 == 0, s.lit(i));
+        }
+        s.update(fresh(6400), start + 550);  // shifted too early: everything on, no flash
+        TEST_ASSERT_FALSE(s.flashing());
+        TEST_ASSERT_TRUE(s.lit(0));
+        s.update(fresh(6600), start + 750);  // and a new flash
+        TEST_ASSERT_TRUE(s.lit(0));
+        s.update(fresh(6600), start + 850);
+        TEST_ASSERT_FALSE(s.lit(0));
+    }
 }
 
 void test_dots_on_screens() {
@@ -133,7 +146,6 @@ void test_dots_on_screens() {
         TEST_ASSERT_EQUAL_UINT(size_t(kShiftDots), dots.size());
         const ShiftDot& middle = dots[kShiftDots / 2];
         TEST_ASSERT_EQUAL_INT(vp.cx(), middle.x);
-        const Rect first = shiftDotRect(dots[0]);
         for (int i = 0; i < kShiftDots; ++i) {
             const ShiftDot& d = dots[size_t(i)];
             const ShiftDot& mirror = dots[size_t(kShiftDots - 1 - i)];
@@ -151,15 +163,6 @@ void test_dots_on_screens() {
             } else {
                 TEST_ASSERT_TRUE(d.x - d.r - 2 >= 0 && d.x + d.r + 2 < vp.width() && d.y - d.r - 2 >= 0);
             }
-            // Its square holds the dot, is even-aligned, the same for all dots and stays on
-            // the panel after the pixel shift.
-            const Rect r = shiftDotRect(d);
-            TEST_ASSERT_TRUE(even(r.x) && even(r.y) && even(r.w) && even(r.h));
-            TEST_ASSERT_EQUAL_INT(first.w, r.w);
-            TEST_ASSERT_EQUAL_INT(first.h, r.h);
-            TEST_ASSERT_TRUE(r.x <= d.x - d.r && r.right() > d.x + d.r);
-            TEST_ASSERT_TRUE(r.y <= d.y - d.r && r.bottom() > d.y + d.r);
-            TEST_ASSERT_TRUE(r.x - 2 >= 0 && r.y - 2 >= 0 && r.right() + 2 <= vp.width() && r.bottom() + 2 <= vp.height());
         }
     }
     // The 466 px round screen of the Waveshare board, as test/js/shift_light.test.mjs.
@@ -214,6 +217,7 @@ int main(int, char**) {
     RUN_TEST(test_follows_the_rpm);
     RUN_TEST(test_off_without_data);
     RUN_TEST(test_which_dots_are_lit);
+    RUN_TEST(test_flash_starts_with_the_dots_on);
     RUN_TEST(test_dots_on_screens);
     RUN_TEST(test_display_json);
     return UNITY_END();

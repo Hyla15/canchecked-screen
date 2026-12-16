@@ -269,7 +269,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
       parts.push(h('div', { class: 'row', 'data-keep': 'bg-choose' },
         h('button', { type: 'button', onclick: () => pickInput.click() }, gif ? 'Choose a GIF' : 'Choose a picture'), pickInput),
       h('p', { class: 'small muted' }, files
-        ? `${gif ? 'An animated GIF from your phone loops on the screen, as fast as the dashboard can: behind gauges a GIF that changes all over plays slowly, less than a frame a second (one where a small part moves, or a picture with an animal, runs more smoothly).' : 'A photo or logo from your phone.'} It is made to fit here, then uploaded; ${files.files.length} of ${files.max} places on the dashboard are used${files.free !== undefined ? `, ${kb(files.free)} free` : ''}. Pages can share one.`
+        ? `${gif ? 'An animated GIF from your phone loops on the screen at its own speed, at most 30 frames a second. Behind a large gauge it may skip frames.' : 'A photo or logo from your phone.'} It is made to fit here, then uploaded; ${files.files.length} of ${files.max} places on the dashboard are used${files.free !== undefined ? `, ${kb(files.free)} free` : ''}. Pages can share one.`
         : 'Looking on the dashboard…'));
     }
     if (usesFile(b) || u) {

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "ms_time.h"
+
 namespace dash {
 
 namespace {
@@ -66,11 +68,6 @@ std::vector<ShiftDot> shiftLightDots(const Viewport& vp) {
     return out;
 }
 
-Rect shiftDotRect(const ShiftDot& d) {
-    const int16_t size = int16_t(2 * d.r + 6);
-    return Rect{int16_t((d.x - d.r - 3) & ~1), int16_t((d.y - d.r - 3) & ~1), size, size};
-}
-
 void ShiftLight::configure(const ShiftLightConfig& cfg) {
     if (cfg != cfg_) level_ = 0;
     cfg_ = cfg;
@@ -82,7 +79,8 @@ int ShiftLight::levelAt(float rpm) const {
     return level;
 }
 
-void ShiftLight::update(const ValueReading& rpm) {
+void ShiftLight::update(const ValueReading& rpm, uint32_t nowMs) {
+    const bool flashed = flashing();
     if (!cfg_.enabled || rpm.state != ValueState::Fresh || !std::isfinite(rpm.value)) {
         level_ = 0;
         return;
@@ -92,6 +90,13 @@ void ShiftLight::update(const ValueReading& rpm) {
     const int down = levelAt(rpm.value + step / 4.0f);
     if (up > level_) level_ = up;
     else if (down < level_) level_ = down;
+    if (!flashed) flashSinceMs_ = nowMs;
+    flashMs_ = msAge(nowMs, flashSinceMs_);
+}
+
+bool ShiftLight::lit(int i) const {
+    if (flashing()) return (flashMs_ / kShiftFlashHalfPeriodMs) % 2 == 0;
+    return shiftDotStep(i) <= level_;
 }
 
 }  // namespace dash

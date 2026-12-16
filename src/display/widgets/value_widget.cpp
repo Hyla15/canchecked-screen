@@ -1,5 +1,6 @@
 #include "value_widget.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -23,7 +24,6 @@ void ValueWidget::setup(DisplayDriver* display, Rect area, const char* label, co
     decimals_ = decimals;
     sample_ = sampleText ? sampleText : "8888";
     style_ = style;
-    background_ = Fill{nullptr, style.background};
     shown_[0] = '\0';
     shownBarPx_ = -1;
     gaugeStyle_ = dash::WidgetStyle::Number;
@@ -32,8 +32,6 @@ void ValueWidget::setup(DisplayDriver* display, Rect area, const char* label, co
     look_ = dash::GaugeLook{};
     dial_.deleteSprite();
     dialOk_ = false;
-    dialKept_ = false;
-    fullRedraw_ = true;
     shownNeedle_ = -1;
     drawnNeedle_ = -1;
     drawnText_[0] = '\0';
@@ -54,44 +52,38 @@ int16_t ValueWidget::barHeight() const {
     return int16_t(h & ~1);
 }
 
+int16_t ValueWidget::barWidth() const { return int16_t(area_.w * 0.88f); }
+
 // Length of the filled part of the bar in pixels; 0 when the value is not fresh.
 int16_t ValueWidget::barPixels(const dash::ValueReading& reading) const {
     if (!bar_ || reading.state != dash::ValueState::Fresh) return 0;
     float frac = (reading.value - barMin_) / (barMax_ - barMin_);
     if (frac < 0) frac = 0;
     if (frac > 1) frac = 1;
-    const int16_t inner = int16_t(area_.w * 0.88f);
-    return int16_t(frac * inner);
+    return int16_t(frac * barWidth());
 }
 
-bool ValueWidget::setColors(uint16_t valueColor, const Fill& background) {
-    if (valueColor == style_.valueColor && background == background_ && background.color == style_.background) {
-        return false;
-    }
+void ValueWidget::setColors(uint16_t valueColor, uint16_t background) {
+    if (valueColor == style_.valueColor && background == background_) return;
     style_.valueColor = valueColor;
-    style_.background = background.color;
-    background_ = background;
+    setBackground(background);
+    drawnOnce_ = false;
     dialOk_ = false;  // the dial's background (and an alert text's colour) changed
-    return true;
 }
 
-bool ValueWidget::setAlertText(const char* text) {
+void ValueWidget::setAlertText(const char* text) {
     const char* t = text ? text : "";
-    if (std::strncmp(t, alertText_, sizeof alertText_ - 1) == 0) return false;
+    if (std::strncmp(t, alertText_, sizeof alertText_ - 1) == 0) return;
     std::strncpy(alertText_, t, sizeof alertText_ - 1);
     alertText_[sizeof alertText_ - 1] = '\0';
+    drawnOnce_ = false;
     dialOk_ = false;  // the label is part of the dial
-    return true;
 }
 
-void ValueWidget::targetChanged() {
-    dial_.deleteSprite();
+void ValueWidget::spriteReady() {
+    // A gauge keeps its static part in PSRAM; without room it redraws all of it each time.
     dialOk_ = false;
-    dialKept_ = false;
-    fullRedraw_ = true;
-    // A gauge alone on its area keeps its static part in PSRAM; without room it redraws all of
-    // it each time.
-    if (!shared_ && gauge_ && !display_->createSprite(dial_, area_.w, area_.h, true)) dial_.deleteSprite();
+    if (!gauge_ || !display_->createSprite(dial_, area_.w, area_.h, true)) dial_.deleteSprite();
     computeFontScale();
 }
 
@@ -100,7 +92,7 @@ void ValueWidget::computeFontScale() {
         computeGaugeScale();
         return;
     }
-    lgfx::LGFX_Sprite& s = *target_;
+    lgfx::LGFX_Sprite& s = sprite_;
     const int16_t labelH = int16_t(area_.h * style_.labelHeightFrac);
     const int16_t valueH = int16_t(area_.h - labelH - barHeight());
 
@@ -128,7 +120,7 @@ void ValueWidget::computeFontScale() {
 // font. A leading degree sign is drawn as a small ring. Returns the width in pixels.
 int16_t ValueWidget::drawUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly) {
     if (unit_[0] == '\0') return 0;
-    lgfx::LGFX_Sprite& s = *target_;
+    lgfx::LGFX_Sprite& s = sprite_;
     s.setFont(style_.labelFont);
     s.setTextSize(labelScale_);
     const char* rest = unit_;
@@ -155,83 +147,102 @@ int16_t ValueWidget::drawUnit(int16_t x, int16_t baseline, uint16_t color, bool 
     return width;
 }
 
-void ValueWidget::draw(const Fill& canvas, bool push) {
-    if (!allocated_ || target_ == nullptr) return;
-    if (gauge_) {
-        drawGauge(canvas, push);
-        return;
-    }
-    lgfx::LGFX_Sprite& s = *target_;
-    const char* text = shown_;
-    const bool fresh = shownFresh_;
-    const int16_t barPx = shownBarPx_;
-    const int16_t w = area_.w;
-    paintBackground(s, canvas);  // shared: an alert's background
-
-    const int16_t labelH = int16_t(area_.h * style_.labelHeightFrac);
-
-    // Label row; an alert's text takes its place, in the number's colour.
-    const bool alertText = alertText_[0] != '\0';
-    const char* label = alertText ? alertText_ : label_;
-    if (label[0] && !clipMisses(s, ox_ - 4, oy_ - 4, w + 8, labelH + 8)) {
-        s.setFont(style_.labelFont);
-        float scale = labelScale_;
-        s.setTextSize(scale);
-        const int32_t tw = s.textWidth(label);
-        const float room = w * 0.92f;
-        if (tw > room) {  // a long alert text: smaller rather than cut off
-            scale *= room / float(tw);
-            s.setTextSize(scale);
-        }
-        s.setTextColor(alertText ? style_.valueColor : style_.labelColor);
-        s.setTextDatum(lgfx::textdatum_t::middle_center);
-        s.drawString(label, ox_ + w / 2, oy_ + labelH / 2);
-    }
-
-    // Value + unit, centred together, sharing a baseline.
-    s.setFont(style_.valueFont);
-    s.setTextSize(valueScale_);
-    const int16_t valueW = int16_t(s.textWidth(text));
-    const int16_t valueFontH = int16_t(s.fontHeight());
-    const int16_t gap = unit_[0] ? int16_t(valueFontH * 0.08f) : 0;
-    const int16_t unitW = drawUnit(0, 0, 0, /*measureOnly=*/true);
-    const int16_t totalW = int16_t(valueW + gap + unitW);
-    const int16_t x0 = int16_t(ox_ + (w - totalW) / 2);
-    const int16_t valueTop = labelH;
-    const int16_t barH = barHeight();
-    const int16_t valueRowH = int16_t(area_.h - labelH - barH);
-    const int16_t baseline = int16_t(oy_ + valueTop + (valueRowH + valueFontH * 0.72f) / 2);
-
-    if (!clipMisses(s, ox_ - 4, int16_t(baseline - valueFontH) - 4, w + 8, int16_t(valueFontH * 1.4f) + 8)) {
-        s.setFont(style_.valueFont);
-        s.setTextSize(valueScale_);
-        s.setTextColor(fresh ? style_.valueColor : style_.staleColor);
-        s.setTextDatum(lgfx::textdatum_t::baseline_left);
-        s.drawString(text, x0, baseline);
-
-        drawUnit(int16_t(x0 + valueW + gap), baseline, fresh ? style_.unitColor : style_.staleColor,
-                 /*measureOnly=*/false);
-    }
-
-    if (barH > 0) {
-        const int16_t inner = int16_t(w * 0.88f);
-        const int16_t bx = int16_t(ox_ + (w - inner) / 2);
-        const int16_t by = int16_t(oy_ + area_.h - barH);
-        const int16_t r = int16_t(barH / 2);
-        s.fillRoundRect(bx, by, inner, barH, r, kBarTrack);
-        if (barPx > 0) {
-            const float frac = float(barPx) / float(inner);
-            const uint16_t color = frac >= 0.9f ? kBarHigh : (frac >= 0.75f ? kBarWarn : style_.barColor);
-            s.fillRoundRect(bx, by, barPx < barH ? barH : barPx, barH, r, color);
-        }
-    }
-
-    pushOwn(push);
+void ValueWidget::useValueFont() {
+    sprite_.setFont(style_.valueFont);
+    sprite_.setTextSize(valueScale_);
 }
 
-bool ValueWidget::refresh(const dash::ValueReading& reading, bool force, const dash::ValueReading* needle) {
-    if (!allocated_) return false;
+// Where the value with its unit goes, centred in `box`: as wide as they are, as high as the box.
+Rect ValueWidget::placeDigits(const Rect& box) {
+    const int16_t unitW = drawUnit(0, 0, 0, /*measureOnly=*/true);
+    useValueFont();
+    const int16_t w = int16_t(sprite_.textWidth(shown_) + unitGap() + unitW);
+    return Rect{int16_t(box.x + (box.w - w) / 2), box.y, w, box.h};
+}
 
+// Between the value and its unit. With the value's font in use.
+int16_t ValueWidget::unitGap() { return unit_[0] ? int16_t(sprite_.fontHeight() * 0.08f) : 0; }
+
+// The value and its unit in `place` (placeDigits()), sharing a baseline.
+void ValueWidget::drawDigits(const Rect& place, uint16_t valueColor, uint16_t unitColor) {
+    lgfx::LGFX_Sprite& s = sprite_;
+    useValueFont();
+    const int16_t baseline = int16_t(place.y + (place.h + s.fontHeight() * 0.72f) / 2);
+    const int16_t unitX = int16_t(place.x + s.textWidth(shown_) + unitGap());
+    s.setTextColor(valueColor);
+    s.setTextDatum(lgfx::textdatum_t::baseline_left);
+    s.drawString(shown_, place.x, baseline);
+    drawUnit(unitX, baseline, unitColor, /*measureOnly=*/false);
+}
+
+// The part of the number to draw again now that it goes to `place`: all of it, or, when it
+// keeps its place, from the first character that differs (a digit is as wide as any other).
+Rect ValueWidget::changedDigits(const Rect& place) {
+    constexpr int16_t kRoom = 4;  // a glyph may stick out of its width
+    Rect part = dash::unite(digits_, place);
+    if (place.x == digits_.x && place.w == digits_.w && shownFresh_ == drawnFresh_) {
+        char same[sizeof shown_] = {};
+        for (size_t i = 0; shown_[i] != '\0' && shown_[i] == drawnText_[i]; ++i) same[i] = shown_[i];
+        useValueFont();
+        const int16_t skip = int16_t(sprite_.textWidth(same));
+        part = Rect{int16_t(place.x + skip), place.y, int16_t(sprite_.textWidth(shown_) - skip), place.h};
+    }
+    return Rect{int16_t(part.x - kRoom), part.y, int16_t(part.w + 2 * kRoom), part.h};
+}
+
+void ValueWidget::drawNumber() {
+    lgfx::LGFX_Sprite& s = sprite_;
+    const int16_t w = area_.w;
+    const int16_t labelH = int16_t(area_.h * style_.labelHeightFrac);
+    const int16_t barH = barHeight();
+    const Rect row{0, labelH, w, int16_t(area_.h - labelH - barH)};  // the value's
+
+    Rect number = row;  // what is drawn again of it
+    if (!drawnOnce_) {
+        s.fillScreen(background_);
+        // Label row; an alert's text takes its place, in the number's colour.
+        const bool alertText = alertText_[0] != '\0';
+        const char* label = alertText ? alertText_ : label_;
+        s.setFont(style_.labelFont);
+        s.setTextSize(labelScale_);
+        const int32_t tw = s.textWidth(label);
+        const float room = w * 0.92f;
+        if (tw > room) s.setTextSize(labelScale_ * room / float(tw));  // a long alert text: smaller rather than cut off
+        s.setTextColor(alertText ? style_.valueColor : style_.labelColor);
+        s.setTextDatum(lgfx::textdatum_t::middle_center);
+        s.drawString(label, w / 2, labelH / 2);
+        drawn(Rect{0, 0, w, area_.h});
+    }
+    if (!drawnOnce_ || textChanged()) {
+        const Rect place = placeDigits(row);
+        if (drawnOnce_) {
+            number = dash::intersection(changedDigits(place), row);
+            s.fillRect(number.x, number.y, number.w, number.h, background_);
+        }
+        s.setClipRect(number.x, number.y, number.w, number.h);
+        drawDigits(place, shownFresh_ ? style_.valueColor : style_.staleColor,
+                   shownFresh_ ? style_.unitColor : style_.staleColor);
+        s.clearClipRect();
+        drawn(number);
+        digits_ = place;
+    }
+
+    if (barH > 0 && (!drawnOnce_ || shownBarPx_ != drawnBarPx_)) {
+        const Rect bar{int16_t((w - barWidth()) / 2), int16_t(area_.h - barH), barWidth(), barH};
+        const int16_t r = int16_t(barH / 2);
+        s.fillRoundRect(bar.x, bar.y, bar.w, barH, r, kBarTrack);
+        if (shownBarPx_ > 0) {
+            const float frac = float(shownBarPx_) / float(bar.w);
+            const uint16_t color = frac >= 0.9f ? kBarHigh : (frac >= 0.75f ? kBarWarn : style_.barColor);
+            s.fillRoundRect(bar.x, bar.y, std::max(shownBarPx_, barH), barH, r, color);
+        }
+        drawnBarPx_ = shownBarPx_;
+        drawn(bar);
+    }
+}
+
+// Takes a reading; true when it changes what is shown.
+bool ValueWidget::take(const dash::ValueReading& reading, const dash::ValueReading* needle) {
     char text[sizeof shown_];
     const bool fresh = reading.state == dash::ValueState::Fresh;
     if (fresh) {
@@ -252,7 +263,7 @@ bool ValueWidget::refresh(const dash::ValueReading& reading, bool force, const d
             needlePos = int16_t(std::lround(dash::gaugeFraction(n.value, scale_) * needleSteps_));
         }
     }
-    if (!force && drawnOnce_ && fresh == shownFresh_ && barPx == shownBarPx_ && needlePos == shownNeedle_ &&
+    if (drawnOnce_ && fresh == shownFresh_ && barPx == shownBarPx_ && needlePos == shownNeedle_ &&
         std::strcmp(text, shown_) == 0) {
         return false;
     }
@@ -260,13 +271,17 @@ bool ValueWidget::refresh(const dash::ValueReading& reading, bool force, const d
     shownFresh_ = fresh;
     shownBarPx_ = barPx;
     shownNeedle_ = needlePos;
-    if (force || !drawnOnce_) fullRedraw_ = true;
-    drawnOnce_ = true;
     return true;
 }
 
-bool ValueWidget::update(const dash::ValueReading& reading, bool force, const dash::ValueReading* needle) {
-    if (!refresh(reading, force, needle)) return false;
-    draw(background_);
-    return true;
+void ValueWidget::update(const dash::ValueReading& reading, const dash::ValueReading* needle) {
+    if (!allocated_ || !take(reading, needle)) return;
+    if (gauge_) {
+        drawGauge();
+    } else {
+        drawNumber();
+    }
+    drawnOnce_ = true;
+    strlcpy(drawnText_, shown_, sizeof drawnText_);
+    drawnFresh_ = shownFresh_;
 }
