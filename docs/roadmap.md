@@ -61,6 +61,8 @@ the power during and after an update (see [simulator.md](simulator.md), bench te
     sooner. And an alert's colour is taken as it is, without a look at the background: the dashboard used
     to leave a black number out on a black page, and on a GIF. A block of white behind such a number
     was built and taken out again: the user did not want it.
+  - Since 2026-12-16 the alerts of one value work together: one lets the screen flash, another colours
+    the number. Before, only the strongest showed.
 - **Sniffer** (CAN tab): every CAN ID with its latest bytes, rate and count; changed bytes
   light up; tap for the signals decoded with the DBC.
 - **Updates from GitHub**, only with internet on the Network tab:

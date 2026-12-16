@@ -42,13 +42,12 @@ ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind
     out.number = keeps ? base : readableOn(base, behind.color);
     if (behind.covered) out.alertBehind = behind.color;
     if (!a.active) return out;
-    if (a.style == AlertStyle::Background) {
+    if (const uint32_t c = a[AlertStyle::Background]; c != kNoColor) {
         out.filled = true;
-        out.fill = out.alertBehind = a.color;
-        out.number = onFace ? base : readableOn(base, a.color);
-    } else if (a.style == AlertStyle::Number) {
-        out.number = a.color;
+        out.fill = out.alertBehind = c;
+        out.number = onFace ? base : readableOn(base, c);
     }
+    if (const uint32_t c = a[AlertStyle::Number]; c != kNoColor) out.number = c;
     return out;
 }
 
@@ -141,8 +140,14 @@ AlertState AlertEvaluator::state(size_t index) const {
     AlertState out;
     if (index >= values_.size()) return out;
     const Watched& w = values_[index];
+    uint32_t ackedColor = kNoColor;
     for (const Rule& r : w.rules) {
         if (!w.shows(r)) continue;
+        if (r.acked) {
+            ackedColor = r.rule.color;
+        } else {
+            out.colors[size_t(r.rule.style)] = r.rule.color;
+        }
         const AlertStyle style = r.acked ? AlertStyle::Background : r.rule.style;
         if (!out.active || uint8_t(style) >= uint8_t(out.style)) {
             out.active = true;
@@ -152,6 +157,9 @@ AlertState AlertEvaluator::state(size_t index) const {
             out.bit = r.rule.when == AlertWhen::Bit ? r.rule.bit : -1;
         }
         out.acknowledged = out.acknowledged || r.acked;
+    }
+    if (out[AlertStyle::Number] == kNoColor && out[AlertStyle::Background] == kNoColor) {
+        out.colors[size_t(AlertStyle::Background)] = ackedColor;
     }
     if (out.active && out.text == nullptr) {  // the strongest rule has no text: any other's
         for (const Rule& r : w.rules) {
@@ -166,9 +174,9 @@ AlertState AlertEvaluator::state(size_t index) const {
 
 bool AlertEvaluator::firstWith(AlertStyle style, uint32_t& color) const {
     for (size_t i = 0; i < values_.size(); ++i) {
-        const AlertState s = state(i);
-        if (s.active && s.style == style) {
-            color = s.color;
+        const uint32_t c = state(i)[style];
+        if (c != kNoColor) {
+            color = c;
             return true;
         }
     }

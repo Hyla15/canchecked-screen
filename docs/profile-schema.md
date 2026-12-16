@@ -624,19 +624,21 @@ If the file is missing, the defaults apply.
     page's colour, picture or animal, on every page (see `otherPages`).
   - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page (see
     `otherPages`).
-    The number keeps its own colour, also between the flashes.
+    The number keeps its own colour, also between the flashes, unless a `number` alert is on too.
   - An alert's colour is taken as it is, whatever the page's background is: a black number on a black
     page cannot be seen. Only the strip changes its two colours round where it would be lost. Texts
     that are not in an alert's colour themselves turn black or white where that colour lies behind
     them and would hide them.
-  - When several alerts of a value are on, `flash` beats `screen`, which beats `background`,
-    which beats `number`. Between two of the same style, the last in the list wins.
+  - Alerts of one value work together: with a `flash` and a `number` the screen flashes and the
+    number has its own alert colour. Between two of the same style, the last in the list wins. The
+    strip has one colour: that of the strongest, `flash`, then `screen`, `background` and `number`.
+    The text is that of the strongest one that has a text.
   - An alert stays on for 1 s after the value is back, against flicker.
   - Missing data or a value that is switched off never alerts.
   - Alerts react to the raw readings, not to the averaged ones (see `refresh`).
   - A click on the knob (or the middle button on the Live tab) takes the alerts that are on off
-    the whole screen. They stay visible as a coloured background until they end; an alert that comes
-    back later takes the screen again.
+    the whole screen. They stay visible as a coloured background until they end, unless another alert
+    colours that value already; an alert that comes back later takes the screen again.
 - **Pages:** at most 8; more are ignored with a warning.
 - **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight`, `startup`,
   `styles`, `style`, `gaugeMin`, `gaugeMax`, `needle`, `gaugeLook`, `look`, `background`

@@ -1169,14 +1169,63 @@ void test_alert_over_the_whole_screen() {
     TEST_ASSERT_TRUE(bench.ev.state(0).style == AlertStyle::Background);
 }
 
+// "The screen flashes red and the number turns purple": two alerts of one value.
+void test_alerts_of_one_value_together() {
+    constexpr uint32_t kRed = 0xFF0000, kPurple = 0xD400FF, kWhite = 0xFFFFFF;
+    const AlertRule flash = rule(AlertWhen::Above, 900, AlertStyle::Flash, kRed);
+    const AlertRule number = rule(AlertWhen::Above, 900, AlertStyle::Number, kPurple);
+    for (const auto& rules : {std::vector<AlertRule>{flash, number}, std::vector<AlertRule>{number, flash}}) {
+        std::vector<ScreenValue> values(1);
+        values[0].key = "rpm";
+        values[0].alerts = rules;
+        AlertBench bench({Channel::Rpm});
+        bench.ev.configure(values, bench.catalog);
+        bench.at(0, 899, 0);
+        uint32_t color = 0;
+        TEST_ASSERT_FALSE(bench.ev.flash(color));
+        TEST_ASSERT_EQUAL_HEX32(kWhite, valueColors(bench.ev.state(0), kWhite, Behind{}).number);
+        bench.at(0, 950, 100);
+        TEST_ASSERT_TRUE(bench.ev.flash(color));
+        TEST_ASSERT_EQUAL_HEX32(kRed, color);
+        for (const Behind& b : {Behind{}, coveredBy(kRed)}) {  // between the flashes, and in them
+            TEST_ASSERT_EQUAL_HEX32(kPurple, valueColors(bench.ev.state(0), kWhite, b).number);
+        }
+        TEST_ASSERT_EQUAL_HEX32(kRed, bench.ev.state(0).color);  // the strip has one colour: the strongest
+
+        // A click: no flashing, and the number in its colour still shows the alert.
+        TEST_ASSERT_EQUAL(1, bench.ev.acknowledge());
+        TEST_ASSERT_FALSE(bench.ev.flash(color));
+        const ValueColors c = valueColors(bench.ev.state(0), kWhite, Behind{});
+        TEST_ASSERT_EQUAL_HEX32(kPurple, c.number);
+        TEST_ASSERT_FALSE(c.filled);
+    }
+
+    // All four kinds, each with its own limit; of two of the same kind the last one counts.
+    std::vector<ScreenValue> values(1);
+    values[0].key = "clt";
+    values[0].alerts = {rule(AlertWhen::Above, 100, AlertStyle::Number, 0x000001),
+                        rule(AlertWhen::Above, 105, AlertStyle::Background, 0x000002),
+                        rule(AlertWhen::Above, 110, AlertStyle::Screen, 0x000003),
+                        rule(AlertWhen::Above, 115, AlertStyle::Number, 0x000004)};
+    AlertBench bench({Channel::Clt});
+    bench.ev.configure(values, bench.catalog);
+    const auto shows = [&](AlertStyle s) { return bench.ev.state(0)[s]; };
+    bench.at(0, 111, 0);
+    TEST_ASSERT_EQUAL_HEX32(0x000001, shows(AlertStyle::Number));
+    TEST_ASSERT_EQUAL_HEX32(0x000002, shows(AlertStyle::Background));
+    TEST_ASSERT_EQUAL_HEX32(0x000003, shows(AlertStyle::Screen));
+    TEST_ASSERT_EQUAL_HEX32(kNoColor, shows(AlertStyle::Flash));
+    bench.at(0, 116, 100);
+    TEST_ASSERT_EQUAL_HEX32(0x000004, shows(AlertStyle::Number));
+}
+
 // An alert's colour is taken as it was chosen, whatever the page's background is.
 void test_alert_colors() {
     constexpr uint32_t kBlack = 0x000000, kWhite = 0xFFFFFF, kRed = 0xFF0000;
     const auto alert = [](AlertStyle style, uint32_t color) {
         AlertState a;
         a.active = true;
-        a.style = style;
-        a.color = color;
+        a.colors[size_t(style)] = color;
         return a;
     };
     const uint32_t colors[] = {kBlack, 0x202020, 0x808080, kWhite, kRed, 0x00FF00, 0x0000FF, 0xFFFF00, 0x400000};
@@ -1222,7 +1271,12 @@ void test_alert_colors() {
             }
         }
     }
+    // Two of one value: a block behind the number, and the number in a colour of its own.
+    AlertState both = alert(AlertStyle::Background, kRed);
+    both.colors[size_t(AlertStyle::Number)] = 0xD400FF;
     const Behind black;
+    TEST_ASSERT_EQUAL_HEX32(kRed, valueColors(both, kWhite, black).fill);
+    TEST_ASSERT_EQUAL_HEX32(0xD400FF, valueColors(both, kWhite, black).number);
     TEST_ASSERT_EQUAL_HEX32(0x101010, valueColors(AlertState{}, 0x101010, black).number);  // without an alert
     // The digits of a dial lie on its own face, whatever is around it.
     TEST_ASSERT_EQUAL_HEX32(kWhite, valueColors(AlertState{}, kWhite, coveredBy(kWhite), true).number);
@@ -1775,6 +1829,7 @@ int main(int, char**) {
     RUN_TEST(test_alert_that_shows_for_a_time);
     RUN_TEST(test_alert_that_stays_for_a_time);
     RUN_TEST(test_alert_over_the_whole_screen);
+    RUN_TEST(test_alerts_of_one_value_together);
     RUN_TEST(test_alert_colors);
     RUN_TEST(test_alert_strip);
     RUN_TEST(test_alert_choices_in_the_file);

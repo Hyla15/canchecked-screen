@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -16,13 +17,21 @@ constexpr uint32_t kAlertHoldMs = 1000;
 // Whole-screen flash: this long on, then this long off.
 constexpr uint32_t kFlashHalfPeriodMs = 400;
 
+// The alerts of one value that show now. They work together: one can colour the number while
+// another lets the screen flash.
 struct AlertState {
+    AlertState() { colors.fill(kNoColor); }
+
     bool active = false;
+    // What each style colours (0xRRGGBB), by AlertStyle; kNoColor: no alert does.
+    std::array<uint32_t, size_t(AlertStyle::Flash) + 1> colors;
+    uint32_t operator[](AlertStyle s) const { return colors[size_t(s)]; }
+    // The most severe one, for where there is room for one colour (the strip).
     AlertStyle style = AlertStyle::Number;
-    uint32_t color = 0;          // 0xRRGGBB
-    const char* text = nullptr;  // the rule's text, or nullptr; valid until configure()
+    uint32_t color = 0;
+    const char* text = nullptr;  // its text, or that of another one; nullptr: none. Valid until configure()
     int bit = -1;                // of a bit mask, whose number says nothing; -1: not about a bit
-    bool acknowledged = false;   // it was taken off the whole screen (shown as background)
+    bool acknowledged = false;   // one was taken off the whole screen (shown as background)
 };
 
 // What lies behind the values now.
@@ -42,11 +51,11 @@ struct ValueColors {
 // The alert colour `alert` over the whole screen.
 Behind coveredBy(uint32_t alert);
 
-// The colours of a value with the alert `a` (or none), whose number is `base` otherwise. An
-// alert colours one thing: the number, its background or the screen, so the number keeps its own
-// colour while the screen flashes, also between the flashes. That colour is taken as it was
-// chosen, whatever the page's background is. Only a text that is not in an alert's colour itself
-// turns black or white where such a colour would hide it.
+// The colours of a value with the alerts `a` (or none), whose number is `base` otherwise. Each
+// alert colours one thing: the number, its background or the screen, so a number without an alert
+// of its own keeps its colour while the screen flashes, also between the flashes. An alert's
+// colour is taken as it was chosen, whatever is behind it. Only a text that is not in an alert's
+// colour itself turns black or white where such a colour would hide it.
 // `onFace`: the number lies on the face of a dial, and not on what is behind the value.
 ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind, bool onFace = false);
 
@@ -56,8 +65,8 @@ ValueColors stripColors(uint32_t alert, const Behind& behind);
 
 // Checks the alert rules of the screen values (display.json "values[].alerts"). Values
 // that are missing or stale never alert, and neither does a rule whose condition looks at
-// such a value. When several rules of a value are active, the most severe style wins; with
-// the same style, the last rule in the list.
+// such a value. Active rules of a value with different styles show together; of those with the
+// same style, the last rule in the list.
 //
 // A rule can be on without showing: when its time is over ("showMs"), or when it is only for
 // the pages with its value ("otherPages") and another one is up. Everything below is about what
@@ -72,7 +81,7 @@ public:
 
     // Checks every rule against what is in the table now.
     void update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs);
-    // The alert of screen value `index`.
+    // The alerts of screen value `index`.
     AlertState state(size_t index) const;
 
     // The colour over the whole screen of the most important value (list order) that has it: one
@@ -85,8 +94,9 @@ public:
     int offPage() const;
 
     // Takes the alerts that are active now off the whole screen (knob click, web page): no more
-    // flashing. They stay visible as a coloured background until they end; a new alert
-    // flashes again. Returns the number of alerts acknowledged.
+    // flashing. They stay visible as a coloured background until they end, unless another alert
+    // colours that value already; a new alert flashes again. Returns the number of alerts
+    // acknowledged.
     size_t acknowledge();
 
 private:
