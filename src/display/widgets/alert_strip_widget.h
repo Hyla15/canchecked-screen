@@ -30,6 +30,9 @@ public:
     void hide();
 
 private:
+    // As wide as the screen: 58 KB, more than internal RAM can spare.
+    bool spriteInPsram() const override { return true; }
+
     struct Widths {
         int16_t text = 0, gap = 0, value = 0, unitGap = 0, unit = 0;
         int16_t all() const { return int16_t(text + gap + value + unitGap + unit); }
