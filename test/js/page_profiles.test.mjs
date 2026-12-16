@@ -541,6 +541,28 @@ test('Advanced: map all channels again', async () => {
   assert.deepEqual([iat.signal, iat.auto], ['IAT', true]);
 });
 
+test('Advanced: a corrected unit keeps its conversion when the channel is mapped again', async () => {
+  await busAlive();
+  await openAdvanced();
+  const key = byText(adv(), 'option', /^CLT \[deg C\]/).value;
+  enter(control(adv(), 'Correct a signal'), key);
+  enter(control(adv().querySelectorAll('.item').filter((i) => i.querySelector('.title').textContent.startsWith('CLT')).at(-1), 'Unit'), 'deg F');
+  const clt = () => draft().mapping.channels.clt;
+  const fahrenheit = clt().convert;
+  assert.equal(fahrenheit.from, 'deg F');
+
+  enter(control(row('CLT'), 'Signal'), '');
+  assert.equal(clt(), null);
+  enter(control(row('CLT'), 'Signal'), key);
+  assert.deepEqual([clt().auto, clt().convert], [false, fahrenheit], 'the signal chosen again');
+  press(row('CLT'), 'Choose automatically');
+  assert.deepEqual([clt().auto, clt().convert], [true, fahrenheit], 'chosen automatically');
+  press(adv(), 'Map all channels again');
+  press(await bench.dialog(), 'Map again');
+  await until(() => bench.toasts.some(([t]) => t.includes('Save to use it.')));
+  assert.deepEqual([clt().auto, clt().convert], [true, fahrenheit], 'all channels mapped again');
+});
+
 test('Advanced: edits survive a reload, and are asked about before they go', async () => {
   await openAdvanced();
   press(adv(), '250');

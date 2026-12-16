@@ -256,7 +256,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
             toast(`No signal of this profile looks like ${ch.label}.`, 'info');
             return;
           }
-          setChannel(st.draft.mapping, st.loaded.signals, ch.id, r.found[0], { auto: true, convert: r.found[0].convert });
+          setChannel(st.draft.mapping, st.loaded.signals, ch.id, r.found[0], { auto: true });
           edited();
         },
       }, 'Choose automatically')));

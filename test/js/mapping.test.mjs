@@ -190,6 +190,38 @@ test('a corrected unit changes the conversion of the channels that show the sign
   assert.equal(m.channels.clt.convert, null);
 });
 
+test('a corrected unit keeps its conversion, however the channel is mapped again', () => {
+  const ref = { msg: 772, ext: false, signal: 'CLT' };
+  for (const dbcUnit of ['', 'deg C']) {
+    const layer = layerOf(me14Text.replace(' SG_ CLT : 32|16@1- (0.1,0) [0|0] "deg C"', ` SG_ CLT : 32|16@1- (0.1,0) [0|0] "${dbcUnit}"`));
+    const m = autoMapping(layer);
+    setOverrideField(m, ref, 'unit', '°F');
+    followUnit(m, layer, ref);
+    const fahrenheit = m.channels.clt.convert;
+    assert.equal(Math.round(194 * fahrenheit.scale + fahrenheit.offset), 90);
+
+    // The signal chosen again by hand, chosen automatically, and all channels mapped again.
+    setChannel(m, layer, 'clt', ref);
+    assert.deepEqual(m.channels.clt, { ...ref, auto: false, convert: fahrenheit });
+    setChannel(m, layer, 'clt', autoMap(layer, { only: ['clt'] }).found[0], { auto: true });
+    assert.deepEqual(m.channels.clt, { ...ref, auto: true, convert: fahrenheit });
+    const again = buildMapping(layer, autoMap(layer).channels, { auto: true, base: { ...m, channels: {}, snapshot: {} } });
+    assert.deepEqual(again.channels.clt, { ...ref, auto: true, convert: fahrenheit });
+    assert.equal(again.snapshot.clt.unit, dbcUnit, 'what the DBC says, to see later whether it changed');
+
+    // A new DBC with another unit: the correction still decides.
+    const next = layerOf(me14Text.replace(' SG_ CLT : 32|16@1- (0.1,0) [0|0] "deg C"', ' SG_ CLT : 32|16@1- (0.1,0) [0|0] "K"'));
+    const { mapping, changes } = updateMapping(m, next, { oldSignals: layer });
+    assert.ok(changes.some((c) => c.kind === 'changed' && c.channel === 'clt'));
+    assert.deepEqual(mapping.channels.clt.convert, fahrenheit);
+  }
+  // By hand, its own conversion stays.
+  const m = autoMapping(me14);
+  setOverrideField(m, ref, 'unit', '°F');
+  setChannel(m, me14, 'clt', ref, { convert: null });
+  assert.equal(m.channels.clt.convert, null);
+});
+
 test('re-upload: a fitting signal in a message that is not on the bus is named', () => {
   const old = autoMapping(me14);
   const next = layerOf(me14Text.replace(' SG_ Fuel_Press : 24|8@1+', ' SG_ Fuel_Pressure : 24|8@1+'));
