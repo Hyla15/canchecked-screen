@@ -707,9 +707,8 @@ the repository itself has no licence file, and without one nobody may use it.
 
 Each package can be done on its own, except where noted. All of them go on one branch.
 
-**Where it stands (2026-12-16):** steps 0, 1 and 2 are built, pushed on the branch
-`improvement-plan`, and on the board. Step 3 is built and pushed, and **not yet on the board**: ask
-before flashing. The next one is step 4, and it starts with a question to the user: how AL1 shows
+**Where it stands (2026-12-16):** steps 0 to 3 are built, pushed on the branch `improvement-plan`,
+and on the board. The next one is step 4, and it starts with a question to the user: how AL1 shows
 (see "First ask" there). For whoever goes on, also on another computer:
 
 - Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
@@ -764,8 +763,10 @@ before flashing. The next one is step 4, and it starts with a question to the us
 
 3. **Wrong numbers:** WEB1, AL3, WEB12. After this all tests pass again. **Built 2026-12-16.** Both
    test suites pass, also with Node 24, and the firmware builds. WEB1 and AL3 were also looked at in
-   a browser with the mock server. Still to be seen on the board: a value that is switched off goes
-   from a page of your own, and from one with values chosen by hand.
+   a browser with the mock server. On the board with the simulator: it starts, receives all 9
+   messages without a bus error, keeps the screen's pace, and is still closed on the home network
+   without a key. Still to be seen there by the user: a value that is switched off goes from a page
+   of your own, and from one with values chosen by hand.
 4. **Alerts:** AL2, then AL1. AL4 and AL5 with them.
 5. **Backup:** NEW1. Before anything that touches storage.
 6. **Safe updates and storage:** FW1, ST1, NEW3.
