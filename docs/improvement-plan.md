@@ -480,6 +480,12 @@ needed. The address on the screen stays in any case: without it nobody can find 
   chosen from the phone, and the board was on it 2 seconds later.
 - 6: the board looked for an update over the hotspot and found none. Not yet seen on the phone.
 
+- 7, the home network, with the firmware after that (no strip, the keyboard): from a computer without
+  a key the same answers as under 3 and 4, also for the new `/api/wifi/join`; a minute later a login
+  is judged again. With two networks on the list the board joins 8 seconds after the start, as it
+  searches first. The screen keeps its 33 ms. Still to be seen by the user: everything after logging
+  in, on the phone.
+
 For step 5 the user chooses the page's password and types it. A script that needs the key gets it
 from an environment variable the user sets, not from the command line or a file.
 
@@ -693,6 +699,19 @@ the repository itself has no licence file, and without one nobody may use it.
 
 Each package can be done on its own, except where noted. All of them go on one branch.
 
+**Where it stands (2026-12-16):** steps 0, 1 and 2 are built, pushed on the branch
+`improvement-plan`, and on the board. The next one is step 3, and only **after the user has approved
+it**: they asked for that, and test the keyboard of their phone first. For whoever goes on, also on
+another computer:
+
+- Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
+- Until WEB12 (step 3) is done, one JavaScript test can fail with a Node newer than 20: "a file
+  installed, and the dashboard does not come back". CI uses Node 20, where it passes.
+- The board is on the home network, with the hotspot on its list too. It asks for the page's password
+  there, which only the user knows.
+- What the user decided while trying steps 1 and 2 is in [roadmap.md](roadmap.md): no strip over the
+  values, the keyboard, and what can be changed from another network.
+
 **When the user says "carry out the plan"**, without more:
 
 - Start with step 0, then one package at a time, in this order. After each package: run the tests,
@@ -705,12 +724,7 @@ Each package can be done on its own, except where noted. All of them go on one b
   and what has been pushed stays findable.
 - **After each push**, look at CI: it runs both test suites and builds the firmware for every push.
   Fix a failure before starting the next step.
-- **Already changed in the clone when you start:** `README.md` and `docs/hardware.md` (the chapter
-  "Power in the car"). Check with `git diff` that nothing else in them changed, and make them the
-  first commit on the branch.
-- **Do not commit this plan before step 1 is pushed.** It describes security holes that are still
-  open then. Add files by name until then, not with `git add -A`. Step 0 changes no code, so it has
-  nothing to push; its result goes in this file. From step 1 on the plan is committed along.
+- The plan itself is committed along, with the result of each step in it.
 - **Not without asking:** a pull request, a merge, a force-push, or a tag (a tag publishes a release
   to the dashboards).
 - **Which network:** the board and the laptop are on the user's hotspot for steps 0, 1 and 2, and on
@@ -728,7 +742,8 @@ Each package can be done on its own, except where noted. All of them go on one b
 1. **Close the doors:** SEC8, SEC1 and SEC3 together, because they change the same check; with SEC7
    and the small version of SEC2. **Built 2026-12-16.** On the board, on the hotspot: with
    the switch off and on, nothing is answered and no live values are sent without logging in; the
-   user logged in on the phone. The home network comes after the stop below.
+   user logged in on the phone. On the home network: the same, see point 7 of
+   [the test](#net1-test).
 2. **Hotspot:** NET1 with part 2 of the test, then NET2. Needs the board on USB and the user's
    hotspot. **Built 2026-12-16**, both together, as they share the rules for joining
    (`lib/dashcore/src/dashcore/wifi_join.h`); with it WF1. Part 2 of the test was done on the board,

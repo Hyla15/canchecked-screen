@@ -107,9 +107,10 @@ A change to one side needs the same change on the other, and the trace written a
 
 **Windows:** the ESP32 libraries contain paths longer than 260 characters. Either enable
 long paths in Windows, or point PlatformIO to a short folder, e.g. set the user environment
-variable `PLATFORMIO_CORE_DIR=C:\pio`. When the upload output is redirected (scripts, CI),
-set `PYTHONIOENCODING=utf-8`: otherwise PlatformIO fails on esptool's output and the upload
-hangs.
+variable `PLATFORMIO_CORE_DIR=C:\pio`. Clone into a folder without a space in its path (not below
+a user folder with one), e.g. `C:\dev\canchecked-screen`: elsewhere gcc cannot link the native
+tests. When the upload output is redirected (scripts, CI), set `PYTHONIOENCODING=utf-8`, or
+PlatformIO fails on esptool's output and the upload hangs.
 
 ## Serial console
 
