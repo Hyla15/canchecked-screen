@@ -1,11 +1,12 @@
 // Update: a new version from GitHub when the dashboard has internet, or a firmware file
 // (.bin) from the phone. Both with two confirmations, progress and the result after the
-// restart. Also device information.
+// restart. Also a backup of the settings (pages/backup_card.js) and device information.
 
 import { api, repeat, upload, waitForDashboard } from '../api.js';
 import { checkFirmware, compareVersions } from '../model/firmware.js';
 import { parseMarkdown } from '../model/markdown.js';
 import { ask, fmtBytes, fmtDuration, h, kvRows, replace } from '../ui.js';
+import { createBackupCard } from './backup_card.js';
 
 // The release notes (Markdown) as elements; never as HTML.
 function spansView(spans) {
@@ -55,7 +56,7 @@ export async function mount(view, ctx) {
   let state = null;
   let info = null;
   let chosen = null;   // { file, check }
-  let phase = 'idle';  // idle | uploading | downloading | restarting
+  let phase = 'idle';  // idle | uploading | downloading | restarting | backup
   let progress = 0;
   let timer = null;
   let fast = null;     // stops the polling while the dashboard checks or downloads
@@ -66,7 +67,15 @@ export async function mount(view, ctx) {
   const onlineHost = h('section', { class: 'card' });
   const installHost = h('section', { class: 'card' });
   const deviceHost = h('details', { class: 'card' });
-  replace(view, resultHost, onlineHost, installHost, deviceHost);
+  const backup = createBackupCard({ ctx, onBusy: (busy) => setPhase(busy ? 'backup' : 'idle') });
+  replace(view, resultHost, onlineHost, installHost, backup.el, deviceHost);
+
+  // No update or restart while a backup is made or put back, and no backup during an update.
+  function setPhase(p) {
+    phase = p;
+    onlineHost.inert = installHost.inert = deviceHost.inert = p === 'backup';
+    backup.el.inert = p !== 'idle' && p !== 'backup';
+  }
 
   // The dashboard refuses new firmware while anybody can know its Wi-Fi password.
   const defaultPassword = () => !!(info && info.wifi && info.wifi.ap && info.wifi.ap.defaultPassword);
@@ -177,7 +186,7 @@ export async function mount(view, ctx) {
   // Shows the progress of the download on the dashboard until it restarts. Every 2 s: on a
   // weak Wi-Fi the download needs the airtime more than this page needs news.
   function followDownload(version) {
-    phase = 'downloading';
+    setPhase('downloading');
     target = version;
     progress = 0;
     renderOnlineProgress('Starting the download…');
@@ -208,7 +217,7 @@ export async function mount(view, ctx) {
       afterInstall();
     } else {
       stopFast();
-      phase = 'idle';
+      setPhase('idle');
       target = null;
       installHost.hidden = false;
       toast(`Not installed: ${o.message || 'the download stopped.'}`, 'bad', 10000);
@@ -229,7 +238,7 @@ export async function mount(view, ctx) {
 
   async function afterInstall() {
     stopFast();
-    phase = 'restarting';
+    setPhase('restarting');
     replace(onlineHost, restartingView(`Version ${target}`));
     await reconnect(target, 3000, onlineHost, 'Updates from the internet');
   }
@@ -247,7 +256,7 @@ export async function mount(view, ctx) {
       replace(host, h('h2', null, title), h('div', { class: 'banner banner-warn', style: { margin: 0 } }, e.message));
       return;
     } finally {
-      phase = 'idle';
+      setPhase('idle');
       target = null;
       installHost.hidden = false;
     }
@@ -322,19 +331,19 @@ export async function mount(view, ctx) {
     const v = chosen.check.id.version;
     if (!(await confirmInstall(v, 'It installs the file and restarts.'))) return;
 
-    phase = 'uploading';
+    setPhase('uploading');
     progress = 0;
     renderInstall();
     let res;
     try {
       res = await upload('/api/update', chosen.file, (p) => { progress = p; renderProgress(); });
     } catch (e) {
-      phase = 'idle';
+      setPhase('idle');
       toast(`Not installed: ${e.message}`, 'bad', 8000);
       renderInstall();
       return;
     }
-    phase = 'restarting';
+    setPhase('restarting');
     chosen = null;
     renderInstall();
     const { version, restartInMs } = res || {};

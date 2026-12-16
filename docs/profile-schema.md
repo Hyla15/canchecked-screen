@@ -215,6 +215,28 @@ The Profiles tab exports a whole profile as one JSON file, `<id>.profile.json`:
 makes it again from the DBC on import, with the parser it has then. An import never
 replaces a profile: with the same id or name, it gets a new one.
 
+### Backup file
+
+The Update tab saves everything you set up as one JSON file, `dashboard-<date>.backup.json`, and
+puts it back:
+
+```json
+{ "format": "canchecked-backup", "schema": 1, "savedAt": "2026-12-17T08:00:00Z",
+  "firmware": "0.9.0", "screen": { … display.json … },
+  "device": { "brightness": 200, "rotation": 3 },
+  "active": "me442", "profiles": [ { … export file … }, … ] }
+```
+
+- **`profiles`** holds the export file (above) of every profile that is not damaged. Putting a backup
+  back replaces the profile with the same id, as it is the same one. Profiles that are not in the
+  backup stay.
+- **Not in it:** the Wi-Fi settings, as the dashboard never gives a password away, and pictures and
+  GIFs. The pins and the panel in `device.json` belong to the board and are not in it either.
+- **Checked first:** the page reads the whole file, compares each DBC with the `sha256` in its
+  `profile.json`, and lets the dashboard check the screen settings (`POST /api/preview`). Only then
+  it asks, and only after that something changes: the profiles one by one, the active profile, the
+  screen, the brightness and the rotation. When that stops halfway, the same file finishes it.
+
 ## Value keys
 
 The screen configuration and the value catalog use one text key per value:

@@ -9,6 +9,7 @@ import { sha256Hex } from './sha256.js';
 import { buildMapping, emptyMapping, normalizeMapping } from './mapping.js';
 
 export const EXPORT_FORMAT = 'canchecked-profile';
+export const VALID_ID = /^[a-z0-9_-]{1,32}$/;
 export const MAX_NAME_BYTES = 64;  // as the firmware (dash::kMaxProfileNameBytes)
 export const MAX_DBC_BYTES = 4 * 1024 * 1024;
 
@@ -171,6 +172,11 @@ export function readExport(text) {
   } catch (e) {
     throw new Error('This is not a profile file (it is not JSON).');
   }
+  return readExportDoc(doc);
+}
+
+/** readExport() for what is no text any more, such as a profile in a backup. */
+export function readExportDoc(doc) {
   if (!doc || doc.format !== EXPORT_FORMAT) throw new Error('This is not a profile file of this dashboard.');
   if (doc.schema !== 1) throw new Error('This profile file is from a newer version. Update the dashboard first.');
   const p = doc.profile;
@@ -187,4 +193,16 @@ export function readExport(text) {
     ({ signals, warnings } = readDbc(dbcBytes));
   }
   return { profile: p, mapping: normalizeMapping(doc.mapping || emptyMapping()), dbcBytes, signals, warnings };
+}
+
+/**
+ * What storeProfile() sends for a profile that readExport() gave. `change`: the fields of
+ * profile.json that get another value than in the file ({ id, name, updatedAt }).
+ */
+export function exportedFiles(data, change = {}) {
+  const profile = { ...data.profile, ...change };
+  if (!data.dbcBytes) delete profile.source;
+  const files = { 'signals.json': data.signals, 'mapping.json': data.mapping, 'profile.json': profile };
+  if (data.dbcBytes) files['source.dbc'] = data.dbcBytes;
+  return files;
 }

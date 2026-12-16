@@ -83,6 +83,7 @@ main, .locked { max-width: 720px; margin: 0 auto; padding: 12px 16px; }
   padding: 16px;
   margin: 0 0 14px;
 }
+.card[inert] { opacity: 0.45; }
 .card > h2:first-child { margin-top: 0; }
 details.card > summary {
   list-style: none; cursor: pointer;

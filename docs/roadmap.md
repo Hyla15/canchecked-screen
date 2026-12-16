@@ -319,6 +319,16 @@ Decided without the user, the most careful choice each time:
 - **The switch and the page's password count for all of them.** One network without a Wi-Fi
   password on the list keeps the page closed on every one.
 
+## Backup (asked 2026-12-16)
+
+- **One file with everything you set up**, on the Update tab: the screen settings, brightness,
+  rotation and all profiles. Put back on the same dashboard or on another one.
+- **Not in it:** Wi-Fi settings, so the file holds no password or network name and can be kept
+  anywhere; and pictures and GIFs, which would make it megabytes large. The page says which picture
+  is missing after putting a backup back.
+- **Made and put back by the page**, with the API that was there already, so a backup goes through
+  the same checks as a change by hand.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 (and 16 when no

@@ -46,7 +46,7 @@ afterEach(async () => {
 const result = () => view.children[0];
 const online = () => view.children[1];
 const install = () => view.children[2];
-const device = () => view.children[3];
+const device = () => view.children[4];
 const title = (card) => card.querySelector('h2').textContent;
 
 // Opens the tab while the dashboard's online update is in `state`.

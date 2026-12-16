@@ -614,6 +614,11 @@ saved: open the channel under Advanced, and press "Convert from °F to °C" or c
 <a id="new1"></a>
 ### NEW1 – Backup and restore (P1)
 
+**Done 2026-12-16** with step 5, as described below. The file format is in
+[profile-schema.md](profile-schema.md#backup-file). Putting a backup back also sets the brightness and
+the rotation, and leaves a profile that is not in the backup alone. When the connection drops
+halfway, the page says where it stopped, and the same file finishes it.
+
 In the original assignment, and the only part of it that is really missing. A broken board or a
 formatted storage now costs you every layout, alert and profile.
 
@@ -827,7 +832,9 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
    AL1 built the same day, after the user's choice. On the board: the screen keeps its pace, and the
    new page is served. The user saw the strip there and asked for more (see AL1): that is on
    the board as well.
-5. **Backup:** NEW1. Before anything that touches storage.
+5. **Backup:** NEW1. Before anything that touches storage. **Built 2026-12-16.** Page tests against the
+   mock server: back up, change everything, put it back, and every file is the same again; a damaged
+   file changes nothing. Looked at in a browser with the mock server.
 6. **Safe updates and storage:** FW1, ST1, NEW3.
 7. **Web page:** WEB2 to WEB11, SEC5, SEC6.
 8. **Wi-Fi password per dashboard:** the complete SEC2, with the QR code, and SEC9.

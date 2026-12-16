@@ -196,6 +196,28 @@ export function createSaveBar() {
   };
 }
 
+// Lets the user choose a file on the phone. Resolves to it, or to null when none was chosen.
+export function pickFile(accept) {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'file', accept, style: { display: 'none' } });
+    const done = (f) => { input.remove(); resolve(f); };
+    input.addEventListener('change', () => done(input.files[0] || null));
+    input.addEventListener('cancel', () => done(null));
+    document.body.append(input);
+    input.click();
+  });
+}
+
+// Gives the user `text` (JSON) as a download with this `name`.
+export function saveFile(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = h('a', { href: url, download: name, style: { display: 'none' } });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 // The rows of a definition list (<dl class="kv">): `rows` are [name, value] pairs.
 export function kvRows(rows) {
   return rows.map(([name, value]) => [h('dt', null, name), h('dd', null, value)]);
