@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -62,6 +63,29 @@ inline Rect unite(const Rect& a, const Rect& b) {
     return Rect{x0, y0, int16_t(x1 - x0), int16_t(y1 - y0)};
 }
 
+// Every two rectangles that `together`(a, b) is true for become one, until none are left.
+template <class Together>
+void mergeRectsIf(std::vector<Rect>& rects, Together together) {
+    for (bool merged = true; merged;) {
+        merged = false;
+        for (size_t i = 0; i < rects.size() && !merged; ++i) {
+            for (size_t j = i + 1; j < rects.size() && !merged; ++j) {
+                if (!together(rects[i], rects[j])) continue;
+                rects[i] = unite(rects[i], rects[j]);
+                rects.erase(rects.begin() + ptrdiff_t(j));
+                merged = true;
+            }
+        }
+    }
+}
+
+// Whether one rectangle around both adds at most `extra` pixels: then it takes less time to
+// draw and send them together than one by one.
+inline bool betterTogether(const Rect& a, const Rect& b, size_t extra) {
+    const auto count = [](const Rect& r) { return size_t(r.w) * r.h; };
+    return count(unite(a, b)) <= count(a) + count(b) + extra;
+}
+
 class Viewport {
 public:
     Viewport() = default;
@@ -90,6 +114,19 @@ public:
         halfW = int16_t(halfW - margin);
         if (halfW < 0) halfW = 0;
         return alignEvenInward(Rect{int16_t(cx() - halfW), y, int16_t(halfW * 2), h});
+    }
+
+    // `r` without the columns that are entirely in the corners a round screen does not have
+    // (even-aligned outwards). Empty when nothing of it can be seen.
+    Rect visiblePart(const Rect& r) const {
+        const Rect whole{0, 0, width_, height_};
+        if (!round_) return intersection(r, whole);
+        // Its widest row is the one nearest to the centre. A pixel to spare on the edge.
+        const int dy = r.y > cy() ? r.y - cy() : (r.bottom() < cy() ? cy() - r.bottom() : 0);
+        if (dy > radius()) return Rect{};
+        const int half = int(std::sqrt(float(radius()) * radius() - float(dy) * dy)) + 2;
+        const Rect row{int16_t(cx() - half), r.y, int16_t(2 * half), r.h};
+        return intersection(r, alignEvenOutward(row, whole));
     }
 
 private:
@@ -147,6 +184,29 @@ inline void rotatePointToPanel(int16_t x, int16_t y, uint8_t rotation, int16_t p
         case 2: px = int16_t(panelW - 1 - x); py = int16_t(panelH - 1 - y); break;
         case 3: px = y; py = int16_t(panelH - 1 - x); break;
         default: px = x; py = y; break;
+    }
+}
+
+// The same for a place between the pixels (the middle of a circle): (0, 0) is the corner of
+// the first pixel here, not the pixel itself.
+inline void rotatePlaceToPanel(float x, float y, uint8_t rotation, int16_t panelW, int16_t panelH, float& px,
+                               float& py) {
+    switch (rotation & 3) {
+        case 1: px = float(panelW) - y; py = x; break;
+        case 2: px = float(panelW) - x; py = float(panelH) - y; break;
+        case 3: px = y; py = float(panelH) - x; break;
+        default: px = x; py = y; break;
+    }
+}
+
+// And back: the logical point that panel point (px, py) shows.
+inline void rotatePointFromPanel(int16_t px, int16_t py, uint8_t rotation, int16_t panelW, int16_t panelH,
+                                 int16_t& x, int16_t& y) {
+    switch (rotation & 3) {
+        case 1: x = py; y = int16_t(panelW - 1 - px); break;
+        case 2: x = int16_t(panelW - 1 - px); y = int16_t(panelH - 1 - py); break;
+        case 3: x = int16_t(panelH - 1 - py); y = px; break;
+        default: x = px; y = py; break;
     }
 }
 

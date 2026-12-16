@@ -1,12 +1,12 @@
 #include "display_driver.h"
 
-#include <cstring>
-
 #include <Arduino.h>
 
 #include <driver/gpio.h>
 #include <driver/spi_master.h>
 #include <esp_rom_sys.h>
+
+#include <algorithm>
 
 #include "app/app_state.h"
 
@@ -14,12 +14,11 @@ namespace {
 
 constexpr spi_host_device_t kHost = SPI2_HOST;
 constexpr uint8_t kIdSh8601 = 0x86;
-constexpr size_t kBounceBytes = 16 * 1024;
 
 // QSPI framing used by both controllers: a 32-bit header 0x02 00 <cmd> 00 for commands
-// (parameters on one line), 0x32 00 2C 00 for pixel data (four lines).
-constexpr int lcdCommand(uint8_t cmd) { return int((0x02u << 24) | (uint32_t(cmd) << 8)); }
-constexpr int kPixelWrite = int((0x32u << 24) | (0x2Cu << 8));
+// (parameters on one line), 0x32 00 2C 00 for pixel data (four lines). The SPI driver sends the
+// first byte as its "command", the rest as its "address".
+constexpr uint8_t kSetColumns = 0x2A, kSetRows = 0x2B, kWritePixels = 0x2C;
 
 // --- Controller ID, bit-banged on D0 like the vendor's read_lcd_id() -----------------------
 
@@ -78,15 +77,18 @@ uint8_t readChipId(const DisplayConfig& c) {
     return id;
 }
 
-}  // namespace
-
-bool IRAM_ATTR DisplayDriver::onColorDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*,
-                                          void* ctx) {
-    auto* self = static_cast<DisplayDriver*>(ctx);
-    BaseType_t woken = pdFALSE;
-    xSemaphoreGiveFromISR(self->done_, &woken);
-    return woken == pdTRUE;
+// Cuts `r` into strips of at most `pixels` pixels, from the top down: whole rows, an even number
+// of them (the panel takes nothing else). `each` gets every strip.
+template <class Each>
+void inStrips(const Rect& r, size_t pixels, Each each) {
+    if (r.empty()) return;
+    const int rows = int(pixels / size_t(r.w)) & ~1;
+    for (int y = r.y; rows > 0 && y < r.bottom(); y += rows) {
+        each(Rect{r.x, int16_t(y), r.w, int16_t(std::min(rows, r.bottom() - y))});
+    }
 }
+
+}  // namespace
 
 bool DisplayDriver::begin(const DisplayConfig& cfg) {
     if (cfg.pinEnable >= 0) {
@@ -106,12 +108,12 @@ bool DisplayDriver::begin(const DisplayConfig& cfg) {
     round_ = cfg.round;
     setRotation(cfg.rotation);
 
-    done_ = xSemaphoreCreateBinary();
-    bounceBytes_ = kBounceBytes;
-    bounce_ = static_cast<uint8_t*>(heap_caps_malloc(bounceBytes_, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-    if (done_ == nullptr || bounce_ == nullptr) {
-        app::logf("[display] out of memory");
-        return false;
+    for (uint16_t*& s : strips_) {
+        s = static_cast<uint16_t*>(heap_caps_malloc(kStripPixels * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        if (s == nullptr) {
+            app::logf("[display] out of memory");
+            return false;
+        }
     }
 
     spi_bus_config_t bus = {};
@@ -124,27 +126,24 @@ bool DisplayDriver::begin(const DisplayConfig& cfg) {
     bus.data5_io_num = -1;
     bus.data6_io_num = -1;
     bus.data7_io_num = -1;
-    bus.max_transfer_sz = int(bounceBytes_);
+    bus.max_transfer_sz = int(kStripPixels * 2);
     esp_err_t err = spi_bus_initialize(kHost, &bus, SPI_DMA_CH_AUTO);
     if (err != ESP_OK) {
         app::logf("[display] SPI bus: %s", esp_err_to_name(err));
         return false;
     }
 
-    esp_lcd_panel_io_spi_config_t io = {};
-    io.cs_gpio_num = cfg.pinCs;
-    io.dc_gpio_num = -1;
-    io.spi_mode = 0;
-    io.pclk_hz = cfg.spiFreq;
-    io.trans_queue_depth = 4;
-    io.on_color_trans_done = onColorDone;
-    io.user_ctx = this;
-    io.lcd_cmd_bits = 32;
-    io.lcd_param_bits = 8;
-    io.flags.quad_mode = 1;
-    err = esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t(kHost), &io, &io_);
+    spi_device_interface_config_t dev = {};
+    dev.command_bits = 8;
+    dev.address_bits = 24;
+    dev.clock_speed_hz = int(cfg.spiFreq);
+    dev.spics_io_num = cfg.pinCs;
+    dev.flags = SPI_DEVICE_HALFDUPLEX;
+    dev.queue_size = 1;
+    err = spi_bus_add_device(kHost, &dev, &spi_);
+    if (err == ESP_OK) err = spi_device_acquire_bus(spi_, portMAX_DELAY);  // for good: nothing else is on it
     if (err != ESP_OK) {
-        app::logf("[display] panel IO: %s", esp_err_to_name(err));
+        app::logf("[display] SPI device: %s", esp_err_to_name(err));
         return false;
     }
 
@@ -188,10 +187,31 @@ void DisplayDriver::initSequence() {
 }
 
 void DisplayDriver::command(uint8_t cmd, const uint8_t* params, size_t n, uint32_t waitMs) {
-    if (io_ == nullptr) return;
-    const esp_err_t err = esp_lcd_panel_io_tx_param(io_, lcdCommand(cmd), n ? params : nullptr, n);
+    if (spi_ == nullptr) return;
+    waitUntilSent();
+    spi_transaction_t t = {};
+    t.cmd = 0x02;
+    t.addr = uint32_t(cmd) << 8;
+    if (n > 0) {  // at most 4; the SPI driver refuses a place for data without any
+        t.flags = SPI_TRANS_USE_TXDATA;
+        t.length = n * 8;
+        std::copy_n(params, n, t.tx_data);
+    }
+    const esp_err_t err = spi_device_polling_transmit(spi_, &t);
     if (err != ESP_OK) app::logf("[display] command 0x%02X: %s", cmd, esp_err_to_name(err));
     if (waitMs) delay(waitMs);
+}
+
+// The columns or rows that the next pixels are for.
+void DisplayDriver::setWindow(uint8_t cmd, int from, int size) {
+    const int to = from + size - 1;
+    const uint8_t range[] = {uint8_t(from >> 8), uint8_t(from), uint8_t(to >> 8), uint8_t(to)};
+    command(cmd, range, sizeof range);
+}
+
+void DisplayDriver::waitUntilSent() {
+    if (sending_) spi_device_polling_end(spi_, portMAX_DELAY);
+    sending_ = false;
 }
 
 void DisplayDriver::setRotation(uint8_t rotation) {
@@ -204,34 +224,27 @@ void DisplayDriver::setBrightness(uint8_t level) {
     if (ready_) commandByte(0x51, level);
 }
 
-bool DisplayDriver::sendBand(int16_t x, int16_t y, int16_t w, int16_t h) {
-    const int x0 = x + offX_, x1 = x0 + w - 1;
-    const int y0 = y + offY_, y1 = y0 + h - 1;
-    const uint8_t caset[] = {uint8_t(x0 >> 8), uint8_t(x0), uint8_t(x1 >> 8), uint8_t(x1)};
-    const uint8_t raset[] = {uint8_t(y0 >> 8), uint8_t(y0), uint8_t(y1 >> 8), uint8_t(y1)};
-    command(0x2A, caset, 4);
-    command(0x2B, raset, 4);
-    xSemaphoreTake(done_, 0);  // clear a stale signal
-    const esp_err_t err = esp_lcd_panel_io_tx_color(io_, kPixelWrite, bounce_, size_t(w) * h * 2);
-    if (err != ESP_OK) {
-        app::logf("[display] pixel write: %s", esp_err_to_name(err));
-        return false;
-    }
-    // Wait until the DMA is done with bounce_ before it is refilled.
-    if (xSemaphoreTake(done_, pdMS_TO_TICKS(500)) != pdTRUE) {
-        if (!timeoutLogged_) app::logf("[display] pixel write timed out");
-        timeoutLogged_ = true;
-        return false;
-    }
-    return true;
+void DisplayDriver::sendStrip(const Rect& area) {
+    setWindow(kSetColumns, area.x + offX_, area.w);  // waits for the strip before this one
+    setWindow(kSetRows, area.y + offY_, area.h);
+    pixels_ = {};
+    pixels_.flags = SPI_TRANS_MODE_QIO;
+    pixels_.cmd = 0x32;
+    pixels_.addr = uint32_t(kWritePixels) << 8;
+    pixels_.length = size_t(area.w) * area.h * 16;
+    pixels_.tx_buffer = strip();
+    const esp_err_t err = spi_device_polling_start(spi_, &pixels_, portMAX_DELAY);
+    sending_ = err == ESP_OK;
+    if (!sending_) app::logf("[display] pixel write: %s", esp_err_to_name(err));
+    nextStrip_ ^= 1;
 }
 
 bool DisplayDriver::createSprite(lgfx::LGFX_Sprite& s, int16_t w, int16_t h, bool psram) {
     s.deleteSprite();
     s.setColorDepth(16);
     const bool swap = rotation_ & 1;
-    // Sprites never go to the panel by DMA (push() copies them through the bounce buffer),
-    // so either memory works: if the preferred one is full, use the other.
+    // Sprites never go to the panel by DMA (their pixels are copied into a strip), so either
+    // memory works: if the preferred one is full, use the other.
     for (int attempt = 0; attempt < 2; ++attempt) {
         s.setPsram(attempt == 0 ? psram : !psram);
         if (s.createSprite(swap ? h : w, swap ? w : h) != nullptr) {
@@ -242,49 +255,19 @@ bool DisplayDriver::createSprite(lgfx::LGFX_Sprite& s, int16_t w, int16_t h, boo
     return false;
 }
 
-void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area) { push(s, area, Rect{0, 0, area.w, area.h}); }
-
-void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area, const Rect& part) {
-    if (!ready_ || area.empty() || part.empty()) return;
-    const Rect pr = dash::rotateToPanel(area, rotation_, panelW_, panelH_);
-    // The sprite's buffer is RGB565 in the panel's byte order (big-endian), pr.w x pr.h in the
-    // panel's orientation; `part` maps into it the way the area maps onto the panel.
-    const Rect br = dash::rotateToPanel(part, rotation_, pr.w, pr.h);
-    const auto* src = static_cast<const uint8_t*>(s.getBuffer());
-    if (src == nullptr || br.x < 0 || br.y < 0 || br.x + br.w > pr.w || br.y + br.h > pr.h) return;
-    const int16_t dx = int16_t(pr.x + br.x);
-    const int16_t dy = int16_t(pr.y + br.y);
-    if (dx < 0 || dy < 0 || dx + br.w > panelW_ || dy + br.h > panelH_) return;
-
-    const size_t stride = size_t(pr.w) * 2;
-    const size_t rowBytes = size_t(br.w) * 2;
-    int16_t rowsPerBand = int16_t(bounceBytes_ / rowBytes);
-    if (rowsPerBand > 1) rowsPerBand = int16_t(rowsPerBand & ~1);  // keep bands even
-    if (rowsPerBand < 1) return;
-    for (int16_t row = 0; row < br.h; row = int16_t(row + rowsPerBand)) {
-        const int16_t rows = int16_t(br.h - row < rowsPerBand ? br.h - row : rowsPerBand);
-        const uint8_t* from = src + size_t(br.y + row) * stride + size_t(br.x) * 2;
-        if (rowBytes == stride) {  // whole rows: one block
-            std::memcpy(bounce_, from, size_t(rows) * rowBytes);
-        } else {
-            for (int16_t r = 0; r < rows; ++r) std::memcpy(bounce_ + size_t(r) * rowBytes, from + size_t(r) * stride, rowBytes);
-        }
-        if (!sendBand(dx, int16_t(dy + row), br.w, rows)) return;
-    }
+void DisplayDriver::push(lgfx::LGFX_Sprite& s, const Rect& area) {
+    const dash::PixelBlock pixels = pixelsOf(s, area);
+    if (!ready_ || pixels.px == nullptr) return;
+    inStrips(pixels.area, kStripPixels, [&](const Rect& r) {
+        dash::copyPixels(dash::PixelBlock{strip(), r}, pixels, r);
+        sendStrip(r);
+    });
 }
 
 void DisplayDriver::fill(uint16_t rgb565) {
     if (!ready_) return;
-    const size_t rowBytes = size_t(panelW_) * 2;
-    int16_t rowsPerBand = int16_t((bounceBytes_ / rowBytes) & ~size_t(1));
-    if (rowsPerBand < 2) rowsPerBand = 2;
-    const size_t pixels = size_t(rowsPerBand) * panelW_;
-    for (size_t i = 0; i < pixels; ++i) {
-        bounce_[i * 2] = uint8_t(rgb565 >> 8);
-        bounce_[i * 2 + 1] = uint8_t(rgb565);
-    }
-    for (int16_t y = 0; y < panelH_; y = int16_t(y + rowsPerBand)) {
-        const int16_t rows = int16_t(panelH_ - y < rowsPerBand ? panelH_ - y : rowsPerBand);
-        if (!sendBand(0, y, panelW_, rows)) return;
-    }
+    inStrips(Rect{0, 0, panelW_, panelH_}, kStripPixels, [&](const Rect& r) {
+        dash::fillPixels(dash::PixelBlock{strip(), r}, dash::panelColor(rgb565));
+        sendStrip(r);
+    });
 }

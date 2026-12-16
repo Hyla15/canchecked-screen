@@ -104,7 +104,8 @@ not yet tested there.
   the board's RTC chip. Without a cell on the RTC battery header the RTC forgets the time
   when the power goes off; the clock then shows `--:--` until a phone connects.
 - The first time, the page starts as a copy of the layout it had.
-- The firmware draws items that overlap in one shared sprite, so they do not flicker.
+- Items that overlap do not flicker (since 2026-12-15 the screen is put together in layers,
+  see below).
 - **Shift lights** (asked for the same day): eleven dots along the top edge of the round
   screen, on every page. As the RPM rises they come on from the outside in: three pairs of
   green, two pairs of orange, then the red one in the middle; at the shift RPM all of them
@@ -131,22 +132,9 @@ not yet tested there.
   between the values: jokes every 20–60 s, dozes when idling, holds on at high RPM, startled
   by the shift lights. "Try it" plays them in the preview. "Still while driving" stops the
   background above a speed (or RPM). A warning about burn-in comes with every picture.
-- **The values come first:** the background is one PSRAM buffer; each update draws the
-  values, then sends what changed in bands while they fit in 8 ms and in the frame (at least
-  one band every two updates). Everything that used the background colour draws its piece
-  of the buffer. The `stats` console command shows how the screen keeps up.
-- **Overlapping items** (a gauge under the shift lights) redraw only where something
-  changed, and keep their dials when no gauge lies over another item; large dial faces are
-  drawn with fillSmoothCircle. Measured on the board with demo values: Sport went from
-  about 10 to 30 updates a second, Vintage from about 5 to 30.
-- **Measured on the board** (demo values, three gauges and a number apart, 20 s): the screen
-  keeps 30 updates a second with every background; without a background 7 % of them take
-  longer than 33 ms (at most 50 ms), with numbers only 13 %, with an animal 9–27 % (at most
-  about 67 ms). The animal then moves 1–8 steps a second instead of 10 (the larger, the
-  slower). Every 3 minutes the pixel shift rebuilds the screen: about 0.3–0.4 s with a
-  picture, GIF or animal. A GIF that changes all over plays well under one frame a second behind gauges.
-  Gauges that overlap each other cannot keep their dials and are slow (half the updates or
-  more take longer than a frame).
+- **How it was drawn** (one buffer for the background, bands sent in the time that was left,
+  overlapping items in one sprite) made a GIF slow and was replaced three days later: see
+  "Shift lights in front, smooth GIFs".
 - **Code review** (2026-12-14): shared code in one place in the firmware, the web page and the
   tools (widgets on one canvas base, one picture upload, one dialog and save bar, the Display
   tab in one module per card), with the C++/JS pairs kept on purpose. Measured A/B on the board
@@ -234,6 +222,52 @@ Decided without the user, the most careful choice each time:
 - A GIF that does not fit at the lowest sharpness keeps one in 2, 4 or 8 frames instead of
   being refused; so does one that would take too much of the phone's memory to read. The
   Display tab says so.
+
+## Shift lights in front, smooth GIFs (asked 2026-12-15)
+
+- **Asked:** an orange shift light beside the red one sometimes disappeared behind a value, the
+  flashing was irregular at times, and a GIF behind the values played at less than a frame a
+  second; the aim was 30. Animals could be given up for it, which was not needed.
+- **Causes:** items that overlapped shared a sprite as large as all of them together, and
+  drawing it wiped a dot that only lay inside that rectangle. The flash followed a clock of its
+  own and waited for slow updates. A GIF was unpacked pixel by pixel into a full-screen buffer
+  in PSRAM, and every band of it drew all values over it again.
+- **The screen in layers** (`dash::Compositor`): background, items, shift lights, each with its
+  own pixels. Only changed areas are put together again, strip by strip in the memory that
+  goes to the panel, while the strip before it is being sent. Nothing else writes to the
+  panel while a page is shown, so a shift light cannot end up behind anything, and a GIF does
+  not make a value draw again.
+- **The flash** starts with all dots on when the shift RPM is reached.
+- **A GIF keeps its speed:** when the dashboard cannot keep up it leaves frames out. Before,
+  it slowed down.
+- **The SPI driver directly** instead of ESP-IDF's `esp_lcd`: that took a quarter of the time
+  of a full screen for the commands between the strips. What goes over the wire is the same
+  to the bit (recorded on the board, old against new).
+- **Not done:** the cache preload functions in the chip's ROM read PSRAM about 40 % faster, but
+  Espressif advises against using them in applications.
+- **Measured on the board**, A/B with the same script: the simulator's `sweep`, 15 s a page, the
+  user's five pages and three heavy ones. Before → after:
+
+  | Page | Updates/s | Over 33 ms | Longest | Animation/s |
+  | --- | --- | --- | --- | --- |
+  | GIF of 10 frames/s, cat, 2 values | 48 → 30 | 7 → 16 % | 96 → 42 ms | 1.5 → 10 frames, 10 steps |
+  | Clock, 3 values | 30 → 30 | 4 → 0 % | 43 → 12 ms | |
+  | 6 values, raccoon | 30 → 30 | 24 → 0 % | 85 → 14 ms | 1 → 10 steps |
+  | 4 large values that overlap, a bar | 14 → 30 | 100 → 17 % | 149 → 48 ms | |
+  | 3 values | 30 → 30 | 0 → 0 % | 36 → 13 ms | |
+  | GIF of 30 frames/s all over the screen, cat, 2 values | 30 → 30 | 8 → 51 % | 151 → 45 ms | 0.9 → 30 frames, 10 steps |
+  | One gauge as large as the screen | 19 → 26 | 100 → 98 % | 81 → 48 ms | |
+  | That gauge over the GIF of 30 frames/s | 13 → 14 | 100 → 100 % | 155 → 80 ms | 0.1 → 14 frames |
+
+  Before, GIF frames and animal steps were counted together. The heaviest page is limited by
+  the needle and digits (20 ms to draw) and by reading a full-screen dial from PSRAM; a second
+  run had one update of 283 ms there, as long as building the page again for the pixel shift.
+- **A needle or band keeps its soft edges:** LovyanGFX draws those outside the clip rectangle
+  too, so they got harder each time only the digits changed. Needle and digits are now drawn
+  apart, each only when it has to be.
+- **Checked on the board** by copying what was sent to the panel (a temporary build): in 208
+  pictures of eight pages, with the values moving, no shift light was incomplete; and after
+  moving, the gauge designs, numbers and labels were the same to the pixel as drawn at once.
 
 ## Later
 

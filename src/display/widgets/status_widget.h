@@ -9,14 +9,10 @@ public:
     // An empty area: no status line (update() then does nothing).
     void setup(DisplayDriver* display, Rect area, const lgfx::IFont* font);
 
-    // Takes the text and colours; true when it must be drawn again (draws nothing).
-    bool refresh(const char* text, uint16_t dotColor, uint16_t textColor, bool force = false);
-    // refresh(), and draws and pushes its own sprite when it changed.
-    bool update(const char* text, uint16_t dotColor, uint16_t textColor, bool force = false);
-    void draw(const Fill& canvas, bool push = true) override;
+    void update(const char* text, uint16_t dotColor, uint16_t textColor);
 
 private:
-    void targetChanged() override;
+    void spriteReady() override;
 
     const lgfx::IFont* font_ = nullptr;
     float scale_ = 1.0f;

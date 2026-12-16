@@ -1,0 +1,391 @@
+// Native tests for how the screen is put together: the pixel loops (pixels.h), the order of
+// the layers and what is sent when something changes (compositor.h), and the pace of an
+// animation (anim_clock.h).
+
+#include <unity.h>
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+#include <vector>
+
+#include <dashcore/anim_clock.h>
+#include <dashcore/compositor.h>
+#include <dashcore/pixels.h>
+#include <dashcore/shift_light.h>
+
+using namespace dash;
+
+void setUp() {}
+void tearDown() {}
+
+namespace {
+
+constexpr uint16_t kSeeThrough = 0x0001;
+constexpr uint16_t kWhite = 0xFFFF;
+
+// A panel in memory. It has two strips, as the real one, and forgets what was in the one it
+// has sent.
+class FakePanel : public StripPanel {
+public:
+    FakePanel(int16_t w, int16_t h, size_t stripPixels = 480 * 8) : w(w), h(h), shown(size_t(w) * h, 0x1234) {
+        for (auto& s : strips_) s.resize(stripPixels);
+    }
+
+    uint16_t* strip() override { return strips_[next_].data(); }
+    size_t stripPixels() const override { return strips_[0].size(); }
+    void sendStrip(const Rect& r) override {
+        TEST_ASSERT_TRUE_MESSAGE(r.x % 2 == 0 && r.y % 2 == 0 && r.w % 2 == 0 && r.h % 2 == 0, "odd window");
+        TEST_ASSERT_TRUE(!r.empty() && r.x >= 0 && r.y >= 0 && r.right() <= w && r.bottom() <= h);
+        TEST_ASSERT_TRUE(size_t(r.w) * r.h <= stripPixels());
+        copyPixels(PixelBlock{shown.data(), Rect{0, 0, w, h}}, PixelBlock{strip(), r}, r);
+        sent += size_t(r.w) * r.h;
+        ++strips;
+        std::fill(strips_[next_].begin(), strips_[next_].end(), 0xDEAD);
+        next_ ^= 1;
+    }
+
+    // The colour on a pixel of the screen turned by `rotation`.
+    uint16_t colorAt(int x, int y, uint8_t rotation) const {
+        int16_t px, py;
+        rotatePointToPanel(int16_t(x), int16_t(y), rotation, w, h, px, py);
+        return panelColor(shown[size_t(py) * w + px]);
+    }
+
+    int16_t w, h;
+    std::vector<uint16_t> shown;
+    size_t sent = 0;  // pixels
+    int strips = 0;
+
+private:
+    std::vector<uint16_t> strips_[2];
+    size_t next_ = 0;
+};
+
+// A background with another colour on every pixel (never white or see-through).
+class Pattern : public PixelSource {
+public:
+    static uint16_t colorAt(int x, int y, int step) { return uint16_t(((x * 7 + y * 131 + step * 977) & 0x7FFF) | 0x0020); }
+    void paint(const PixelBlock& dst) const override {
+        for (int y = dst.area.y; y < dst.area.bottom(); ++y) {
+            for (int x = dst.area.x; x < dst.area.right(); ++x) *dst.at(x, y) = panelColor(colorAt(x, y, step));
+        }
+    }
+    int step = 0;
+};
+
+// A widget's pixels: `area` of a screen turned by `rotation`, see-through except where drawn.
+struct Widget {
+    Widget(const Rect& area, uint8_t rotation, const FakePanel& panel) : area(area) {
+        block.area = rotateToPanel(area, rotation, panel.w, panel.h);
+        px.assign(size_t(area.w) * area.h, panelColor(kSeeThrough));
+        block.px = px.data();
+    }
+    void fill(uint16_t color) { fillPixels(block, panelColor(color)); }
+
+    Rect area;
+    std::vector<uint16_t> px;
+    PixelBlock block;
+};
+
+}  // namespace
+
+// Reported 2026-12-15: an orange shift light next to the red one went away behind a value.
+// The dots that touched the value shared a canvas with it; the two in the middle did not
+// touch it, but lay inside the rectangle of that canvas, and were wiped whenever it was sent.
+void test_lights_stay_on_top() {
+    const Viewport vp(466, 466, true);
+    const std::vector<ShiftDot> dots = shiftLightDots(vp);
+    const Rect places[] = {{98, 58, 252, 156}, {0, 0, 380, 248}, {156, 44, 156, 58}, {0, 0, 466, 466}};
+    for (uint8_t rotation = 0; rotation < 4; ++rotation) {
+        for (const Rect& place : places) {
+            FakePanel panel(466, 466);
+            const Pattern background;
+            Widget value(place, rotation, panel);
+            Compositor c;
+            c.begin(panel, vp, rotation, background, kSeeThrough);
+            for (int i = 0; i < kShiftDots; ++i) {
+                c.addLight(dots[size_t(i)].x, dots[size_t(i)].y, dots[size_t(i)].r, uint16_t(shiftDotColor(i)) | 0x0800);
+            }
+            c.addLayer(value.block);  // also when it comes later
+            c.flush();
+            const auto checkLights = [&](int level) {
+                for (int i = 0; i < kShiftDots; ++i) {
+                    const ShiftDot& d = dots[size_t(i)];
+                    const bool on = shiftDotStep(i) <= level;
+                    const uint16_t color = uint16_t(shiftDotColor(i)) | 0x0800;
+                    for (const int dx : {-d.r + 1, 0, d.r - 1}) {
+                        TEST_ASSERT_EQUAL(on, panel.colorAt(d.x + dx, d.y, rotation) == color);
+                    }
+                }
+            };
+            for (int level = 0; level <= kShiftSteps; ++level) {
+                // A value and the next pair of dots change in the same update, then only the value.
+                value.fill(uint16_t(0x8000 + level));
+                c.changedLayer(0, value.area);
+                for (int i = 0; i < kShiftDots; ++i) c.setLight(size_t(i), shiftDotStep(i) <= level);
+                c.flush();
+                checkLights(level);
+                value.fill(uint16_t(0x9000 + level));
+                c.changedLayer(0, value.area);
+                c.flush();
+                checkLights(level);
+            }
+        }
+    }
+}
+
+// Whatever changes in whatever order: the panel shows the same as when all of it is sent.
+void test_parts_give_the_same_as_the_whole() {
+    std::mt19937 rnd(7);
+    const auto pick = [&](int n) { return int(rnd() % unsigned(n)); };
+    for (uint8_t rotation = 0; rotation < 4; ++rotation) {
+        for (const bool round : {true, false}) {
+            const int16_t w = round ? 466 : 480, h = round ? 466 : 320;
+            const Viewport shape(w, h, round);
+            const int16_t sw = (rotation & 1) ? h : w, sh = (rotation & 1) ? w : h;
+            FakePanel panel(w, h), reference(w, h);
+            Pattern background;
+            Widget a(Rect{20, 30, 200, 120}, rotation, panel), b(Rect{150, 100, 160, 90}, rotation, panel);
+            const auto setUp = [&](Compositor& c, FakePanel& out) {
+                c.begin(out, shape, rotation, background, kSeeThrough);
+                c.addLayer(a.block);
+                c.addLayer(b.block);
+                c.addLight(int16_t(sw / 2), 20, 12, 0xF800);
+                c.addLight(160, 110, 9, 0x07E0);
+            };
+            Compositor c;
+            setUp(c, panel);
+            c.flush();
+            bool lit[2] = {false, false};
+            for (int turn = 0; turn < 12; ++turn) {
+                for (Widget* widget : {&a, &b}) {
+                    if (pick(2)) continue;
+                    // Some of its pixels, as a needle or a digit would.
+                    const Rect part{int16_t(widget->area.x + pick(60)), int16_t(widget->area.y + pick(40)), int16_t(1 + pick(90)),
+                                    int16_t(1 + pick(45))};
+                    const Rect on = intersection(rotateToPanel(part, rotation, w, h), widget->block.area);
+                    const uint16_t color = pick(3) ? uint16_t(0x8000 | pick(0x7FFF)) : kSeeThrough;
+                    for (int y = on.y; y < on.bottom(); ++y) {
+                        for (int x = on.x; x < on.right(); ++x) *widget->block.at(x, y) = panelColor(color);
+                    }
+                    c.changedLayer(widget == &a ? 0 : 1, part);
+                }
+                for (size_t i = 0; i < 2; ++i) {
+                    if (pick(2)) lit[i] = !lit[i];
+                    c.setLight(i, lit[i]);
+                }
+                const int color = pick(4);
+                if (color == 0) c.showColor(0xA000);
+                else c.showBackground();
+                c.flush();
+
+                Compositor all;
+                setUp(all, reference);
+                all.changedLayer(0, a.area);
+                all.changedLayer(1, b.area);
+                for (size_t i = 0; i < 2; ++i) all.setLight(i, lit[i]);
+                if (color == 0) all.showColor(0xA000);
+                all.flush();
+                for (int y = 0; y < sh; ++y) {
+                    for (int x = 0; x < sw; ++x) {
+                        // What is sent beyond the edge of a round screen depends on the strips.
+                        if (round && std::hypot(x + 0.5 - 233, y + 0.5 - 233) > 233) continue;
+                        if (panel.colorAt(x, y, rotation) != reference.colorAt(x, y, rotation)) TEST_FAIL_MESSAGE("differs");
+                    }
+                }
+            }
+        }
+    }
+}
+
+void test_sends_only_what_changed() {
+    const Viewport vp(466, 466, true);
+    FakePanel panel(466, 466);
+    const Pattern background;
+    Widget value(Rect{100, 200, 60, 40}, 3, panel);
+    Compositor c;
+    c.begin(panel, vp, 3, background, kSeeThrough);
+    c.addLayer(value.block);
+    c.flush();
+    TEST_ASSERT_LESS_THAN(466u * 466 * 84 / 100, panel.sent);  // the corners are not there
+    TEST_ASSERT_GREATER_THAN(466u * 466 * 78 / 100, panel.sent);
+    TEST_ASSERT_EQUAL_HEX16(0x1234, panelColor(panelColor(panel.shown[0])));
+
+    panel.sent = 0;
+    c.flush();
+    TEST_ASSERT_EQUAL(0, panel.sent);
+    c.changed(Rect{});
+    c.changed(Rect{480, 10, 20, 20});  // off the screen
+    c.flush();
+    TEST_ASSERT_EQUAL(0, panel.sent);
+    value.fill(kWhite);
+    c.changedLayer(0, Rect{101, 201, 9, 9});  // odd: sent with even edges
+    c.flush();
+    TEST_ASSERT_EQUAL(100, panel.sent);
+    TEST_ASSERT_EQUAL_HEX16(kWhite, panel.colorAt(101, 201, 3));
+    TEST_ASSERT_TRUE(kWhite != panel.colorAt(130, 220, 3));  // nobody said so
+    c.showBackground();  // as it was
+    c.flush();
+    TEST_ASSERT_EQUAL(100, panel.sent);
+}
+
+// Every strip costs time of its own: areas share one when that is cheaper, and the screen
+// takes as few as fit.
+void test_shares_strips() {
+    const Viewport vp(466, 466, true);
+    FakePanel panel(466, 466, 466 * 16);
+    const Pattern background;
+    Compositor c;
+    const auto send = [&](const std::vector<Rect>& areas) {
+        panel.sent = panel.strips = 0;
+        for (const Rect& r : areas) c.changed(r);
+        c.flush();
+    };
+    c.begin(panel, vp, 0, background, kSeeThrough);
+    send({});
+    TEST_ASSERT_LESS_OR_EQUAL(28, panel.strips);
+    send({Rect{200, 100, 40, 180}});  // narrow and high: one strip of 180 rows
+    TEST_ASSERT_EQUAL(1, panel.strips);
+    TEST_ASSERT_EQUAL(40u * 180, panel.sent);
+    send({Rect{200, 104, 20, 20}, Rect{226, 110, 20, 20}});  // neighbours
+    TEST_ASSERT_EQUAL(1, panel.strips);
+    send({Rect{60, 200, 20, 60}, Rect{380, 200, 20, 60}});  // at both sides
+    TEST_ASSERT_EQUAL(2, panel.strips);
+    TEST_ASSERT_EQUAL(2u * 20 * 60, panel.sent);
+    send({Rect{100, 200, 80, 40}, Rect{100, 200, 80, 40}, Rect{110, 210, 20, 20}});  // twice the same
+    TEST_ASSERT_EQUAL(80u * 40, panel.sent);
+    // Along a slanted line: little more than the squares on it.
+    std::vector<Rect> line;
+    for (int16_t i = 0; i < 12; ++i) line.push_back(Rect{int16_t(100 + i * 20), int16_t(100 + i * 20), 24, 24});
+    send(line);
+    TEST_ASSERT_LESS_THAN(264u * 264 / 2, panel.sent);
+    TEST_ASSERT_LESS_OR_EQUAL(6, panel.strips);
+}
+
+// What a SparseBlock skips is nothing that can be seen: the same as laying all of it.
+void test_sparse_block() {
+    std::mt19937 rnd(11);
+    const auto pick = [&](int n) { return int(rnd() % unsigned(n)); };
+    for (const int16_t w : {1, 16, 17, 160, 512, 513, 1100}) {
+        const Rect area{7, 3, w, 12};
+        std::vector<uint16_t> px(size_t(w) * area.h, kSeeThrough);
+        const PixelBlock block{px.data(), area};
+        SparseBlock sparse(block, kSeeThrough);
+        for (int turn = 0; turn < 30; ++turn) {
+            const Rect part = intersection(Rect{int16_t(area.x + pick(w)), int16_t(area.y + pick(12)), int16_t(1 + pick(60)),
+                                                int16_t(1 + pick(5))},
+                                           area);
+            const uint16_t color = pick(2) ? uint16_t(0x100 + turn) : kSeeThrough;  // drawn, or cleared again
+            for (int y = part.y; y < part.bottom(); ++y) std::fill_n(block.at(part.x, y), part.w, color);
+            sparse.look(part);
+            const Rect strip{int16_t(pick(20)), int16_t(pick(8)), int16_t(1 + pick(1200)), 6};
+            std::vector<uint16_t> want(size_t(strip.w) * strip.h, 0x5A5A), got = want;
+            layPixels(PixelBlock{want.data(), strip}, block, kSeeThrough);
+            sparse.layOver(PixelBlock{got.data(), strip});
+            TEST_ASSERT_TRUE(want == got);
+        }
+    }
+}
+
+void test_enlarged_picture() {
+    std::vector<uint8_t> picture(7 * 5);
+    for (size_t i = 0; i < picture.size(); ++i) picture[i] = uint8_t(i);
+    std::vector<uint16_t> palette(picture.size());
+    for (size_t i = 0; i < palette.size(); ++i) palette[i] = uint16_t(100 + i);
+    for (const int16_t scale : {1, 2, 3, 4}) {
+        for (const int16_t x : {-5, 0, 3}) {
+            const EnlargedPicture p{picture.data(), palette.data(), 7, 5, x, int16_t(x + 1), scale};
+            for (const Rect& area : {Rect{0, 0, 30, 30}, Rect{4, 2, 6, 9}, Rect{1, 7, 13, 1}}) {
+                std::vector<uint16_t> out(size_t(area.w) * area.h, 1);
+                const PixelBlock dst{out.data(), area};
+                enlargePixels(dst, p);
+                for (int py = area.y; py < area.bottom(); ++py) {
+                    for (int px = area.x; px < area.right(); ++px) {
+                        const bool in = px >= p.x && py >= p.y && px < p.x + 7 * scale && py < p.y + 5 * scale;
+                        const int want = in ? 100 + (py - p.y) / scale * 7 + (px - p.x) / scale : 1;
+                        TEST_ASSERT_EQUAL(want, *dst.at(px, py));
+                    }
+                }
+            }
+        }
+    }
+}
+
+void test_mapped_picture() {
+    const uint16_t picture[] = {1, 2, 3, 4, 0, 6};  // 3 x 2; 0 is see-through
+    std::vector<uint16_t> out(10 * 10, 9);
+    const PixelBlock dst{out.data(), Rect{0, 0, 10, 10}};
+    // Twice as large and mirrored, its right edge at x = 2 and its top at y = 4.
+    PixelMap map;
+    map.u = 3 - (0.5f - 2) / 2;
+    map.uRight = -0.5f;
+    map.v = (0.5f - 4) / 2;
+    map.vDown = 0.5f;
+    layMappedPixels(dst, dst.area, picture, 3, 2, map, 0);
+    const int rows[2][6] = {{3, 3, 2, 2, 1, 1}, {6, 6, 9, 9, 4, 4}};
+    for (int y = 0; y < 10; ++y) {
+        for (int x = 0; x < 10; ++x) {
+            const bool in = y >= 4 && y < 8 && x >= 2 && x < 8;
+            TEST_ASSERT_EQUAL(in ? rows[(y - 4) / 2][x - 2] : 9, *dst.at(x, y));
+        }
+    }
+}
+
+void test_disc() {
+    std::vector<uint16_t> out(40 * 40, 0);
+    const PixelBlock all{out.data(), Rect{0, 0, 40, 40}};
+    discPixels(all, 20.5f, 18.5f, 12.5f, 5);
+    for (int y = 0; y < 40; ++y) {
+        for (int x = 0; x < 40; ++x) TEST_ASSERT_EQUAL(std::hypot(x - 20, y - 18) <= 12.5, *all.at(x, y) == 5);
+    }
+    // Strip by strip: the same.
+    std::vector<uint16_t> strips(40 * 40, 0);
+    for (int16_t y = 0; y < 40; y = int16_t(y + 6)) {
+        discPixels(PixelBlock{strips.data() + y * 40, Rect{0, y, 40, int16_t(std::min(6, 40 - y))}}, 20.5f, 18.5f, 12.5f, 5);
+    }
+    TEST_ASSERT_TRUE(out == strips);
+}
+
+void test_animation_keeps_its_pace() {
+    constexpr uint32_t kLoopMs = 33;
+    for (const uint32_t start : {0u, 4294960000u}) {  // the second one wraps around
+        for (const uint16_t frameMs : {20, 33, 40, 100, 1000}) {
+            AnimClock clock;
+            clock.start(start, frameMs);
+            uint32_t frames = 0, most = 0;
+            for (uint32_t i = 1; i <= 600; ++i) {
+                const uint32_t jitter = i % 5;  // the loop is up to 4 ms late now and then
+                const uint32_t n = clock.advance(start + i * kLoopMs + jitter, kLoopMs / 2);
+                frames += n;
+                most = std::max(most, n);
+            }
+            TEST_ASSERT_INT_WITHIN(1, 600 * kLoopMs / frameMs, frames);
+            TEST_ASSERT_LESS_OR_EQUAL(frameMs < kLoopMs ? 2 : 1, most);  // none skipped without need
+        }
+    }
+    AnimClock clock;
+    clock.start(0, 100);
+    TEST_ASSERT_EQUAL(0, clock.advance(80, 16));
+    TEST_ASSERT_EQUAL(1, clock.advance(90, 16));   // the update nearest to 100
+    TEST_ASSERT_EQUAL(0, clock.advance(120, 16));
+    TEST_ASSERT_EQUAL(4, clock.advance(520, 16));  // held up: the frames in between are skipped
+    TEST_ASSERT_EQUAL(0, clock.advance(560, 16));
+    clock.hold(5000);                              // stood still: no catching up
+    TEST_ASSERT_EQUAL(0, clock.advance(5050, 16));
+    TEST_ASSERT_EQUAL(1, clock.advance(5100, 16));
+}
+
+int main(int, char**) {
+    UNITY_BEGIN();
+    RUN_TEST(test_lights_stay_on_top);
+    RUN_TEST(test_parts_give_the_same_as_the_whole);
+    RUN_TEST(test_sends_only_what_changed);
+    RUN_TEST(test_shares_strips);
+    RUN_TEST(test_sparse_block);
+    RUN_TEST(test_enlarged_picture);
+    RUN_TEST(test_mapped_picture);
+    RUN_TEST(test_disc);
+    RUN_TEST(test_animation_keeps_its_pace);
+    return UNITY_END();
+}

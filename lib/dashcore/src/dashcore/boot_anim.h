@@ -3,6 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
+
+#include "viewport.h"
 
 // The startup screen: an animation the display plays while the dashboard starts
 // (display.json "startup"), and the file format of the animation. The built-in animals
@@ -67,6 +70,13 @@ using BootAnimRun = void (*)(uint16_t x, uint16_t y, uint16_t len, uint16_t rgb5
 // Decodes frame `index` row after row, splitting runs at the end of a row. False when the
 // frame data is broken; the runs before the fault have been delivered by then.
 bool decodeBootAnimFrame(const BootAnim& anim, uint16_t index, BootAnimRun run, void* ctx);
+
+// Unpacks frame `index` into `px`: width x height palette indices, turned as the panel is
+// (rotateToPanel()). Writes only where it differs from what is there, and adds those areas of
+// the picture (not turned) to `changed` (nullptr: not asked for). False when the frame is
+// broken.
+bool unpackBootAnimFrame(const BootAnim& anim, uint16_t index, uint8_t rotation, uint8_t* px,
+                         std::vector<Rect>* changed);
 
 // Decodes every frame (for an uploaded file, before it is stored). False with `err` when one
 // is broken.

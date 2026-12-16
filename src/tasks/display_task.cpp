@@ -17,7 +17,7 @@
 namespace tasks {
 namespace {
 
-constexpr uint32_t kFramePeriodMs = 33;
+constexpr uint32_t kFramePeriodMs = LayoutEngine::kPeriodMs;
 constexpr int kBrightnessStep = 32;
 constexpr int kBrightnessMin = 8;
 

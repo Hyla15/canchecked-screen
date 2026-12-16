@@ -8,8 +8,8 @@ void ClockWidget::setup(DisplayDriver* display, Rect area, const char* sample) {
     font_ = digitsFont(area_.h);
 }
 
-void ClockWidget::targetChanged() {
-    lgfx::LGFX_Sprite& s = *target_;
+void ClockWidget::spriteReady() {
+    lgfx::LGFX_Sprite& s = sprite_;
     s.setFont(font_);
     s.setTextSize(1.0f);
     const float tw = float(s.textWidth(sample_));
@@ -20,29 +20,19 @@ void ClockWidget::targetChanged() {
     if (scale_ <= 0.05f) scale_ = 0.05f;
 }
 
-bool ClockWidget::refresh(const char* text, uint16_t color, bool force) {
-    if (!allocated_) return false;
-    if (!force && drawnOnce_ && color == shownColor_ && std::strcmp(text, shown_) == 0) return false;
+void ClockWidget::update(const char* text, uint16_t color) {
+    if (!allocated_) return;
+    if (drawnOnce_ && color == shownColor_ && std::strcmp(text, shown_) == 0) return;
     strlcpy(shown_, text, sizeof shown_);
     shownColor_ = color;
     drawnOnce_ = true;
-    return true;
-}
 
-void ClockWidget::draw(const Fill& canvas, bool push) {
-    if (!allocated_ || target_ == nullptr) return;
-    lgfx::LGFX_Sprite& s = *target_;
-    paintBackground(s, canvas);
+    lgfx::LGFX_Sprite& s = sprite_;
+    s.fillScreen(background_);
     s.setFont(font_);
     s.setTextSize(scale_);
-    s.setTextColor(shownColor_);
+    s.setTextColor(color);
     s.setTextDatum(lgfx::textdatum_t::middle_center);
-    s.drawString(shown_, ox_ + area_.w / 2, oy_ + area_.h / 2);
-    pushOwn(push);
-}
-
-bool ClockWidget::update(const char* text, uint16_t color, bool force) {
-    if (!refresh(text, color, force)) return false;
-    draw(background_);
-    return true;
+    s.drawString(text, area_.w / 2, area_.h / 2);
+    drawn(Rect{0, 0, area_.w, area_.h});
 }

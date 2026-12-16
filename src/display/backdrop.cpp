@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 #include "app/app_state.h"
 #include "dashcore/screen_config.h"
@@ -15,33 +14,9 @@
 namespace {
 
 constexpr float kDeg = 3.14159265f / 180.0f;
-
-inline uint16_t swap16(uint16_t v) { return uint16_t((v >> 8) | (v << 8)); }
-
-// A sprite's buffer: panel orientation, the sprite covering `area` of the screen.
-struct Buffer {
-    uint16_t* px;
-    int bw, bh;
-};
-
-Buffer bufferOf(lgfx::LGFX_Sprite& s, const Rect& area, uint8_t rotation) {
-    const bool swap = rotation & 1;
-    return Buffer{static_cast<uint16_t*>(s.getBuffer()), swap ? area.h : area.w, swap ? area.w : area.h};
-}
+constexpr size_t kSpritePixels = size_t(dash::kCritterSprite) * dash::kCritterSprite;
 
 }  // namespace
-
-// ---- Fill ---------------------------------------------------------------------------------
-
-void Fill::paint(lgfx::LGFX_Sprite& s, const Rect& spriteArea, const Rect& area) const {
-    if (backdrop != nullptr) {
-        backdrop->paint(s, spriteArea, area);
-        return;
-    }
-    s.fillRect(area.x - spriteArea.x, area.y - spriteArea.y, area.w, area.h, color);
-}
-
-// ---- helpers ------------------------------------------------------------------------------
 
 namespace backdrop {
 
@@ -64,56 +39,16 @@ const uint8_t* critterData(dash::Animal a, size_t& size) {
     return nullptr;
 }
 
-void copy(lgfx::LGFX_Sprite& dst, const Rect& dstArea, lgfx::LGFX_Sprite& src, const Rect& srcArea, const Rect& r,
-          uint8_t rotation) {
-    const Rect c = dash::intersection(dash::intersection(r, dstArea), srcArea);
-    if (c.empty()) return;
-    const Buffer d = bufferOf(dst, dstArea, rotation);
-    const Buffer s = bufferOf(src, srcArea, rotation);
-    if (d.px == nullptr || s.px == nullptr) return;
-    // The same rotation on both sides: the piece is the same block of rows in each buffer.
-    const Rect dp = dash::rotateToPanel(Rect{int16_t(c.x - dstArea.x), int16_t(c.y - dstArea.y), c.w, c.h}, rotation,
-                                        int16_t(d.bw), int16_t(d.bh));
-    const Rect sp = dash::rotateToPanel(Rect{int16_t(c.x - srcArea.x), int16_t(c.y - srcArea.y), c.w, c.h}, rotation,
-                                        int16_t(s.bw), int16_t(s.bh));
-    for (int y = 0; y < dp.h; ++y) {
-        std::memcpy(d.px + size_t(dp.y + y) * d.bw + dp.x, s.px + size_t(sp.y + y) * s.bw + sp.x, size_t(dp.w) * 2);
-    }
-}
-
 }  // namespace backdrop
-
-// ---- Backdrop -----------------------------------------------------------------------------
 
 Backdrop::Backdrop() = default;
 Backdrop::~Backdrop() = default;
 
-void Backdrop::clear() {
-    pixels_.reset();
-    dropPicture();
-    dropCritter();
-}
-
-void Backdrop::dropPicture() {
-    file_.reset();
-    fileBytes_ = 0;
-    fileId_ = 0;
-    anim_.reset();
-}
-
-void Backdrop::dropCritter() {
-    sheet_.reset();
-    boxes_.clear();
-    shown_.clear();
-    animal_ = dash::Animal::None;
-    critter_.begin(dash::Animal::None, dash::CritterScreen{}, {}, 1);
-}
-
 size_t Backdrop::memoryBytes() const {
-    size_t n = 0;
-    if (pixels_) n += size_t(panelW_) * panelH_ * 2;
+    size_t n = framePixelCount_;
     if (file_) n += fileBytes_;
-    if (sheet_) n += boxes_.size() * dash::kCritterSprite * dash::kCritterSprite * 2;
+    if (sheet_) n += boxes_.size() * kSpritePixels * 2;
+    if (vinePixels_) n += size_t(vine_.area.w) * vine_.area.h * 2;
     return n;
 }
 
@@ -125,28 +60,38 @@ uint16_t Backdrop::darkened(uint16_t c) const {
     return uint16_t((r << 11) | (g << 5) | b);
 }
 
-uint16_t* Backdrop::at(int x, int y) const {
-    int16_t px, py;
-    dash::rotatePointToPanel(int16_t(x), int16_t(y), rotation_, panelW_, panelH_, px, py);
-    return pixels_.get() + size_t(py) * panelW_ + px;
+uint16_t Backdrop::paint565(uint16_t rgb565) const {
+    const uint16_t c = darkened(rgb565);
+    return dash::panelColor(c != 0 ? c : 0x0001);
 }
 
-void Backdrop::put(int x, int y, uint16_t rgb565) {
-    if (x < 0 || y < 0 || x >= screenW_ || y >= screenH_) return;
-    *at(x, y) = swap16(rgb565);
+uint16_t Backdrop::averageColor() const {
+    if (picture_.px == nullptr) return color_;
+    uint32_t r = 0, g = 0, b = 0, n = 0;
+    for (size_t i = 0; i < framePixelCount_; i += 7, ++n) {  // a sample is enough
+        const uint16_t c = dash::panelColor(picture_.palette[picture_.px[i]]);
+        r += c >> 11;
+        g += (c >> 5) & 0x3F;
+        b += c & 0x1F;
+    }
+    return uint16_t(((r / n) << 11) | ((g / n) << 5) | (b / n));
 }
 
-void Backdrop::fillBase(uint16_t rgb565) {
-    const uint16_t v = swap16(rgb565);
-    std::fill(pixels_.get(), pixels_.get() + size_t(panelW_) * panelH_, v);
-}
+// ---- the picture --------------------------------------------------------------------------
 
-bool Backdrop::loadFile(uint8_t id, uint32_t files) {
-    if (file_ && fileId_ == id && fileVersion_ == files) return true;
+void Backdrop::dropPicture() {
     file_.reset();
-    anim_.reset();
     fileBytes_ = 0;
     fileId_ = 0;
+    framePixels_.reset();
+    framePixelCount_ = 0;
+    picture_ = dash::EnlargedPicture{};
+}
+
+// The file of `id` into file_, unless it is there already. False (logged) without a usable one.
+bool Backdrop::loadFile(uint8_t id, uint32_t files) {
+    if (file_ && fileId_ == id && fileVersion_ == files) return true;
+    dropPicture();
     size_t len = 0;
     std::string why;
     psram::Ptr<uint8_t> data = storage::readFilePsram(backdrop::filePath(id).c_str(), dash::kMaxUploadedAnimBytes, len, why);
@@ -154,115 +99,86 @@ bool Backdrop::loadFile(uint8_t id, uint32_t files) {
         app::logf("[display] background %u %s", unsigned(id), why.c_str());
         return false;
     }
-    auto anim = std::make_unique<dash::BootAnim>();
-    std::string err;
-    if (!dash::parseBootAnim(data.get(), len, *anim, err)) {
-        app::logf("[display] background %u is unusable: %s", unsigned(id), err.c_str());
-        return false;
-    }
-    if (anim->width > screenW_ || anim->height > screenH_) {
-        app::logf("[display] background %u is larger than the screen", unsigned(id));
-        return false;
-    }
     file_ = std::move(data);
     fileBytes_ = len;
-    anim_ = std::move(anim);
     fileId_ = id;
     fileVersion_ = files;
+    frame_ = 0;
     return true;
 }
 
-// Puts the runs of a frame into the backdrop, enlarged, and notes which bands changed.
-bool Backdrop::drawFrame(uint16_t frame, std::vector<Rect>* changed) {
-    struct Ctx {
-        Backdrop* self;
-        std::vector<int16_t> bx0, bx1;
-    } ctx{this, {}, {}};
-    constexpr int kBand = 32;
-    const int bands = (screenH_ + kBand - 1) / kBand;
-    if (changed != nullptr) {
-        ctx.bx0.assign(size_t(bands), screenW_);
-        ctx.bx1.assign(size_t(bands), 0);
+// The picture in file_ on the middle of the screen, as large as whole pixels allow, moved by
+// (dx, dy). False (logged) when it cannot be shown.
+bool Backdrop::placePicture(int16_t dx, int16_t dy) {
+    std::string err;
+    if (!dash::parseBootAnim(file_.get(), fileBytes_, anim_, err)) {
+        app::logf("[display] background %u is unusable: %s", unsigned(fileId_), err.c_str());
+        return false;
     }
-    const bool track = changed != nullptr;
-    // A run of one colour: its k rows on the screen, written only where they change.
-    auto run = [](uint16_t x, uint16_t y, uint16_t len, uint16_t rgb565, void* p) {
-        Ctx& c = *static_cast<Ctx*>(p);
-        Backdrop& b = *c.self;
-        const int k = b.scale_;
-        const int sy = b.picY_ + y * k;
-        const int y0 = std::max(0, sy), y1 = std::min<int>(sy + k, b.screenH_);
-        const int x0 = std::max(0, b.picX_ + x * k), x1 = std::min<int>(b.picX_ + (x + len) * k, b.screenW_);
-        if (y0 >= y1 || x0 >= x1) return;
-        const uint16_t v = swap16(b.darkened(rgb565));
-        // Along a screen row in the buffer (which has the panel's orientation): one pixel or
-        // one panel row, either way.
-        const ptrdiff_t step = x1 - x0 > 1 ? b.at(x0 + 1, y0) - b.at(x0, y0) : 1;
-        // What changes: the first row tells (the rows of a block are alike).
-        const uint16_t* row = b.at(x0, y0);
-        int first = -1, last = -1;
-        for (int i = 0; i < x1 - x0; ++i) {
-            if (row[i * step] != v) {
-                if (first < 0) first = i;
-                last = i;
-            }
-        }
-        if (first < 0) return;  // as it is
-        for (int yy = y0; yy < y1; ++yy) {
-            uint16_t* q = b.at(x0 + first, yy);
-            for (int i = 0; i <= last - first; ++i) q[i * step] = v;
-        }
-        if (!c.bx0.empty()) {
-            for (int band = y0 / kBand; band <= (y1 - 1) / kBand; ++band) {
-                c.bx0[size_t(band)] = int16_t(std::min<int>(c.bx0[size_t(band)], x0 + first));
-                c.bx1[size_t(band)] = int16_t(std::max<int>(c.bx1[size_t(band)], x0 + last + 1));
-            }
-        }
-    };
-    if (!dash::decodeBootAnimFrame(*anim_, frame, run, &ctx)) return false;
-    if (track) {
-        for (int i = 0; i < bands; ++i) {
-            if (ctx.bx1[size_t(i)] <= ctx.bx0[size_t(i)]) continue;
-            const int y = i * kBand;
-            changed->push_back(dash::alignEvenOutward(
-                Rect{ctx.bx0[size_t(i)], int16_t(y), int16_t(ctx.bx1[size_t(i)] - ctx.bx0[size_t(i)]),
-                     int16_t(std::min(kBand, screenH_ - y))},
-                screenRect()));
-        }
+    if (anim_.width > screen_.width() || anim_.height > screen_.height()) {
+        app::logf("[display] background %u is larger than the screen", unsigned(fileId_));
+        return false;
     }
+    const size_t count = size_t(anim_.width) * anim_.height;
+    if (!framePixels_ || framePixelCount_ != count) {
+        framePixels_.reset();  // before the new one, as there may be no room for both
+        framePixels_ = psram::alloc<uint8_t>(count);
+        framePixelCount_ = count;
+    }
+    if (!framePixels_) {
+        app::logf("[display] no memory for background %u", unsigned(fileId_));
+        return false;
+    }
+    for (uint16_t& c : anim_.palette) c = dash::panelColor(darkened(c));  // once, not for every pixel
+
+    const int16_t scale = int16_t(std::min(screen_.width() / anim_.width, screen_.height() / anim_.height));
+    const int16_t w = int16_t(anim_.width * scale), h = int16_t(anim_.height * scale);
+    left_ = int16_t((screen_.width() - w) / 2 + dx);
+    top_ = int16_t((screen_.height() - h) / 2 + dy);
+    const Rect area = toPanel(Rect{left_, top_, w, h});
+    picture_.px = framePixels_.get();
+    picture_.palette = anim_.palette;
+    picture_.w = int16_t(area.w / scale);
+    picture_.h = int16_t(area.h / scale);
+    picture_.x = area.x;
+    picture_.y = area.y;
+    picture_.scale = scale;
+
+    frame_ = uint16_t(frame_ % anim_.frameCount);
+    if (!drawFrame(nullptr)) app::logf("[display] background %u: frame %u is broken", unsigned(fileId_), unsigned(frame_));
+    gifClock_.start(millis(), anim_.frameMs);
     return true;
 }
 
-void Backdrop::drawDecor() {
-    std::vector<dash::CritterDot> dots;
-    critter_.decor(dots);
-    for (const dash::CritterDot& d : dots) {
-        const float cx = d.x + dx_, cy = d.y + dy_;
-        const int x0 = int(std::floor(cx - d.r)), x1 = int(std::ceil(cx + d.r));
-        const int y0 = int(std::floor(cy - d.r)), y1 = int(std::ceil(cy + d.r));
-        const float rr = d.r * d.r;
-        for (int y = y0; y <= y1; ++y) {
-            for (int x = x0; x <= x1; ++x) {
-                const float ex = x + 0.5f - cx, ey = y + 0.5f - cy;
-                if (ex * ex + ey * ey <= rr) put(x, y, darkened(d.color));
-            }
-        }
+// Unpacks frame_ into framePixels_, and adds where the screen changes to `changed` (nullptr:
+// not asked for). False when the frame is broken.
+bool Backdrop::drawFrame(std::vector<Rect>* changed) {
+    const size_t first = changed != nullptr ? changed->size() : 0;
+    const bool ok = dash::unpackBootAnimFrame(anim_, frame_, rotation_, framePixels_.get(), changed);
+    if (changed == nullptr) return ok;
+    const int16_t k = picture_.scale;
+    for (size_t i = first; i < changed->size(); ++i) {
+        Rect& r = (*changed)[i];
+        r = Rect{int16_t(left_ + r.x * k), int16_t(top_ + r.y * k), int16_t(r.w * k), int16_t(r.h * k)};
     }
+    return ok;
 }
 
-bool Backdrop::loadCritter(dash::Animal a, uint8_t size, const dash::CritterScreen& screen,
-                           const std::vector<Rect>& occupied) {
-    if (a == animal_ && critter_.active() && sheet_) {
-        if (size == animalSize_) {
-            critter_.setOccupied(occupied);  // the pixel shift or another layout: the animal goes on
-        } else {
-            animalSize_ = size;  // the same sprites, another size: it starts again
-            critter_.begin(a, screen, occupied, esp_random() | 1u, boxes_.data(), size);
-            critter_.sprites(shown_);
-        }
-        return true;
-    }
-    dropCritter();
+// ---- the animal ---------------------------------------------------------------------------
+
+void Backdrop::dropAnimal() {
+    sheet_.reset();
+    boxes_.clear();
+    shown_.clear();
+    figures_.clear();
+    vinePixels_.reset();
+    vine_ = dash::PixelBlock{};
+    animal_ = dash::Animal::None;
+    critter_.begin(dash::Animal::None, dash::CritterScreen{}, {}, 1);
+}
+
+// The sprites of `a` into sheet_, with the box each of them fills.
+bool Backdrop::loadSheet(dash::Animal a) {
     size_t bytes = 0;
     const uint8_t* data = backdrop::critterData(a, bytes);
     if (data == nullptr) return false;
@@ -273,189 +189,166 @@ bool Backdrop::loadCritter(dash::Animal a, uint8_t size, const dash::CritterScre
         app::logf("[display] the %s's sprites are unusable", dash::animalName(a));
         return false;
     }
-    psram::Ptr<uint16_t> sheet = psram::alloc<uint16_t>(size_t(dash::kCritterSprite) * dash::kCritterSprite * anim.frameCount);
-    if (!sheet) {
+    if (!sheet_ || animal_ != a) sheet_ = psram::alloc<uint16_t>(kSpritePixels * anim.frameCount);
+    if (!sheet_) {
         app::logf("[display] no memory for the %s", dash::animalName(a));
         return false;
     }
-    boxes_.resize(anim.frameCount);
+    for (uint16_t& c : anim.palette) c = c == 0 ? 0 : paint565(c);  // 0 (black): see-through
     struct Ctx {
         uint16_t* px;
-        int x0, y0, x1, y1;
+        Rect box;
     };
+    boxes_.resize(anim.frameCount);
     for (uint16_t i = 0; i < anim.frameCount; ++i) {
-        Ctx c{sheet.get() + size_t(i) * dash::kCritterSprite * dash::kCritterSprite, dash::kCritterSprite,
-              dash::kCritterSprite, 0, 0};
+        Ctx ctx{sheet_.get() + i * kSpritePixels, Rect{}};
         dash::decodeBootAnimFrame(
             anim, i,
-            [](uint16_t x, uint16_t y, uint16_t len, uint16_t rgb, void* p) {
+            [](uint16_t x, uint16_t y, uint16_t len, uint16_t color, void* p) {
                 Ctx& c = *static_cast<Ctx*>(p);
-                std::fill(c.px + y * dash::kCritterSprite + x, c.px + y * dash::kCritterSprite + x + len, rgb);
-                if (rgb == 0) return;  // see-through
-                c.x0 = std::min<int>(c.x0, x);
-                c.x1 = std::max<int>(c.x1, x + len);
-                c.y0 = std::min<int>(c.y0, y);
-                c.y1 = std::max<int>(c.y1, y + 1);
+                std::fill_n(c.px + y * dash::kCritterSprite + x, len, color);
+                if (color != 0) c.box = dash::unite(c.box, Rect{int16_t(x), int16_t(y), int16_t(len), 1});
             },
-            &c);
-        boxes_[i] = c.x1 > c.x0 ? dash::CritterBox{uint8_t(c.x0), uint8_t(c.y0), uint8_t(c.x1), uint8_t(c.y1)}
-                                : dash::CritterBox{0, 0, 0, 0};
+            &ctx);
+        const Rect& b = ctx.box;
+        boxes_[i] = dash::CritterBox{uint8_t(b.x), uint8_t(b.y), uint8_t(b.right()), uint8_t(b.bottom())};
     }
-    sheet_ = std::move(sheet);
-    animal_ = a;
-    animalSize_ = size;
-    critter_.begin(a, screen, occupied, esp_random() | 1u, boxes_.data(), size);
-    critter_.sprites(shown_);
+    sheetDarkenMul_ = darkenMul_;
     return true;
 }
+
+// The animal `a`: it goes on where it was when it is there already. False (logged) when it
+// cannot be shown.
+bool Backdrop::placeAnimal(dash::Animal a, uint8_t size, const std::vector<Rect>& occupied) {
+    const bool same = a == animal_;
+    if ((!same || sheetDarkenMul_ != darkenMul_) && !loadSheet(a)) return false;
+    if (same && size == animalSize_) {
+        critter_.setOccupied(occupied);  // the pixel shift or another layout
+    } else {
+        critter_.begin(a, critterScreen(), occupied, esp_random() | 1u, boxes_.data(), size);
+        critter_.sprites(shown_);
+    }
+    animal_ = a;
+    animalSize_ = size;
+    animalClock_.start(millis(), dash::kCritterTickMs);
+    drawVine();
+    placeFigures();
+    return true;
+}
+
+// The monkey's vine into a block of its own.
+void Backdrop::drawVine() {
+    vinePixels_.reset();
+    vine_ = dash::PixelBlock{};
+    std::vector<dash::CritterDot> dots;
+    critter_.decor(dots);
+    if (dots.empty()) return;
+    Rect box;
+    for (const dash::CritterDot& d : dots) {
+        const int x0 = int(std::floor(d.x - d.r)), y0 = int(std::floor(d.y - d.r));
+        box = dash::unite(box, Rect{int16_t(x0), int16_t(y0), int16_t(std::ceil(d.x + d.r) - x0),
+                                    int16_t(std::ceil(d.y + d.r) - y0)});
+    }
+    vinePixels_ = psram::alloc<uint16_t>(size_t(box.w) * box.h);
+    if (!vinePixels_) {
+        app::logf("[display] no memory for the vine");
+        return;
+    }
+    vine_ = dash::PixelBlock{vinePixels_.get(), toPanel(dash::offsetRect(box, dx_, dy_))};
+    dash::fillPixels(vine_, 0);
+    for (const dash::CritterDot& d : dots) {
+        float x, y;
+        dash::rotatePlaceToPanel(d.x + dx_, d.y + dy_, rotation_, panelW_, panelH_, x, y);
+        dash::discPixels(vine_, x, y, d.r, paint565(d.color));
+    }
+}
+
+// Where the sprites of shown_ are on the panel, and which pixel of a sprite goes where.
+void Backdrop::placeFigures() {
+    figures_.clear();
+    for (const dash::CritterSprite& s : shown_) {
+        if (s.frame < 0 || size_t(s.frame) >= boxes_.size()) continue;
+        const float co = std::cos(s.angle * kDeg), si = std::sin(s.angle * kDeg);
+        const float sx = s.flip ? -s.scale : s.scale, sy = s.scale;
+        // The middle of a pixel of the panel back into the sprite: turned back, unscaled,
+        // unmirrored.
+        const auto inSprite = [&](int16_t px, int16_t py, float& u, float& v) {
+            int16_t x, y;
+            dash::rotatePointFromPanel(px, py, rotation_, panelW_, panelH_, x, y);
+            const float ex = x + 0.5f - float(s.x + dx_), ey = y + 0.5f - float(s.y + dy_);
+            u = (ex * co + ey * si) / sx + s.ax;
+            v = (-ex * si + ey * co) / sy + s.ay;
+        };
+        Figure f;
+        f.area = toPanel(dash::offsetRect(dash::critterSpriteBox(s, boxes_.data()), dx_, dy_));
+        f.px = sheet_.get() + size_t(s.frame) * kSpritePixels;
+        inSprite(0, 0, f.map.u, f.map.v);
+        float u, v;
+        inSprite(1, 0, u, v);
+        f.map.uRight = u - f.map.u;
+        f.map.vRight = v - f.map.v;
+        inSprite(0, 1, u, v);
+        f.map.uDown = u - f.map.u;
+        f.map.vDown = v - f.map.v;
+        figures_.push_back(f);
+    }
+}
+
+// ---- all of it ----------------------------------------------------------------------------
 
 void Backdrop::build(DisplayDriver& display, const dash::PageBackground& b, uint16_t theme, int16_t dx, int16_t dy,
                      const std::vector<Rect>& occupied, uint32_t files) {
     const Viewport& vp = display.viewport();
-    const uint8_t rotation = display.rotation();
-    const bool resized = rotation != rotation_ || vp.width() != screenW_ || vp.height() != screenH_;
-    rotation_ = rotation;
-    screenW_ = vp.width();
-    screenH_ = vp.height();
-    panelW_ = (rotation & 1) ? screenH_ : screenW_;
-    panelH_ = (rotation & 1) ? screenW_ : screenH_;
+    if (display.rotation() != rotation_ || vp.width() != screen_.width() || vp.height() != screen_.height()) dropAnimal();
+    rotation_ = display.rotation();
+    screen_ = vp;
+    panelW_ = display.panelShape().width();
+    panelH_ = display.panelShape().height();
     dx_ = dx;
     dy_ = dy;
-    const bool picture = b.usesFile();
-    darkenMul_ = picture ? uint16_t(256 - (std::min<int>(b.darken, dash::kMaxDarken) * 256 + 50) / 100) : 256;
+    darkenMul_ = b.usesFile() ? uint16_t(256 - (std::min<int>(b.darken, dash::kMaxDarken) * 256 + 50) / 100) : 256;
     color_ = darkened(theme);
 
-    if (resized) clear();
-    if (!picture && b.animal == dash::Animal::None) {
-        clear();
-        return;
-    }
-    if (!pixels_) {
-        pixels_ = psram::alloc<uint16_t>(size_t(panelW_) * panelH_);
-        if (!pixels_) {
-            app::logf("[display] no memory for the page's background; showing its colour");
-            clear();
-            return;
-        }
-    }
-    fillBase(color_);
-
-    if (picture && loadFile(b.file, files)) {
-        scale_ = std::max(1, std::min(screenW_ / anim_->width, screenH_ / anim_->height));
-        picX_ = int16_t((screenW_ - anim_->width * scale_) / 2 + dx);
-        picY_ = int16_t((screenH_ - anim_->height * scale_) / 2 + dy);
-        if (frame_ >= anim_->frameCount) frame_ = 0;
-        if (!drawFrame(frame_, nullptr)) app::logf("[display] background %u: frame %u is broken", unsigned(b.file), unsigned(frame_));
-        frameDueMs_ = millis() + anim_->frameMs;
-    } else if (!picture) {
-        dropPicture();
-    }
-
-    dash::CritterScreen screen;
-    screen.w = screenW_;
-    screen.h = screenH_;
-    screen.round = vp.round();
-    if (b.animal != dash::Animal::None && loadCritter(b.animal, b.animalSize, screen, occupied)) {
-        drawDecor();
-        tickDueMs_ = millis() + dash::kCritterTickMs;
-    } else if (b.animal == dash::Animal::None) {
-        dropCritter();
-    }
-    app::logf("[display] background: %s%s%s, %u KB PSRAM", dash::backgroundTypeName(b.type),
-              animal_ != dash::Animal::None ? " with the " : "", dash::animalName(animal_),
-              unsigned(memoryBytes() / 1024));
+    if (!b.usesFile() || !loadFile(b.file, files) || !placePicture(dx, dy)) dropPicture();
+    if (b.animal == dash::Animal::None || !placeAnimal(b.animal, b.animalSize, occupied)) dropAnimal();
+    const bool animal = animal_ != dash::Animal::None;
+    app::logf("[display] background: %s%s%s, %u KB PSRAM", dash::backgroundTypeName(b.type), animal ? " with the " : "",
+              dash::animalName(animal_), unsigned(memoryBytes() / 1024));
 }
 
-void Backdrop::paintCritter(uint16_t* buf, int bw, int bh, const Rect& spriteArea, const Rect& area,
-                            const dash::CritterSprite& s) const {
-    if (s.frame < 0 || size_t(s.frame) >= boxes_.size()) return;
-    Rect box = dash::critterSpriteBox(s, boxes_.data());
-    box.x = int16_t(box.x + dx_);
-    box.y = int16_t(box.y + dy_);
-    const Rect c = dash::intersection(box, area);
-    if (c.empty()) return;
-    const uint16_t* frame = sheet_.get() + size_t(s.frame) * dash::kCritterSprite * dash::kCritterSprite;
-    const float sx = s.flip ? -s.scale : s.scale;
-    const float sy = s.scale;
-    const float co = std::cos(s.angle * kDeg), si = std::sin(s.angle * kDeg);
-    const float ox = float(s.x + dx_), oy = float(s.y + dy_);
-    for (int y = c.y; y < c.bottom(); ++y) {
-        for (int x = c.x; x < c.right(); ++x) {
-            // The pixel's centre back into the sprite (turned back, unscaled, unmirrored).
-            const float ex = x + 0.5f - ox, ey = y + 0.5f - oy;
-            const float u = (ex * co + ey * si) / sx + s.ax;
-            const float v = (-ex * si + ey * co) / sy + s.ay;
-            if (u < 0 || v < 0 || u >= dash::kCritterSprite || v >= dash::kCritterSprite) continue;
-            const uint16_t px = frame[int(v) * dash::kCritterSprite + int(u)];
-            if (px == 0) continue;
-            int16_t tx, ty;
-            dash::rotatePointToPanel(int16_t(x - spriteArea.x), int16_t(y - spriteArea.y), rotation_, int16_t(bw),
-                                     int16_t(bh), tx, ty);
-            buf[size_t(ty) * bw + tx] = swap16(darkened(px));
-        }
+void Backdrop::paint(const dash::PixelBlock& dst) const {
+    const Rect& r = dst.area;
+    const Rect covered = dash::intersection(picture_.area(), r);
+    if (covered.w != r.w || covered.h != r.h) dash::fillPixels(dst, dash::panelColor(color_));
+    if (picture_.px != nullptr) dash::enlargePixels(dst, picture_);
+    if (vine_.px != nullptr) dash::layPixels(dst, vine_, 0);
+    for (const Figure& f : figures_) {
+        dash::layMappedPixels(dst, f.area, f.px, dash::kCritterSprite, dash::kCritterSprite, f.map, 0);
     }
 }
 
-void Backdrop::paint(lgfx::LGFX_Sprite& s, const Rect& spriteArea, const Rect& area) const {
-    if (!pixels_) {
-        s.fillRect(area.x - spriteArea.x, area.y - spriteArea.y, area.w, area.h, color_);
-        return;
-    }
-    // Copied into the buffer directly, so within the sprite's clip rectangle by hand.
-    int32_t cx, cy, cw, ch;
-    s.getClipRect(&cx, &cy, &cw, &ch);
-    const Rect clip{int16_t(spriteArea.x + cx), int16_t(spriteArea.y + cy), int16_t(cw), int16_t(ch)};
-    const Rect c = dash::intersection(dash::intersection(dash::intersection(area, spriteArea), screenRect()), clip);
-    if (c.empty()) return;
-    const Buffer d = bufferOf(s, spriteArea, rotation_);
-    if (d.px == nullptr) return;
-    const Rect dp = dash::rotateToPanel(Rect{int16_t(c.x - spriteArea.x), int16_t(c.y - spriteArea.y), c.w, c.h},
-                                        rotation_, int16_t(d.bw), int16_t(d.bh));
-    const Rect sp = dash::rotateToPanel(c, rotation_, panelW_, panelH_);
-    for (int y = 0; y < dp.h; ++y) {
-        std::memcpy(d.px + size_t(dp.y + y) * d.bw + dp.x, pixels_.get() + size_t(sp.y + y) * panelW_ + sp.x,
-                    size_t(dp.w) * 2);
-    }
-    if (sheet_) {
-        for (const dash::CritterSprite& sprite : shown_) paintCritter(d.px, d.bw, d.bh, spriteArea, c, sprite);
-    }
-}
-
-bool Backdrop::step(uint32_t nowMs, const dash::CarMood* mood, bool still, std::vector<Rect>& changed) {
-    if (!pixels_) return false;
-    const size_t before = changed.size();
+void Backdrop::step(uint32_t nowMs, uint32_t periodMs, const dash::CarMood* mood, bool still, std::vector<Rect>& changed) {
     if (still) {
-        // Held: nothing is due while it is (no catching up afterwards).
-        frameDueMs_ = nowMs + (anim_ ? anim_->frameMs : 0);
-        tickDueMs_ = nowMs + dash::kCritterTickMs;
-        return false;
+        gifClock_.hold(nowMs);
+        animalClock_.hold(nowMs);
+        return;
     }
-    if (gifFrames() && int32_t(nowMs - frameDueMs_) >= 0) {
-        frame_ = uint16_t((frame_ + 1) % anim_->frameCount);
-        std::vector<Rect> frameAreas;
-        drawFrame(frame_, &frameAreas);
-        // The vine lies on the picture: drawn again where the frame changed.
-        if (!frameAreas.empty() && animal_ == dash::Animal::Monkey) drawDecor();
-        dash::mergeRects(frameAreas, 8);
-        changed.insert(changed.end(), frameAreas.begin(), frameAreas.end());
-        frameDueMs_ += anim_->frameMs;
-        if (int32_t(nowMs - frameDueMs_) > 0) frameDueMs_ = nowMs + anim_->frameMs;  // late: no catching up
+    const uint16_t early = uint16_t(periodMs / 2);
+    if (gifFrames()) {
+        if (const uint32_t frames = gifClock_.advance(nowMs, early)) {
+            frame_ = uint16_t((frame_ + frames) % anim_.frameCount);
+            drawFrame(&changed);
+            app::status.gifFrames.fetch_add(1, std::memory_order_relaxed);
+            app::status.gifSkipped.fetch_add(frames - 1, std::memory_order_relaxed);
+        }
     }
-    if (critter_.active() && int32_t(nowMs - tickDueMs_) >= 0) {
+    if (critter_.active() && animalClock_.advance(nowMs, early) > 0) {
         critter_.step(mood);
         critter_.sprites(next_);
-        dash::CritterScreen screen;
-        screen.w = screenW_;
-        screen.h = screenH_;
-        areas_.clear();
-        dash::critterChangedAreas(shown_, next_, screen, boxes_.data(), areas_);
+        dash::critterChangedAreas(shown_, next_, critterScreen(), boxes_.data(), areas_);
         shown_.swap(next_);
-        for (const Rect& r : areas_) {
-            const Rect e = dash::alignEvenOutward(dash::offsetRect(r, dx_, dy_), screenRect());
-            if (!e.empty()) changed.push_back(e);
-        }
-        tickDueMs_ += dash::kCritterTickMs;
-        if (int32_t(nowMs - tickDueMs_) > 0) tickDueMs_ = nowMs + dash::kCritterTickMs;
+        placeFigures();
+        for (const Rect& r : areas_) changed.push_back(dash::offsetRect(r, dx_, dy_));
+        app::status.animalSteps.fetch_add(1, std::memory_order_relaxed);
     }
-    return changed.size() > before;
 }

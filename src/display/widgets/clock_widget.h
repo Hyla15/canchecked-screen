@@ -10,14 +10,10 @@ public:
     // An empty area: no clock. `sample` is the widest text, for the font size.
     void setup(DisplayDriver* display, Rect area, const char* sample);
 
-    // Takes the text and colour; true when it must be drawn again (draws nothing).
-    bool refresh(const char* text, uint16_t color, bool force = false);
-    // refresh(), and draws and pushes its own sprite when it changed.
-    bool update(const char* text, uint16_t color, bool force = false);
-    void draw(const Fill& canvas, bool push = true) override;
+    void update(const char* text, uint16_t color);
 
 private:
-    void targetChanged() override;
+    void spriteReady() override;
 
     const lgfx::IFont* font_ = nullptr;
     const char* sample_ = "00:00";

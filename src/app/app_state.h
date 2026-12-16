@@ -49,7 +49,7 @@ struct Status {
     std::atomic<uint32_t> minuteMs{0};
     std::atomic<uint32_t> logDrops{0};
     // The display task, for "stats": how long its updates take and how the page background
-    // keeps up (the values come first; the animation waits when the time is used up).
+    // keeps up.
     std::atomic<uint32_t> displayLoops{0};
     std::atomic<uint32_t> displayOver{0};   // updates longer than one frame (33 ms)
     std::atomic<uint32_t> displayMaxUs{0};  // longest update since the last "stats"
@@ -58,8 +58,9 @@ struct Status {
     dash::Heartbeat canBeat;
     dash::Heartbeat displayBeat;
     std::atomic<uint32_t> bgBytes{0};       // PSRAM of the page background (0: a plain colour)
-    std::atomic<uint32_t> bgSteps{0};       // animation steps (GIF frames, animal moves) shown
-    std::atomic<uint32_t> bgBehind{0};      // updates that left part of a step for the next one
+    std::atomic<uint32_t> gifFrames{0};     // frames of its GIF shown
+    std::atomic<uint32_t> gifSkipped{0};    // and left out, to keep the GIF's pace
+    std::atomic<uint32_t> animalSteps{0};   // moves of its animal
 };
 
 struct Requests {
