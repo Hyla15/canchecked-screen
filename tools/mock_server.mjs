@@ -219,11 +219,14 @@ function catalog() {
   return values;
 }
 
+// A value that is off is never shown, also on a page that names it (as dashcore's namedValue()).
+const isOff = (cfg, key) => cfg.values.some((v) => v.key === key && v.enabled === false);
+
 function assign(layout, page) {
   const cat = catalog();
   const keys = new Array(layout.slots.length).fill('');
   if (Array.isArray(page.assign)) {
-    page.assign.slice(0, keys.length).forEach((k, i) => { keys[i] = cat.some((c) => c.key === k) ? k : ''; });
+    page.assign.slice(0, keys.length).forEach((k, i) => { keys[i] = cat.some((c) => c.key === k) && !isOff(state.screen, k) ? k : ''; });
     return keys;
   }
   const candidates = state.screen.values.filter((v) => v.enabled !== false && cat.some((c) => c.key === v.key)).map((v) => v.key);
@@ -257,8 +260,8 @@ function customPreview(cfg, page) {
       if (r) out[it.type] = r;
       return;
     }
-    const entry = cat.find((e) => e.key === it.key);
-    const ov = cfg.values.find((v) => v.key === it.key) || {};
+    const entry = isOff(cfg, it.key) ? null : cat.find((e) => e.key === it.key);
+    const ov = (entry && cfg.values.find((v) => v.key === it.key)) || {};
     const o = { name: `item${i + 1}`, item: i, kind: it.big ? 'big' : 'value', style: normalizeStyle(it.style), key: it.key };
     if (r) o.rect = r;
     o.label = ov.label || (entry ? entry.label : it.key);

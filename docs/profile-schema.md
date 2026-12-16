@@ -341,8 +341,8 @@ dragging; see [Layouts](#your-own-layout).
     margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
   - `type`: `value` (default), `status` (the CAN status line) or `clock` (the time of day).
     At most one status line and one clock.
-  - `key`: the value key. A value that is off in `values`, or that the profile cannot
-    decode, shows `--`.
+  - `key`: the value key. A value that is off in `values` is left out: its alerts are off
+    too. One that the profile cannot decode shows `--`.
   - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
   - `bar`: a bar along the bottom from `barMin` to `barMax`. Only with the style `number`.
   - `style`: `number` (default), `gauge` or `both`, as in a page's `styles` (see
@@ -531,8 +531,8 @@ If the file is missing, the defaults apply.
   - `"auto"`: each layout slot first gets its preferred channel. The remaining slots are
     filled with the enabled values in list order, skipping values the profile cannot
     decode.
-  - A list: one key per slot, in slot order. `""` leaves a slot empty; layouts give the
-    space of empty slots to the others.
+  - A list: one key per slot, in slot order. `""` leaves a slot empty, and so does a value
+    that is off in `values`; layouts give the space of empty slots to the others.
 - **`settings`:** numbers, with booleans as 0/1. Unknown keys are kept.
 - **`pixelShift`:** moves the picture in 2-pixel steps every 3 minutes, against AMOLED
   burn-in.

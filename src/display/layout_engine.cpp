@@ -99,7 +99,7 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
     const std::vector<Rect> placed = dash::arrangeCustom(custom, display_->viewport(), 2);
     const std::vector<dash::AssignedValue> assigned = dash::assignCustom(custom, rt_->screen, rt_->profile.catalog);
 
-    // A value the profile cannot decode is left out.
+    // A value that is off, or that the profile does not know, is left out.
     for (size_t i = 0; i < placed.size(); ++i) {
         const dash::CustomItem& it = custom.items[i];
         if (placed[i].empty()) continue;

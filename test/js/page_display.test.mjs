@@ -133,9 +133,13 @@ test('values by hand start as the screen has them now', async () => {
   assert.deepEqual(draft().pages[0].assign, ['rpm', 'clt', 'afr', 'batt', 'oil_temp']);
   enter(control(view, 'Value of Small 2'), '');
   assert.deepEqual(draft().pages[0].assign, ['rpm', 'clt', '', 'batt', 'oil_temp']);
+  const shown = () => view.querySelector('.page-preview').textContent;
+  await until(() => shown().includes('RPM') && !shown().includes('AFR'), 'the preview');
   card('Values (').open = true;
   control(view, 'Show RPM').click();
   assert.ok(hasText(control(view, 'Value of Main value'), 'option', 'RPM (off in the value list)'));
+  await until(() => shown().includes('CLT') && !shown().includes('RPM'), 'the preview without the value that is off');
+  assert.equal(control(view, 'Value of Main value').value, 'rpm', 'the page still has it, for when it is on again');
   control(view, 'Choose automatically').click();
   assert.equal(draft().pages[0].assign, 'auto');
 });

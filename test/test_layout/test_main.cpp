@@ -266,6 +266,42 @@ void test_explicit_assign() {
     TEST_ASSERT_EQUAL_STRING("8888", d.sample.c_str());
 }
 
+// Its alerts are off, so a value that is off must not show either, also on a page that names it.
+void test_explicit_assign_leaves_out_a_value_that_is_off() {
+    ValueCatalog catalog = catalogWith(kMe442Channels);
+    ScreenConfig screen = defaultScreenConfig();
+    PageConfig& page = screen.page();
+    page.autoAssign = false;
+    page.assign = {"rpm", "oil_press", "clt"};
+    const Layout* big = LayoutRegistry::find("big1small4");
+    auto keys = [&] { return assignedKeys(assignValues(big->meta(), page, screen, catalog), catalog); };
+    TEST_ASSERT_EQUAL_STRING("oil_press", keys()[1].c_str());
+    ScreenValue* oil = nullptr;
+    for (ScreenValue& v : screen.values) {
+        if (v.key == "oil_press") oil = &v;
+    }
+    TEST_ASSERT_NOT_NULL(oil);
+    oil->enabled = false;
+    TEST_ASSERT_EQUAL_STRING("rpm", keys()[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("", keys()[1].c_str());
+    TEST_ASSERT_EQUAL_STRING("clt", keys()[2].c_str());
+
+    // The others get its room, as with a slot that is left empty.
+    const Viewport vp(466, 466, true);
+    const PagePlan off = planPage(*big, page, screen, catalog, vp);
+    page.assign[1] = "";
+    const PagePlan empty = planPage(*big, page, screen, catalog, vp);
+    TEST_ASSERT_EQUAL(empty.placement.slots.size(), off.placement.slots.size());
+    for (size_t i = 0; i < empty.placement.slots.size(); ++i) {
+        TEST_ASSERT_EQUAL_MEMORY(&empty.placement.slots[i], &off.placement.slots[i], sizeof(Rect));
+    }
+
+    // Not in the list at all is not off: the page names it, and it has no alerts to miss.
+    page.assign[1] = "oil_press";
+    screen.values.erase(screen.values.begin() + (oil - screen.values.data()));
+    TEST_ASSERT_EQUAL_STRING("oil_press", keys()[1].c_str());
+}
+
 void test_display_samples() {
     ValueCatalog catalog = catalogWith(kMe442Channels);
     ScreenConfig screen = defaultScreenConfig();
@@ -654,6 +690,21 @@ void test_custom_assign() {
     TEST_ASSERT_EQUAL(-1, a[1].screenValue);  // not in the value list
     TEST_ASSERT_EQUAL(-1, a[2].slot);         // status line
     TEST_ASSERT_EQUAL(-1, a[3].slot);         // clock
+}
+
+void test_custom_assign_leaves_out_a_value_that_is_off() {
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(kCustomScreen, std::strlen(kCustomScreen), cfg, warnings, err));
+    const ValueCatalog catalog = catalogWith({Channel::Rpm, Channel::Clt});
+    cfg.pages[0].custom.items[1].key = "clt";
+    cfg.values[0].enabled = false;
+    const auto a = assignCustom(cfg.pages[0].custom, cfg, catalog);
+    TEST_ASSERT_EQUAL(4, a.size());
+    TEST_ASSERT_EQUAL(-1, a[0].slot);
+    TEST_ASSERT_EQUAL(catalog.findKey("clt"), a[1].slot);
+    TEST_ASSERT_EQUAL(1, a[1].screenValue);
 }
 
 void test_refresh_levels_and_colors() {
@@ -1281,6 +1332,7 @@ int main(int, char**) {
     RUN_TEST(test_auto_assign_prefers_channels);
     RUN_TEST(test_auto_assign_without_preferred_and_disabled);
     RUN_TEST(test_explicit_assign);
+    RUN_TEST(test_explicit_assign_leaves_out_a_value_that_is_off);
     RUN_TEST(test_display_samples);
     RUN_TEST(test_screen_config_round_trip);
     RUN_TEST(test_screen_config_tolerates_bad_input);
@@ -1294,6 +1346,7 @@ int main(int, char**) {
     RUN_TEST(test_custom_page_tolerant);
     RUN_TEST(test_custom_arrange);
     RUN_TEST(test_custom_assign);
+    RUN_TEST(test_custom_assign_leaves_out_a_value_that_is_off);
     RUN_TEST(test_refresh_levels_and_colors);
     RUN_TEST(test_nav_actions_and_pages);
     RUN_TEST(test_alert_rules_round_trip_and_tolerance);

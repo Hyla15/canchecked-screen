@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   REFRESH_MS, addPage, addValue, addableValues, canonical, clampRefresh, movePage, parseKey, refreshText,
   removePage, removeValue, sameConfig, setAuto, setSlot, setValueEnabled, setValueOverride, signalKey,
-  slotLabel, switchLayout, valueDisplay,
+  slotLabel, switchLayout, unofferedLabel, valueDisplay,
 } from '../../web/js/model/screen.js';
 import { reconnectDelay } from '../../web/js/live.js';
 
@@ -100,7 +100,9 @@ test('value keys and display', () => {
     channels: [{ id: 'clt', label: 'CLT', unit: '°C', decimals: 0, mapped: true }, { id: 'egt1', label: 'EGT', unit: '°C', decimals: 0, mapped: false }],
   };
   const cfg = { values: [{ key: 'clt', label: 'Water', unit: '' }] };
-  assert.deepEqual(valueDisplay('clt', cfg, catalog), { label: 'Water', unit: '', decimals: 0, available: true });
+  assert.deepEqual(valueDisplay('clt', cfg, catalog), { label: 'Water', unit: '', decimals: 0, available: true, off: false });
+  assert.equal(unofferedLabel(valueDisplay('egt1', cfg, catalog)), 'EGT (not in the value list)');
+  assert.equal(unofferedLabel(valueDisplay('clt', { values: [{ key: 'clt', enabled: false }] }, catalog)), 'CLT (off in the value list)');
   assert.equal(valueDisplay('egt1', cfg, catalog).available, false);
   assert.equal(valueDisplay('774:Knock', cfg, catalog).label, 'Knock');
   const signals = { messages: [{ id: 774, ext: false, name: 'ME1_7', signals: [{ name: 'Knock' }] }] };

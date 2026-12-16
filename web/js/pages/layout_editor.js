@@ -14,6 +14,7 @@ import { DESIGNS, normalizeLook, sameLook } from '../model/gauge_design.js';
 import { clockText } from '../model/clock.js';
 import { dotColor } from '../model/shift_light.js';
 import { STYLES, hasDial } from '../model/gauge.js';
+import { unofferedLabel } from '../model/screen.js';
 import { gaugeSvg } from './gauge_svg.js';
 import { screenShape } from './screen_svg.js';
 import {
@@ -384,7 +385,7 @@ export function createLayoutEditor({
       const d = describe(it.key);
       const look = hasDial(it.style) ? gauge(it.key, it.look) : null;
       const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals }) : null;
-      kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available ? '' : ' missing'}${dial ? ' dial' : ''} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available && !d.off ? '' : ' missing'}${dial ? ' dial' : ''} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
       if (dial) return svg('g', { 'data-item': i, class: 'item' }, kids, dial);
       const size = textSize(r, big);
       const barH = it.bar ? Math.max(6, r.h * 0.1) : 0;
@@ -476,8 +477,12 @@ export function createLayoutEditor({
       const hidden = p.filter((x) => x.hidden).length;
       if (hidden) parts.push(h('p', { class: 'small warn-text' }, `${hidden} item${hidden === 1 ? ' sticks' : 's stick'} out of the screen: ${round ? 'the corners of the round screen are not visible' : 'that part is not visible'}.`));
     }
-    const missing = custom.items.filter((it) => it.type === 'value' && !describe(it.key).available).length;
-    if (missing) parts.push(h('p', { class: 'small muted' }, `${missing} value${missing === 1 ? ' is' : 's are'} not in the CAN data of this profile (orange outline): the screen leaves ${missing === 1 ? 'it' : 'them'} out.`));
+    const values = custom.items.filter((it) => it.type === 'value').map((it) => describe(it.key));
+    const leftOut = (n, why) => {
+      if (n) parts.push(h('p', { class: 'small muted' }, `${n} value${n === 1 ? ' is' : 's are'} ${why} (orange outline): the screen leaves ${n === 1 ? 'it' : 'them'} out.`));
+    };
+    leftOut(values.filter((d) => d.off).length, 'off in the value list');
+    leftOut(values.filter((d) => !d.off && !d.available).length, 'not in the CAN data of this profile');
     replace(warnings, ...parts);
   }
 
@@ -634,7 +639,7 @@ export function createLayoutEditor({
         'aria-label': 'Value',
         onchange: () => edit(() => { it.key = sel.value; }),
       }, opts.map((o) => h('option', { value: o.key, selected: o.key === it.key }, o.label)),
-      opts.some((o) => o.key === it.key) ? null : h('option', { value: it.key, selected: true }, `${describe(it.key).label} (off in the value list)`));
+      opts.some((o) => o.key === it.key) ? null : h('option', { value: it.key, selected: true }, unofferedLabel(describe(it.key))));
       parts.push(field('Value', sel));
       const style = it.style || 'number';
       parts.push(h('div', { class: 'field' }, h('span', null, 'Show as'),

@@ -18,7 +18,7 @@ import { normalizeShiftLight, shiftLightDots } from '../model/shift_light.js';
 import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import {
   MAX_PAGES, addPage, canonical, clone, commonStyle, movePage, removePage, sameConfig, setAllStyles, setAuto,
-  setSlot, setSlotStyle, slotLabel, slotStyle, switchLayout, themeOf, valueDisplay,
+  setSlot, setSlotStyle, slotLabel, slotStyle, switchLayout, themeOf, unofferedLabel, valueDisplay,
 } from '../model/screen.js';
 import { createLookCard } from './display_look.js';
 import { createScreenCard } from './display_screen.js';
@@ -488,7 +488,7 @@ export async function mount(view, ctx) {
         h('option', { value: '' }, '(empty)'),
         options.map((o) => h('option', { value: o.key, selected: o.key === key }, o.label)),
         key && !options.some((o) => o.key === key)
-          ? h('option', { value: key, selected: true }, `${valueDisplay(key, d, st.cat).label} (off in the value list)`) : null);
+          ? h('option', { value: key, selected: true }, unofferedLabel(valueDisplay(key, d, st.cat))) : null);
         const cur = slotStyle(page, s);
         const styleSel = h('select', {
           class: 'style-select', 'aria-label': `How ${slotLabel(slot.name, slot.kind)} shows its value`,

@@ -229,7 +229,8 @@ export function parseKey(key) {
 }
 
 // Label, unit and decimals of a value: the dashboard's defaults (catalog or channel list)
-// with the overrides from the value list.
+// with the overrides from the value list. `available`: the profile can decode it. `off`: it is
+// switched off in the value list, so no page shows it.
 export function valueDisplay(key, cfg, catalog) {
   const entry = catalog?.values?.find((v) => v.key === key);
   const channel = catalog?.channels?.find((c) => c.id === key);
@@ -243,7 +244,13 @@ export function valueDisplay(key, cfg, catalog) {
     unit: ov.unit !== undefined ? ov.unit : (base.unit || ''),
     decimals: Number.isFinite(ov.decimals) ? ov.decimals : (base.decimals ?? 0),
     available: entry ? entry.available : (channel ? !!channel.mapped : false),
+    off: ov.enabled === false,
   };
+}
+
+// The name of a value (from valueDisplay) that a page has and the choices of that page do not.
+export function unofferedLabel({ label, off }) {
+  return `${label} (${off ? 'off' : 'not'} in the value list)`;
 }
 
 // Values that can be added to the list: channels and signals not in it yet. `signals` is

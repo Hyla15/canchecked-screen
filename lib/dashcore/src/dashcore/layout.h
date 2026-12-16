@@ -104,7 +104,7 @@ struct AssignedValue {
 //  - Explicit (page.assign): the listed keys, in slot order.
 //  - Automatic: first every slot gets its preferred channel if available, then the
 //    remaining slots are filled with the remaining enabled values in list order.
-// Disabled values and values the profile cannot decode are skipped in automatic mode.
+// A disabled value is never shown; automatic mode also skips what the profile cannot decode.
 std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig& page,
                                         const ScreenConfig& screen, const ValueCatalog& catalog);
 
@@ -117,8 +117,8 @@ struct PagePlan {
 PagePlan planPage(const Layout& layout, const PageConfig& page, const ScreenConfig& screen,
                   const ValueCatalog& catalog, const Viewport& vp);
 
-// Values of a custom page, one per item; a status item, or a value the profile does not
-// know, gets slot -1.
+// Values of a custom page, one per item; a status item, or a value that is disabled or that
+// the profile does not know, gets slot -1.
 std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const ScreenConfig& screen,
                                         const ValueCatalog& catalog);
 

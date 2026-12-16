@@ -14,6 +14,7 @@ const LABELS = {
   clt: { label: 'CLT', unit: '°C', decimals: 0, available: true },
   afr: { label: 'AFR', unit: '', decimals: 1, available: true },
   '5:X': { label: 'X', unit: 'V', decimals: 2, available: false },
+  oil_press: { label: 'Oil P', unit: 'kPa', decimals: 0, available: true, off: true },
 };
 
 let browser;
@@ -311,6 +312,16 @@ test('values the profile does not have are marked', () => {
   assert.ok(hasText(editor.el, 'p', /^2 values are not in the CAN data/));
 });
 
+test('a value that is off is marked too: the screen does not show it', () => {
+  edit([{ type: 'value', key: 'oil_press', x: 116, y: 78, w: 100, h: 60 }, { type: 'value', key: 'rpm', x: 116, y: 178, w: 100, h: 60 }]);
+  assert.ok(itemEl(0).querySelector('.missing'));
+  assert.ok(!itemEl(1).querySelector('.missing'));
+  assert.ok(hasText(editor.el, 'p', '1 value is off in the value list (orange outline): the screen leaves it out.'));
+  assert.ok(!hasText(editor.el, 'p', /not in the CAN data/));
+  tap(0);
+  assert.ok(hasText(panel(), 'option', 'Oil P (off in the value list)'));
+});
+
 // ---- the panel of an item ----------------------------------------------------------------------------
 
 test('a number: which value, big, and a bar with its ends', () => {
@@ -326,7 +337,7 @@ test('a number: which value, big, and a bar with its ends', () => {
   assert.ok(itemEl(1).querySelector('.bar'));
   custom.items[1].key = '5:X';
   editor.setCustom(custom, false);
-  assert.ok(hasText(panel(), 'option', 'X (off in the value list)'));
+  assert.ok(hasText(panel(), 'option', 'X (not in the value list)'));
   assert.ok(hasText(panel(), 'p', /pixels; the grid is 19 pixels, the smallest size 60 × 40\.$/));
 });
 

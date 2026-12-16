@@ -20,6 +20,17 @@ int screenValueOf(const ScreenConfig& screen, const std::string& key) {
     return -1;
 }
 
+// The value `key` of a page that names it itself. Empty when it is off in the value list: its
+// alerts are off then, so it must not show as if somebody watched over it.
+AssignedValue namedValue(const std::string& key, const ScreenConfig& screen, const ValueCatalog& catalog) {
+    AssignedValue out;
+    const int listed = screenValueOf(screen, key);
+    if (listed >= 0 && !screen.values[size_t(listed)].enabled) return out;
+    out.slot = catalog.findKey(key);
+    out.screenValue = listed;
+    return out;
+}
+
 }  // namespace
 
 bool Layout::supports(const Viewport& vp) const {
@@ -94,10 +105,7 @@ std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig
 
     if (!page.autoAssign) {
         for (size_t i = 0; i < out.size() && i < page.assign.size(); ++i) {
-            const std::string& key = page.assign[i];
-            if (key.empty()) continue;
-            out[i].slot = catalog.findKey(key);
-            out[i].screenValue = screenValueOf(screen, key);
+            if (!page.assign[i].empty()) out[i] = namedValue(page.assign[i], screen, catalog);
         }
         return out;
     }
@@ -158,9 +166,7 @@ std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const Screen
     std::vector<AssignedValue> out(layout.items.size());
     for (size_t i = 0; i < layout.items.size(); ++i) {
         const CustomItem& item = layout.items[i];
-        if (item.type != CustomItemType::Value) continue;
-        out[i].slot = catalog.findKey(item.key);
-        out[i].screenValue = screenValueOf(screen, item.key);
+        if (item.type == CustomItemType::Value) out[i] = namedValue(item.key, screen, catalog);
     }
     return out;
 }
