@@ -2,7 +2,7 @@
 // dashboard's own Wi-Fi. Either the password for the page is asked, or it is closed here.
 
 import { api, setKey } from '../api.js';
-import { field, h, passwordInput } from '../ui.js';
+import { field, focusOn, h, passwordInput } from '../ui.js';
 
 const OWN_WIFI = 'On the dashboard\'s own Wi-Fi the page opens without a password.';
 
@@ -31,7 +31,7 @@ export function lockCard(lock, onOpen) {
     } catch (e) {
       message.textContent = e.message;
       message.hidden = false;
-      pw.input.focus();
+      focusOn(pw.input);
     } finally {
       button.disabled = false;
     }

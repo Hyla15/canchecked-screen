@@ -115,6 +115,30 @@ test('modal gives what its content says; the keyboard goes back only to what is 
   assert.notEqual(document.activeElement, before);
 });
 
+test('on a touch screen nothing opens the keyboard but a tap on the field', async () => {
+  const behind = h('input', { type: 'text' });
+  document.body.append(behind);
+  globalThis.matchMedia = (query) => ({ matches: query === '(pointer: coarse)' });
+  try {
+    behind.focus();  // what a tap does
+    let answer = ask({ title: 'Sure?', body: 'Really.' });
+    assert.equal(document.activeElement.textContent, 'OK');
+    document.activeElement.click();
+    assert.equal(await answer, true);
+    assert.notEqual(document.activeElement, behind, 'the keyboard stays closed after the question');
+    behind.focus();
+    answer = askText({ title: 'Name', label: 'Name', check: () => 'No.' });
+    assert.equal(document.activeElement.getAttribute('role'), 'dialog', 'not the field, also not the one behind it');
+    byText(document.body, 'button', 'OK').click();
+    assert.equal(document.activeElement.tagName, 'DIV', 'also not after a mistake');
+    byText(document.body, 'button', 'Cancel').click();
+    assert.equal(await answer, null);
+  } finally {
+    delete globalThis.matchMedia;
+    behind.remove();
+  }
+});
+
 test('askText keeps asking until the text is good', async () => {
   const check = (t) => (t.trim() ? '' : 'Give it a name.');
   let answer = askText({ title: 'Name', label: 'Name', value: 'My ECU', hint: 'Any name.', check });

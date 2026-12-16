@@ -1,5 +1,7 @@
 #include "request_guard.h"
 
+#include <ArduinoJson.h>
+
 #include <cstddef>
 
 #include "ms_time.h"
@@ -66,11 +68,19 @@ Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi) {
     if (!req.ownWifi) {
         if (req.change && req.route == "/api/login") return Verdict::Allow;
         if (!sameSecret(req.key, wifi.page.key)) return Verdict::NeedsLogin;
-        if (req.change && req.route == "/api/wifi") return Verdict::OwnWifiOnly;
     }
     const bool installs = req.route == "/api/update" || req.route == "/api/update/install";
     if (req.change && installs && wifi.apPassword == kDefaultApPassword) return Verdict::DefaultPassword;
     return Verdict::Allow;
+}
+
+ElsewhereNeeds wifiChangeNeeds(const char* json, size_t len) {
+    JsonDocument doc;
+    if (deserializeJson(doc, json, len)) return ElsewhereNeeds::Nothing;  // changes nothing either
+    JsonObjectConst root = doc.as<JsonObjectConst>();
+    if (!root["page"].isNull()) return ElsewhereNeeds::OwnWifi;
+    if (!root["ap"].isNull() || !root["hostname"].isNull()) return ElsewhereNeeds::PagePassword;
+    return ElsewhereNeeds::Nothing;
 }
 
 uint32_t LoginLimit::waitMs(uint32_t nowMs) {

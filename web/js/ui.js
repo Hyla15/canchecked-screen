@@ -58,24 +58,35 @@ export function toast(message, kind = 'info', ms = 3500) {
   setTimeout(() => t.remove(), ms);
 }
 
+// Puts the focus on `el`. On a touch screen not on something to type in: that opens the keyboard,
+// and there it only opens for a tap on the field itself. Returns whether `el` got it.
+export function focusOn(el) {
+  const typing = el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' ||
+    (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'file', 'button'].includes(el.type));
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (typing && touch) return false;
+  el.focus();
+  return true;
+}
+
 // Dialogs name themselves by their title, so a screen reader reads it when one opens.
 let dialogCount = 0;
 function dialog(title, ...children) {
   const titleId = `dialog-title-${++dialogCount}`;
-  return h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+  return h('div', { class: 'dialog', role: 'dialog', tabindex: '-1', 'aria-modal': 'true', 'aria-labelledby': titleId },
     h('h2', { id: titleId }, title), ...children);
 }
 
 // A modal dialog. `content(done)` returns { body: [elements], focus() (puts the keyboard in it),
 // onKey(event) (optional) }. Resolves to what done() is called with; Escape or a tap beside the
-// dialog give `dismissed`. The keyboard goes back where it was.
+// dialog give `dismissed`. The focus goes back where it was (focusOn).
 export function modal(title, dismissed, content) {
   return new Promise((resolve) => {
     const before = document.activeElement;
     const done = (v) => {
       overlay.remove();
       document.removeEventListener('keydown', onKey);
-      if (before && before.isConnected) before.focus();
+      if (before && before.isConnected) focusOn(before);
       resolve(v);
     };
     const c = content(done);
@@ -83,11 +94,13 @@ export function modal(title, dismissed, content) {
       if (e.key === 'Escape') done(dismissed);
       else if (c.onKey) c.onKey(e);
     };
-    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(dismissed); } },
-      dialog(title, ...c.body));
+    const box = dialog(title, ...c.body);
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(dismissed); } }, box);
     document.addEventListener('keydown', onKey);
     document.body.append(overlay);
     c.focus();
+    // Never left on a field behind the dialog, where a phone would keep its keyboard open.
+    if (!box.contains(document.activeElement)) box.focus();
   });
 }
 
@@ -116,7 +129,7 @@ export function askText({ title, label, value = '', ok = 'OK', hint = '', check 
       if (why) {
         msg.textContent = why;
         msg.hidden = false;
-        input.focus();
+        focusOn(input);
         return;
       }
       done(input.value.trim());
@@ -130,8 +143,7 @@ export function askText({ title, label, value = '', ok = 'OK', hint = '', check 
           h('button', { class: 'primary', onclick: submit }, ok)),
       ],
       focus: () => {
-        input.focus();
-        input.select();
+        if (focusOn(input)) input.select();
       },
       onKey: (e) => { if (e.key === 'Enter' && document.activeElement === input) submit(); },
     };

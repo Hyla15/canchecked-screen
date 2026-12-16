@@ -346,9 +346,6 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
         case dash::Verdict::NeedsLogin:
             sendLocked(req, "401 Unauthorized", "login", "Log in first.");
             break;
-        case dash::Verdict::OwnWifiOnly:
-            sendError(req, "403 Forbidden", "The network settings can only be changed on the dashboard's own Wi-Fi.");
-            break;
         case dash::Verdict::DefaultPassword:
             sendError(req, "403 Forbidden",
                       "The dashboard's Wi-Fi still has its default password, so anybody near the car could install "

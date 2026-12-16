@@ -69,11 +69,18 @@ enum class Verdict : uint8_t {
     WrongType,        // a change with a content type another website can send
     Closed,           // other network: the page is not open there
     NeedsLogin,       // other network: no key, or not the right one
-    OwnWifiOnly,      // the Wi-Fi settings hold the locks: only from the own Wi-Fi
     DefaultPassword,  // no new firmware while anybody can know the Wi-Fi password
 };
 
 Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi);
+
+// What a change of the Wi-Fi settings (applyWifiChange) needs from another network, on top of
+// the key. The network to join: nothing. The dashboard's own Wi-Fi and its name: the page's
+// password once more ("pagePassword"), because that Wi-Fi is the way back in, and a phone that
+// was left unlocked has the key but not the password. Who may open the page: not from there.
+enum class ElsewhereNeeds : uint8_t { Nothing, PagePassword, OwnWifi };
+
+ElsewhereNeeds wifiChangeNeeds(const char* json, size_t len);
 
 // Slows down guessing the page's password: after five wrong ones in a row every try is refused
 // for a minute, also a right one. Only for other networks, so nobody can lock out the

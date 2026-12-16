@@ -40,8 +40,11 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
   each log in once). A new password makes a new key, which logs every device out.
 - Refused: `401` with `"lock": "login"`, or `403` with `"lock": "closed"` while the page is not
   open there. The page shows the login or the explanation (`web/js/pages/login.js`).
-- `PUT /api/wifi` is refused (`403`), also with the key: it holds these locks. The dashboard's own
-  Wi-Fi is therefore always a way back in.
+- `PUT /api/wifi` holds the locks, so the key is not always enough (`dash::wifiChangeNeeds`). The
+  network to join (`sta`): just the key. The dashboard's own Wi-Fi (`ap`) and `hostname`: the
+  page's password once more, as `"pagePassword"`; wrong ones count as for the login. Who may open
+  the page (`page`): refused (`403`), only from the dashboard's own Wi-Fi. So a phone that was left
+  unlocked cannot lock you out.
 - Not on a network without a Wi-Fi password, and the dashboard does not stay on a network that
   uses `192.168.4.x` itself: its devices could not be told from phones on the own Wi-Fi.
 - There is no HTTPS: whoever is on the same network and listens in while you log in can learn the
@@ -170,7 +173,7 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 |---|---|
 | `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason`; memory, storage), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `page`: `open`, `hasPassword`; `hostname`), `status`, and `ownWifi`: whether this request came over the dashboard's own Wi-Fi. Passwords are never sent back. |
-| `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. Only from the dashboard's own Wi-Fi. |
+| `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. What another network can change: [Security](#security). |
 | `POST /api/login` | `{"password": "..."}`: the key for a device on another network, see [Security](#security). |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
 | `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`) and `online` (see below). |

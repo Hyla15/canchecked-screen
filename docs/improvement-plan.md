@@ -81,6 +81,9 @@ from a phone's hotspot, and be safe on all three.
      minute. That counts for other networks only, so nobody can lock out the dashboard's own Wi-Fi.
   4. `PUT /api/wifi`, with this password in it, only from the dashboard's own Wi-Fi. Someone who
      gets in cannot change the locks. It also means there is always a way back in.
+     **Changed 2026-12-16 at the user's request:** the network to join can be chosen from there too.
+     The dashboard's own Wi-Fi as well, with the page's password once more. The switch and the
+     password of the page stay with the dashboard's own Wi-Fi.
 - **Live values:** this ESP-IDF build cannot check a WebSocket before accepting it. So a connection
   gets nothing until its first message contains the live key of SEC3, on every network. A page can
   only get that key after logging in.
@@ -507,7 +510,7 @@ All without new packages. Each has room for one test in `test/js`.
 |---|---|---|---|
 | WEB2 | The card is drawn again for every bit of upload progress. Of a 6.5 s upload, 5.7 s was drawing. | `pages/picture_upload.js:140` | Only change the button's text. |
 | WEB3 | A noisy GIF takes about 1 GB while converting; a phone may close the page. | `model/boot_anim.js:38`, `model/startup_upload.js:199` | Stop encoding once the result is over the limit. Tried on a copy: 510 MB, and faster. |
-| WEB4 | Network tab: the keyboard closes within 3 s after tapping a field, because the form is drawn again. | `pages/network.js:43,220` | Set `editing` as soon as a field gets the focus. |
+| WEB4 | **Done 2026-12-16** with step 1. Network tab: the keyboard closes within 3 s after tapping a field, because the form is drawn again. | `pages/network.js:43,220` | Set `editing` as soon as a field gets the focus. |
 | WEB5 | Update tab: "What is new" closes by itself within 5 s. | `pages/update.js:136` | Remember that it is open. |
 | WEB6 | After an update that worked, the page can say "Not installed: the download stopped." | `pages/update.js:199` | When the version is the one we asked for, it is installed. |
 | WEB7 | Live tab: after one failed request it stays empty, also when the connection is back. | `pages/live.js:198` | Ask again, with a pause, while there is no catalog. |
@@ -707,8 +710,9 @@ Each package can be done on its own, except where noted. All of them go on one b
    after SEC8 the dashboard asks for a key on the hotspot, and this measurement no longer works.
    **Done 2026-12-16**, result under [NET1](#net1).
 1. **Close the doors:** SEC8, SEC1 and SEC3 together, because they change the same check; with SEC7
-   and the small version of SEC2. **Built 2026-12-16**, tested with the unit tests and the mock
-   server; the checks on the board are still to do.
+   and the small version of SEC2. **Built 2026-12-16.** On the board, on the hotspot: with
+   the switch off and on, nothing is answered and no live values are sent without logging in; the
+   user logged in on the phone. The home network comes after the stop below.
 2. **Hotspot:** NET1 with part 2 of the test, then NET2. Needs the board on USB and the user's
    hotspot.
 

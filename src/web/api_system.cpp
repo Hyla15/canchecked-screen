@@ -103,14 +103,49 @@ esp_err_t getWifi(httpd_req_t* req) {
     page["open"] = c.page.open;
     page["hasPassword"] = c.page.hasPassword();
     set["hostname"] = c.hostname;
-    doc["ownWifi"] = onOwnWifi(req);  // the only place these can be changed
+    doc["ownWifi"] = onOwnWifi(req);  // elsewhere not all of these can be changed
     putWifiStatus(doc["status"].to<JsonObject>());
     return sendJson(req, doc);
 }
 
+// True when `password` is the one for the page. False: the answer has been sent. Wrong ones count
+// for the login and for the settings together.
+bool isPagePassword(httpd_req_t* req, const std::string& password) {
+    static dash::LoginLimit limit;  // server task only
+    const uint32_t wait = limit.waitMs(millis());
+    if (wait > 0) {
+        sendError(req, "429 Too Many Requests",
+                  "Too many wrong passwords. Try again in " + std::to_string((wait + 999) / 1000) + " s.");
+        return false;
+    }
+    if (!net::isPagePassword(password, net::config().page)) {
+        limit.wrong(millis());
+        app::logf("[web] wrong password for the page");
+        sendError(req, "403 Forbidden", "That is not the password.");
+        return false;
+    }
+    limit.right();
+    return true;
+}
+
+// On another network than the dashboard's own, some changes need more than the key: see
+// dash::wifiChangeNeeds.
 esp_err_t putWifi(httpd_req_t* req) {
     std::string body;
     if (!readBody(req, body, 2048)) return ESP_OK;
+    if (!onOwnWifi(req)) {
+        switch (dash::wifiChangeNeeds(body.data(), body.size())) {
+            case dash::ElsewhereNeeds::Nothing: break;
+            case dash::ElsewhereNeeds::OwnWifi:
+                return sendError(req, "403 Forbidden",
+                                 "Who may open this page can only be changed on the dashboard's own Wi-Fi.");
+            case dash::ElsewhereNeeds::PagePassword: {
+                JsonDocument doc;
+                deserializeJson(doc, body);
+                if (!isPagePassword(req, doc["pagePassword"] | "")) return ESP_OK;
+            }
+        }
+    }
     std::string err;
     if (!net::change(body.data(), body.size(), err)) return sendError(req, "400 Bad Request", err);
     return sendOk(req);
@@ -119,25 +154,13 @@ esp_err_t putWifi(httpd_req_t* req) {
 // POST /api/login {"password":"..."}: the key for a device on another network than the
 // dashboard's own. On the own Wi-Fi nobody needs one, and nothing is checked or counted.
 esp_err_t postLogin(httpd_req_t* req) {
-    static dash::LoginLimit limit;  // server task only
     if (onOwnWifi(req)) return sendOk(req);
     JsonDocument body;
     if (!readJson(req, body, 512)) return ESP_OK;
-    const uint32_t wait = limit.waitMs(millis());
-    if (wait > 0) {
-        return sendError(req, "429 Too Many Requests",
-                         "Too many wrong passwords. Try again in " + std::to_string((wait + 999) / 1000) + " s.");
-    }
-    const dash::PageAccess page = net::config().page;
-    if (!net::isPagePassword(body["password"] | "", page)) {
-        limit.wrong(millis());
-        app::logf("[web] wrong password for the page");
-        return sendError(req, "403 Forbidden", "That is not the password.");
-    }
-    limit.right();
+    if (!isPagePassword(req, body["password"] | "")) return ESP_OK;
     JsonDocument doc;
     doc["ok"] = true;
-    doc["key"] = page.key;
+    doc["key"] = net::config().page.key;
     return sendJson(req, doc);
 }
 

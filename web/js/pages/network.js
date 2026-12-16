@@ -1,8 +1,12 @@
 // Network: the dashboard's own Wi-Fi (access point) and, optionally, a home network or
 // phone hotspot for internet. Internet is never needed for the dashboard itself.
+//
+// A device on that other network (`data.ownWifi` false, after logging in) can choose the network
+// too, and change the dashboard's own Wi-Fi with the page's password; whether the page opens there
+// is only changed on the dashboard's own Wi-Fi (dash::wifiChangeNeeds).
 
 import { api, repeat } from '../api.js';
-import { ask, field, h, kvRows, passwordInput, replace, segmented, switchRow } from '../ui.js';
+import { ask, field, focusOn, h, kvRows, passwordInput, replace, segmented, switchRow } from '../ui.js';
 
 const STA_TEXT = {
   off: 'Not used',
@@ -25,22 +29,24 @@ export async function mount(view, ctx) {
   let editing = false;
   let scan = null;
   let timer = null;
+  let staPasswordInput = null;
 
   const statusHost = h('section', { class: 'card' });
   const homeHost = h('section', { class: 'card' });
   const apHost = h('details', { class: 'card' });
   replace(view, statusHost, homeHost, apHost);
 
-  async function refresh() {
+  async function refresh({ saved = false } = {}) {
     try {
       data = await api('GET', '/api/wifi');
     } catch (e) {
       replace(statusHost, h('h2', null, 'Status'), h('p', { class: 'muted' }, e.message));
       return;
     }
-    if (!editing) resetForm();
+    const busy = editing || (!saved && typing());
+    if (!busy) resetForm();
     renderStatus();
-    if (!editing) {
+    if (!busy) {
       renderHome();
       renderAp();
     }
@@ -51,7 +57,7 @@ export async function mount(view, ctx) {
     const page = s.page || {};
     form = {
       pageOpen: !!page.open, pagePassword: '',
-      apSsid: s.ap.ssid, apPassword: '', apMode: s.ap.mode, apMinutes: s.ap.minutes,
+      confirmPassword: '', apSsid: s.ap.ssid, apPassword: '', apMode: s.ap.mode, apMinutes: s.ap.minutes,
       staEnabled: s.sta.enabled, staSsid: s.sta.ssid, staPassword: '', hostname: s.hostname,
     };
   }
@@ -59,6 +65,14 @@ export async function mount(view, ctx) {
   function edit() {
     editing = true;
   }
+
+  // In a field: drawing the form again would take it away, and a phone's keyboard with it.
+  function typing() {
+    const at = document.activeElement;
+    return !!at && ['INPUT', 'SELECT'].includes(at.tagName) && (homeHost.contains(at) || apHost.contains(at));
+  }
+
+  const elsewhere = () => data.ownWifi === false;
 
   // Back to the settings the dashboard has.
   function reset() {
@@ -71,8 +85,10 @@ export async function mount(view, ctx) {
   function renderStatus() {
     const st = data.status;
     const sta = st.sta;
+    const n = st.ap.clients;
     const rows = [
-      ['Dashboard Wi-Fi', st.ap.on ? `${st.ap.ssid} (${st.ap.clients} connected)` : 'Off'],
+      ['You are on', elsewhere() ? `${sta.ssid || 'The other network'}, not the dashboard's own Wi-Fi` : 'The dashboard\'s own Wi-Fi'],
+      ['Dashboard Wi-Fi', st.ap.on ? `${st.ap.ssid} (${n === 0 ? 'no device' : n === 1 ? '1 device' : `${n} devices`} on it)` : 'Off'],
       ['Address', `http://${st.ap.ip}/  or  http://${st.hostname}.local/`],
     ];
     if (st.ap.on && st.ap.offInS > 0) rows.push(['Turns off in', `${Math.ceil(st.ap.offInS / 60)} min (if nobody is connected)`]);
@@ -89,17 +105,9 @@ export async function mount(view, ctx) {
     }
     if (st.ap.defaultPassword) {
       parts.push(h('div', { class: 'banner banner-info', style: { margin: '12px 0 0' } },
-        'The dashboard Wi-Fi still has its default password. Anyone near the car who knows it can change the settings: set your own ',
-        data.ownWifi === false ? 'on that Wi-Fi.' : 'under Dashboard Wi-Fi below.'));
+        'The dashboard Wi-Fi still has its default password. Anyone near the car who knows it can change the settings: set your own under Dashboard Wi-Fi below.'));
     }
     replace(statusHost, ...parts);
-  }
-
-  // The settings hold the locks, so the dashboard only takes them from its own Wi-Fi.
-  function elsewhere(title) {
-    if (data.ownWifi !== false) return null;
-    return [h('h2', null, title), h('p', { class: 'small muted' },
-      `To change this, connect to the dashboard's own Wi-Fi (${data.settings.ap.ssid}) and open http://${data.status.ap.ip}/.`)];
   }
 
   async function startScan() {
@@ -122,6 +130,10 @@ export async function mount(view, ctx) {
   // Whether this page also opens on the home network or hotspot.
   function pageAccess(f) {
     const saved = data.settings.page || {};
+    if (elsewhere()) {
+      return h('p', { class: 'small muted' }, 'This page also opens on that network, with its password. ' +
+        `To turn that off or change the password, connect to the dashboard's own Wi-Fi (${data.settings.ap.ssid}) and open http://${data.status.ap.ip}/.`);
+    }
     const sameNetwork = f.staSsid === data.settings.sta.ssid && data.settings.sta.hasPassword;
     const secured = !!f.staPassword || sameNetwork;
     const pw = passwordInput({ value: f.pagePassword, maxLength: 64, placeholder: saved.hasPassword ? 'Unchanged (saved)' : 'At least 8 characters',
@@ -135,11 +147,6 @@ export async function mount(view, ctx) {
   }
 
   function renderHome() {
-    const note = elsewhere('Home network or hotspot');
-    if (note) {
-      replace(homeHost, note);
-      return;
-    }
     const f = form;
     const hasPassword = data.settings.sta.hasPassword && f.staSsid === data.settings.sta.ssid;
     const ssid = h('input', { type: 'text', value: f.staSsid, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, maxLength: 32,
@@ -152,6 +159,7 @@ export async function mount(view, ctx) {
         f.staPassword = pw.input.value;
         if (had !== !!f.staPassword) replace(accessHost, pageAccess(f));  // only with a Wi-Fi password
       } });
+    staPasswordInput = pw.input;
     const accessHost = h('div', { class: 'stack' }, pageAccess(f));
 
     const scanList = h('div');
@@ -161,7 +169,7 @@ export async function mount(view, ctx) {
       else {
         scanList.append(h('div', { class: 'list', style: { marginTop: '8px' } }, scan.networks.slice(0, 12).map((n) => h('button', {
           class: 'item ghost', style: { display: 'block', width: '100%', textAlign: 'left', borderRadius: '0' },
-          onclick: () => { edit(); f.staSsid = n.ssid; f.staPassword = ''; renderHome(); pw.input.focus(); },
+          onclick: () => { edit(); f.staSsid = n.ssid; f.staPassword = ''; renderHome(); focusOn(staPasswordInput); },
         }, h('div', { class: 'title', style: { color: 'var(--text)' } }, n.ssid, n.open ? h('span', { class: 'badge' }, 'open') : null),
         h('div', { class: 'sub' }, `${signal(n.rssi)} (${n.rssi} dBm)`)))));
       }
@@ -197,6 +205,19 @@ export async function mount(view, ctx) {
       }
       patch.sta.ssid = f.staSsid;
       if (f.staPassword) patch.sta.password = f.staPassword;
+    }
+    if (elsewhere()) {
+      // The connection this page is using is the one that changes.
+      const now = data.settings.sta;
+      const same = f.staEnabled && f.staSsid === now.ssid && !f.staPassword;
+      if (!same && !await ask({
+        title: f.staEnabled ? `Connect to ${f.staSsid}?` : `Leave ${now.ssid}?`,
+        body: `The dashboard leaves ${now.ssid}, so this page loses the connection. ${f.staEnabled
+          ? `Connect this device to ${f.staSsid} and open http://${data.status.hostname}.local/ there. If that does not work`
+          : 'After that'}, use the dashboard's own Wi-Fi (${data.settings.ap.ssid}, http://${data.status.ap.ip}/).`,
+        ok: f.staEnabled ? 'Connect' : 'Leave',
+      })) return;
+    } else if (f.staEnabled) {
       if (f.pageOpen && !f.pagePassword && !(data.settings.page || {}).hasPassword) {
         toast('Choose a password for the page.', 'bad');
         return;
@@ -208,14 +229,14 @@ export async function mount(view, ctx) {
   }
 
   function renderAp() {
-    apHost.hidden = data.ownWifi === false;  // the other card says where
-    if (apHost.hidden) return;
     const f = form;
     const ssid = h('input', { type: 'text', value: f.apSsid, maxLength: 32, autocapitalize: 'off', spellcheck: false,
       oninput: () => { edit(); f.apSsid = ssid.value; } });
     const pw = passwordInput({ value: f.apPassword, maxLength: 63, placeholder: 'Unchanged', oninput: () => { edit(); f.apPassword = pw.input.value; } });
     const minutes = h('input', { type: 'number', inputMode: 'numeric', min: 1, max: 240, value: String(f.apMinutes),
       oninput: () => { edit(); f.apMinutes = Number(minutes.value); } });
+    const confirm = passwordInput({ value: f.confirmPassword, maxLength: 64, autocomplete: 'current-password',
+      oninput: () => { edit(); f.confirmPassword = confirm.input.value; } });
     const host = h('input', { type: 'text', value: f.hostname, maxLength: 32, autocapitalize: 'off', spellcheck: false,
       oninput: () => { edit(); f.hostname = host.value.toLowerCase(); } });
     replace(apHost,
@@ -229,6 +250,7 @@ export async function mount(view, ctx) {
         ], f.apMode, (m) => { edit(); f.apMode = m; renderAp(); })),
         f.apMode === 'timeout' ? field('Minutes after start', minutes, 'It stays on while a phone is connected. The serial console command "wifi reset" brings it back.') : null,
         field('Name on the network', host, `The page is also at http://${f.hostname || 'mx5dash'}.local/ (a to z, 0 to 9 and -).`),
+        elsewhere() ? field('Password for this page', confirm.el, 'The one you logged in with. Needed here because this Wi-Fi is the way back in.') : null,
         h('div', { class: 'row end' },
           h('button', { onclick: reset }, 'Reset'),
           h('button', { class: 'primary', onclick: () => saveAp() }, 'Save'))));
@@ -238,8 +260,15 @@ export async function mount(view, ctx) {
     const f = form;
     const patch = { ap: { ssid: f.apSsid, mode: f.apMode, minutes: f.apMinutes }, hostname: f.hostname };
     if (f.apPassword) patch.ap.password = f.apPassword;
+    if (elsewhere()) {
+      if (!f.confirmPassword) {
+        toast('Enter the password for this page.', 'bad');
+        return;
+      }
+      patch.pagePassword = f.confirmPassword;
+    }
     const s = data.settings;
-    const drops = f.apSsid !== s.ap.ssid || !!f.apPassword;
+    const drops = !elsewhere() && (f.apSsid !== s.ap.ssid || !!f.apPassword);
     if (drops) {
       const ok = await ask({
         title: 'Change the dashboard Wi-Fi?',
@@ -256,7 +285,7 @@ export async function mount(view, ctx) {
       await api('PUT', '/api/wifi', patch);
       toast(message, 'ok', 5000);
       editing = false;
-      await refresh();
+      await refresh({ saved: true });
     } catch (e) {
       toast(e.message, 'bad', 6000);
     }

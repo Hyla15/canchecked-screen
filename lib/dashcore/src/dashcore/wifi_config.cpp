@@ -181,6 +181,7 @@ bool applyWifiChange(WifiConfig& cfg, const char* json, size_t len, SetPagePassw
             }
         }
     }
+    readText(doc["hostname"], next.hostname);
     const std::string problem = checkWifiConfig(next);
     if (!problem.empty()) {
         err = problem;

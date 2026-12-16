@@ -4,7 +4,7 @@
 
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
-import { field, h, replace } from '../ui.js';
+import { field, focusOn, h, replace } from '../ui.js';
 import {
   ALERT_STYLES, MAX_ALERTS, MAX_ALERT_TEXT, addAlert, addValue, addableValues, alertSummary, bitNames,
   findSignalDef, moveItem, removeAlert, removeValue, setAlert, setValueEnabled, setValueOverride, valueDisplay,
@@ -98,7 +98,7 @@ export function createValuesCard({ st, changed }) {
       if (key === '__signals') {
         await loadSignals();
         fillAdd();
-        addSel.focus();
+        focusOn(addSel);
         return;
       }
       const i = addValue(d, key);

@@ -87,9 +87,15 @@ test('a wrong password, and the right one', async () => {
   assert.deepEqual(ws.sent, [{ t: 'key', key: live }]);
 });
 
-test('logged in, but the locks themselves are only changed on the own Wi-Fi', async () => {
+test('logged in, but the locks themselves need more', async () => {
   const key = { 'X-Dash-Key': localStorage.getItem('dash.key') };
-  assert.equal((await ask('PUT', '/api/wifi', { page: { open: false } }, key)).status, 403);
+  const put = async (change) => (await ask('PUT', '/api/wifi', change, key)).status;
+  assert.equal(await put({ page: { open: false } }), 403, 'only on the own Wi-Fi');
+  assert.equal(await put({ page: { open: false }, pagePassword: 'garage door' }), 403);
+  assert.equal(await put({ ap: { minutes: 20 } }), 403, 'the password once more');
+  assert.equal(await put({ hostname: 'other', pagePassword: 'garden door' }), 403);
+  assert.equal(await put({ ap: { minutes: 20 }, pagePassword: 'garage door' }), 200);
+  assert.equal(await put({ sta: { enabled: true, ssid: 'Phone', password: 'hunter22' } }), 200);
   assert.equal((await ask('POST', '/api/demo', { on: true }, key)).status, 200);
   assert.equal((await ask('POST', '/api/update/install', { version: '0.4.0' }, key)).status, 403, 'the default Wi-Fi password');
 });

@@ -283,7 +283,8 @@ const card = (title) => view.children.find((c) => c.querySelector('h2, summary')
 
 test('Network: the state of both networks', async () => {
   await open(networkPage);
-  assert.equal(canRow('Dashboard Wi-Fi'), 'MX5-Dash (1 connected)');
+  assert.equal(canRow('You are on'), "The dashboard's own Wi-Fi");
+  assert.equal(canRow('Dashboard Wi-Fi'), 'MX5-Dash (1 device on it)');
   assert.equal(canRow('Address'), 'http://192.168.4.1/  or  http://mx5dash.local/');
   assert.equal(canRow('Home network'), 'Not used');
   assert.ok(view.textContent.includes('still has its default password'));
@@ -292,6 +293,7 @@ test('Network: the state of both networks', async () => {
   dash.answers['GET /api/wifi'] = wifi({}, { sta: sta(), ap: { on: true, ssid: 'A', ip: '192.168.4.1', clients: 0, offInS: 61 } });
   await until(() => hasText(view, 'dt', 'Turns off in'), 'the next look');
   assert.equal(canRow('Turns off in'), '2 min (if nobody is connected)');
+  assert.equal(canRow('Dashboard Wi-Fi'), 'A (no device on it)');
   assert.equal(canRow('Home network'), 'Connected: Home');
   assert.equal(canRow('Address there'), 'http://10.0.0.7/');
   assert.equal(canRow('Signal'), 'Good (-60 dBm)');
@@ -390,14 +392,72 @@ test('Network: open the page from the home network too', async () => {
   assert.deepEqual(dash.asked('PUT /api/wifi')[2].body.page, { open: false });
 });
 
-test('Network: on another network the settings only show where to change them', async () => {
-  const answer = wifi({ sta: { enabled: true, ssid: 'Home', hasPassword: true }, page: { open: true, hasPassword: true } });
+// As a phone on the home network sees it, after logging in.
+async function openElsewhere() {
+  const answer = wifi({ sta: { enabled: true, ssid: 'Home', hasPassword: true }, page: { open: true, hasPassword: true } },
+    { sta: { enabled: true, ssid: 'Home', state: 'connected', ip: '10.0.0.7', rssi: -60, problem: '', retryInS: 0 } });
   answer.json.ownWifi = false;
   dash.answers['GET /api/wifi'] = answer;
+  dash.answers['PUT /api/wifi'] = { json: { ok: true } };
   await open(networkPage);
-  assert.ok(hasText(card('Home network or hotspot'), 'p', "To change this, connect to the dashboard's own Wi-Fi (MX5-Dash) and open http://192.168.4.1/."));
-  assert.ok(!hasText(view, 'button', 'Save'));
-  assert.equal(view.children[2].hidden, true);
+}
+
+test('Network: from the home network to another one', async () => {
+  await openElsewhere();
+  const home = card('Home network or hotspot');
+  assert.equal(canRow('You are on'), "Home, not the dashboard's own Wi-Fi");
+  assert.ok(!hasText(home, 'span', /^Open the page from this network too/), 'only on the own Wi-Fi');
+  assert.ok(hasText(home, 'p', /connect to the dashboard's own Wi-Fi \(MX5-Dash\) and open http:\/\/192\.168\.4\.1\/\.$/));
+  press(home, 'Save');
+  await toasted('Saved. The dashboard connects to that network now.');
+  assert.deepEqual(dash.asked('PUT /api/wifi')[0].body, { sta: { enabled: true, ssid: 'Home' } }, 'nothing changes: no question');
+
+  enter(control(home, 'Network name'), 'Phone');
+  enter(control(home, 'Password'), 'hunter22');
+  press(home, 'Save');
+  let dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'h2', 'Connect to Phone?'));
+  press(dialog, 'Cancel');
+  await wait(10);
+  assert.equal(dash.asked('PUT /api/wifi').length, 1);
+  press(home, 'Save');
+  press(await bench.dialog(), 'Connect');
+  await until(() => dash.asked('PUT /api/wifi').length === 2);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[1].body, { sta: { enabled: true, ssid: 'Phone', password: 'hunter22' } });
+  control(home, 'Use a home network or hotspot').click();
+  press(home, 'Save');
+  dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'h2', 'Leave Home?'));
+  press(dialog, 'Leave');
+  await until(() => dash.asked('PUT /api/wifi').length === 3);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[2].body, { sta: { enabled: false } });
+});
+
+test('Network: from the home network, the Wi-Fi of the dashboard needs the password once more', async () => {
+  await openElsewhere();
+  const ap = card('Dashboard Wi-Fi');
+  enter(control(ap, 'New password'), 'long enough');
+  press(ap, 'Save');
+  assert.deepEqual(bench.toasts.at(-1), ['Enter the password for this page.', 'bad']);
+  enter(control(ap, 'Password for this page'), 'garage door');
+  press(ap, 'Save');
+  await toasted('Saved.');
+  const { body } = dash.asked('PUT /api/wifi')[0];
+  assert.deepEqual([body.ap.password, body.pagePassword, body.page], ['long enough', 'garage door', undefined]);
+});
+
+test('Network: a field you are in is not drawn again, until you save', async () => {
+  dash.answers['GET /api/wifi'] = wifi({ sta: { enabled: true, ssid: 'Home', hasPassword: true } });
+  dash.answers['PUT /api/wifi'] = { json: { ok: true } };
+  await open(networkPage);
+  const home = card('Home network or hotspot');
+  const name = control(home, 'Network name');
+  name.focus();
+  const looks = dash.asked('GET /api/wifi').length;
+  await until(() => dash.asked('GET /api/wifi').length > looks + 1);
+  assert.equal(control(home, 'Network name'), name);
+  press(home, 'Save');
+  await until(() => control(home, 'Network name') !== name, 'what was saved');
 });
 
 test('Network: the Wi-Fi of the dashboard itself', async () => {

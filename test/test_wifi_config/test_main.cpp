@@ -226,6 +226,17 @@ void test_page_stays_closed_on_a_network_without_password() {
     TEST_ASSERT_EQUAL_STRING("Home", cfg.staSsid.c_str());
 }
 
+void test_the_name_on_the_network_is_kept() {
+    WifiConfig cfg;
+    std::string err;
+    TEST_ASSERT_TRUE(apply(cfg, R"({"ap":{"minutes":20},"hostname":"blue-mx5"})", err));
+    TEST_ASSERT_EQUAL_STRING("blue-mx5", cfg.hostname.c_str());
+    TEST_ASSERT_TRUE(apply(cfg, R"({"ap":{"minutes":30}})", err));
+    TEST_ASSERT_EQUAL_STRING("blue-mx5", cfg.hostname.c_str());
+    TEST_ASSERT_FALSE(apply(cfg, R"({"hostname":"not a name"})", err));
+    TEST_ASSERT_EQUAL_STRING("blue-mx5", cfg.hostname.c_str());
+}
+
 void test_page_access_in_the_file() {
     WifiConfig cfg;
     std::string err;
@@ -264,6 +275,7 @@ int main(int, char**) {
     RUN_TEST(test_changes_that_are_refused);
     RUN_TEST(test_page_on_other_networks_needs_a_password);
     RUN_TEST(test_page_stays_closed_on_a_network_without_password);
+    RUN_TEST(test_the_name_on_the_network_is_kept);
     RUN_TEST(test_page_access_in_the_file);
     return UNITY_END();
 }

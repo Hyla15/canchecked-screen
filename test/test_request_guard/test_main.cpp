@@ -171,9 +171,22 @@ void test_another_network_needs_the_key() {
     VERDICT(NeedsLogin, get("/api/info", false), noKey);
 }
 
-void test_another_network_cannot_change_the_locks() {
+ElsewhereNeeds needs(const std::string& json) { return wifiChangeNeeds(json.data(), json.size()); }
+
+void test_the_locks_need_more_on_another_network() {
+    const auto nothing = ElsewhereNeeds::Nothing, password = ElsewhereNeeds::PagePassword, own = ElsewhereNeeds::OwnWifi;
+    TEST_ASSERT_TRUE(needs(R"({"sta":{"enabled":true,"ssid":"Phone","password":"12345678"}})") == nothing);
+    TEST_ASSERT_TRUE(needs(R"({"ap":{"password":"12345678"}})") == password);
+    TEST_ASSERT_TRUE(needs(R"({"ap":{},"sta":{"enabled":false}})") == password);
+    TEST_ASSERT_TRUE(needs(R"({"hostname":"other"})") == password);
+    TEST_ASSERT_TRUE(needs(R"({"page":{"open":false}})") == own);
+    TEST_ASSERT_TRUE(needs(R"({"pagePassword":"right","ap":{"password":"12345678"},"page":{}})") == own);
+    for (const char* none : {"", "[]", "{", "5", R"({"page":null,"ap":null})"}) TEST_ASSERT_TRUE(needs(none) == nothing);
+}
+
+void test_the_wifi_settings_on_another_network() {
     const WifiConfig cfg = wifi(true);
-    VERDICT(OwnWifiOnly, withKey(put("/api/wifi", false), "the key"), cfg);
+    VERDICT(Allow, withKey(put("/api/wifi", false), "the key"), cfg);
     VERDICT(NeedsLogin, put("/api/wifi", false), cfg);
     VERDICT(Allow, withKey(get("/api/wifi", false), "the key"), cfg);
     VERDICT(Allow, withKey(put("/api/wifi/scan", false), "the key"), cfg);
@@ -231,7 +244,8 @@ int main(int, char**) {
     RUN_TEST(test_own_wifi_refuses_other_websites);
     RUN_TEST(test_another_network_is_closed_until_opened);
     RUN_TEST(test_another_network_needs_the_key);
-    RUN_TEST(test_another_network_cannot_change_the_locks);
+    RUN_TEST(test_the_locks_need_more_on_another_network);
+    RUN_TEST(test_the_wifi_settings_on_another_network);
     RUN_TEST(test_no_new_firmware_with_the_default_password);
     RUN_TEST(test_five_wrong_passwords_pause_for_a_minute);
     RUN_TEST(test_a_right_password_starts_the_count_again);

@@ -401,7 +401,7 @@ function wifiStatus() {
     else Object.assign(sta, { state: 'waiting', problem: `Network '${w.sta.ssid}' not found. Is it on and in range?`, retryInS: 24 });
   }
   return {
-    ap: { on: true, ssid: w.ap.ssid, ip: '192.168.4.1', clients: 1, offInS: 0, defaultPassword: w.ap.password === 'mx5dashboard' },
+    ap: { on: true, ssid: w.ap.ssid, ip: '192.168.4.1', clients: elsewhere ? 0 : 1, offInS: 0, defaultPassword: w.ap.password === 'mx5dashboard' },
     sta, channel: 1, hostname: w.hostname,
   };
 }
@@ -499,11 +499,25 @@ function refusal(req, path) {
   if (elsewhere) {
     if (change && path === '/api/login') return null;
     if (req.headers['x-dash-key'] !== w.page.key) return error(401, 'Log in first.', { lock: 'login' });
-    if (change && path === '/api/wifi') return error(403, "The network settings can only be changed on the dashboard's own Wi-Fi.");
   }
   if (change && ['/api/update', '/api/update/install'].includes(path) && w.ap.password === 'mx5dashboard') {
     return error(403, "The dashboard's Wi-Fi still has its default password, so anybody near the car could install firmware. Set your own on the Network tab first.");
   }
+  return null;
+}
+
+// The answer to a wrong password for the page, or null when it is right. As isPagePassword in
+// src/web/api_system.cpp: five wrong ones, then a minute's pause.
+function wrongPassword(password) {
+  const wait = state.wrongLogins >= 5 ? state.wrongLoginAt + 60000 - Date.now() : 0;
+  if (wait > 0) return [429, { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.` }];
+  if (state.wrongLogins >= 5) state.wrongLogins = 0;
+  if (password !== state.wifi.page.password) {
+    state.wrongLogins++;
+    state.wrongLoginAt = Date.now();
+    return [403, { ok: false, error: 'That is not the password.' }];
+  }
+  state.wrongLogins = 0;
   return null;
 }
 
@@ -831,20 +845,10 @@ const routes = {
     },
     demo: state.demo, live: state.liveKey, wifi: wifiStatus(),
   }),
-  // As src/web/api_system.cpp: five wrong passwords, then a minute's pause; not on the own Wi-Fi.
   'POST /api/login': async (req) => {
     if (!elsewhere) return { ok: true };
     const { password } = await json(req);
-    const wait = state.wrongLogins >= 5 ? state.wrongLoginAt + 60000 - Date.now() : 0;
-    if (wait > 0) return [429, { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.` }];
-    if (state.wrongLogins >= 5) state.wrongLogins = 0;
-    if (password !== state.wifi.page.password) {
-      state.wrongLogins++;
-      state.wrongLoginAt = Date.now();
-      return [403, { ok: false, error: 'That is not the password.' }];
-    }
-    state.wrongLogins = 0;
-    return { ok: true, key: state.wifi.page.key };
+    return wrongPassword(password) || { ok: true, key: state.wifi.page.key };
   },
   // Mock only: the device moves to another network, or back to the dashboard's own Wi-Fi.
   'POST /__elsewhere': async (req) => {
@@ -862,6 +866,11 @@ const routes = {
   }),
   'PUT /api/wifi': async (req) => {
     const p = await json(req);
+    if (elsewhere) {  // as dash::wifiChangeNeeds
+      if (p.page) return [403, { ok: false, error: "Who may open this page can only be changed on the dashboard's own Wi-Fi." }];
+      const no = p.ap || p.hostname ? wrongPassword(p.pagePassword) : null;
+      if (no) return no;
+    }
     const w = structuredClone(state.wifi);
     if (p.ap) {
       if (p.ap.password !== undefined && (p.ap.password.length < 8 || p.ap.password.length > 63)) return [400, { ok: false, error: "The dashboard's Wi-Fi password must be 8 to 63 characters." }];

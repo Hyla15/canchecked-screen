@@ -66,7 +66,7 @@ std::string serializeWifiConfig(const WifiConfig& cfg);
 
 // Applies a change from the web interface:
 //   {"ap":{"ssid","password","mode","minutes"},"sta":{"enabled","ssid","password"},
-//    "page":{"open","password"}}
+//    "page":{"open","password"},"hostname"}
 // Every field is optional. A password that is left out stays as it is, except that a new
 // network name without a password clears the old network's password. The result is
 // checked; on an error `cfg` is unchanged and `err` says what is wrong.
