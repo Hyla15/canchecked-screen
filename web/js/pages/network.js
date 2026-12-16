@@ -32,6 +32,7 @@ export async function mount(view, ctx) {
   let editing = false;
   let addForm = null;    // the form for another network, while it is open
   let timer = null;
+  let drawn = '';        // what the forms were drawn from
 
   const statusHost = h('section', { class: 'card' });
   const listHost = h('div', { class: 'stack' });
@@ -40,7 +41,8 @@ export async function mount(view, ctx) {
   const fullNote = h('p', { class: 'small muted' }, 'Three networks are saved. Remove one to add another.');
   const homeHost = h('section', { class: 'card stack' }, listHost, addBtn, fullNote, addHost);
   const pageHost = h('section', { class: 'card' });
-  const apHost = h('details', { class: 'card' });
+  const apForm = h('div', { class: 'stack' });
+  const apHost = h('details', { class: 'card' }, h('summary', null, 'Dashboard Wi-Fi'), apForm);
   replace(view, statusHost, homeHost, pageHost, apHost);
 
   function renderForms() {
@@ -55,11 +57,16 @@ export async function mount(view, ctx) {
       replace(statusHost, h('h2', null, 'Status'), h('p', { class: 'muted' }, e.message));
       return;
     }
-    const busy = editing || (!saved && typing());
-    if (!busy) resetForm();
     renderStatus();
     renderHome();
-    if (!busy) renderForms();
+    // The forms stay as they are while nothing changed: fields that come and go every few seconds
+    // can make a phone open its keyboard.
+    const now = JSON.stringify([data.settings, elsewhere(), data.status.ap.ip]);
+    if (saved || (now !== drawn && !editing && !typing())) {
+      drawn = now;
+      resetForm();
+      renderForms();
+    }
   }
 
   function resetForm() {
@@ -330,30 +337,28 @@ export async function mount(view, ctx) {
 
   function renderAp() {
     const f = form;
-    const ssid = h('input', { type: 'text', value: f.apSsid, maxLength: 32, autocapitalize: 'off', spellcheck: false,
+    const ssid = h('input', { type: 'text', value: f.apSsid, maxLength: 32, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
       oninput: () => { edit(); f.apSsid = ssid.value; } });
     const pw = passwordInput({ value: f.apPassword, maxLength: 63, placeholder: 'Unchanged', oninput: () => { edit(); f.apPassword = pw.input.value; } });
     const minutes = h('input', { type: 'number', inputMode: 'numeric', min: 1, max: 240, value: String(f.apMinutes),
       oninput: () => { edit(); f.apMinutes = Number(minutes.value); } });
     const confirm = passwordInput({ value: f.confirmPassword, maxLength: 64, autocomplete: 'current-password',
       oninput: () => { edit(); f.confirmPassword = confirm.input.value; } });
-    const host = h('input', { type: 'text', value: f.hostname, maxLength: 32, autocapitalize: 'off', spellcheck: false,
+    const host = h('input', { type: 'text', value: f.hostname, maxLength: 32, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
       oninput: () => { edit(); f.hostname = host.value.toLowerCase(); } });
-    replace(apHost,
-      h('summary', null, 'Dashboard Wi-Fi'),
-      h('div', { class: 'stack' },
-        h('p', { class: 'small muted' }, 'The network the dashboard makes itself, for this page. Without internet.'),
-        field('Network name', ssid),
-        field('New password', pw.el, '8 to 63 characters. Leave empty to keep the current one.'),
-        field('When is it on', segmented([
-          { value: 'always', label: 'Always' }, { value: 'timeout', label: 'After start only' },
-        ], f.apMode, (m) => { edit(); f.apMode = m; renderAp(); })),
-        f.apMode === 'timeout' ? field('Minutes after start', minutes, 'It stays on while a phone is connected. The serial console command "wifi reset" brings it back.') : null,
-        field('Name on the network', host, `The page is also at http://${f.hostname || 'mx5dash'}.local/ (a to z, 0 to 9 and -).`),
-        elsewhere() ? field('Password for this page', confirm.el, 'The one you logged in with. Needed here because this Wi-Fi is the way back in.') : null,
-        h('div', { class: 'row end' },
-          h('button', { onclick: reset }, 'Reset'),
-          h('button', { class: 'primary', onclick: () => saveAp() }, 'Save'))));
+    replace(apForm,
+      h('p', { class: 'small muted' }, 'The network the dashboard makes itself, for this page. Without internet.'),
+      field('Network name', ssid),
+      field('New password', pw.el, '8 to 63 characters. Leave empty to keep the current one.'),
+      field('When is it on', segmented([
+        { value: 'always', label: 'Always' }, { value: 'timeout', label: 'After start only' },
+      ], f.apMode, (m) => { edit(); f.apMode = m; renderAp(); })),
+      f.apMode === 'timeout' ? field('Minutes after start', minutes, 'It stays on while a phone is connected. The serial console command "wifi reset" brings it back.') : null,
+      field('Name on the network', host, `The page is also at http://${f.hostname || 'mx5dash'}.local/ (a to z, 0 to 9 and -).`),
+      elsewhere() ? field('Password for this page', confirm.el, 'The one you logged in with. Needed here because this Wi-Fi is the way back in.') : null,
+      h('div', { class: 'row end' },
+        h('button', { onclick: reset }, 'Reset'),
+        h('button', { class: 'primary', onclick: () => saveAp() }, 'Save')));
   }
 
   async function saveAp() {

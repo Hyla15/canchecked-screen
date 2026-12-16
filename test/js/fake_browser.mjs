@@ -235,7 +235,16 @@ export class FakeElement extends FakeNode {
     return { ...r, right: r.left + r.width, bottom: r.top + r.height };
   }
 
-  focus() { this.ownerDocument.activeElement = this; }
+  focus() { this.#moveFocus(this); }
+  blur() { if (this.ownerDocument.activeElement === this) this.#moveFocus(null); }
+  #moveFocus(to) {
+    const doc = this.ownerDocument;
+    const from = doc.activeElement === doc.body ? null : doc.activeElement;
+    if (from === to) return;
+    doc.activeElement = to || doc.body;
+    if (from) from.fire('focusout', { relatedTarget: to });
+    if (to) to.fire('focusin', { relatedTarget: from });
+  }
   select() {}
   scrollIntoView() { this.scrolledTo++; }
   setPointerCapture(id) { this.captured.add(id); }

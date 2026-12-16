@@ -60,14 +60,36 @@ export function toast(message, kind = 'info', ms = 3500) {
 
 const touchScreen = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
+// Whether the keyboard (or a list to pick from) opens when `el` gets the focus on a phone.
+function opensKeyboard(el) {
+  return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' ||
+    (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'file', 'button'].includes(el.type)));
+}
+
 // Puts the focus on `el`. On a touch screen not on something to type in: that opens the keyboard,
 // and there it only opens for a tap on the field itself. Returns whether `el` got it.
 export function focusOn(el) {
-  const typing = el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' ||
-    (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'file', 'button'].includes(el.type));
-  if (typing && touchScreen()) return false;
+  if (opensKeyboard(el) && touchScreen()) return false;
   el.focus();
   return true;
+}
+
+// The same rule for the browser, which can put the cursor in a field by itself, as in a form it
+// takes for a login. On a touch screen a field only keeps the focus after a tap on it, from
+// another field (the arrows above the keyboard), or when the browser was away for a moment.
+export function keyboardOnlyByTap(doc) {
+  const kTapMs = 1000;
+  let tap = { on: null, at: 0 };
+  let left = null;  // the field the cursor was in when the browser went away
+  for (const type of ['pointerdown', 'pointerup', 'click']) {
+    doc.addEventListener(type, (e) => { tap = { on: e.target, at: Date.now() }; }, true);
+  }
+  doc.addEventListener('focusout', (e) => { left = doc.activeElement === e.target ? e.target : null; });
+  doc.addEventListener('focusin', (e) => {
+    const el = e.target;
+    if (!opensKeyboard(el) || !touchScreen() || opensKeyboard(e.relatedTarget) || el === left) return;
+    if (el !== tap.on || Date.now() - tap.at > kTapMs) el.blur();
+  });
 }
 
 // Dialogs name themselves by their title, so a screen reader reads it when one opens.

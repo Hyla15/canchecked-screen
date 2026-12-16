@@ -6,8 +6,8 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { byText, control, enter, installBrowser, press } from './fake_browser.mjs';
 import { clearDraft, loadDraft, saveDraft } from '../../web/js/store.js';
 import {
-  ask, askText, clear, createSaveBar, debounce, field, fmtBytes, fmtDuration, fmtValue, h, icon, modal, passwordInput, replace,
-  segmented, svg, switchRow, toast,
+  ask, askText, clear, createSaveBar, debounce, field, fmtBytes, fmtDuration, fmtValue, h, icon, keyboardOnlyByTap, modal, passwordInput,
+  replace, segmented, svg, switchRow, toast,
 } from '../../web/js/ui.js';
 
 let browser;
@@ -147,6 +147,54 @@ test('on a touch screen nothing opens the keyboard but a tap on the field', asyn
   } finally {
     delete globalThis.matchMedia;
     behind.remove();
+  }
+});
+
+test('on a touch screen a field loses a focus that did not come from a tap', async () => {
+  const field1 = h('input', { type: 'text' });
+  const field2 = h('input', { type: 'password' });
+  const box = h('input', { type: 'checkbox' });
+  document.body.append(field1, field2, box);
+  const has = (el) => document.activeElement === el;
+  const tap = (el) => {
+    el.fire('pointerdown');
+    el.fire('pointerup');
+    el.focus();
+  };
+  keyboardOnlyByTap(document);
+  field1.focus();
+  assert.ok(has(field1), 'with a mouse nothing changes');
+  field1.blur();
+  globalThis.matchMedia = (query) => ({ matches: query === '(pointer: coarse)' });
+  try {
+    field1.focus();  // what Safari does by itself
+    assert.ok(!has(field1));
+    tap(field1);
+    assert.ok(has(field1));
+    field2.focus();
+    assert.ok(has(field2), 'the arrows above the keyboard');
+    field2.blur();
+    field1.fire('pointerdown');
+    box.fire('pointerdown');
+    field1.focus();
+    assert.ok(!has(field1), 'the last tap was on something else');
+    box.focus();
+    assert.ok(has(box), 'no keyboard');
+    box.blur();
+
+    // Away to another app and back: the cursor is where it was.
+    tap(field1);
+    mock.timers.enable({ apis: ['Date'], now: Date.now() + 5000 });
+    field1.fire('focusout', { relatedTarget: null });
+    field1.fire('focusin', { relatedTarget: null });
+    assert.ok(has(field1));
+    field1.blur();
+    field1.focus();
+    assert.ok(!has(field1), 'that tap is long ago');
+  } finally {
+    mock.timers.reset();
+    delete globalThis.matchMedia;
+    for (const el of [field1, field2, box]) el.remove();
   }
 });
 

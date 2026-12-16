@@ -49,7 +49,8 @@ This file adds what is easy to get wrong.
 - Web page: plain ES modules, no build step, no packages.
   - `web/js/ui.js` has the building blocks: `h`, `svg`, `field`, `switchRow`, `segmented`,
     `modal` / `ask` / `askText`, `focusOn` (never `el.focus()` on a field: it opens a phone's
-    keyboard), `createSaveBar`, `kvRows`, `rowButton`, `toast`, `debounce`.
+    keyboard; do not draw a form again while nothing changed, for the same reason),
+    `createSaveBar`, `kvRows`, `rowButton`, `toast`, `debounce`.
   - A tab is `mount(view, ctx)` in `web/js/pages/`. A large tab is split into card modules,
     `createXCard({ st, changed, ... })` returning `{ el, render }` (see `pages/display.js`).
   - How a CAN ID is written, read and looked up: `dbc/can_id.js`.

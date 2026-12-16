@@ -534,6 +534,16 @@ test('Network: a field you are in is not drawn again, until you save', async () 
   press(ap, 'Save');
   await until(() => control(ap, 'Network name') !== name, 'what was saved');
 
+  // Also without the cursor in it: nothing is drawn again until the settings are different.
+  const now = control(ap, 'Network name');
+  document.activeElement.blur();
+  await later();
+  assert.equal(control(ap, 'Network name'), now);
+  const answer = wifi(listOf('Home'));
+  answer.json.settings.ap.ssid = 'Other name';
+  dash.answers['GET /api/wifi'] = answer;
+  await until(() => control(ap, 'Network name').value === 'Other name');
+
   // The form for another network stays too, while the list beside it goes on.
   const home = card('Home network or hotspot');
   press(home, 'Add a network');

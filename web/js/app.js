@@ -4,7 +4,7 @@ import { api, onLocked } from './api.js';
 import { LiveConnection } from './live.js';
 import { phoneClock } from './model/clock.js';
 import { pageBuildWatcher } from './model/page_build.js';
-import { h, icon, replace, toast } from './ui.js';
+import { h, icon, keyboardOnlyByTap, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
 import * as profilesPage from './pages/profiles.js';
@@ -203,5 +203,6 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
+keyboardOnlyByTap(document);
 live.start();
 show();

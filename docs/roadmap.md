@@ -280,7 +280,9 @@ Decided without the user, the most careful choice each time:
   first all network settings needed the dashboard's own Wi-Fi). Changing the dashboard's own Wi-Fi
   from there takes the page's password once more; who may open the page stays with the own Wi-Fi.
 - **The keyboard of a phone** only opens for a tap on a field (asked 2026-12-16): the page never
-  puts the cursor in one by itself there, and a tap on the text beside a field does nothing.
+  puts the cursor in one by itself there, a tap on the text beside a field does nothing, and when
+  the browser does it (Safari did, in the Dashboard Wi-Fi card while that was drawn again every few
+  seconds) the field loses it again at once.
 - **The dashboard's own Wi-Fi needs no login:** its password is the lock. So no firmware is
   installed over the web page while that is still the default one.
 - **Another website** open on the phone can no longer read or change anything: only the
