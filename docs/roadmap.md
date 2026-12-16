@@ -51,6 +51,11 @@ the power during and after an update (see [simulator.md](simulator.md), bench te
   - No buzzer.
   - Since 2026-12-16 an alert can ask for more: only if one other value is above or below a limit
     too, and only when it lasts (up to a minute). One condition, no and/or.
+  - Since 2026-12-16 an alert of a value that is not on the page shows in a strip at the bottom, with
+    its text and value, as long as it lasts. Chosen by the user over the value large across the whole
+    screen, and over a jump to the page that has it. Two choices per alert, both as the user asked:
+    whether it shows on other pages at all (yes), and whether it stays as long as it lasts (yes) or
+    disappears after a number of seconds.
 - **Sniffer** (CAN tab): every CAN ID with its latest bytes, rate and count; changed bytes
   light up; tap for the signals decoded with the DBC.
 - **Updates from GitHub**, only with internet on the Network tab:

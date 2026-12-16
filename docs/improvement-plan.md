@@ -227,6 +227,14 @@ The most important part for driving, and where the biggest functional gaps are.
 <a id="al1"></a>
 ### AL1 – Say what is wrong, on every page (P1)
 
+**Built 2026-12-16** with step 4, not seen on the board yet. The user chose the strip at the bottom,
+as long as the alert lasts, and asked for two choices per alert: "Show on other pages too"
+(`otherPages`, on by default; off: nothing shows on a page without the value, also no flash) and
+"Show as long as it lasts" (`showMs`, on by default; off: gone after a number of seconds). The strip
+(`AlertStripWidget`) lies above the status line. DEMO is not in it: the user wants nothing over the
+values but an alert, so a layout of your own without a status line still shows invented values without
+a sign of it. Still to do on the board: look at the strip, and `stats` before and after.
+
 - **Wrong:**
   - A `flash` alert for a value that is not on the current page turns the screen red without
     saying which value.
@@ -717,9 +725,9 @@ the repository itself has no licence file, and without one nobody may use it.
 Each package can be done on its own, except where noted. All of them go on one branch.
 
 **Where it stands (2026-12-16):** steps 0 to 3 are built, pushed on the branch `improvement-plan`,
-and on the board. Of step 4, AL2, AL4 and AL5 are built and pushed, not on the board yet. AL1 starts
-with a question to the user: how it shows (see "First ask" there). For whoever goes on, also on
-another computer:
+and on the board. Step 4 is built and pushed, but not on the board yet: first ask the user to flash
+it, then look at the strip of AL1 there and compare `stats`. For whoever goes on, also on another
+computer:
 
 - Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
 - The board is on the home network, with the hotspot on its list too. It asks for the page's password
@@ -779,7 +787,7 @@ another computer:
    of your own, and from one with values chosen by hand.
 4. **Alerts:** AL2, then AL1. AL4 and AL5 with them. **AL2, AL4 and AL5 built 2026-12-16**: both test
    suites pass, the firmware builds, and the editor was looked at in a browser with the mock server.
-   Not on the board yet. AL1 waits for the user's choice of how it shows.
+   AL1 built the same day, after the user's choice. None of it is on the board yet.
 5. **Backup:** NEW1. Before anything that touches storage.
 6. **Safe updates and storage:** FW1, ST1, NEW3.
 7. **Web page:** WEB2 to WEB11, SEC5, SEC6.
