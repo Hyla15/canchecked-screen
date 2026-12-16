@@ -227,13 +227,27 @@ The most important part for driving, and where the biggest functional gaps are.
 <a id="al1"></a>
 ### AL1 – Say what is wrong, on every page (P1)
 
-**Built 2026-12-16** with step 4, not seen on the board yet. The user chose the strip at the bottom,
+**Built 2026-12-16** with step 4, and on the board; the strip itself is still to be seen there by the
+user, with an alert of a value that is not on the page. The user chose the strip at the bottom,
 as long as the alert lasts, and asked for two choices per alert: "Show on other pages too"
 (`otherPages`, on by default; off: nothing shows on a page without the value, also no flash) and
 "Show as long as it lasts" (`showMs`, on by default; off: gone after a number of seconds). The strip
 (`AlertStripWidget`) lies above the status line. DEMO is not in it: the user wants nothing over the
 values but an alert, so a layout of your own without a status line still shows invented values without
-a sign of it. Still to do on the board: look at the strip, and `stats` before and after.
+a sign of it.
+
+`stats` on the board before and after, with no strip showing: page 1 (custom layout, 2 values, a GIF
+with the cat), 40 s per scenario of the simulator. The screen keeps the same pace.
+
+| | Before | After |
+|---|---|---|
+| Updates over 33 ms: `idle`, `sweep`, `alerts` | 23.5, 24.2, 19.5 % | 14.2, 19.2, 22.0 % |
+| Longest update | 48, 48, 90 ms | 42, 45, 94 ms |
+| GIF | 10 frames/s, none skipped | 10 frames/s |
+| Internal RAM free | 105 KB | 102 KB |
+
+The first build had the strip's sprite in internal RAM: 47 KB free instead of 105. It is in PSRAM now.
+Not measured: the pace while the strip shows.
 
 - **Wrong:**
   - A `flash` alert for a value that is not on the current page turns the screen red without
@@ -369,6 +383,8 @@ Decided 2026-12-16: the dashboard is meant for use in other countries too, so th
   (`Backdrop::loadFile`, `src/display/backdrop.cpp:92`). Switching to such a page may freeze the
   numbers for a moment. Measure the gap with `stats`. Above 200 ms: load in pieces. The
   measurements of pull request 12 in `docs/roadmap.md` do not say how long switching takes.
+  **Measured 2026-12-16:** 1.0 s to a page with a GIF (1962 KB in PSRAM), 0.1 s to one with only an
+  animal. So it has to load in pieces.
 
 ## Firmware, storage and Wi-Fi
 
@@ -725,9 +741,8 @@ the repository itself has no licence file, and without one nobody may use it.
 Each package can be done on its own, except where noted. All of them go on one branch.
 
 **Where it stands (2026-12-16):** steps 0 to 3 are built, pushed on the branch `improvement-plan`,
-and on the board. Step 4 is built and pushed, but not on the board yet: first ask the user to flash
-it, then look at the strip of AL1 there and compare `stats`. For whoever goes on, also on another
-computer:
+and on the board. So is step 4; the user still has to see the strip of AL1 there. The next one is
+step 5. For whoever goes on, also on another computer:
 
 - Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
 - The board is on the home network, with the hotspot on its list too. It asks for the page's password
@@ -787,13 +802,14 @@ computer:
    of your own, and from one with values chosen by hand.
 4. **Alerts:** AL2, then AL1. AL4 and AL5 with them. **AL2, AL4 and AL5 built 2026-12-16**: both test
    suites pass, the firmware builds, and the editor was looked at in a browser with the mock server.
-   AL1 built the same day, after the user's choice. None of it is on the board yet.
+   AL1 built the same day, after the user's choice. On the board: the screen keeps its pace, and the
+   new page is served. Still to be seen there by the user: the strip.
 5. **Backup:** NEW1. Before anything that touches storage.
 6. **Safe updates and storage:** FW1, ST1, NEW3.
 7. **Web page:** WEB2 to WEB11, SEC5, SEC6.
 8. **Wi-Fi password per dashboard:** the complete SEC2, with the QR code, and SEC9.
 9. **Screen:** SC1, SC2.
-10. **Before the long test in the car:** NEW4, SEC4, and measure SC4.
+10. **Before the long test in the car:** NEW4, SEC4, and fix SC4 (measured: 1.0 s).
 11. **Peak values:** NEW5. Clearing them goes with the middle button on the Live tab; the knob can do
     the same later.
 12. **Last check on the hotspot**, with the final firmware. Ask the user to turn on the hotspot and
