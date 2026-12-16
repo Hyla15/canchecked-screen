@@ -216,8 +216,8 @@ Chosen 2026-12-16: switch the power off and on five times, then leave it on.
 | ID | Wrong | Where | Fix |
 |---|---|---|---|
 | SEC4 | The release job has write access to the repository while it runs tests and tools from others, and installs the newest PlatformIO, whatever that is. | `.github/workflows/release.yml:14,24,49` | `persist-credentials: false` on the checkout; pin the PlatformIO version, also in `ci.yml`. |
-| SEC5 | A DBC comment made for it freezes the browser tab (*ran*: 2000 spaces take 1.8 s, and it grows with the cube). | `web/js/dbc/parser.js:443` | Match `(.*)$` and use `trim()`. Test with a long line. |
-| SEC6 | A damaged `.profile.json` imports without a message; Advanced then stays on "Loading the profile…" (*ran*). | `web/js/profile/mapping.js:38` | Drop channel entries without `msg` or `signal` in `normalizeMapping`. |
+| SEC5 | **Done 2026-12-17** with step 7. A DBC comment made for it freezes the browser tab (*ran*: 2000 spaces take 1.8 s, and it grows with the cube). | `web/js/dbc/parser.js:443` | Match `(.*)$` and use `trim()`. Test with a long line. |
+| SEC6 | **Done 2026-12-17** with step 7. A damaged `.profile.json` imports without a message; Advanced then stays on "Loading the profile…" (*ran*). | `web/js/profile/mapping.js:38` | Drop channel entries without `msg` or `signal` in `normalizeMapping`. |
 | SEC7 | Nothing stops another site from showing the page inside its own. | `handleStatic` in `src/web` | One header: `Content-Security-Policy: frame-ancestors 'none'`. |
 
 ## Alerts
@@ -599,19 +599,21 @@ saved: open the channel under Advanced, and press "Convert from °F to °C" or c
 
 | ID | Wrong | Where | Fix |
 |---|---|---|---|
-| WEB2 | The card is drawn again for every bit of upload progress. Of a 6.5 s upload, 5.7 s was drawing. | `pages/picture_upload.js:140` | Only change the button's text. |
-| WEB3 | A noisy GIF takes about 1 GB while converting; a phone may close the page. | `model/boot_anim.js:38`, `model/startup_upload.js:199` | Stop encoding once the result is over the limit. Tried on a copy: 510 MB, and faster. |
+| WEB2 | **Done 2026-12-17** with step 7. The card is drawn again for every bit of upload progress. Of a 6.5 s upload, 5.7 s was drawing. | `pages/picture_upload.js:140` | Only change the button's text. |
+| WEB3 | **Done 2026-12-17** with step 7. A noisy GIF takes about 1 GB while converting; a phone may close the page. | `model/boot_anim.js:38`, `model/startup_upload.js:199` | Stop encoding once the result is over the limit. Tried on a copy: 510 MB, and faster. |
 | WEB4 | **Done 2026-12-16** with step 1. Network tab: the keyboard closes within 3 s after tapping a field, because the form is drawn again. | `pages/network.js:43,220` | Set `editing` as soon as a field gets the focus. |
-| WEB5 | Update tab: "What is new" closes by itself within 5 s. | `pages/update.js:136` | Remember that it is open. |
-| WEB6 | After an update that worked, the page can say "Not installed: the download stopped." | `pages/update.js:199` | When the version is the one we asked for, it is installed. |
-| WEB7 | Live tab: after one failed request it stays empty, also when the connection is back. | `pages/live.js:198` | Ask again, with a pause, while there is no catalog. |
-| WEB8 | A change made during "Saving…" is lost. And when reading back fails after a good save, the page says "Not saved". | `pages/display.js:187`, `pages/profile_advanced.js:542` | Lock the form while saving; report the two steps apart. |
-| WEB9 | "New profile" throws away unsaved changes in Advanced without asking. | `pages/profiles.js:152,264` | Call `askToDiscard`, as "New version" does. |
-| WEB10 | A request or WebSocket that stalls halfway hangs for good; the page looks alive but is not. | `api.js:49`, `live.js:112` | Keep the timer until the body is read; also replace a socket that stays in "connecting". |
-| WEB11 | One CAN FD message makes the page refuse the whole DBC. | `dbc/parser.js:224` | Skip that signal with a warning. |
+| WEB5 | **Done 2026-12-17** with step 7. Update tab: "What is new" closes by itself within 5 s. | `pages/update.js:136` | Remember that it is open. |
+| WEB6 | **Done 2026-12-17** with step 7. After an update that worked, the page can say "Not installed: the download stopped." | `pages/update.js:199` | When the version is the one we asked for, it is installed. |
+| WEB7 | **Done 2026-12-17** with step 7. Live tab: after one failed request it stays empty, also when the connection is back. | `pages/live.js:198` | Ask again, with a pause, while there is no catalog. |
+| WEB8 | **Done 2026-12-17** with step 7. A change made during "Saving…" is lost. And when reading back fails after a good save, the page says "Not saved". | `pages/display.js:187`, `pages/profile_advanced.js:542` | Lock the form while saving; report the two steps apart. |
+| WEB9 | **Done 2026-12-17** with step 7. "New profile" throws away unsaved changes in Advanced without asking. | `pages/profiles.js:152,264` | Call `askToDiscard`, as "New version" does. |
+| WEB10 | **Done 2026-12-17** with step 7. A request or WebSocket that stalls halfway hangs for good; the page looks alive but is not. | `api.js:49`, `live.js:112` | Keep the timer until the body is read; also replace a socket that stays in "connecting". |
+| WEB11 | **Done 2026-12-17** with step 7. One CAN FD message makes the page refuse the whole DBC. | `dbc/parser.js:224` | Skip that signal with a warning. |
 | WEB12 | **Done 2026-12-16** with step 3. **One test fails here:** `page_update.test.mjs:266`. It shows a real bug: "The dashboard did not come back. Reconnect…" is replaced by a vaguer message within 5 s. | `pages/update.js:74` | Keep the first message until the dashboard answers. |
 
 ### Small (P3)
+
+All three done 2026-12-17 with step 7.
 
 - WEB13: CAN tab: a mouse click is sometimes lost, because the list is built again 3 times a
   second (`pages/can.js:109`). Keep the rows and change the text.
@@ -852,7 +854,10 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
    file changes nothing. Looked at in a browser with the mock server.
 6. **Safe updates and storage:** FW1, ST1, NEW3. **Built 2026-12-16**, results with each item.
    On the board.
-7. **Web page:** WEB2 to WEB11, SEC5, SEC6.
+7. **Web page:** WEB2 to WEB11, SEC5, SEC6. **Built 2026-12-17**, with WEB13 to WEB15. Every item has
+   a test that fails on the page from before it. Looked at in a browser with the mock server: the CAN
+   list, saving on the Display tab, the Update tab. A DBC with CAN FD messages keeps what fits in 8
+   bytes; the rest is named in the notes. A damaged profile file says how much of it was left out.
 8. **Wi-Fi password per dashboard:** the complete SEC2, with the QR code, and SEC9.
 9. **Screen:** SC1, SC2.
 10. **Before the long test in the car:** NEW4, SEC4, and fix SC4 (measured: 1.0 s).
@@ -871,7 +876,7 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
 The plan is done after step 13. Then the user tests it in the car. **Only after that, and only when
 the user asks:** the knob (NEW2). Do not start on it, and do not add code for it in advance.
 
-SC3, ST2, FW2 and WEB13 to WEB15 have no place of their own: do them with a package that touches the
+SC3, ST2 and FW2 have no place of their own: do them with a package that touches the
 same file.
 
 Still open from the other documents, and only possible with the board, a phone or the car: the

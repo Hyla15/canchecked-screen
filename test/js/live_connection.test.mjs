@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 
 import { FakeWebSocket, installBrowser } from './fake_browser.mjs';
-import { LiveConnection, SILENCE_MS, reconnectDelay } from '../../web/js/live.js';
+import { CONNECT_MS, LiveConnection, SILENCE_MS, reconnectDelay } from '../../web/js/live.js';
 
 let browser;
 let live;
@@ -162,6 +162,16 @@ test('a silent connection is replaced', () => {
   mock.timers.tick(1000);
   assert.equal(made(), 2);
   assert.equal(live.state, 'reconnecting');
+});
+
+test('a connection that stays "connecting" is replaced', () => {
+  mock.timers.tick(CONNECT_MS);
+  assert.equal(made(), 1);
+  mock.timers.tick(1000);
+  assert.equal(made(), 2);
+  ws().drop();
+  mock.timers.tick(499);
+  assert.equal(made(), 2, 'between two attempts there is none to replace');
 });
 
 test('back from the lock screen or online again: at once', () => {

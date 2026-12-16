@@ -93,9 +93,9 @@ export async function mount(view, ctx) {
     return add;
   }
 
-  // What reading the DBC noted, as a list of a result; null without notes.
-  function dbcNotes(warnings) {
-    return warnings.length ? { title: `Notes on the DBC (${warnings.length})`, items: warnings.map((w) => h('li', null, w)) } : null;
+  // What reading the file noted, as a list of a result; null without notes.
+  function fileNotes(warnings) {
+    return warnings.length ? { title: `Notes on the file (${warnings.length})`, items: warnings.map((w) => h('li', null, w)) } : null;
   }
 
   // Asks before an action that drops the changes in Advanced.
@@ -119,7 +119,11 @@ export async function mount(view, ctx) {
     }
   }
 
+  // The same, before the dashboard switches to another profile.
+  const askToSwitch = () => askToDiscard('They belong to the profile that is active now.');
+
   async function newFromDbc() {
+    if (isDirty() && !(await askToSwitch())) return;
     const dbc = await pickDbc();
     if (!dbc) return;
     const { file, bytes, parsed } = dbc;
@@ -135,6 +139,7 @@ export async function mount(view, ctx) {
       progress('Mapping the signals…');
       const { id, auto, mapping, files } = await newProfileFiles({ name, fileName: file.name, bytes, parsed, frames, taken: ids() });
       const res = await storeProfile(id, files, { activate: true, onProgress: progress });
+      advanced.discard();
       let added = [];
       try {
         added = await addToScreen(mapping);
@@ -177,7 +182,7 @@ export async function mount(view, ctx) {
         items: auto.rejected.map((r) => h('li', null, `${channelById(r.channel).label}: ${r.signal} (${r.msgName}): ${r.reason}`)),
       });
     }
-    lists.push(dbcNotes(warnings));
+    lists.push(fileNotes(warnings));
     return {
       title: `"${name}" is active`, kind: auto.found.length && !auto.busMismatch ? 'ok' : 'warn', lines, lists,
       actions: [
@@ -223,7 +228,7 @@ export async function mount(view, ctx) {
         ],
         lists: [
           changes.length ? { items: changes.map((c) => h('li', null, c.text)), open: true } : null,
-          dbcNotes(parsed.warnings),
+          fileNotes(parsed.warnings),
         ],
         actions: [],
       };
@@ -232,6 +237,7 @@ export async function mount(view, ctx) {
   }
 
   async function newWithoutDbc() {
+    if (isDirty() && !(await askToSwitch())) return;
     const name = await askText({
       title: 'Profile without a DBC', label: 'Name', value: uniqueName('My ECU', names()), ok: 'Make the profile',
       hint: 'For an ECU without a DBC file: you add its signals yourself under Advanced. The dashboard switches to this profile.',
@@ -244,6 +250,7 @@ export async function mount(view, ctx) {
       const res = await storeProfile(id, {
         'signals.json': emptySignals(), 'mapping.json': emptyMapping(), 'profile.json': profile,
       }, { activate: true, onProgress: progress });
+      advanced.discard();
       await freshCatalog();
       st.result = {
         title: `"${name}" is active`, kind: 'ok',
@@ -278,7 +285,7 @@ export async function mount(view, ctx) {
           name !== p.name ? `A profile named "${p.name}" was here already, so this one is called "${name}".` : 'The dashboard keeps using the profile it has now.',
           ...((res && res.warnings) || []),
         ],
-        lists: [dbcNotes(data.warnings)],
+        lists: [fileNotes(data.warnings)],
         actions: [{ label: 'Use this profile', primary: true, onclick: () => use({ id, name }) }],
       };
       await refreshList();
@@ -286,7 +293,7 @@ export async function mount(view, ctx) {
   }
 
   async function use(p) {
-    if (isDirty() && !(await askToDiscard('They belong to the profile that is active now.'))) return;
+    if (isDirty() && !(await askToSwitch())) return;
     await run(`Switching to "${p.name}"…`, async () => {
       const res = await activateProfile(p.id);
       advanced.discard();

@@ -33,13 +33,18 @@ export function emptyMapping() {
   return { schema: MAPPING_SCHEMA, channels: {}, overrides: [], manual: [], snapshot: {} };
 }
 
-/** A copy of mapping.json with every list present. */
+/** Whether `o` names a signal (a damaged file may hold anything). */
+const isRef = (o) => !!o && typeof o === 'object' && Number.isInteger(o.msg) && typeof o.signal === 'string' && o.signal !== '';
+const refsOf = (list) => (Array.isArray(list) ? list.filter(isRef) : []);
+
+/** A copy of mapping.json with every list present, without the entries that name no signal
+ * (a channel that is null was switched off). */
 export function normalizeMapping(m) {
   const out = emptyMapping();
   if (!m) return out;
-  out.channels = { ...(m.channels || {}) };
-  out.overrides = (m.overrides || []).map((o) => ({ ...refOf(o), set: { ...(o.set || {}) } }));
-  out.manual = (m.manual || []).map((s) => ({ ...refOf(s), dlc: s.dlc ?? 8, def: { ...s.def } }));
+  out.channels = Object.fromEntries(Object.entries(m.channels || {}).filter(([, c]) => c === null || isRef(c)));
+  out.overrides = refsOf(m.overrides).map((o) => ({ ...refOf(o), set: { ...(o.set || {}) } }));
+  out.manual = refsOf(m.manual).map((s) => ({ ...refOf(s), dlc: s.dlc ?? 8, def: { ...s.def } }));
   out.snapshot = { ...(m.snapshot || {}) };
   return out;
 }

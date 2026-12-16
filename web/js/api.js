@@ -48,10 +48,11 @@ function refused(data, status) {
   return new ApiError((data && data.error) || `The dashboard answered ${status}.`, status, lock);
 }
 
-// fetch(), with an error that says what to check when there is no answer.
-async function reach(path, init) {
+// What `ask` gives (a request, or the rest of its answer), with an error that says what to check
+// when nothing comes.
+async function reach(ask) {
   try {
-    return await fetch(path, init);
+    return await ask();
   } catch (e) {
     throw new ApiError('The dashboard is not reachable. Check the Wi-Fi connection.', 0);
   }
@@ -59,18 +60,33 @@ async function reach(path, init) {
 
 // The answer's JSON, or null when it has none.
 async function jsonOf(res) {
+  const text = await reach(() => res.text());
   try {
-    return await res.json();
+    return JSON.parse(text);
   } catch (e) {
     return null;
+  }
+}
+
+// fetch() and reading its answer with `read(res)`, both within `timeout`: a connection can also
+// stall halfway the answer.
+async function request(path, init, timeout, read) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await reach(() => fetch(path, { ...init, signal: ctrl.signal }));
+    if (!res.ok) throw refused(await jsonOf(res), res.status);
+    return await read(res);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 // The fetch options of an API call. Every request that changes something says
 // application/json, also without a body: the dashboard refuses changes of any other type,
 // the kind another website could send through this browser (docs/web-api.md, Security).
-export function requestInit(method, body, signal) {
-  const init = { method, signal, cache: 'no-store', headers: keyHeader() };
+export function requestInit(method, body) {
+  const init = { method, cache: 'no-store', headers: keyHeader() };
   if (method !== 'GET' && method !== 'HEAD') init.headers['Content-Type'] = 'application/json';
   if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body);
   return init;
@@ -78,18 +94,8 @@ export function requestInit(method, body, signal) {
 
 // Calls the API. Throws ApiError with the dashboard's own message when it answers with an
 // error, or a "not reachable" message when it does not answer at all.
-export async function api(method, path, body, { timeout = 8000 } = {}) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeout);
-  let res;
-  try {
-    res = await reach(path, requestInit(method, body, ctrl.signal));
-  } finally {
-    clearTimeout(timer);
-  }
-  const data = await jsonOf(res);
-  if (!res.ok) throw refused(data, res.status);
-  return data;
+export function api(method, path, body, { timeout = 8000 } = {}) {
+  return request(path, requestInit(method, body), timeout, jsonOf);
 }
 
 // Uploads a file as the raw request body, with progress (0..1). Resolves to the JSON answer.
@@ -114,16 +120,9 @@ export function upload(path, file, onProgress, { method = 'POST' } = {}) {
 }
 
 // Fetches a file as bytes (or text). Throws ApiError like api().
-export async function download(path, { as = 'bytes', timeout = 20000 } = {}) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeout);
-  try {
-    const res = await reach(path, requestInit('GET', undefined, ctrl.signal));
-    if (!res.ok) throw refused(await jsonOf(res), res.status);
-    return as === 'text' ? await res.text() : new Uint8Array(await res.arrayBuffer());
-  } finally {
-    clearTimeout(timer);
-  }
+export function download(path, { as = 'bytes', timeout = 20000 } = {}) {
+  return request(path, requestInit('GET'), timeout, (res) => reach(async () => (
+    as === 'text' ? res.text() : new Uint8Array(await res.arrayBuffer()))));
 }
 
 // Calls `fn` (async) every `ms`, counted from the end of the previous call, until the

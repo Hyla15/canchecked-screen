@@ -109,6 +109,16 @@ test('the notes of a release are shown as text, never as HTML', async () => {
   assert.ok(md.textContent.includes('<b>x</b>'));
 });
 
+test('"What is new" stays open while the page looks again', async () => {
+  await openWith({ state: 'available', latest: { ...RELEASE, notes: 'Text' } });
+  const notes = () => online().querySelector('.notes');
+  assert.equal(notes().open, false);
+  const first = notes();
+  first.open = true;
+  await until(() => notes() && notes() !== first, 'the card to be drawn again');
+  assert.equal(notes().open, true);
+});
+
 test('look for a new version', async () => {
   await openWith({ state: 'idle' });
   dash.answers['POST /api/update/check'] = { status: 409, json: { error: 'Already checking.' } };
@@ -163,6 +173,17 @@ test('install a release: progress, the restart and the new version', async () =>
   await bench.toasted('The dashboard runs 0.9.0 now.');
   await until(() => hasText(result(), 'div', /^Updated from 0\.8\.0 to 0\.9\.0\. It runs normally\./));
   assert.equal(install().hidden, false);
+});
+
+test('the dashboard restarted into the new version between two looks', async () => {
+  await openWith({ state: 'available', latest: RELEASE });
+  press(online(), 'Install 0.9.0');
+  state.online = { internet: true, state: 'downloading', latest: RELEASE };
+  await confirm();
+  await until(() => title(online()) === 'Installing 0.9.0');
+  Object.assign(state, { version: '0.9.0', online: { internet: false, state: 'idle' } });
+  await bench.toasted('The dashboard runs 0.9.0 now.');
+  assert.ok(!bench.toasts.some(([t]) => t.startsWith('Not installed')));
 });
 
 test('a download that fails, and an install that is refused', async () => {

@@ -258,6 +258,33 @@ test('a save that fails keeps the changes; notes of the dashboard are shown', as
   await bench.toasted('Saved. Note: X was left out.');
 });
 
+test('no edits while saving; saved is saved, also when reading it back fails', async () => {
+  await open();
+  control(view, 'Pixel shift').click();
+  let asked = 0;
+  dash.answers['PUT /api/screen'] = () => {
+    asked++;
+    assert.equal(view.inert, true, 'the form is off');
+    dash.answers['GET /api/screen'] = { status: 500 };
+    return null;
+  };
+  press(savebar(), 'Save');
+  await bench.toasted('Saved. The screen shows it now.');
+  assert.equal(asked, 1);
+  assert.equal(view.inert, false);
+  assert.equal(display.isDirty(), false);
+  assert.equal(sessionStorage.getItem('draft.display'), null);
+  assert.equal(control(view, 'Pixel shift').checked, false);
+
+  // Left while it saves: the next tab can be used.
+  delete dash.answers['GET /api/screen'];
+  control(view, 'Pixel shift').click();
+  press(savebar(), 'Save');
+  assert.equal(view.inert, true);
+  bench.leave();
+  assert.equal(view.inert, false);
+});
+
 test('a draft from before a reload comes back', async () => {
   await open();
   control(view, 'Pixel shift').click();
@@ -583,6 +610,24 @@ function choose(root, file) {
 const UPLOAD = 'Upload to the dashboard';
 const converted = (root) => until(() => hasText(root, 'button', UPLOAD) && !byText(root, 'button', UPLOAD).disabled, 'the picture to be converted');
 const startup = () => card('Startup screen');
+
+test('the progress of an upload changes the button, not the card', async () => {
+  await open(['Startup screen']);
+  press(startup(), 'Your own');
+  await until(() => hasText(startup(), 'p', /^No picture on the dashboard yet\./));
+  choose(startup(), gif([1, 2]));
+  await converted(startup());
+  let shown;
+  dash.answers['PUT /api/startup/custom'] = () => {
+    const button = byText(startup(), 'button', /^Uploading/);
+    shown = [button.textContent, startup().querySelector('canvas')];
+    return { status: 500, json: { error: 'Enough.' } };
+  };
+  press(startup(), UPLOAD);
+  const canvas = startup().querySelector('canvas');
+  await until(() => hasText(startup(), 'p', 'Enough.'));
+  assert.deepEqual(shown, ['Uploading… 50 %', canvas]);
+});
 
 test('startup screen: an animal, how long, or none', async () => {
   await open(['Startup screen']);

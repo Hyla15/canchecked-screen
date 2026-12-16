@@ -61,6 +61,7 @@ export async function mount(view, ctx) {
   let timer = null;
   let fast = null;     // stops the polling while the dashboard checks or downloads
   let target = null;   // version being installed
+  let notesOpen = false;  // "What is new", kept when the card is drawn again
   let lost = null;     // the card that says the dashboard did not come back, until it answers
 
   const resultHost = h('div');
@@ -151,7 +152,9 @@ export async function mount(view, ctx) {
         h('strong', null, `Version ${L.version} is available`), L.name ? ` · ${L.name}` : '',
         h('div', { class: 'small' }, `You have ${state.version}. Download ${fmtBytes(L.size)}.`)));
       if (L.notes) {
-        parts.push(h('details', { class: 'notes' }, h('summary', null, 'What is new'), notesView(L.notes)));
+        const notes = h('details', { class: 'notes', open: notesOpen, ontoggle: () => { notesOpen = notes.open; } },
+          h('summary', null, 'What is new'), notesView(L.notes));
+        parts.push(notes);
       }
       if (defaultPassword()) parts.push(passwordFirst());
       else parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
@@ -212,7 +215,7 @@ export async function mount(view, ctx) {
       } else {
         renderOnlineProgress(progress < 1 ? `Downloading… ${done}` : 'Checking and installing…');
       }
-    } else if (o.state === 'installed') {
+    } else if (o.state === 'installed' || s.version === target) {  // it may have restarted already
       progress = 1;
       afterInstall();
     } else {

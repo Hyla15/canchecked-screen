@@ -58,6 +58,7 @@ export async function mount(view, ctx) {
   let last = null;
   const open = new Set();        // ids with their signals shown
   const prev = new Map();        // id -> { bytes, changedAt: [ms per byte] }
+  const rows = new Map();        // id -> its row on the page, kept: only the texts change
 
   const head = h('section', { class: 'card' });
   const list = h('section', { class: 'card' });
@@ -102,13 +103,48 @@ export async function mount(view, ctx) {
     return !!message && message.signals.some((s) => s.name.toLowerCase().includes(filter));
   }
 
-  function bytesView(f, bytes) {
-    const p = prev.get(frameKey(f.id, f.ext));
-    const now = performance.now();
-    return h('span', { class: 'bytes mono' }, Array.from(bytes, (b, i) => h('span', {
-      class: p && now - p.changedAt[i] < CHANGED_MS ? 'byte changed' : 'byte',
-    }, b.toString(16).toUpperCase().padStart(2, '0'))));
+  // The row of one ID. It stays the same element while the list is shown, so a click that falls
+  // in two updates still lands on it.
+  function rowOf(key, f, message) {
+    let row = rows.get(key);
+    if (row) return row;
+    const rate = h('span', { class: 'frate small muted' });
+    const button = h('button', {
+      class: 'frame-row',
+      onclick: () => { if (open.has(key)) open.delete(key); else open.add(key); draw(); },
+    },
+    h('span', { class: 'fid mono' }, idText(f.id, f.ext)),
+    h('span', { class: 'fname' }, message ? message.name : h('span', { class: 'muted' }, 'unknown')),
+    rate);
+    const bytes = h('span', { class: 'bytes mono' });
+    const count = h('span', { class: 'small muted' });
+    const signalsHost = h('div');
+    row = { el: h('div', null, button, h('div', { class: 'frame-data' }, bytes, count), signalsHost), button, rate, bytes, count, signalsHost };
+    rows.set(key, row);
+    return row;
   }
+
+  function updateRow(row, key, f, message) {
+    const bytes = hexToBytes(f.data);
+    const isOpen = open.has(key);
+    const stale = f.age > STALE_MS;
+    const p = prev.get(key);
+    const now = performance.now();
+    row.el.className = `item frame${stale ? ' stale' : ''}`;
+    row.button.setAttribute('aria-expanded', String(isOpen));
+    row.rate.textContent = stale ? `${Math.round(f.age / 1000)} s ago` : `${Number(f.hz).toFixed(f.hz < 10 ? 1 : 0)}/s`;
+    if (row.bytes.childElementCount !== bytes.length) replace(row.bytes, Array.from(bytes, () => h('span')));
+    [...row.bytes.children].forEach((el, i) => {
+      el.className = p && now - p.changedAt[i] < CHANGED_MS ? 'byte changed' : 'byte';
+      el.textContent = bytes[i].toString(16).toUpperCase().padStart(2, '0');
+    });
+    row.count.textContent = `${f.dlc} B · ${f.n}`;
+    replace(row.signalsHost, isOpen ? signalsView(message, bytes, f.dlc) : null);
+  }
+
+  const listHost = h('div', { class: 'list' });
+  const empty = h('p', { class: 'muted' });
+  replace(list, listHost, empty);
 
   function draw() {
     if (!last) return;
@@ -117,23 +153,15 @@ export async function mount(view, ctx) {
       const key = frameKey(f.id, f.ext);
       const message = messages.get(key);
       if (!matches(f, message)) continue;
-      const bytes = hexToBytes(f.data);
-      const isOpen = open.has(key);
-      const stale = f.age > STALE_MS;
-      shown.push(h('div', { class: `item frame${stale ? ' stale' : ''}` },
-        h('button', {
-          class: 'frame-row', 'aria-expanded': String(isOpen),
-          onclick: () => { if (open.has(key)) open.delete(key); else open.add(key); draw(); },
-        },
-        h('span', { class: 'fid mono' }, idText(f.id, f.ext)),
-        h('span', { class: 'fname' }, message ? message.name : h('span', { class: 'muted' }, 'unknown')),
-        h('span', { class: 'frate small muted' }, stale ? `${Math.round(f.age / 1000)} s ago` : `${Number(f.hz).toFixed(f.hz < 10 ? 1 : 0)}/s`)),
-        h('div', { class: 'frame-data' }, bytesView(f, bytes), h('span', { class: 'small muted' }, `${f.dlc} B · ${f.n}`)),
-        isOpen ? signalsView(message, bytes, f.dlc) : null));
+      const row = rowOf(key, f, message);
+      updateRow(row, key, f, message);
+      shown.push(row.el);
     }
-    replace(list,
-      shown.length ? h('div', { class: 'list' }, shown)
-        : h('p', { class: 'muted' }, last.frames.length ? 'No ID matches the filter.' : 'No CAN frames yet. Is the dashboard connected to the car, with the ignition on? The CAN pill at the top shows the bus state.'));
+    const now = [...listHost.children];
+    if (now.length !== shown.length || shown.some((el, i) => el !== now[i])) replace(listHost, shown);
+    listHost.hidden = !shown.length;
+    empty.hidden = !!shown.length;
+    empty.textContent = last.frames.length ? 'No ID matches the filter.' : 'No CAN frames yet. Is the dashboard connected to the car, with the ignition on? The CAN pill at the top shows the bus state.';
     const known = last.frames.filter((f) => messages.has(frameKey(f.id, f.ext))).length;
     summary.textContent = `${last.ids} ID${last.ids === 1 ? '' : 's'} on the bus (${known} in the DBC)`
       + (last.untracked ? ` · ${last.untracked} frames of IDs that did not fit` : '')

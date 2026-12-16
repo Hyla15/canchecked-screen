@@ -11,6 +11,9 @@ export function reconnectDelay(attempt) {
 // shorter: on a weak Wi-Fi, TCP waits seconds before it sends a lost packet again, and a
 // new connection over that link takes longer than waiting for the old one.
 export const SILENCE_MS = 8000;
+// A connection that is not there after this long never comes: a phone that lost the Wi-Fi
+// halfway leaves it "connecting" for minutes.
+export const CONNECT_MS = 15000;
 
 export class LiveConnection {
   // `getKey()`: the live key of the dashboard (GET /api/info), a promise. It goes as the first
@@ -26,7 +29,7 @@ export class LiveConnection {
     this.listeners = new Set();
     this.stateListeners = new Set();
     this.last = null;
-    this.lastAt = 0;
+    this.lastAt = 0;  // the last sign of life of this connection, or when it was begun
     this.timer = null;
     this.watchdog = null;
   }
@@ -83,6 +86,7 @@ export class LiveConnection {
       return;
     }
     this.ws = ws;
+    this.lastAt = Date.now();
     this.setState(this.attempt === 0 && !this.last ? 'connecting' : 'reconnecting');
     ws.onopen = () => {
       this.attempt = 0;
@@ -134,6 +138,6 @@ export class LiveConnection {
   }
 
   checkSilence() {
-    if (this.state === 'open' && Date.now() - this.lastAt > SILENCE_MS) this.reconnectNow();
+    if (this.ws && Date.now() - this.lastAt > (this.state === 'open' ? SILENCE_MS : CONNECT_MS)) this.reconnectNow();
   }
 }

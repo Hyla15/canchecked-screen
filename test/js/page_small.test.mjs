@@ -144,6 +144,22 @@ test('Live: without /api/info there is still a switch; without a catalog a reaso
   assert.ok(hasText(view, 'p', 'No profile.'));
 });
 
+test('Live: the values come after all when the first request failed', async () => {
+  let tries = 0;
+  const get = async () => {
+    if (++tries < 3) throw new Error('Not reachable.');
+    return CATALOG;
+  };
+  await open(livePage, { catalog: { get } });
+  live.say({ v: [3000] });
+  assert.ok(hasText(view, 'p', 'Not reachable.'));
+  await until(() => view.querySelectorAll('.value').length === 3, 'the values');
+  assert.equal(tile(0).querySelector('.num').textContent, '3000');
+  bench.leave();
+  await wait(400);
+  assert.equal(tries, 3, 'not asked again');
+});
+
 test('Live: another profile brings other values; a profile may have none', async () => {
   let values = CATALOG.values;
   let asked = 0;
@@ -211,8 +227,10 @@ test('CAN: changed bytes light up, old frames are dimmed, and a frame can be too
   await until(() => rows().length === 1);
   assert.equal(view.querySelectorAll('.changed').length, 0, 'the first look shows no change');
   assert.equal(byText(view, 'span', '10.0/s').className, 'frate small muted');
+  const [before] = rows();
   frames = [frame('0001', { hz: 49.6 })];
   await until(() => view.querySelector('.changed'));
+  assert.equal(rows()[0], before, 'the same row: a click between two updates lands');
   assert.equal(view.querySelector('.changed').textContent, '01');
   assert.ok(hasText(view, 'span', '50/s'));
 

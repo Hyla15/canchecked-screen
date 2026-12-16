@@ -542,6 +542,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
   async function save() {
     if (st.saving || !dirty()) return;
     st.saving = true;
+    host.inert = true;  // an edit made now would be gone once the profile is read again
     renderSaveBar();
     try {
       const files = { 'mapping.json': st.draft.mapping };
@@ -563,6 +564,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
       toast(`Not saved: ${e.message}`, 'bad', 8000);
     } finally {
       st.saving = false;
+      host.inert = false;
       render();
     }
   }

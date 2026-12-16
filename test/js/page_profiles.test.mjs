@@ -274,7 +274,7 @@ BO_ 100 Extra: 8 ECU
   assert.ok(hasText(result(), 'li', 'CLT ← CLT (Extra, 0x064)'));
   assert.ok(hasText(result(), 'summary', 'Skipped (1)'));
   assert.ok(hasText(result(), 'li', 'TPS: TPS (Extra): a single bit'));
-  assert.ok(hasText(result(), 'summary', /^Notes on the DBC \(1\)$/));
+  assert.ok(hasText(result(), 'summary', /^Notes on the file \(1\)$/));
 });
 
 test('a new version of the DBC keeps the mapping, and says what changed', async () => {
@@ -597,6 +597,32 @@ test('Advanced: edits survive a reload, and are asked about before they go', asy
   const kept = JSON.parse(sessionStorage.getItem('draft.profile-advanced'));
   sessionStorage.setItem('draft.profile-advanced', JSON.stringify({ ...kept, base: 'something else' }));
   await openAdvanced();
+  assert.equal(profiles.isDirty(), false);
+  assert.equal(draft(), undefined);
+});
+
+test('Advanced: a new profile asks about unsaved changes first, and saving takes no edits', async () => {
+  await openAdvanced();
+  press(adv(), '250');
+  for (const way of ['Upload a DBC file', 'Start without a DBC']) {
+    press(card('Add a profile'), way);
+    const q = await bench.dialog();
+    assert.ok(q.textContent.includes('Discard your changes in Advanced?'), way);
+    press(q, 'Cancel');
+    await wait(5);
+    assert.equal(profiles.isDirty(), true);
+  }
+  let inert;
+  dash.answers['POST /api/profiles/commit'] = () => { inert = adv().inert; return null; };
+  await save();
+  assert.equal(inert, true);
+  assert.equal(adv().inert, false);
+
+  press(adv(), '500');
+  press(card('Add a profile'), 'Start without a DBC');
+  press(await bench.dialog(), 'Discard');
+  press(await until(() => document.body.querySelectorAll('.overlay').find((o) => hasText(o, 'button', 'Make the profile'))), 'Make the profile');
+  await until(() => result(), 'the result');
   assert.equal(profiles.isDirty(), false);
   assert.equal(draft(), undefined);
 });

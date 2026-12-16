@@ -6,7 +6,7 @@ import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../dbc/parser.js';
 import { autoMap } from './automap.js';
 import { PROFILE_SCHEMA } from './build.js';
 import { sha256Hex } from './sha256.js';
-import { buildMapping, emptyMapping, normalizeMapping } from './mapping.js';
+import { buildMapping, normalizeMapping } from './mapping.js';
 
 export const EXPORT_FORMAT = 'canchecked-profile';
 export const VALID_ID = /^[a-z0-9_-]{1,32}$/;
@@ -192,7 +192,13 @@ export function readExportDoc(doc) {
     }
     ({ signals, warnings } = readDbc(dbcBytes));
   }
-  return { profile: p, mapping: normalizeMapping(doc.mapping || emptyMapping()), dbcBytes, signals, warnings };
+  const mapping = normalizeMapping(doc.mapping);
+  const entries = (m) => [m?.channels, m?.overrides, m?.manual].reduce((n, list) => n + Object.keys(list || {}).length, 0);
+  const lost = entries(doc.mapping) - entries(mapping);
+  if (lost) {
+    warnings = [...warnings, `The file is damaged: ${lost === 1 ? 'one entry of its mapping names' : `${lost} entries of its mapping name`} no signal and ${lost === 1 ? 'is' : 'are'} left out. Check the channels under Advanced.`];
+  }
+  return { profile: p, mapping, dbcBytes, signals, warnings };
 }
 
 /**

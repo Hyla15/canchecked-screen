@@ -4,11 +4,12 @@
 // The demo switch does not wait for the live messages: it reads /api/info when the page
 // opens, so it is there even when the WebSocket stays silent.
 
-import { api } from '../api.js';
+import { api, repeat } from '../api.js';
 import { busErrorsText } from '../model/bus_errors.js';
 import { fmtValue, h, kvRows, replace, switchRow } from '../ui.js';
 
 const ODD_AFTER_MS = 1000;
+const RETRY_MS = 3000;  // between tries to get the value list
 
 const NAV = [
   { a: 'up', label: '▲', title: 'Up: brighter' },
@@ -205,6 +206,7 @@ export async function mount(view, ctx) {
 
   loadDemo();
   await loadCatalog(false);
+  const stopRetry = repeat(() => (cat ? null : loadCatalog(true)), RETRY_MS);
   const off = live.on((msg) => {
     if (msg.t !== 'live') return;
     if (cat && msg.pg !== cat.pg) {
@@ -213,5 +215,8 @@ export async function mount(view, ctx) {
     }
     render(msg);
   });
-  return () => off();
+  return () => {
+    off();
+    stopRetry();
+  };
 }

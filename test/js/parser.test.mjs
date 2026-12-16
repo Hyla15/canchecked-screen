@@ -170,6 +170,16 @@ test('broken non-signal statements become warnings, broken signals are errors', 
   assert.throws(() => parseDbc(' SG_ S : 0|8@1+ (1,0) [0|0] "" X\n'), /outside a message/);
 });
 
+test('a signal outside 8 bytes (CAN FD) is left out with a warning, the rest is read', () => {
+  const dbc = parseDbc('BO_ 1 Fd: 64 X\n SG_ Near : 0|8@1+ (1,0) [0|0] "" X\n SG_ Far : 256|16@1+ (1,0) [0|0] "" X\n'
+    + ' SG_ Long : 0|128@1+ (1,0) [0|0] "" X\nBO_ 2 B: 8 X\n SG_ S : 56|8@1+ (1,0) [0|0] "" X\nCM_ SG_ 1 Far "gone";\n');
+  assert.deepEqual(dbc.messages.map((m) => m.signals.map((s) => s.name)), [['Near'], ['S']]);
+  assert.deepEqual(dbc.warnings, [
+    'Signal Far at line 3 is left out: it does not fit in 8 bytes (start bit 256, 16 bits). The dashboard does not receive CAN FD.',
+    'Signal Long at line 4 is left out: it does not fit in 8 bytes (start bit 0, 128 bits). The dashboard does not receive CAN FD.',
+  ]);
+});
+
 test('escaped quotes in strings', () => {
   const dbc = parseDbc('BO_ 1 A: 8 X\n SG_ S : 0|8@1+ (1,0) [0|0] "" X\nCM_ SG_ 1 S "say \\"hi\\"";\n');
   assert.equal(dbc.messages[0].signals[0].comment, 'say "hi"');
@@ -180,6 +190,15 @@ test('extractBitDescriptions', () => {
   assert.equal(extractBitDescriptions('just text'), null);
   assert.equal(extractBitDescriptions('0 - only one'), null);
   assert.deepEqual(extractBitDescriptions('bit 3: Lambda\nBit 12 = Knock'), { 3: 'Lambda', 12: 'Knock' });
+  assert.deepEqual(extractBitDescriptions('  0 -  a - b  \r\n1:c\n2 -  \n64 - no bit'), { 0: 'a - b', 1: 'c' });
+});
+
+test('a comment made to keep the browser busy does not', () => {
+  const started = performance.now();
+  for (const line of [`1 -${' '.repeat(50000)}\u2028`, `1 - x${' '.repeat(50000)}\u2028`, `${' '.repeat(50000)}1${' '.repeat(50000)}`, `bit${' '.repeat(50000)}`]) {
+    extractBitDescriptions(`${line}\n${line}`);
+  }
+  assert.ok(performance.now() - started < 500, `${Math.round(performance.now() - started)} ms`);
 });
 
 test('parts that are read over: names, comments of the network and of nodes, environment variables', () => {

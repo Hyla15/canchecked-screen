@@ -40,6 +40,17 @@ test('the tiny file the firmware test reads (test/test_boot_anim)', () => {
   assert.deepEqual(Array.from(a.frame(1)), [BLUE, BLUE, BLUE, BLUE, BLUE, RED]);
 });
 
+test('encoding stops as soon as the file is too large', () => {
+  const frames = [[RED, GREEN], [GREEN, RED]];
+  const anim = { width: 2, height: 1, frameMs: 50, frames };
+  const { length } = encodeAnimation(anim);
+  assert.equal(encodeAnimation(anim, length).length, length, 'just fits');
+  assert.equal(encodeAnimation(anim, length - 1), null, 'one byte too many: the palette counts too');
+  // The second frame is never looked at.
+  const broken = { get length() { throw new Error('read'); } };
+  assert.equal(encodeAnimation({ ...anim, frames: [frames[0], broken] }, 30), null);
+});
+
 test('long runs are split at 255', () => {
   const frame = new Array(600).fill(BLUE);
   const a = decodeAnimation(encodeAnimation({ width: 600, height: 1, frameMs: 10, frames: [frame] }));

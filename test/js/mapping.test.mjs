@@ -92,6 +92,17 @@ test('re-upload: a new unit changes the conversion of an automatic mapping', () 
   assert.match(changes.find((c) => c.channel === 'oil_press').text, /converted from bar/);
 });
 
+test('a damaged mapping: entries that name no signal are left out', () => {
+  const good = { msg: 5, ext: false, signal: 'A' };
+  const m = normalizeMapping({
+    channels: { rpm: good, clt: {}, iat: { msg: 5 }, map: 'text', tps: { signal: 'A' }, afr: null },
+    overrides: [null, { msg: 5, signal: '' }, { ...good, set: { factor: 2 } }], manual: 'none', snapshot: {},
+  });
+  assert.deepEqual(m.channels, { rpm: good, afr: null });
+  assert.deepEqual(m.overrides, [{ ...good, set: { factor: 2 } }]);
+  assert.deepEqual(m.manual, []);
+});
+
 test('corrections: fields, message move and reset', () => {
   const m = autoMapping(me14);
   const ref = { msg: 772, ext: false, signal: 'CLT' };

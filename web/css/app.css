@@ -360,8 +360,8 @@ body.has-savebar { padding-bottom: calc(var(--tabbar) + var(--safe-bottom) + 90p
 /* Profiles */
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
 .grid2 label.field > span { min-height: 1.3em; }
-.orig { font-size: 0.75rem; color: var(--dim); margin-top: 2px; min-height: 28px; }
-.orig button.small { min-height: 28px; padding: 0 6px; font-size: 0.8rem; }
+.orig { font-size: 0.75rem; color: var(--dim); margin-top: 2px; min-height: 40px; }
+.orig button.small { min-height: 40px; padding: 0 6px; font-size: 0.8rem; }
 .switch.small { min-height: 36px; margin-top: 4px; }
 .switch.small input { width: 44px; height: 26px; }
 .switch.small input::after { width: 20px; height: 20px; }

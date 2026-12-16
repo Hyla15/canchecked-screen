@@ -44,6 +44,22 @@ test('api gives up after its time', async () => {
   }
 });
 
+test('an answer that stalls halfway is given up too', async () => {
+  globalThis.fetch = async (path, { signal }) => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode('{"a":'));
+      signal.addEventListener('abort', () => c.error(new Error('aborted')));
+    },
+  }));
+  try {
+    await assert.rejects(api('GET', '/api/slow', undefined, { timeout: 5 }), NOT_REACHABLE);
+    await assert.rejects(download('/api/slow', { timeout: 5 }), NOT_REACHABLE);
+    await assert.rejects(download('/api/slow', { as: 'text', timeout: 5 }), NOT_REACHABLE);
+  } finally {
+    delete globalThis.fetch;
+  }
+});
+
 test('download gives bytes or text, with the same errors as api', async () => {
   dash = await startDashboard({ server: false });
   dash.answers['GET /api/profiles/file'] = { bytes: 'VERSION' };

@@ -182,22 +182,36 @@ export async function mount(view, ctx) {
 
   async function save(activePage) {
     if (st.saving) return;
-    st.saving = true;
+    lock(true);
     renderSaveBar();
     const body = clone(st.draft);
     if (activePage !== undefined) body.activePage = activePage;
     try {
       const res = await api('PUT', '/api/screen', JSON.stringify(body));
-      await takeSaved(true);
+      try {
+        await takeSaved(true);
+      } catch (e) {
+        // It is saved. How the dashboard wrote it comes with the next look (followServer).
+        st.base = body;
+        st.draft = clone(body);
+        st.conflict = null;
+        clearDraft(DRAFT_KEY);
+      }
       const notes = (res.warnings || []).filter(Boolean);
       toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The screen shows it now.', 'ok', notes.length ? 7000 : 3000);
     } catch (e) {
       toast(`Not saved: ${e.message}`, 'bad', 6000);
     } finally {
-      st.saving = false;
+      lock(false);
       renderAll();
       schedulePreview();
     }
+  }
+
+  // No edits while saving: the page takes over what was saved, and they would be gone.
+  function lock(on) {
+    st.saving = on;
+    view.inert = on;
   }
 
   // Takes the saved display.json as the dashboard has it now. `asDraft`: the draft becomes it
@@ -381,16 +395,24 @@ export async function mount(view, ctx) {
     replace(conflictHost, h('div', { class: 'banner banner-warn', style: { margin: '0 0 14px' } },
       'The screen settings were changed somewhere else (another phone or the serial console) while you were editing.',
       h('div', { class: 'row' },
-        h('button', { class: 'small', onclick: async () => {
-          await takeSaved(true);
-          renderAll();
-          schedulePreview();
-        } }, 'Use theirs'),
-        h('button', { class: 'small', onclick: async () => {
-          await takeSaved(false);  // saving now overwrites theirs with yours
-          changed({ values: true, look: true });
-          renderConflict();
-        } }, 'Keep mine'))));
+        h('button', { class: 'small', onclick: () => resolve(true) }, 'Use theirs'),
+        h('button', { class: 'small', onclick: () => resolve(false) }, 'Keep mine'))));
+  }
+
+  async function resolve(useTheirs) {
+    try {
+      await takeSaved(useTheirs);
+    } catch (e) {
+      toast(e.message, 'bad');
+      return;
+    }
+    if (useTheirs) {
+      renderAll();
+      schedulePreview();
+    } else {  // saving now overwrites theirs with yours
+      changed({ values: true, look: true });
+      renderConflict();
+    }
   }
 
   function renderPages() {
@@ -637,6 +659,7 @@ export async function mount(view, ctx) {
     off();
     document.removeEventListener('visibilitychange', onVisible);
     saveBar.remove();
+    view.inert = false;
     dirtyNow = () => false;
   };
 }
