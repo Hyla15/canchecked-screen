@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "canvas_widget.h"
+#include "dashcore/alerts.h"
 #include "dashcore/gauge.h"
 #include "dashcore/gauge_design.h"
 #include "dashcore/value_table.h"
@@ -50,10 +51,11 @@ public:
     // True when it draws a dial: it then wants a reading every frame for the needle.
     bool gauge() const { return gauge_; }
 
-    // Alert colours for the number and what lies behind it (setBackground(); the label and unit
-    // keep theirs), and the text of an active alert, shown instead of the label (nullptr: the
-    // label again). When that changes something, update() draws all of it.
-    void setColors(uint16_t valueColor, uint16_t background);
+    // The colours of the number and what lies behind it, with or without an alert; not filled:
+    // `seeThrough`. The label and the unit keep theirs, unless they would be lost. And the text
+    // of an active alert, shown instead of the label (nullptr: the label again). When that
+    // changes something, update() draws all of it.
+    void setColors(const dash::ValueColors& c, uint16_t seeThrough);
     void setAlertText(const char* text);
 
     // Redraws when the formatted text, its freshness, the bar length or the needle's position
@@ -90,6 +92,10 @@ private:
     void drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& shape);
     void designValueShapes(int16_t position, std::vector<dash::GaugeShape>& out) const;
     uint16_t lookColor(dash::LookRole r) const;
+    // Whether the digits and the label lie on the dial's own face, and not on the background.
+    bool onFace() const { return gauge_ && colors_[dash::LookRole::Face] != dash::kNoColor; }
+    uint16_t readable(uint16_t color) const;
+    bool setAlertBehind(uint32_t color);
     void needleParts(int16_t position, std::vector<Rect>& parts) const;
     Rect bandBox(int16_t from, int16_t to) const;
     GaugeChange gaugeChange(bool everything) const;
@@ -112,6 +118,7 @@ private:
     bool shownFresh_ = false;
     bool drawnFresh_ = false;
     char alertText_[24] = {};
+    uint32_t alertBehind_ = dash::kNoColor;  // dash::ValueColors
     Rect digits_;                 // where the number is in the sprite (Number only)
     bool bar_ = false;
     float barMin_ = 0;
@@ -128,6 +135,7 @@ private:
     std::vector<dash::GaugeZone> zones_;
     dash::GaugeLook look_;
     dash::LookColors colors_;          // 0xRRGGBB per role, kNoColor: none
+    dash::LookColors shownColors_;     // as they can be read now, with an alert's colour behind them
     uint16_t baseValueColor_ = 0xFFFF;  // the number's colour without an alert
     const lgfx::IFont* tickFont_ = nullptr;
     float tickScale_ = 1.0f;

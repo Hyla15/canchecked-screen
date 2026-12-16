@@ -351,6 +351,17 @@ uint32_t textColorOn(uint32_t rgb) {
     return light >= 140 ? 0x000000 : 0xFFFFFF;
 }
 
+bool standsOut(uint32_t rgb, uint32_t behind) {
+    for (int shift : {0, 8, 16}) {
+        if (std::abs(int((rgb >> shift) & 0xFF) - int((behind >> shift) & 0xFF)) >= 64) return true;
+    }
+    return false;
+}
+
+uint32_t readableOn(uint32_t rgb, uint32_t behind) {
+    return standsOut(rgb, behind) ? rgb : textColorOn(behind);
+}
+
 std::vector<ValueSource> ScreenConfig::sources() const {
     std::vector<ValueSource> out;
     auto addKey = [&](const std::string& key) {
@@ -455,6 +466,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                                        " is not complete; the alert works without it");
                 }
                 r.forMs = readMs(a["forMs"], kMaxAlertForMs);
+                r.keepMs = readMs(a["keepMs"], kMaxAlertShowMs);
                 r.showMs = readMs(a["showMs"], kMaxAlertShowMs);
                 r.otherPages = a["otherPages"] | true;
                 v.alerts.push_back(r);
@@ -559,6 +571,7 @@ const char* alertStyleName(AlertStyle s) {
     switch (s) {
         case AlertStyle::Number: return "number";
         case AlertStyle::Background: return "background";
+        case AlertStyle::Screen: return "screen";
         case AlertStyle::Flash: return "flash";
     }
     return "number";
@@ -607,6 +620,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
                     c["limit"] = r.onlyIf.limit;
                 }
                 if (r.forMs > 0) a["forMs"] = r.forMs;
+                if (r.keepMs > 0) a["keepMs"] = r.keepMs;
                 if (r.showMs > 0) a["showMs"] = r.showMs;
                 if (!r.otherPages) a["otherPages"] = false;
             }

@@ -288,12 +288,13 @@ export function slotLabel(name, kind) {
 export const MAX_ALERTS = 4;
 export const MAX_ALERT_TEXT = 20; // bytes, as the firmware
 export const MAX_ALERT_FOR_S = 60;
-export const MAX_ALERT_SHOW_S = 600;
+export const MAX_ALERT_SHOW_S = 600; // also for how long it stays at least
 export const ALERT_SHOW_S = 10; // what "not as long as it lasts" starts with
 const ENGINE_RUNS_RPM = 500; // above this the engine runs: what a condition on the RPM starts with
 export const ALERT_STYLES = [
   { value: 'number', label: 'Number in colour' },
   { value: 'background', label: 'Background in colour' },
+  { value: 'screen', label: 'Whole screen in colour' },
   { value: 'flash', label: 'Whole screen flashes' },
 ];
 
@@ -333,9 +334,14 @@ export function setAlert(cfg, index, rule, field, value) {
     if (!(n >= 0 && n <= MAX_ALERT_FOR_S)) return false;
     if (Math.round(n * 1000)) a.forMs = Math.round(n * 1000);
     else delete a.forMs;
+  } else if (field === 'keepS') {  // how long it stays at least, also when the value is back
+    const n = String(value ?? '').trim() ? typedNumber(value) : 0;
+    if (!(n >= 0 && n * 1000 <= (a.showMs || MAX_ALERT_SHOW_S * 1000))) return false;
+    if (Math.round(n * 1000)) a.keepMs = Math.round(n * 1000);
+    else delete a.keepMs;
   } else if (field === 'showS') {  // how long it shows at most; null: as long as it lasts
     const n = value === null ? 0 : typedNumber(value);
-    if (value !== null && !(n >= 1 && n <= MAX_ALERT_SHOW_S)) return false;
+    if (value !== null && !(n >= 1 && n <= MAX_ALERT_SHOW_S && n * 1000 >= (a.keepMs || 0))) return false;
     if (n) a.showMs = Math.round(n * 1000);
     else delete a.showMs;
   } else if (field === 'otherPages') {  // also while a page without this value is up
@@ -411,6 +417,7 @@ export function alertSummary(alerts, labelOf = (key) => key) {
     if (a.if) text += ` if ${labelOf(a.if.key)} ${limit(a.if)}`;
     if (a.forMs) text += ` for ${a.forMs / 1000} s`;
     const shows = [];
+    if (a.keepMs) shows.push(`at least ${a.keepMs / 1000} s`);
     if (a.showMs) shows.push(`at most ${a.showMs / 1000} s`);
     if (a.otherPages === false) shows.push('only on its own page');
     return shows.length ? `${text} (${shows.join(', ')})` : text;

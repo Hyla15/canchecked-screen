@@ -1,8 +1,10 @@
 #include "value_widget.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 #include "dashcore/layout.h"
 
@@ -33,6 +35,7 @@ void ValueWidget::setup(DisplayDriver* display, Rect area, const char* label, co
     shownNeedle_ = -1;
     drawnNeedle_ = -1;
     drawnText_[0] = '\0';
+    alertBehind_ = dash::kNoColor;
 }
 
 void ValueWidget::setBar(bool enabled, float min, float max) {
@@ -61,12 +64,40 @@ int16_t ValueWidget::barPixels(const dash::ValueReading& reading) const {
     return int16_t(frac * barWidth());
 }
 
-void ValueWidget::setColors(uint16_t valueColor, uint16_t background) {
-    if (valueColor == style_.valueColor && background == background_) return;
+void ValueWidget::setColors(const dash::ValueColors& c, uint16_t seeThrough) {
+    const uint16_t valueColor = dash::toRgb565(c.number);
+    const uint16_t background = c.filled ? dash::toRgb565(c.fill) : seeThrough;
+    const bool texts = c.alertBehind != alertBehind_ && setAlertBehind(c.alertBehind);
+    if (valueColor == style_.valueColor && background == background_ && !texts) return;
     style_.valueColor = valueColor;
     setBackground(background);
     drawnOnce_ = false;
     dialOk_ = false;  // the dial's background (and an alert text's colour) changed
+}
+
+// True when the label, the unit or the dial gets other colours with it: usually they stay as they
+// are, and a flashing screen must not make every widget draw itself again.
+bool ValueWidget::setAlertBehind(uint32_t color) {
+    const auto texts = [this] {
+        return std::array<uint16_t, 3>{readable(style_.labelColor), readable(style_.unitColor), readable(style_.staleColor)};
+    };
+    const auto before = texts();
+    const dash::LookColors dialBefore = shownColors_;
+    alertBehind_ = color;
+    shownColors_ = colors_;
+    if (gauge_ && !onFace() && color != dash::kNoColor) {
+        for (uint32_t& role : shownColors_.c) {
+            if (role != dash::kNoColor) role = dash::readableOn(role, color);
+        }
+    }
+    return texts() != before || !std::equal(std::begin(shownColors_.c), std::end(shownColors_.c), std::begin(dialBefore.c));
+}
+
+// `color` as it can be read with an alert's colour behind it. What lies on a dial's own face
+// needs no help.
+uint16_t ValueWidget::readable(uint16_t color) const {
+    if (alertBehind_ == dash::kNoColor || onFace()) return color;
+    return dash::toRgb565(dash::readableOn(dash::toRgb888(color), alertBehind_));
 }
 
 void ValueWidget::setAlertText(const char* text) {
@@ -183,7 +214,7 @@ void ValueWidget::drawNumber() {
         const int32_t tw = s.textWidth(label);
         const float room = w * 0.92f;
         if (tw > room) s.setTextSize(labelScale_ * room / float(tw));  // a long alert text: smaller rather than cut off
-        s.setTextColor(alertText ? style_.valueColor : style_.labelColor);
+        s.setTextColor(alertText ? style_.valueColor : readable(style_.labelColor));
         s.setTextDatum(lgfx::textdatum_t::middle_center);
         s.drawString(label, w / 2, labelH / 2);
         drawn(Rect{0, 0, w, area_.h});
@@ -195,8 +226,8 @@ void ValueWidget::drawNumber() {
             s.fillRect(number.x, number.y, number.w, number.h, background_);
         }
         s.setClipRect(number.x, number.y, number.w, number.h);
-        drawDigits(place, shownFresh_ ? style_.valueColor : style_.staleColor,
-                   shownFresh_ ? style_.unitColor : style_.staleColor);
+        drawDigits(place, shownFresh_ ? style_.valueColor : readable(style_.staleColor),
+                   readable(shownFresh_ ? style_.unitColor : style_.staleColor));
         s.clearClipRect();
         drawn(number);
         digits_ = place;

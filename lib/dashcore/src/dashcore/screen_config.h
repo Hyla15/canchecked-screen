@@ -25,6 +25,7 @@ constexpr int kScreenSchema = 1;
 enum class AlertStyle : uint8_t {
     Number,      // the value's number in the alert colour
     Background,  // the value's background in the alert colour
+    Screen,      // the whole screen background in the alert colour
     Flash,       // the whole screen background flashes in the alert colour
 };
 
@@ -58,13 +59,14 @@ struct AlertRule {
     std::string text;           // optional: shown instead of the label while active
     AlertCondition onlyIf;      // optional: only while this is true as well
     uint32_t forMs = 0;         // how long all of it must last first
+    uint32_t keepMs = 0;        // how long it stays at least, also when the value is back
     uint32_t showMs = 0;        // how long it shows at most; 0: until it is over
     bool otherPages = true;     // shows while a page without this value is up too
 
     bool operator==(const AlertRule& o) const {
         return when == o.when && limit == o.limit && style == o.style && color == o.color &&
                bit == o.bit && text == o.text && onlyIf == o.onlyIf && forMs == o.forMs &&
-               showMs == o.showMs && otherPages == o.otherPages;
+               keepMs == o.keepMs && showMs == o.showMs && otherPages == o.otherPages;
     }
     bool operator!=(const AlertRule& o) const { return !(*this == o); }
 };
@@ -72,7 +74,7 @@ struct AlertRule {
 constexpr size_t kMaxAlertsPerValue = 4;
 constexpr size_t kMaxAlertText = 20;  // bytes (UTF-8)
 constexpr uint32_t kMaxAlertForMs = 60000;
-constexpr uint32_t kMaxAlertShowMs = 600000;
+constexpr uint32_t kMaxAlertShowMs = 600000;  // also for keepMs
 
 // One value the user wants available on screen, with optional display overrides.
 struct ScreenValue {
@@ -151,8 +153,18 @@ inline uint16_t toRgb565(uint32_t rgb) {
     return uint16_t(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
 }
 
+// And back, so that toRgb565() gives the same colour again.
+inline uint32_t toRgb888(uint16_t c) {
+    const uint32_t r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+    return (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+}
+
 // Black or white: what can be read best on `rgb`.
 uint32_t textColorOn(uint32_t rgb);
+// Whether `rgb` can be told from `behind` at a glance.
+bool standsOut(uint32_t rgb, uint32_t behind);
+// `rgb`, or black or white where it would be lost.
+uint32_t readableOn(uint32_t rgb, uint32_t behind);
 
 // How often the values redraw, 0 (calm) .. 10 (as fast as the screen updates).
 constexpr uint8_t kRefreshMax = 10;

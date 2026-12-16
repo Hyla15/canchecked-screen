@@ -45,12 +45,14 @@ the dashboard's own Wi-Fi) and choose a password; each device then logs in once.
 | **Network** | Optional: up to three home networks and phone hotspots, for updates from the internet, and whether the page opens there too. Settings of the dashboard's own Wi-Fi. |
 | **Update** | With internet: the dashboard finds new releases on GitHub by itself and installs one after two confirmations. Without: install `firmware.bin` from the phone. Both are checked first; a new firmware that does not start properly is rolled back by itself. |
 
-An alert of a value that is not on the page shows in a strip at the bottom of the screen, with the
-value. Each alert has two choices of its own: whether it shows on pages without its value (yes), and
-whether it stays as long as it lasts (yes) or disappears after a number of seconds.
+An alert colours the number, its background or the whole screen, or lets the screen flash. One of a
+value that is not on the page shows in a strip at the bottom of the screen, with the value. Each
+alert has its own choices: how long the value must be wrong before it comes on, how long it then
+stays at least, whether it shows on pages without its value (yes), and whether it stays as long as it
+lasts (yes) or disappears after a number of seconds.
 
-A click on the knob (or the middle button on the Live tab) stops a flashing alert; the value (or the
-strip) keeps its alert colour until the alert is over.
+A click on the knob (or the middle button on the Live tab) gives the screen its own background back;
+the value (or the strip) keeps its alert colour until the alert is over.
 
 **Refresh speed** applies to the small values:
 - 0 shows a new number every 2 s;

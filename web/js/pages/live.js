@@ -13,7 +13,7 @@ const ODD_AFTER_MS = 1000;
 const NAV = [
   { a: 'up', label: '▲', title: 'Up: brighter' },
   { a: 'left', label: '◀', title: 'Left: previous page' },
-  { a: 'click', label: '●', title: 'Click: stop a flashing alert' },
+  { a: 'click', label: '●', title: 'Click: take an alert off the whole screen' },
   { a: 'right', label: '▶', title: 'Right: next page' },
   { a: 'down', label: '▼', title: 'Down: dimmer' },
 ];
@@ -46,7 +46,7 @@ export async function mount(view, ctx) {
     h('div', { style: { height: '14px' } }),
     h('details', { class: 'card' },
       h('summary', null, 'Remote control'),
-      h('p', { class: 'small muted' }, 'These buttons do what the knob will do: left and right change the page, up and down change the brightness, the middle stops a flashing alert.'),
+      h('p', { class: 'small muted' }, 'These buttons do what the knob will do: left and right change the page, up and down change the brightness, the middle takes an alert that flashes or colours the whole screen off it.'),
       h('div', { class: 'remote' }, NAV.map((n) => h('button', {
         class: n.a, title: n.title, 'aria-label': n.title, onclick: () => nav(n.a),
       }, n.label)))),

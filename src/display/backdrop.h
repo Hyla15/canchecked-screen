@@ -52,9 +52,9 @@ public:
 
     // Whether it ever changes (a GIF with frames, an animal).
     bool animated() const { return gifFrames() || critter_.active(); }
-    // The colour around the picture (darkened like it), or of the whole page without one.
-    uint16_t color() const { return color_; }
-    // The colour it has on average.
+    // Whether it is a picture or GIF, and not one colour (with an animal).
+    bool hasPicture() const { return picture_.px != nullptr; }
+    // The colour it has on average; without a picture that of the whole page.
     uint16_t averageColor() const;
     // Bytes of PSRAM it holds now.
     size_t memoryBytes() const;

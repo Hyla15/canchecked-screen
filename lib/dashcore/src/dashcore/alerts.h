@@ -22,8 +22,37 @@ struct AlertState {
     uint32_t color = 0;          // 0xRRGGBB
     const char* text = nullptr;  // the rule's text, or nullptr; valid until configure()
     int bit = -1;                // of a bit mask, whose number says nothing; -1: not about a bit
-    bool acknowledged = false;   // one of its flashes was acknowledged (shown as background)
+    bool acknowledged = false;   // it was taken off the whole screen (shown as background)
 };
+
+// What lies behind the values now.
+struct Behind {
+    uint32_t color = 0;     // 0xRRGGBB; of a picture: on average
+    bool plain = true;      // false: a picture, on which a block of any colour can be seen
+    bool covered = false;   // an alert's colour over the whole screen instead of the page's background
+    bool flashing = false;  // covered by a flash, for a moment
+};
+
+// The colours of a value (0xRRGGBB).
+struct ValueColors {
+    uint32_t number = 0;
+    bool filled = false;  // a block of the colour `fill` behind it; false: what is there shows
+    uint32_t fill = 0;
+    uint32_t alertBehind = kNoColor;  // an alert's colour behind the label and the unit as well
+};
+
+// An alert that cannot be seen is none. So where its colour is about the same as what lies behind
+// it (black on black), black or white takes the place of one of the two:
+
+// The alert colour `alert` over the whole screen, instead of `page`.
+Behind coveredBy(uint32_t alert, const Behind& page, bool flashing);
+
+// The colours of a value with the alert `a` (or none), whose number is `base` otherwise.
+// `face`: what the dial of a gauge has behind the number itself (kNoColor: nothing).
+ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind, uint32_t face = kNoColor);
+
+// The strip for a value that is not on the page: its fill, and the text in it (`number`).
+ValueColors stripColors(uint32_t alert, const Behind& behind);
 
 // Checks the alert rules of the screen values (display.json "values[].alerts"). Values
 // that are missing or stale never alert, and neither does a rule whose condition looks at
@@ -46,17 +75,18 @@ public:
     // The alert of screen value `index`.
     AlertState state(size_t index) const;
 
-    // The flash of the most important value (list order) with an active flash rule that
-    // was not acknowledged.
-    bool flash(uint32_t& color) const;
+    // The colour over the whole screen of the most important value (list order) that has it: one
+    // that flashes, and one that stays (AlertStyle::Screen). Not when it was acknowledged.
+    bool flash(uint32_t& color) const { return firstWith(AlertStyle::Flash, color); }
+    bool wholeScreen(uint32_t& color) const { return firstWith(AlertStyle::Screen, color); }
 
     // The value whose alert needs a place of its own, as the page does not have it: the most
     // severe style first, then the order of the list. -1: none.
     int offPage() const;
 
-    // Stops the flashing of the alerts that are active now (knob click, web page). They
-    // stay visible as a coloured background until they end; a new alert flashes again.
-    // Returns the number of alerts acknowledged.
+    // Takes the alerts that are active now off the whole screen (knob click, web page): no more
+    // flashing. They stay visible as a coloured background until they end; a new alert
+    // flashes again. Returns the number of alerts acknowledged.
     size_t acknowledge();
 
 private:
@@ -67,6 +97,7 @@ private:
         uint32_t trueSinceMs = 0;
         uint32_t lastTrueMs = 0;  // while active
         bool active = false;
+        uint32_t activeSinceMs = 0;
         bool acked = false;
         bool seen = false;        // it has shown since it became active, from seenSinceMs on
         uint32_t seenSinceMs = 0;
@@ -80,6 +111,8 @@ private:
         bool hasRoomFor(const Rule& r) const { return onPage || r.rule.otherPages; }
         bool shows(const Rule& r) const { return r.active && !r.timeUp && hasRoomFor(r); }
     };
+    bool firstWith(AlertStyle style, uint32_t& color) const;
+
     std::vector<Watched> values_;  // as display.json "values"
 };
 

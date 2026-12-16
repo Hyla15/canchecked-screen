@@ -36,12 +36,6 @@ void spot(lgfx::LGFX_Sprite& s, int32_t cx, int32_t cy, float r, uint16_t c) {
 
 uint16_t to565(uint32_t rgb) { return dash::toRgb565(rgb); }
 
-// RGB565 to 0xRRGGBB, so that to565() gives the same colour back.
-uint32_t to888(uint16_t c) {
-    const uint32_t r = c >> 11, g = (c >> 5) & 0x3F, b = c & 0x1F;
-    return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
-}
-
 float needleK(dash::GaugeThickness t) {
     return t == dash::GaugeThickness::Thin ? 0.6f : (t == dash::GaugeThickness::Thick ? 1.6f : 1.0f);
 }
@@ -71,7 +65,7 @@ void ValueWidget::setGauge(dash::WidgetStyle style, const dash::GaugeScale& scal
     scale_ = scale;
     zones_ = zones;
     look_ = look;
-    colors_ = colors;
+    colors_ = shownColors_ = colors;
     gauge_ = false;
     if (dash::hasDial(style)) {
         geo_ = dash::gaugeGeometry(area_.w, area_.h, style, look.design, look.arc);
@@ -105,7 +99,7 @@ void ValueWidget::setGauge(dash::WidgetStyle style, const dash::GaugeScale& scal
 }
 
 uint16_t ValueWidget::lookColor(LookRole r) const {
-    const uint32_t c = colors_[r];
+    const uint32_t c = shownColors_[r];
     return c == dash::kNoColor ? background_ : to565(c);
 }
 
@@ -230,7 +224,7 @@ void ValueWidget::drawDial(lgfx::LGFX_Sprite& s) {
 // The static part of Sport, Ring, Segments and Vintage.
 void ValueWidget::drawDesignDial(lgfx::LGFX_Sprite& s) {
     std::vector<dash::GaugeShape> shapes;
-    dash::dialShapes(geo_, look_, colors_, scale_, zones_, shapes);
+    dash::dialShapes(geo_, look_, shownColors_, scale_, zones_, shapes);
     for (const dash::GaugeShape& shape : shapes) drawShape(s, shape);
     drawLabel(s);
 }
@@ -318,17 +312,17 @@ void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& sh) {
 
 void ValueWidget::designValueShapes(int16_t position, std::vector<dash::GaugeShape>& out) const {
     dash::ValueShapeColors vc;
-    if (style_.valueColor != baseValueColor_) vc.alert = to888(style_.valueColor);
-    vc.stale = to888(style_.staleColor);
-    vc.background = to888(background_);
-    dash::valueShapes(geo_, look_, colors_, zones_, position >= 0, needleFraction(position), vc, out);
+    if (style_.valueColor != baseValueColor_) vc.alert = dash::toRgb888(style_.valueColor);
+    vc.stale = dash::toRgb888(readable(style_.staleColor));
+    vc.background = dash::toRgb888(background_);
+    dash::valueShapes(geo_, look_, shownColors_, zones_, position >= 0, needleFraction(position), vc, out);
 }
 
 // The digits in the dial (style Both).
 void ValueWidget::drawGaugeDigits() {
     const bool alert = style_.valueColor != baseValueColor_;
-    drawDigits(placeDigits(geo_.number), !shownFresh_ ? style_.staleColor : (alert ? style_.valueColor : lookColor(LookRole::Digits)),
-               shownFresh_ ? lookColor(LookRole::Unit) : style_.staleColor);
+    drawDigits(placeDigits(geo_.number), !shownFresh_ ? readable(style_.staleColor) : (alert ? style_.valueColor : lookColor(LookRole::Digits)),
+               shownFresh_ ? lookColor(LookRole::Unit) : readable(style_.staleColor));
 }
 
 // The needle and its hub (or the band, or the blocks). Without a fresh value the needle rests at
@@ -343,7 +337,7 @@ void ValueWidget::drawNeedle() {
     }
     const bool fresh = shownNeedle_ >= 0;
     const bool alert = style_.valueColor != baseValueColor_;
-    const uint16_t color = !fresh ? style_.staleColor : (alert ? style_.valueColor : lookColor(LookRole::Needle));
+    const uint16_t color = !fresh ? readable(style_.staleColor) : (alert ? style_.valueColor : lookColor(LookRole::Needle));
     const float r = geo_.r;
     const float a = dash::gaugeAngle(geo_, needleFraction(shownNeedle_));
     float tx, ty, bx, by;

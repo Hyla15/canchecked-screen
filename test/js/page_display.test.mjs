@@ -446,7 +446,7 @@ test('an alert only if another value is there too, and only when it lasts', asyn
   enter(control(list(), 'Limit of the condition'), '');
   assert.equal(control(list(), 'Limit of the condition').style.outline, '2px solid var(--danger)');
   enter(control(list(), 'Limit of the condition'), '1500');
-  enter(control(list(), 'Seconds it must last'), '2');
+  enter(control(list(), 'Seconds it must last before it comes on'), '2');
   const { alerts } = (await save()).values.find((v) => v.key === 'oil_press');
   assert.deepEqual(alerts, [{
     when: 'below', limit: 100, style: 'number', color: '#FF0000', if: { key: 'rpm', when: 'above', limit: 1500 }, forMs: 2000,
@@ -488,6 +488,13 @@ test('an alert for a time, and only on the pages with its value', async () => {
   all('Show as long as it lasts')[1].click();
   all('Show on other pages too')[1].click();
   assert.deepEqual(alerts(), [plain, plain]);
+
+  // It stays a minute at least, over the whole screen; "at most" then starts with that.
+  enter(control(list(), 'Seconds it stays at least'), '60');
+  enter(control(list(), 'How it shows'), 'screen');
+  all('Show as long as it lasts')[0].click();
+  assert.deepEqual(alerts()[0], { ...plain, style: 'screen', keepMs: 60000, showMs: 60000 });
+  assert.equal((await save()).values.find((v) => v.key === 'clt').alerts[0].style, 'screen');
 });
 
 test('alerts on a bit mask use the names of the DBC', async () => {

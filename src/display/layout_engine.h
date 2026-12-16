@@ -40,9 +40,12 @@
 // display.json "gaugeLook"): its needle follows the raw reading every frame, its digits the
 // averaged one, and the value's above/below alert limits colour its scale.
 //
+// An alert can colour the whole screen, flashing or for as long as it is on: that colour takes
+// the place of the page's background.
+//
 // A page's "background" may be a picture, a GIF or an animal (Backdrop). It moves under the
-// widgets, which are not drawn again for it. A flash stops the animation; so does driving, when
-// display.json "stillWhileDriving" asks for it.
+// widgets, which are not drawn again for it. Such an alert stops the animation; so does driving,
+// when display.json "stillWhileDriving" asks for it.
 class LayoutEngine {
 public:
     static constexpr uint32_t kPeriodMs = 33;  // update() is called this often
@@ -52,7 +55,7 @@ public:
 
     // Builds everything again on the next update (after a rotation change).
     void invalidate() { built_ = false; }
-    // Knob click: stops the flashing of the active alerts. Returns how many.
+    // Knob click: takes the active alerts off the whole screen. Returns how many.
     size_t acknowledgeAlerts() { return alerts_.acknowledge(); }
 
 private:
@@ -62,6 +65,7 @@ private:
         size_t slot = 0;
         int screenValue = -1;     // index in display.json "values" (alert rules), -1: none
         uint16_t baseValue = 0;   // number colour without an alert
+        uint32_t face = dash::kNoColor;  // what its dial has behind the number
         std::string label;
         std::string unit;
         std::string sample;
@@ -74,12 +78,13 @@ private:
                  float barMax, dash::WidgetStyle drawAs, const dash::GaugeLook* look = nullptr);
     void addShiftLights(int16_t dx, int16_t dy);
     bool needsRebuild(uint32_t nowMs);
-    void updateValues(uint32_t nowMs, uint16_t behind, bool flashing);
-    void updateStatus(uint32_t nowMs);
-    void updateClock(uint16_t behind);
-    void updateAlertStrip(uint32_t nowMs);
+    dash::Behind showAlertColor(uint32_t nowMs, bool& animationWaits);
+    void updateValues(uint32_t nowMs, const dash::Behind& behind);
+    void updateStatus(uint32_t nowMs, const dash::Behind& behind);
+    void updateClock(const dash::Behind& behind);
+    void updateAlertStrip(uint32_t nowMs, const dash::Behind& behind);
     void updateShiftLights(uint32_t nowMs);
-    void updateBackground(uint32_t nowMs, bool flash);
+    void updateBackground(uint32_t nowMs, bool waits);
 
     DisplayDriver* display_ = nullptr;
     std::shared_ptr<const app::Runtime> rt_;
@@ -87,6 +92,7 @@ private:
     bool built_ = false;
     dash::Compositor compositor_;
     Backdrop backdrop_;
+    dash::Behind page_;            // the backdrop, as the alerts see it
     uint16_t seeThrough_ = 0;      // what the widgets are filled with where the background shows
     std::vector<std::unique_ptr<Item>> items_;
     StatusWidget status_;

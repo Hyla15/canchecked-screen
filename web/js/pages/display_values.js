@@ -178,8 +178,8 @@ export function createValuesCard({ st, changed }) {
       replace(box,
         h('h3', null, 'Alerts'),
         list.length ? null : h('p', { class: 'small muted' }, hasNames && !tooWide
-          ? 'Colour the number, colour the background, or flash the whole screen when one of these bits is on, or when the value is too high or too low.'
-          : 'Colour the number, colour the background, or flash the whole screen when this value is too high or too low.'),
+          ? 'Colour the number, its background or the whole screen, or let the screen flash, when one of these bits is on, or when the value is too high or too low.'
+          : 'Colour the number, its background or the whole screen, or let the screen flash, when this value is too high or too low.'),
         list.map((a, j) => {
           const when = h('select', {
             'aria-label': 'When',
@@ -226,13 +226,16 @@ export function createValuesCard({ st, changed }) {
               : h('div', { class: 'row' }, when, limit, unit ? h('span', { class: 'muted' }, unit) : null),
             a.when === 'bit' && tooWide ? h('p', { class: 'small warn-text' }, `This value has more than ${MAX_ALERT_BITS} bits, and the dashboard cannot tell the bits apart then: this alert can come on for another bit. Use Above or Below, or remove it.`) : null,
             conditionRows(a, j),
-            h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'For at least'),
-              numberField((a.forMs || 0) / 1000, 'Seconds it must last', (text) => setAlert(d, i, j, 'forS', text), { min: 0, max: MAX_ALERT_FOR_S }),
+            h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Comes on after'),
+              numberField((a.forMs || 0) / 1000, 'Seconds it must last before it comes on', (text) => setAlert(d, i, j, 'forS', text), { min: 0, max: MAX_ALERT_FOR_S }),
+              h('span', { class: 'muted' }, 's')),
+            h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Then stays at least'),
+              numberField((a.keepMs || 0) / 1000, 'Seconds it stays at least', (text) => setAlert(d, i, j, 'keepS', text), { min: 0, max: MAX_ALERT_SHOW_S }),
               h('span', { class: 'muted' }, 's')),
             h('div', { class: 'row' }, style),
             h('div', { class: 'row' }, textInput),
             switchRow('Show as long as it lasts', !a.showMs, (on) => {
-              setAlert(d, i, j, 'showS', on ? null : ALERT_SHOW_S);
+              setAlert(d, i, j, 'showS', on ? null : Math.max(ALERT_SHOW_S, (a.keepMs || 0) / 1000));
               edited();
               draw();
             }),
@@ -245,7 +248,7 @@ export function createValuesCard({ st, changed }) {
               h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
         }),
         list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
-        list.length ? h('p', { class: 'small muted' }, 'An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). When several alerts are on, the strongest wins: flash, then background, then number. A click on the knob (or the middle button on the Live tab) stops the flashing until the alert is over. The text replaces the label while the alert is on.') : null,
+        list.length ? h('p', { class: 'small muted' }, '"Comes on after" waits until the value has been too high or too low for that long; 0 is at once. "Then stays at least" keeps the alert on that long, also when the value is back sooner; without it an alert stays for one second, so it does not flicker. Missing data never alerts. A colour that cannot be seen on what is behind it, such as black on black, gets a black or white block with it. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). When several alerts are on, the strongest wins: flash, then the whole screen, then background, then number. A click on the knob (or the middle button on the Live tab) gives the screen its own background back until the alert is over. The text replaces the label while the alert is on.') : null,
         v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
     };
     draw();

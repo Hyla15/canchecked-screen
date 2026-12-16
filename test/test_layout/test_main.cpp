@@ -1097,6 +1097,140 @@ void test_alert_that_shows_for_a_time() {
     TEST_ASSERT_FALSE(flashes(70100, 110));
 }
 
+// "Once it is on, keep it on for a minute", also when the value is back sooner.
+void test_alert_that_stays_for_a_time() {
+    std::vector<ScreenValue> values(1);
+    values[0].key = "rpm";
+    values[0].alerts = {rule(AlertWhen::Above, 900, AlertStyle::Number, 0x000000)};
+    values[0].alerts[0].keepMs = 60000;
+    AlertBench bench({Channel::Rpm});
+    bench.ev.configure(values, bench.catalog);
+    bench.at(0, 899, 0);
+    TEST_ASSERT_FALSE(bench.active());
+    bench.at(0, 950, 1000);  // at once
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 800, 5000);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 950, 30000);  // again: the minute does not start again
+    bench.at(0, 800, 60999);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 800, 61000);
+    TEST_ASSERT_FALSE(bench.active());
+
+    bench.at(0, 950, 70000);  // longer than a minute: as long as it lasts, and the usual second
+    bench.at(0, 950, 140000);
+    bench.at(0, 800, 140000 + kAlertHoldMs - 1);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 800, 140000 + kAlertHoldMs);
+    TEST_ASSERT_FALSE(bench.active());
+
+    bench.at(0, 950, 150000);  // without data it ends, as any alert
+    bench.table.clear(0);
+    bench.ev.update(bench.table, 150100, AlertBench::kStaleMs);
+    TEST_ASSERT_FALSE(bench.active());
+
+    values[0].alerts[0].showMs = 10000;  // both: "at most" wins
+    bench.ev.configure(values, bench.catalog);
+    bench.ev.setPage({0});
+    bench.at(0, 950, 200000);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 800, 210000);
+    TEST_ASSERT_FALSE(bench.active());
+}
+
+// The whole screen in a colour, as long as the alert is on.
+void test_alert_over_the_whole_screen() {
+    std::vector<ScreenValue> values(2);
+    values[0].key = "clt";
+    values[0].alerts = {rule(AlertWhen::Above, 100, AlertStyle::Background, 0x00FF00),
+                        rule(AlertWhen::Above, 105, AlertStyle::Screen, 0xFFA500)};
+    values[1].key = "batt";
+    values[1].alerts = {rule(AlertWhen::Below, 12, AlertStyle::Flash, 0xFF0000)};
+    AlertBench bench({Channel::Clt, Channel::Batt});
+    bench.ev.configure(values, bench.catalog);
+    bench.ev.setPage({1});
+    uint32_t color = 0;
+    bench.at(0, 101, 0);
+    TEST_ASSERT_FALSE(bench.ev.wholeScreen(color));
+    bench.at(0, 110, 100);
+    TEST_ASSERT_TRUE(bench.ev.state(0).style == AlertStyle::Screen);  // stronger than the background
+    TEST_ASSERT_TRUE(bench.ev.wholeScreen(color));
+    TEST_ASSERT_EQUAL_HEX32(0xFFA500, color);
+    TEST_ASSERT_FALSE(bench.ev.flash(color));
+    TEST_ASSERT_EQUAL(0, bench.ev.offPage());  // and the strip says which value it is
+    bench.at(1, 11, 100);  // one that flashes goes over it
+    TEST_ASSERT_TRUE(bench.ev.flash(color));
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000, color);
+    TEST_ASSERT_TRUE(bench.ev.wholeScreen(color));
+    TEST_ASSERT_EQUAL_HEX32(0xFFA500, color);
+    TEST_ASSERT_EQUAL(2, bench.ev.acknowledge());  // a click: the screen is the page's again
+    TEST_ASSERT_FALSE(bench.ev.wholeScreen(color));
+    TEST_ASSERT_FALSE(bench.ev.flash(color));
+    TEST_ASSERT_TRUE(bench.ev.state(0).style == AlertStyle::Background);
+}
+
+// An alert colour that is (about) the same as what it lies on must still be seen.
+void test_alert_colors_can_be_seen() {
+    constexpr uint32_t kBlack = 0x000000, kWhite = 0xFFFFFF, kRed = 0xFF0000;
+    const auto alert = [](AlertStyle style, uint32_t color) {
+        AlertState a;
+        a.active = true;
+        a.style = style;
+        a.color = color;
+        return a;
+    };
+    const Behind black;
+    ValueColors c = valueColors(AlertState{}, kRed, black);
+    TEST_ASSERT_EQUAL_HEX32(kRed, c.number);
+    TEST_ASSERT_FALSE(c.filled);
+    TEST_ASSERT_EQUAL_HEX32(kNoColor, c.alertBehind);
+    TEST_ASSERT_EQUAL_HEX32(0x101010, valueColors(AlertState{}, 0x101010, black).number);  // the user's choice
+    c = valueColors(alert(AlertStyle::Number, 0xFFA500), kWhite, black);  // as it always was
+    TEST_ASSERT_EQUAL_HEX32(0xFFA500, c.number);
+    TEST_ASSERT_FALSE(c.filled);
+    c = valueColors(alert(AlertStyle::Number, kBlack), kRed, black);  // black on black
+    TEST_ASSERT_EQUAL_HEX32(kBlack, c.number);
+    TEST_ASSERT_TRUE(c.filled);
+    TEST_ASSERT_EQUAL_HEX32(kWhite, c.fill);
+    TEST_ASSERT_EQUAL_HEX32(kWhite, c.alertBehind);
+    c = valueColors(alert(AlertStyle::Background, kRed), kWhite, black);
+    TEST_ASSERT_EQUAL_HEX32(kRed, c.fill);
+    TEST_ASSERT_EQUAL_HEX32(kWhite, c.number);
+
+    const uint32_t colors[] = {kBlack, 0x202020, 0x808080, kWhite, kRed, 0x00FF00, 0x0000FF, 0xFFFF00, 0x400000};
+    for (uint32_t page : colors) {
+        Behind behind;
+        behind.color = page;
+        for (uint32_t rgb : colors) {
+            for (uint32_t base : {kWhite, kRed, kBlack}) {
+                if (!standsOut(base, page)) continue;  // a page that cannot be read anyway
+                for (AlertStyle style : {AlertStyle::Number, AlertStyle::Background, AlertStyle::Flash}) {
+                    c = valueColors(alert(style, rgb), base, behind);
+                    TEST_ASSERT_TRUE(standsOut(c.number, c.filled ? c.fill : page));
+                    TEST_ASSERT_TRUE(c.filled ? standsOut(c.fill, page) : standsOut(c.number, base));
+                }
+            }
+            const Behind covered = coveredBy(rgb, behind, false);
+            TEST_ASSERT_TRUE(standsOut(covered.color, page));
+            TEST_ASSERT_TRUE(standsOut(valueColors(AlertState{}, kRed, covered).number, covered.color));
+            for (const Behind& b : {behind, covered}) {
+                c = stripColors(rgb, b);
+                TEST_ASSERT_TRUE(standsOut(c.fill, b.color));  // a bar from edge to edge
+                TEST_ASSERT_TRUE(standsOut(c.number, c.fill));
+            }
+        }
+    }
+
+    // The digits of a dial lie on its own face, whatever is around it.
+    c = valueColors(alert(AlertStyle::Number, kBlack), kWhite, black, /*face=*/kBlack);
+    TEST_ASSERT_EQUAL_HEX32(kWhite, c.number);
+    TEST_ASSERT_EQUAL_HEX32(kWhite, c.fill);
+    c = valueColors(AlertState{}, kWhite, coveredBy(kWhite, black, false), kBlack);
+    TEST_ASSERT_EQUAL_HEX32(kWhite, c.number);
+
+    for (uint32_t v = 0; v <= 0xFFFF; ++v) TEST_ASSERT_EQUAL(v, toRgb565(toRgb888(uint16_t(v))));
+}
+
 void test_alert_strip() {
     for (const Viewport& vp : {Viewport(466, 466, true), Viewport(240, 240, true), Viewport(480, 320, false)}) {
         const Rect r = alertStripRect(vp);
@@ -1130,9 +1264,9 @@ void test_alert_strip() {
 void test_alert_choices_in_the_file() {
     const char* json = R"({"values":[{"key":"clt","alerts":[
         {"limit":100,"style":"number"},
-        {"limit":101,"style":"number","showMs":10000,"otherPages":false},
-        {"limit":102,"style":"number","showMs":9999999,"otherPages":true},
-        {"limit":103,"style":"number","showMs":"x","otherPages":"no"}]}]})";
+        {"limit":101,"style":"screen","showMs":10000,"otherPages":false},
+        {"limit":102,"style":"number","showMs":9999999,"keepMs":9999999,"otherPages":true},
+        {"limit":103,"style":"number","showMs":"x","keepMs":60000,"otherPages":"no"}]}]})";
     ScreenConfig cfg;
     std::vector<std::string> warnings;
     std::string err;
@@ -1140,14 +1274,18 @@ void test_alert_choices_in_the_file() {
     const auto& a = cfg.values[0].alerts;
     TEST_ASSERT_EQUAL(4, a.size());
     const uint32_t showMs[] = {0, 10000, kMaxAlertShowMs, 0};
+    const uint32_t keepMs[] = {0, 0, kMaxAlertShowMs, 60000};
     for (size_t i = 0; i < 4; ++i) {
         TEST_ASSERT_EQUAL(showMs[i], a[i].showMs);
+        TEST_ASSERT_EQUAL(keepMs[i], a[i].keepMs);
+        TEST_ASSERT_TRUE(a[i].style == (i == 1 ? AlertStyle::Screen : AlertStyle::Number));
         TEST_ASSERT_EQUAL(i != 1, a[i].otherPages);
     }
     const std::string text = serializeScreenConfig(cfg);
     TEST_ASSERT_EQUAL(1, countOf(text, "\"otherPages\": false"));
     TEST_ASSERT_EQUAL(1, countOf(text, "\"otherPages\""));
     TEST_ASSERT_EQUAL(2, countOf(text, "\"showMs\""));
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"keepMs\""));
     ScreenConfig back;
     TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), back, warnings, err));
     TEST_ASSERT_TRUE(back.values[0].alerts == a);
@@ -1630,6 +1768,9 @@ int main(int, char**) {
     RUN_TEST(test_alert_that_must_last);
     RUN_TEST(test_alert_off_the_page);
     RUN_TEST(test_alert_that_shows_for_a_time);
+    RUN_TEST(test_alert_that_stays_for_a_time);
+    RUN_TEST(test_alert_over_the_whole_screen);
+    RUN_TEST(test_alert_colors_can_be_seen);
     RUN_TEST(test_alert_strip);
     RUN_TEST(test_alert_choices_in_the_file);
     RUN_TEST(test_alert_condition_in_the_file);

@@ -40,10 +40,11 @@ internet connection: on 2026-12-10 the board installed v0.5.0 from the release o
 home network. Still to see on the real screen: alerts and sniffer. Still to test: pulling
 the power during and after an update (see [simulator.md](simulator.md), bench test list).
 
-- **Alerts** per value, with three strengths:
+- **Alerts** per value, with four strengths:
   1. the value's number changes colour;
   2. the value's background changes colour;
-  3. the most severe: the **whole screen background flashes** in a configurable colour.
+  3. the whole screen background changes colour (since 2026-12-16);
+  4. the most severe: the **whole screen background flashes** in a configurable colour.
   - Above or below a limit, or **one bit** of a bit mask such as `EPS_Ev_Msk`, with the bit
     names from the DBC and an optional text that replaces the label while the alert is on.
   - A knob click (or the Live tab) stops the flashing; the value keeps its colour until the
@@ -56,6 +57,10 @@ the power during and after an update (see [simulator.md](simulator.md), bench te
     screen, and over a jump to the page that has it. Two choices per alert, both as the user asked:
     whether it shows on other pages at all (yes), and whether it stays as long as it lasts (yes) or
     disappears after a number of seconds.
+  - Since 2026-12-16 an alert can also stay on for a time at least, also when the value is back
+    sooner. And a colour that would be lost on what is behind it (a black number on a black page)
+    gets black or white with it, so that it shows: before, the dashboard left such an alert out
+    without a word.
 - **Sniffer** (CAN tab): every CAN ID with its latest bytes, rate and count; changed bytes
   light up; tap for the signals decoded with the DBC.
 - **Updates from GitHub**, only with internet on the Network tab:

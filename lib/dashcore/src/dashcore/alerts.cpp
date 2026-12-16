@@ -1,6 +1,7 @@
 #include "alerts.h"
 
 #include <cmath>
+#include <utility>
 
 #include "ms_time.h"
 
@@ -22,7 +23,55 @@ bool matches(AlertWhen when, float limit, uint8_t bit, float value) {
     return false;
 }
 
+// Takes the whole screen.
+bool coversScreen(AlertStyle s) { return s == AlertStyle::Screen || s == AlertStyle::Flash; }
+
 }  // namespace
+
+Behind coveredBy(uint32_t alert, const Behind& page, bool flashing) {
+    Behind out;
+    out.color = page.plain && !standsOut(alert, page.color) ? textColorOn(alert) : alert;
+    out.covered = true;
+    out.flashing = flashing;
+    return out;
+}
+
+ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind, uint32_t face) {
+    const bool dial = face != kNoColor;
+    ValueColors out;
+    // The page's own colours stay as they were chosen; only a theme with both the same needs help.
+    const bool keeps = dial || (!behind.covered && base != behind.color);
+    out.number = keeps ? base : readableOn(base, behind.color);
+    if (behind.covered) out.alertBehind = behind.color;
+    if (!a.active) return out;
+    if (a.style == AlertStyle::Background) {
+        const bool lost = behind.plain && !standsOut(a.color, behind.color);
+        out.filled = true;
+        out.fill = lost ? textColorOn(a.color) : a.color;
+        if (!dial) out.number = lost ? a.color : readableOn(base, a.color);
+    } else if (a.style == AlertStyle::Number || (a.style == AlertStyle::Flash && !behind.flashing)) {
+        // A flashing value also shows its number in colour between flashes. The block also tells
+        // it from the number's own colour: a red alert of a red number.
+        out.number = dial ? readableOn(a.color, face) : a.color;
+        out.filled = !standsOut(a.color, behind.color) || !standsOut(out.number, base);
+        out.fill = textColorOn(a.color);
+        if (out.filled && !standsOut(out.fill, behind.color)) {
+            if (!dial) out.number = out.fill;
+            out.fill = a.color;
+        }
+    }
+    if (out.filled) out.alertBehind = out.fill;
+    return out;
+}
+
+ValueColors stripColors(uint32_t alert, const Behind& behind) {
+    ValueColors out;
+    out.filled = true;
+    out.fill = alert;
+    out.number = textColorOn(alert);
+    if (!standsOut(alert, behind.color)) std::swap(out.fill, out.number);
+    return out;
+}
 
 void AlertEvaluator::configure(const std::vector<ScreenValue>& values, const ValueCatalog& catalog) {
     std::vector<Watched> next(values.size());
@@ -55,7 +104,7 @@ size_t AlertEvaluator::acknowledge() {
     size_t n = 0;
     for (Watched& w : values_) {
         for (Rule& r : w.rules) {
-            if (w.shows(r) && r.rule.style == AlertStyle::Flash && !r.acked) {
+            if (w.shows(r) && coversScreen(r.rule.style) && !r.acked) {
                 r.acked = true;
                 ++n;
             }
@@ -84,8 +133,11 @@ void AlertEvaluator::update(const ValueTable& table, uint32_t nowMs, uint32_t st
             // Long enough; one that is on already does not have to wait again.
             const bool on = now && (r.active || msElapsed(nowMs, r.trueSinceMs, r.rule.forMs));
             if (on) r.lastTrueMs = nowMs;
+            if (on && !r.active) r.activeSinceMs = nowMs;
+            const bool held = r.active && (!msElapsed(nowMs, r.lastTrueMs, kAlertHoldMs) ||
+                                           !msElapsed(nowMs, r.activeSinceMs, r.rule.keepMs));
             // Missing data ends an alert at once: "--" in alarm colours would be misleading.
-            r.active = fresh && (on || (r.active && !msElapsed(nowMs, r.lastTrueMs, kAlertHoldMs)));
+            r.active = fresh && (on || held);
             if (!r.active) r.acked = r.seen = r.timeUp = false;  // the next time it is new again
             // Its time starts when it can be seen: not on a page that does not show it.
             if (r.active && !r.seen && w.hasRoomFor(r)) {
@@ -124,10 +176,10 @@ AlertState AlertEvaluator::state(size_t index) const {
     return out;
 }
 
-bool AlertEvaluator::flash(uint32_t& color) const {
+bool AlertEvaluator::firstWith(AlertStyle style, uint32_t& color) const {
     for (size_t i = 0; i < values_.size(); ++i) {
         const AlertState s = state(i);
-        if (s.active && s.style == AlertStyle::Flash) {
+        if (s.active && s.style == style) {
             color = s.color;
             return true;
         }

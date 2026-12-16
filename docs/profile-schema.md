@@ -590,7 +590,7 @@ If the file is missing, the defaults apply.
     dashboard checks every frame and that it fits the screen before it stores it. Without a
     stored picture `"custom"` starts without an animation. A still picture is drawn once.
 - **`alerts`** (per value, at most 4):
-  `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`,
+  `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"screen"|"flash", "color": "#FF0000"}`,
   or for one bit of a bit mask such as `EPS_Ev_Msk`:
   `{"when": "bit", "bit": 1, "style": "flash", "color": "#FF0000", "text": "OIL PRESSURE"}`.
   - `above` / `below`: on while the value is at or above (below) `limit`.
@@ -607,26 +607,36 @@ If the file is missing, the defaults apply.
     alert works without it.
   - `forMs` (optional, at most 60000): the alert (with its condition) must last this long, in
     milliseconds, before it comes on. Missing or 0: at once.
+  - `keepMs` (optional, at most 600000): once it is on, the alert stays at least this long, in
+    milliseconds, also when the value is back sooner (but not without data). Missing or 0: the
+    usual second.
   - `showMs` (optional, at most 600000): the alert shows this long at most, in milliseconds, also
-    when it is still true. It shows again after it has been over. Missing or 0: as long as it lasts.
+    when it is still true, and also with a longer `keepMs`. It shows again after it has been over.
+    Missing or 0: as long as it lasts.
   - `otherPages` (optional, default `true`): the alert also shows while a page without this value
-    is up: in a strip at the bottom of the screen, in the alert's colour, with its `text` (or the
-    value's label) and the value. With more than one, the strongest style comes first, then the
-    order of `values`. `false`: nothing shows of it on those pages, also no flash; `showMs` counts
-    from the first page that does show it.
+    is up: in a strip at the bottom of the screen, from edge to edge in the alert's colour, with its
+    `text` (or the value's label) and the value. With more than one, the strongest style comes first,
+    then the order of `values`. `false`: nothing shows of it on those pages, also not over the whole
+    screen; `showMs` counts from the first page that does show it.
   - `number`: the number turns that colour.
   - `background`: the background of that value turns that colour.
+  - `screen`: the whole screen background is that colour while the alert is on, instead of the
+    page's colour, picture or animal, on every page (see `otherPages`).
   - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page (see
     `otherPages`).
     Between the flashes the value's number shows in that colour.
-  - When several alerts of a value are on, `flash` beats `background`, which beats
-    `number`. Between two of the same style, the last in the list wins.
+  - A colour that would be lost on what lies behind it (black on a black page, or a number that has
+    that colour already) still shows: the number gets a block of black or white behind it, and a
+    background, a strip or a whole screen turns white or black. The other texts turn black or white
+    where they would be lost on an alert's colour.
+  - When several alerts of a value are on, `flash` beats `screen`, which beats `background`,
+    which beats `number`. Between two of the same style, the last in the list wins.
   - An alert stays on for 1 s after the value is back, against flicker.
   - Missing data or a value that is switched off never alerts.
   - Alerts react to the raw readings, not to the averaged ones (see `refresh`).
-  - A click on the knob (or the middle button on the Live tab) stops the flashing of the
-    alerts that are on. They stay visible as a coloured background until they end; an
-    alert that comes back later flashes again.
+  - A click on the knob (or the middle button on the Live tab) takes the alerts that are on off
+    the whole screen. They stay visible as a coloured background until they end; an alert that comes
+    back later takes the screen again.
 - **Pages:** at most 8; more are ignored with a warning.
 - **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight`, `startup`,
   `styles`, `style`, `gaugeMin`, `gaugeMax`, `needle`, `gaugeLook`, `look`, `background`
@@ -638,9 +648,9 @@ If the file is missing, the defaults apply.
   fields when it saves the file itself.
   Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file;
   firmware before the startup screen does the same with `startup`.
-  Firmware before `if`, `forMs`, `showMs` and `otherPages` shows such an alert without its
+  Firmware before `if`, `forMs`, `keepMs`, `showMs` and `otherPages` shows such an alert without its
   condition, at once, as long as it lasts and on every page, and drops them when it saves the file
-  itself.
+  itself. It leaves out an alert with the style `screen`, with a warning.
   Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
   it with a warning.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update

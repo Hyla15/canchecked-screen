@@ -189,6 +189,16 @@ test('how long an alert shows, and on which pages', async () => {
   assert.ok(setAlert(cfg, 1, 0, 'otherPages', false));
   assert.equal(a.otherPages, false);
   assert.equal(alertSummary([a, { when: 'below', limit: 5 }]), 'above 0 (at most 2.5 s, only on its own page), below 5');
+  // It stays at least this long; not longer than it may show.
+  assert.equal(setAlert(cfg, 1, 0, 'keepS', '60'), false);
+  assert.ok(setAlert(cfg, 1, 0, 'showS', null));
+  assert.ok(setAlert(cfg, 1, 0, 'keepS', '60'));
+  assert.equal(a.keepMs, 60000);
+  for (const bad of ['-1', '601', 'x']) assert.equal(setAlert(cfg, 1, 0, 'keepS', bad), false, bad);
+  assert.equal(setAlert(cfg, 1, 0, 'showS', '59'), false);
+  assert.ok(setAlert(cfg, 1, 0, 'showS', '90'));
+  assert.equal(alertSummary([a]), 'above 0 (at least 60 s, at most 90 s, only on its own page)');
+  assert.ok(setAlert(cfg, 1, 0, 'keepS', ''));
   assert.ok(setAlert(cfg, 1, 0, 'showS', null));
   assert.ok(setAlert(cfg, 1, 0, 'otherPages', true));
   assert.deepEqual(a, asBefore, 'the defaults are not written');
