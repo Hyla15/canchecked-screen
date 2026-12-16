@@ -1,5 +1,5 @@
-// Update: a new version from GitHub when the dashboard has internet, or a firmware file
-// (.bin) from the phone. Both with two confirmations, progress and the result after the
+// Update: a new version from GitHub when the dashboard has internet, a firmware file (.bin)
+// from the phone, or back to the previous firmware. All with two confirmations, progress and the result after the
 // restart. Also a backup of the settings (pages/backup_card.js) and device information.
 
 import { api, repeat, upload, waitForDashboard } from '../api.js';
@@ -308,10 +308,10 @@ export async function mount(view, ctx) {
   }
 
   // The two confirmations before any install: the version, then the power warning.
-  async function confirmInstall(v, how) {
+  async function confirmInstall(v, how, title = `Install firmware ${v}?`) {
     const cmp = compareVersions(v, state.version);
     const first = await ask({
-      title: `Install firmware ${v}?`,
+      title,
       body: h('div', null,
         h('p', { class: 'muted' }, `The dashboard now runs ${state.version}. ${cmp < 0 ? 'This version is OLDER. ' : (cmp === 0 ? 'This is the same version. ' : '')}${how}`),
         h('p', { class: 'muted' }, 'The current firmware is kept: if the new one does not start properly, the dashboard goes back to it by itself. Your settings stay.')),
@@ -343,11 +343,32 @@ export async function mount(view, ctx) {
       renderInstall();
       return;
     }
+    await restarts(res);
+  }
+
+  // The dashboard restarts into the firmware it named in `res`, from the install card.
+  async function restarts(res) {
     setPhase('restarting');
     chosen = null;
     renderInstall();
     const { version, restartInMs } = res || {};
     await reconnect(version, restartInMs || 2000, installHost, 'Firmware');
+  }
+
+  // The firmware from before the last update is still on the dashboard.
+  async function goBack() {
+    const { version } = state.previous;
+    const how = 'It restarts into the firmware from before the last update, which is still on the dashboard. What is newer than that version is gone until you update again, also what protects this page, and it may not know all your settings.';
+    if (!(await confirmInstall(version, how, `Go back to firmware ${version}?`))) return;
+    let res;
+    try {
+      res = await api('POST', '/api/update/previous', { version });
+    } catch (e) {
+      toast(`Not changed: ${e.message}`, 'bad', 8000);
+      refresh();
+      return;
+    }
+    await restarts(res);
   }
 
   let bar = null;
@@ -401,6 +422,11 @@ export async function mount(view, ctx) {
             h('button', { class: 'primary', onclick: install }, 'Install')));
         }
       }
+    }
+    if (state && state.previous && !defaultPassword()) {
+      parts.push(h('div', { class: 'row between', style: { marginTop: '12px' } },
+        h('span', { class: 'small muted' }, `The previous firmware, ${state.previous.version}, is still on the dashboard.`),
+        h('button', { class: 'small', onclick: goBack }, `Go back to ${state.previous.version}`)));
     }
     replace(installHost, h('div', { class: 'stack' }, parts));
   }

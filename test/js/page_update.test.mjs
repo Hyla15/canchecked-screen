@@ -303,6 +303,43 @@ test('a file installed, and the dashboard does not come back', async () => {
   }
 });
 
+// ---- back to the previous firmware --------------------------------------------------------------------
+
+test('back to the previous firmware', async () => {
+  await bench.open(update);
+  assert.ok(!hasText(install(), 'button', /^Go back to/), 'there is none');
+  state.previous = { version: '0.7.0' };
+  await until(() => hasText(install(), 'button', 'Go back to 0.7.0'));
+  assert.ok(hasText(install(), 'span', 'The previous firmware, 0.7.0, is still on the dashboard.'));
+
+  press(install(), 'Go back to 0.7.0');
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  assert.equal(dash.asked('POST /api/update/previous').length, 0);
+
+  dash.answers['POST /api/update/previous'] = { status: 409, json: { error: 'Another update is running.' } };
+  press(install(), 'Go back to 0.7.0');
+  const question = await confirm();
+  assert.ok(question.includes('Go back to firmware 0.7.0?'));
+  assert.ok(question.includes('This version is OLDER. It restarts into the firmware from before the last update'));
+  await bench.toasted('Not changed: Another update is running.');
+
+  dash.answers['POST /api/update/previous'] = () => {
+    Object.assign(state, { version: '0.7.0', previous: { version: '0.8.0' } });
+    return { json: { ok: true, version: '0.7.0', from: '0.8.0', restartInMs: 1500 } };
+  };
+  await until(() => hasText(install(), 'button', 'Go back to 0.7.0'));
+  press(install(), 'Go back to 0.7.0');
+  await confirm();
+  await until(() => title(install()) === 'Restarting');
+  assert.deepEqual(dash.asked('POST /api/update/previous').at(-1).body, { version: '0.7.0' });
+  await bench.toasted('The dashboard runs 0.7.0 now.');
+  await until(() => hasText(install(), 'button', 'Go back to 0.8.0'));
+
+  info.wifi = { ap: { defaultPassword: true } };
+  await until(() => !hasText(install(), 'button', /^Go back to/), 'not with the default Wi-Fi password');
+});
+
 // ---- the rest ------------------------------------------------------------------------------------------
 
 test('what the last update came to', async () => {

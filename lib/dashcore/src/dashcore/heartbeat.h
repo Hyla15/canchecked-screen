@@ -12,6 +12,9 @@ class Heartbeat {
 public:
     void beat(uint32_t nowMs);
 
+    // True when the last beat was at most `ms` ago; false before the first one.
+    bool within(uint32_t nowMs, uint32_t ms) const;
+
     // The longest time between two beats since the first one.
     uint32_t maxGapMs() const { return maxGap_.load(std::memory_order_relaxed); }
     // The longest since the last call of this (for `stats`), and starts a new window.

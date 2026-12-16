@@ -43,11 +43,22 @@ void test_a_stamp_from_the_past_is_no_gap() {
     TEST_ASSERT_EQUAL_UINT32(0, h.maxGapMs());
 }
 
+void test_whether_the_task_runs() {
+    Heartbeat h;
+    TEST_ASSERT_FALSE(h.within(0, 1000));  // never came round, also in the first second
+    TEST_ASSERT_FALSE(h.within(500, 1000));
+    h.beat(2000);
+    TEST_ASSERT_TRUE(h.within(1999, 1000));  // read just before the beat
+    TEST_ASSERT_TRUE(h.within(3000, 1000));
+    TEST_ASSERT_FALSE(h.within(3001, 1000));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_no_gap_before_two_beats);
     RUN_TEST(test_longest_gap_and_window);
     RUN_TEST(test_across_the_millis_wrap);
     RUN_TEST(test_a_stamp_from_the_past_is_no_gap);
+    RUN_TEST(test_whether_the_task_runs);
     return UNITY_END();
 }

@@ -439,6 +439,7 @@ bool start() {
     registerProfilesApi(server);
     registerBackgroundApi(server);
     route(server, "/api/update", HTTP_POST, ota::handleUpload);
+    route(server, "/api/update/previous", HTTP_POST, ota::handlePrevious);
     route(server, "/*", HTTP_GET, handleStatic);  // last: everything else
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handleNotFound);
 

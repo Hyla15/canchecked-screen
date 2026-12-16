@@ -18,7 +18,9 @@ bool readFile(const char* path, std::string& out);
 psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& size, std::string& why);
 
 // Writes atomically: to "<path>.tmp" first, then renames over the old file, so a power
-// loss never leaves a half-written file behind.
+// loss never leaves a half-written file behind. False when it could not be saved (a full
+// storage, or the old file was being read for longer than a second): the old file is still
+// there then. Any task; one file is written at a time.
 bool writeFileAtomic(const char* path, const uint8_t* data, size_t len);
 inline bool writeFileAtomic(const char* path, const std::string& s) {
     return writeFileAtomic(path, reinterpret_cast<const uint8_t*>(s.data()), s.size());

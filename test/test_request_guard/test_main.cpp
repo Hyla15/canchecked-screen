@@ -195,7 +195,7 @@ void test_the_wifi_settings_on_another_network() {
 void test_no_new_firmware_with_the_default_password() {
     WifiConfig cfg = wifi(true);
     cfg.apPassword = kDefaultApPassword;
-    for (const char* route : {"/api/update", "/api/update/install"}) {
+    for (const char* route : {"/api/update", "/api/update/install", "/api/update/previous"}) {
         VERDICT(DefaultPassword, put(route, true), cfg);
         VERDICT(DefaultPassword, withKey(put(route, false), "the key"), cfg);
     }

@@ -50,7 +50,7 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
 - There is no HTTPS: whoever is on the same network and listens in while you log in can learn the
   password. Use it on your own network or hotspot, not on a shared one.
 
-**New firmware** (`POST /api/update`, `POST /api/update/install`) is refused (`403`) while the
+**Other firmware** (`POST /api/update`, `POST /api/update/install`, `POST /api/update/previous`) is refused (`403`) while the
 dashboard's Wi-Fi has its default password.
 
 The page files themselves hold no secrets and are open to all, with
@@ -177,10 +177,11 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 | `POST /api/login` | `{"password": "..."}`: the key for a device on another network, see [Security](#security). |
 | `POST /api/wifi/join` | `{"ssid": "Phone"}`: to this network of the list now, also when it is on another one. When that fails, it goes on with the others. 404 when it is not on the list. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
-| `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`) and `online` (see below). |
+| `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `previous` (`version` of the firmware in the other slot; absent when there is none to go back to), `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`) and `online` (see below). |
 | `POST /api/update` | Body: the raw `firmware.bin`. See below. |
 | `POST /api/update/check` | Look for a new release on GitHub now (needs internet). |
 | `POST /api/update/install` | `{"version": "0.4.0"}`: download and install the release that the last check found. |
+| `POST /api/update/previous` | `{"version": "0.8.0"}`: back to the firmware in the other slot, the one `previous` names. Answers like `POST /api/update`. |
 | `DELETE /api/update/last` | Forget the last result. |
 | `POST /api/demo` | `{"on": true}`: moving test values instead of CAN data. |
 | `POST /api/restart` | Restart in 1 s. |
@@ -200,11 +201,18 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 
    A wrong file is refused before anything is switched. It writes to the other app slot,
    lets ESP-IDF verify the image, switches the boot slot and restarts after 2 s.
-3. The new firmware starts in "pending verify". It confirms itself only after its web
-   server has run for 8 s. If it crashes or resets before that, the bootloader goes back to
-   the previous slot, and the Update tab shows that the update was rolled back.
+3. The new firmware starts in "pending verify". It confirms itself only once its web server has
+   run for 8 s and its screen and CAN tasks run too (`dash::FirmwareTrial`; they run without a car
+   as well). If it crashes or resets before that, the bootloader goes back to the previous slot;
+   when one of the three still does not run after a minute, it goes back by itself. The Update tab
+   then shows that the update was rolled back, with what did not start when that is known.
 4. Settings and profiles on LittleFS are not touched. The new fields in `display.json` are
    optional, so an older firmware can still read the file after a rollback.
+
+The firmware from before an update stays in the other slot until the next one. `previous` in
+`GET /api/update` is its version, once ESP-IDF has verified the image and its marker was found; not
+while the running firmware is on trial itself, and not for one that went back before.
+`POST /api/update/previous` restarts into it, and it is on trial then like a new one.
 
 ## Updates from GitHub
 

@@ -408,6 +408,11 @@ Decided 2026-12-16: the dashboard is meant for use in other countries too, so th
 <a id="fw1"></a>
 ### FW1 – Approve new firmware only when it shows something (P2)
 
+**Done 2026-12-16**, with one thing more: a screen that does not start restarts nothing, so the
+bootloader would have gone back only at the next ignition. The firmware now goes back by itself after
+a minute, and the Update tab says what did not start. On the board: a test build without a display
+task went back after 60 s; the real firmware was kept, with the simulator on the bus.
+
 - **Wrong:** after an update the new version is final once the web server has run for 8 seconds.
   If the screen or the CAN task did not start, it is approved all the same, and the automatic way
   back is gone.
@@ -421,6 +426,12 @@ Decided 2026-12-16: the dashboard is meant for use in other countries too, so th
 
 <a id="st1"></a>
 ### ST1 – Saving files (P2)
+
+**Done 2026-12-16.** On the board, with test files: on a full storage (30 and 200 KB that did not fit)
+the save is refused and the old file is still there. Two tasks saving the same file at once showed a
+third gap: LittleFS does not replace a file while another task has it open, so 3 of 120 saves were
+lost. A save now waits up to a second for that; after it 400 of 400 went well. The last resort, which
+deleted the old file first, is gone.
 
 `writeFileAtomic` in `src/storage/fs_util.cpp:43` is sound in its design, with two gaps:
 
@@ -645,6 +656,10 @@ first. Until then, AL2 does the most against needless flashing.
 <a id="new3"></a>
 ### NEW3 – Back to the previous version (P2)
 
+**Done 2026-12-16**, in the card "Install a file", with the same two questions as an install. Reading
+the version in the other slot was checked on the board (0.9 s, once after each start). Pressing the
+button there was not: that needs the page's password.
+
 The old firmware is still in the other half of the memory, but nothing lets you choose it. A
 button on the Update tab, with the version number, that checks the image and restarts into it.
 Small; goes well with FW1.
@@ -835,7 +850,8 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
 5. **Backup:** NEW1. Before anything that touches storage. **Built 2026-12-16.** Page tests against the
    mock server: back up, change everything, put it back, and every file is the same again; a damaged
    file changes nothing. Looked at in a browser with the mock server.
-6. **Safe updates and storage:** FW1, ST1, NEW3.
+6. **Safe updates and storage:** FW1, ST1, NEW3. **Built 2026-12-16**, results with each item.
+   On the board.
 7. **Web page:** WEB2 to WEB11, SEC5, SEC6.
 8. **Wi-Fi password per dashboard:** the complete SEC2, with the QR code, and SEC9.
 9. **Screen:** SC1, SC2.

@@ -19,19 +19,27 @@ class FirmwareChecker;
 // does the free slot become the boot slot. A failed or interrupted upload changes nothing.
 //
 // The new firmware boots in "pending verify" state. It confirms itself once it runs
-// normally (web server up for a few seconds, see confirmIfPending). If it crashes or is
-// switched off before that, the bootloader goes back to the previous firmware. Either way
-// the outcome is shown on the Update page (/config/update_last.json).
+// normally (the web server, the screen and the CAN task: dash::FirmwareTrial, see
+// confirmIfPending). If it crashes or is switched off before that, the bootloader goes back to
+// the previous firmware; if it runs but something does not work, it goes back by itself after a
+// minute. Either way the outcome is shown on the Update page (/config/update_last.json).
+//
+// The previous firmware stays in the other slot until the next update, and can be chosen again
+// (handlePrevious). It is on trial then like a new one.
 namespace ota {
 
 // At boot, before the tasks start: works out what happened to a previous update.
 void begin();
 
-// Net task: confirms a pending new firmware once the web server has run for a while.
+// Net task: confirms a pending new firmware once it has proven itself, or goes back to the
+// previous one when it does not.
 void confirmIfPending(uint32_t nowMs, uint32_t webStartedMs);
 
 // POST /api/update, body: the raw .bin file.
 esp_err_t handleUpload(httpd_req_t* req);
+
+// POST /api/update/previous {"version":"0.8.0"}: back to the firmware in the other slot.
+esp_err_t handlePrevious(httpd_req_t* req);
 
 // State for GET /api/update.
 void describe(JsonObject out);

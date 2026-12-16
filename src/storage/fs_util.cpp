@@ -2,6 +2,8 @@
 
 #include <LittleFS.h>
 
+#include "app/lock.h"
+
 namespace storage {
 
 bool readFile(const char* path, std::string& out) {
@@ -40,22 +42,44 @@ psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& siz
     return data;
 }
 
+namespace {
+
+// How long a save waits for a task that reads the old file: a second.
+constexpr int kRenameAttempts = 50;
+constexpr uint32_t kRenameWaitMs = 20;
+
+// The size of a file as it is stored, or -1 when there is none.
+int32_t storedSize(const char* path) {
+    if (!LittleFS.exists(path)) return -1;
+    File f = LittleFS.open(path, "r");
+    return f ? int32_t(f.size()) : -1;
+}
+
+}  // namespace
+
 bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
+    // One at a time: two tasks that save the same file share its temporary one.
+    static const SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
+    const app::Lock lock(mutex);
     std::string tmp = std::string(path) + ".tmp";
     File f = LittleFS.open(tmp.c_str(), "w");
     if (!f) return false;
     size_t written = f.write(data, len);
     f.close();
-    if (written != len) {
+    // A full storage can show only at close(), which does not tell: look at what is there.
+    if (written != len || storedSize(tmp.c_str()) != int32_t(len)) {
         LittleFS.remove(tmp.c_str());
         return false;
     }
     // LittleFS renames over an existing file in one step: after a power loss the file is
     // either the old one or the new one. Removing it first left a moment without either.
-    if (LittleFS.rename(tmp.c_str(), path)) return true;
-    // Not expected on LittleFS; the old way as a last resort.
-    LittleFS.remove(path);
-    return LittleFS.rename(tmp.c_str(), path);
+    // It refuses while another task has the old one open: that is read in a moment.
+    for (int attempt = 0; attempt < kRenameAttempts; ++attempt) {
+        if (attempt > 0) delay(kRenameWaitMs);
+        if (LittleFS.rename(tmp.c_str(), path)) return true;
+    }
+    LittleFS.remove(tmp.c_str());
+    return false;
 }
 
 bool removeFile(const char* path) {

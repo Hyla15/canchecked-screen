@@ -329,6 +329,15 @@ Decided without the user, the most careful choice each time:
 - **Made and put back by the page**, with the API that was there already, so a backup goes through
   the same checks as a change by hand.
 
+## Safe updates (with the improvement plan, 2026-12-16)
+
+- **New firmware is kept only when its screen and CAN task run too**, not just its web page. After
+  a minute without one of them it goes back by itself, and the Update tab says what did not start.
+  The last one is needed because a screen that does not start restarts nothing: waiting for the
+  bootloader would have taken until the ignition went off.
+- **Back to the previous firmware** by hand, on the Update tab. With the same two questions as an
+  install, and the warning that an older version also lacks the newer locks on the page.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 (and 16 when no

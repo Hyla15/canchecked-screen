@@ -35,9 +35,16 @@ bool parseFirmwareId(const std::string& text, FirmwareId& out) {
     return true;
 }
 
-bool firmwareProven(uint32_t nowMs, uint32_t startedMs, uint32_t afterMs) {
-    if (startedMs == 0) return false;
-    return msElapsed(nowMs, startedMs, afterMs);
+FirmwareTrial::Verdict FirmwareTrial::judge(uint32_t nowMs) const {
+    const bool web = webStartedMs != 0 && msElapsed(nowMs, webStartedMs, kKeepAfterMs);
+    if (web && displayRuns && canRuns) return Verdict::Keep;
+    return nowMs >= kGiveUpAfterMs ? Verdict::GoBack : Verdict::Wait;
+}
+
+const char* FirmwareTrial::problem() const {
+    if (!displayRuns) return "The screen did not start.";
+    if (!canRuns) return "The CAN part did not start.";
+    return "The web page did not start.";
 }
 
 std::string chipName(uint16_t chipId) {

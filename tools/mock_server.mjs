@@ -476,6 +476,14 @@ function onlineState() {
   return out;
 }
 
+// The firmware `version` is ready: it restarts, and is on trial.
+function restartInto(version) {
+  const from = state.update.version;
+  state.update = { ...state.update, from, version, pendingUntil: Date.now() + 9000, last: null };
+  state.downUntil = Date.now() + 2000 + 5000;
+  return { ok: true, version, from, restartInMs: 2000 };
+}
+
 function updateState() {
   const u = state.update;
   if (u.pendingUntil && Date.now() > u.pendingUntil) {
@@ -485,6 +493,7 @@ function updateState() {
   return {
     version: u.version, built: u.built, app: 'canchecked-screen', hw: 'esp32s3-16mb', chipId: 9,
     running: u.from ? 'app1' : 'app0', next: u.from ? 'app0' : 'app1', maxBytes: 3 * 1024 * 1024,
+    ...(u.from && !u.pendingUntil ? { previous: { version: u.from } } : {}),
     pendingVerify: !!u.pendingUntil, uploading: false, received: 0, total: 0, ...(u.last ? { last: u.last } : {}),
     online: onlineState(),
   };
@@ -509,7 +518,7 @@ function refusal(req, path) {
     if (change && path === '/api/login') return null;
     if (req.headers['x-dash-key'] !== w.page.key) return error(401, 'Log in first.', { lock: 'login' });
   }
-  if (change && ['/api/update', '/api/update/install'].includes(path) && w.ap.password === 'mx5dashboard') {
+  if (change && ['/api/update', '/api/update/install', '/api/update/previous'].includes(path) && w.ap.password === 'mx5dashboard') {
     return error(403, "The dashboard's Wi-Fi still has its default password, so anybody near the car could install firmware. Set your own on the Network tab first.");
   }
   return null;
@@ -952,10 +961,14 @@ const routes = {
     const bytes = new Uint8Array(await body(req, 4 * 1024 * 1024));
     const check = checkFirmware(bytes, { chipId: 9, app: 'canchecked-screen', hw: 'esp32s3-16mb' });
     if (!check.ok) return [400, { ok: false, error: check.error }];
-    const from = state.update.version;
-    state.update = { ...state.update, from, version: check.id.version, pendingUntil: Date.now() + 9000, last: null };
-    state.downUntil = Date.now() + 2000 + 5000;
-    return { ok: true, version: check.id.version, from, restartInMs: 2000 };
+    return restartInto(check.id.version);
+  },
+  'POST /api/update/previous': async (req) => {
+    const { version } = await json(req);
+    const { previous } = updateState();
+    if (!previous) return [409, { ok: false, error: 'There is no previous firmware to go back to.' }];
+    if (version !== previous.version) return [409, { ok: false, error: `The previous firmware is version ${previous.version}. Reload this page.` }];
+    return restartInto(version);
   },
   'POST /api/demo': async (req) => { state.demo = !!(await json(req)).on; return { ok: true }; },
   'POST /api/restart': () => { state.downUntil = Date.now() + 1000 + 4000; safeMode = false; return { ok: true }; },
