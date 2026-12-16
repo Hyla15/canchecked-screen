@@ -821,7 +821,7 @@ look at that. The next one is step 5. For whoever goes on, also on another compu
    suites pass, the firmware builds, and the editor was looked at in a browser with the mock server.
    AL1 built the same day, after the user's choice. On the board: the screen keeps its pace, and the
    new page is served. The user saw the strip there and asked for more (see AL1): that is on
-   the board as well, except that alerts of one value work together: built, and still to be flashed.
+   the board as well.
 5. **Backup:** NEW1. Before anything that touches storage.
 6. **Safe updates and storage:** FW1, ST1, NEW3.
 7. **Web page:** WEB2 to WEB11, SEC5, SEC6.
