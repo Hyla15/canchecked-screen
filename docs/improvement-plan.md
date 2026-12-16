@@ -757,10 +757,15 @@ the repository itself has no licence file, and without one nobody may use it.
 
 Each package can be done on its own, except where noted. All of them go on one branch.
 
-**Where it stands (2026-12-16):** steps 0 to 3 are built, pushed on the branch `improvement-plan`,
-and on the board. So is step 4, with what the user asked after seeing it (AL1); they still have to
-look at that. The next one is step 5. For whoever goes on, also on another computer:
+**Where it stands (2026-12-16):** steps 0 to 4 are built, pushed on the branch `improvement-plan`,
+and on the board. The user tried the alerts of step 4 there, and what they asked after that is in it
+(AL1). The next one is step 5. For whoever goes on, also on another computer:
 
+- **Step 5 may start as soon as the user says so**, also in another chat and in a few words ("do step
+  5"): nothing has to be settled first. The user may be away from the board then. Step 5 needs no
+  board: it is built and tested with the page tests and the mock server. The page is part of the
+  firmware, so it is on the board only after flashing: ask for that at the end, and do not flash
+  while the user is away. Then stop, and ask before step 6.
 - Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
 - The board is on the home network, with the hotspot on its list too. It asks for the page's password
   there, which only the user knows.
