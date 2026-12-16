@@ -6,7 +6,7 @@ import {
   cleanVersion, makeId, uniqueName, nameFromFile, checkName, readDbc, makeProfileJson, makeExport, readExport,
   bytesToBase64, base64ToBytes, nowIso, exportFileName, newProfileFiles,
 } from '../../web/js/profile/files.js';
-import { root } from '../../tools/make_profile.mjs';
+import { root } from '../../tools/cli.mjs';
 
 const me14Bytes = new Uint8Array(readFileSync(join(root, 'test/fixtures/ME1_4.dbc')));
 const seedProfile = JSON.parse(readFileSync(join(root, 'profiles/me442/profile.json'), 'utf8'));
@@ -70,6 +70,7 @@ test('export and import keep the whole profile', () => {
   assert.throws(() => readExport('{"format":"other"}'), /not a profile file/);
   assert.throws(() => readExport(JSON.stringify({ ...file, schema: 2 })), /newer version/);
   assert.throws(() => readExport(JSON.stringify({ ...file, profile: null })), /incomplete/);
+  assert.throws(() => readExport(JSON.stringify({ ...file, dbc: { base64: '?' } })), /The DBC in the profile file is damaged/);
 });
 
 test('base64 of large and binary data', () => {

@@ -341,7 +341,6 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
 
   function render() {
     const d = st.draft;
-    const open = el.open;
     drawnFor = backgroundsKey();
     const theme = themeOf(d);
     st.bgPage = Math.max(0, Math.min(st.bgPage, d.pages.length - 1));
@@ -366,7 +365,6 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
         h('h3', null, 'Page background'),
         ...backgroundParts(st.bgPage),
         ...stillParts()));
-    el.open = open;
   }
 
   return { el, render, backdrop, stale: () => backgroundsKey() !== drawnFor };

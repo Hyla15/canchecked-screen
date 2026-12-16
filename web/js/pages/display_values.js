@@ -21,7 +21,6 @@ export function createValuesCard({ st, changed }) {
 
   function render() {
     const d = st.draft;
-    const open = el.open;
     const rows = d.values.map((v, i) => {
       const disp = valueDisplay(v.key, d, st.cat);
       const on = v.enabled !== false;
@@ -112,7 +111,6 @@ export function createValuesCard({ st, changed }) {
       h('p', { class: 'small muted' }, 'The order counts: pages that choose automatically take values from the top. A value that is off is never shown. A value from the DBC starts to show after saving.'),
       h('div', { class: 'list' }, rows),
       h('div', { style: { marginTop: '12px' } }, addSel));
-    el.open = open;
   }
 
   // Alert rules of value `i`: above/below a limit, how it shows, which colour.

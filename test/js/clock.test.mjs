@@ -58,3 +58,31 @@ test('clock text as the firmware writes it', () => {
   assert.equal(clockText(12, 0, 0, { hour12: true }), '12:00 PM');
   assert.equal(clockText(7, 3, 0), '07:03');
 });
+
+test('a zone whose changes are no summer time gets its offset now, without a rule', () => {
+  const { DateTimeFormat } = Intl;
+  // A made-up zone that goes forward twice a year and has no names.
+  const steps = [Date.UTC(2026, 3, 1), Date.UTC(2026, 8, 1)];
+  Intl.DateTimeFormat = function (locale, options) {
+    if (options?.timeZone !== 'Test/Forward') return new DateTimeFormat(locale, options);
+    if (options.timeZoneName) throw new RangeError('no names');
+    const utc = new DateTimeFormat(locale, { ...options, timeZone: 'UTC' });
+    const shift = (ms) => Number(ms) + steps.filter((s) => Number(ms) >= s).length * 3600000;
+    return { formatToParts: (d) => utc.formatToParts(new Date(shift(d))), resolvedOptions: () => utc.resolvedOptions() };
+  };
+  try {
+    assert.equal(posixTimeZone('Test/Forward', DEC_2026), 'STD-2');
+  } finally {
+    Intl.DateTimeFormat = DateTimeFormat;
+  }
+});
+
+test('a browser that does not tell its time zone', () => {
+  const { DateTimeFormat } = Intl;
+  Intl.DateTimeFormat = () => { throw new Error('blocked'); };
+  try {
+    assert.deepEqual(phoneClock(DEC_2026), { now: DEC_2026, tz: '', zone: '' });
+  } finally {
+    Intl.DateTimeFormat = DateTimeFormat;
+  }
+});

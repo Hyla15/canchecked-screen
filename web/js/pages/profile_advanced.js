@@ -4,19 +4,20 @@
 // Edits stay in a draft (kept in this browser tab) until Save; then mapping.json (and
 // profile.json for the CAN speed) go to the dashboard in one commit.
 
-import { autoMap, candidatesFor, idText, summarize } from '../profile/automap.js';
+import { idText, parseCanId } from '../dbc/can_id.js';
+import { autoMap, candidatesFor, summarize } from '../profile/automap.js';
 import { CAN_BITRATES } from '../profile/build.js';
 import { CHANNELS, channelById } from '../profile/channels.js';
 import { liveFrames, readJsonFile, storeProfile } from '../profile/device.js';
 import { nowIso } from '../profile/files.js';
 import {
   MANUAL_DEFAULT, buildMapping, checkManual, effectiveSignal, findManual, findSignal, followUnit, normalizeMapping, overrideOf,
-  parseCanId, putManual, removeManual, removeOverride, sameRef, setChannel, setOverrideField,
+  putManual, refOf, removeManual, removeOverride, sameRef, setChannel, setOverrideField,
 } from '../profile/mapping.js';
 import { conversionFor, unitConversion } from '../profile/units.js';
 import { canonical, clone, parseKey, signalKey } from '../model/screen.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
-import { ask, createSaveBar, field, fmtValue, h, replace, segmented } from '../ui.js';
+import { ask, createSaveBar, field, fmtValue, h, replace, rowButton, segmented } from '../ui.js';
 
 const DRAFT_KEY = 'profile-advanced';
 
@@ -50,10 +51,23 @@ export function createAdvanced(host, ctx, { onSaved }) {
   const saveBar = createSaveBar();
 
   const dirty = () => !!st.draft && !!st.loaded
-    && canonical(st.draft) !== canonical({ mapping: st.loaded.base, can: st.loaded.baseCan });
+    && canonical(st.draft) !== canonical(baseDraft());
+
+  const baseDraft = () => ({ mapping: st.loaded.base, can: st.loaded.baseCan });
+
+  // Nothing is open or half done any more; `unload`: the profile is read again when needed.
+  function closeAll({ unload = false } = {}) {
+    if (unload) {
+      st.loaded = null;
+      st.draft = null;
+    }
+    st.open = null;
+    st.work = null;
+    st.pickKey = '';
+  }
 
   function keep() {
-    if (dirty()) saveDraft(DRAFT_KEY, { id: st.loaded.id, base: canonical({ mapping: st.loaded.base, can: st.loaded.baseCan }), draft: st.draft });
+    if (dirty()) saveDraft(DRAFT_KEY, { id: st.loaded.id, base: canonical(baseDraft()), draft: st.draft });
     else clearDraft(DRAFT_KEY);
   }
 
@@ -77,9 +91,9 @@ export function createAdvanced(host, ctx, { onSaved }) {
       const base = normalizeMapping(mapping);
       const baseCan = { bitrate: 500000, bitrateMode: 'auto', ...(profile.can || {}) };
       st.loaded = { id: entry.id, profile, signals, base, baseCan };
-      st.draft = { mapping: clone(base), can: clone(baseCan) };
+      st.draft = clone(baseDraft());
       const stored = loadDraft(DRAFT_KEY);
-      if (stored && stored.id === entry.id && stored.base === canonical({ mapping: base, can: baseCan })) {
+      if (stored && stored.id === entry.id && stored.base === canonical(baseDraft())) {
         st.draft = stored.draft;
       } else if (stored) {
         clearDraft(DRAFT_KEY);
@@ -168,6 +182,18 @@ export function createAdvanced(host, ctx, { onSaved }) {
     return input;
   }
 
+  // A <select> of `options` ([value, label] pairs), `value` chosen.
+  function choice(options, value, onpick, props = null) {
+    const sel = h('select', props, options.map(([v, label]) => h('option', { value: v }, label)));
+    sel.value = value;
+    sel.addEventListener('change', () => onpick(sel.value));
+    return sel;
+  }
+  const orderSelect = (order, onpick, props) => choice(
+    [['intel', orderText('intel')], ['motorola', orderText('motorola')]], order, onpick, props);
+  const signSelect = (signed, onpick, props) => choice(
+    [['0', 'Unsigned'], ['1', 'Signed']], signed ? '1' : '0', (v) => onpick(v === '1'), props);
+
   function invalid(input, message) {
     input.setAttribute('aria-invalid', 'true');
     toast(message, 'bad', 5000);
@@ -247,15 +273,12 @@ export function createAdvanced(host, ctx, { onSaved }) {
       if (m) liveSpans.set(ch.id, span);
       return h('div', { class: `item${m ? '' : ' off'}` },
         h('div', { class: 'row' },
-          h('button', {
-            class: 'ghost grow', style: { textAlign: 'left', padding: '4px 0' }, 'aria-expanded': String(isOpen),
-            onclick: () => { st.open = isOpen ? null : `ch:${ch.id}`; render(); },
-          },
-          h('div', { class: 'title' }, ch.label, ch.unit ? h('span', { class: 'muted small' }, ` ${ch.unit}`) : null,
-            m && m.auto === false ? h('span', { class: 'badge' }, 'by hand') : null,
-            m && m.convert ? h('span', { class: 'badge' }, `from ${m.convert.from || '?'}`) : null,
-            changed ? h('span', { class: 'badge warn' }, 'changed') : null),
-          h('div', { class: 'sub' }, mappingText(m))),
+          rowButton(isOpen, () => { st.open = isOpen ? null : `ch:${ch.id}`; render(); },
+            h('div', { class: 'title' }, ch.label, ch.unit ? h('span', { class: 'muted small' }, ` ${ch.unit}`) : null,
+              m && m.auto === false ? h('span', { class: 'badge' }, 'by hand') : null,
+              m && m.convert ? h('span', { class: 'badge' }, `from ${m.convert.from || '?'}`) : null,
+              changed ? h('span', { class: 'badge warn' }, 'changed') : null),
+            h('div', { class: 'sub' }, mappingText(m))),
           m ? span : null),
         isOpen ? channelEditor(ch) : null);
     }));
@@ -328,14 +351,9 @@ export function createAdvanced(host, ctx, { onSaved }) {
     for (const [f, label] of FIELDS) {
       let input;
       if (f === 'order') {
-        input = h('select', { 'aria-label': label },
-          h('option', { value: 'intel' }, orderText('intel')), h('option', { value: 'motorola' }, orderText('motorola')));
-        input.value = e.sig.order;
-        input.addEventListener('change', () => apply('order', input.value));
+        input = orderSelect(e.sig.order, (v) => apply('order', v), { 'aria-label': label });
       } else if (f === 'signed') {
-        input = h('select', { 'aria-label': label }, h('option', { value: '0' }, 'Unsigned'), h('option', { value: '1' }, 'Signed'));
-        input.value = e.sig.signed ? '1' : '0';
-        input.addEventListener('change', () => apply('signed', input.value === '1'));
+        input = signSelect(e.sig.signed, (v) => apply('signed', v), { 'aria-label': label });
       } else if (f === 'unit') {
         input = h('input', { type: 'text', value: e.sig.unit || '', autocomplete: 'off', 'aria-label': label });
         input.addEventListener('change', () => apply('unit', input.value.trim()));
@@ -370,7 +388,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
 
   function renderCorrections() {
     const m = st.draft.mapping;
-    const refs = m.overrides.map((o) => ({ msg: o.msg, ext: !!o.ext, signal: o.signal }));
+    const refs = m.overrides.map(refOf);
     const pickRef = st.pickKey ? refOfKey(st.pickKey) : null;
     if (pickRef && !refs.some((r) => sameRef(r, pickRef))) refs.push(pickRef);
     const items = refs.map((ref) => {
@@ -381,12 +399,9 @@ export function createAdvanced(host, ctx, { onSaved }) {
       const baseOv = overrideOf(st.loaded.base, ref);
       const changed = canonical(ov) !== canonical(baseOv);
       return h('div', { class: 'item' },
-        h('div', { class: 'row' }, h('button', {
-          class: 'ghost grow', style: { textAlign: 'left', padding: '4px 0' }, 'aria-expanded': String(isOpen),
-          onclick: () => { st.open = isOpen ? null : `ov:${key}`; render(); },
-        },
-        h('div', { class: 'title' }, ref.signal, changed ? h('span', { class: 'badge warn' }, 'changed') : null),
-        h('div', { class: 'sub' }, `${messageLabel(ref.msg, ref.ext)} · ${fields}`))),
+        h('div', { class: 'row' }, rowButton(isOpen, () => { st.open = isOpen ? null : `ov:${key}`; render(); },
+          h('div', { class: 'title' }, ref.signal, changed ? h('span', { class: 'badge warn' }, 'changed') : null),
+          h('div', { class: 'sub' }, `${messageLabel(ref.msg, ref.ext)} · ${fields}`))),
         isOpen ? correctionEditor(ref) : null);
     });
     const picker = signalSelect('', null, (key) => {
@@ -415,6 +430,12 @@ export function createAdvanced(host, ctx, { onSaved }) {
     render();
   }
 
+  function closeOwn() {
+    st.work = null;
+    st.open = null;
+    render();
+  }
+
   function ownEditor() {
     const w = st.work;
     const text = (k, label, props = {}) => {
@@ -422,12 +443,6 @@ export function createAdvanced(host, ctx, { onSaved }) {
       input.addEventListener('input', () => { w[k] = input.value; });
       return field(label, input);
     };
-    const order = h('select', null, h('option', { value: 'intel' }, orderText('intel')), h('option', { value: 'motorola' }, orderText('motorola')));
-    order.value = w.order;
-    order.addEventListener('change', () => { w.order = order.value; });
-    const signed = h('select', null, h('option', { value: '0' }, 'Unsigned'), h('option', { value: '1' }, 'Signed'));
-    signed.value = w.signed ? '1' : '0';
-    signed.addEventListener('change', () => { w.signed = signed.value === '1'; });
     const save = () => {
       const s = {
         signal: w.signal.trim(), msg: parseCanId(w.id), ext: w.ext, dlc: num(w.dlc),
@@ -456,8 +471,8 @@ export function createAdvanced(host, ctx, { onSaved }) {
         text('dlc', 'Message length (bytes)', { inputMode: 'numeric' }),
         text('start', 'Start bit', { inputMode: 'numeric' }),
         text('len', 'Length (bits)', { inputMode: 'numeric' }),
-        field('Byte order', order),
-        field('Sign', signed),
+        field('Byte order', orderSelect(w.order, (v) => { w.order = v; })),
+        field('Sign', signSelect(w.signed, (v) => { w.signed = v; })),
         text('factor', 'Factor', { inputMode: 'decimal' }),
         text('offset', 'Offset', { inputMode: 'decimal' }),
         text('unit', 'Unit', { placeholder: 'kPa' })),
@@ -465,7 +480,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
       st.workError ? h('p', { class: 'small', style: { color: 'var(--danger)' } }, st.workError) : null,
       h('div', { class: 'row' },
         h('button', { class: 'primary small', onclick: save }, w.replacing ? 'Apply' : 'Add the signal'),
-        h('button', { class: 'small', onclick: () => { st.work = null; st.open = null; render(); } }, 'Cancel'),
+        h('button', { class: 'small', onclick: closeOwn }, 'Cancel'),
         w.replacing ? h('button', {
           class: 'danger small',
           onclick: () => { removeManual(st.draft.mapping, w.replacing); st.work = null; st.open = null; edited(); },
@@ -476,15 +491,12 @@ export function createAdvanced(host, ctx, { onSaved }) {
     const list = st.draft.mapping.manual;
     const items = list.map((s) => {
       const key = refKey(s);
-      const isOpen = st.open === `own:${key}` && st.work;
+      const isOpen = st.open === `own:${key}` && !!st.work;
       const d = s.def;
       return h('div', { class: 'item' },
-        h('div', { class: 'row' }, h('button', {
-          class: 'ghost grow', style: { textAlign: 'left', padding: '4px 0' }, 'aria-expanded': String(!!isOpen),
-          onclick: () => (isOpen ? (st.work = null, st.open = null, render()) : startOwn(s)),
-        },
-        h('div', { class: 'title' }, s.signal),
-        h('div', { class: 'sub' }, `${idText(s.msg, s.ext)} · bit ${d.start}, ${d.len} bits, ${d.order === 'intel' ? 'Intel' : 'Motorola'}${d.signed ? ', signed' : ''} · × ${d.factor} + ${d.offset}${d.unit ? ` ${d.unit}` : ''}`))),
+        h('div', { class: 'row' }, rowButton(isOpen, () => (isOpen ? closeOwn() : startOwn(s)),
+          h('div', { class: 'title' }, s.signal),
+          h('div', { class: 'sub' }, `${idText(s.msg, s.ext)} · bit ${d.start}, ${d.len} bits, ${orderText(d.order)}${d.signed ? ', signed' : ''} · × ${d.factor} + ${d.offset}${d.unit ? ` ${d.unit}` : ''}`))),
         isOpen ? ownEditor() : null);
     });
     if (st.open === 'own:new' && st.work) items.push(h('div', { class: 'item' }, h('div', { class: 'title' }, 'New signal'), ownEditor()));
@@ -563,10 +575,8 @@ export function createAdvanced(host, ctx, { onSaved }) {
 
   function discard() {
     clearDraft(DRAFT_KEY);
-    if (st.loaded) st.draft = { mapping: clone(st.loaded.base), can: clone(st.loaded.baseCan) };
-    st.open = null;
-    st.work = null;
-    st.pickKey = '';
+    if (st.loaded) st.draft = clone(baseDraft());
+    closeAll();
     render();
   }
 
@@ -580,7 +590,6 @@ export function createAdvanced(host, ctx, { onSaved }) {
 
   function render() {
     liveSpans.clear();
-    const wasOpen = host.open;
     const title = st.entry ? `Advanced: ${st.entry.name}` : 'Advanced';
     let body;
     if (!st.entry) body = h('p', { class: 'muted' }, 'No active profile.');
@@ -604,7 +613,6 @@ export function createAdvanced(host, ctx, { onSaved }) {
         renderCan());
     }
     replace(host, h('summary', null, title), body);
-    host.open = wasOpen;
     renderSaveBar();
   }
 
@@ -614,13 +622,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
     setProfile(entry) {
       const changed = !st.entry || !entry || st.entry.id !== entry.id;
       st.entry = entry;
-      if (changed) {
-        st.loaded = null;
-        st.draft = null;
-        st.open = null;
-        st.work = null;
-        st.pickKey = '';
-      }
+      if (changed) closeAll({ unload: true });
       if (entry && host.open && !st.loaded) load();
       else render();
     },
@@ -634,11 +636,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
     // The profile's files changed on the dashboard (a new DBC): drop the draft, read again.
     reload() {
       clearDraft(DRAFT_KEY);
-      st.loaded = null;
-      st.draft = null;
-      st.open = null;
-      st.work = null;
-      st.pickKey = '';
+      closeAll({ unload: true });
       if (st.entry && host.open) load();
       else render();
     },

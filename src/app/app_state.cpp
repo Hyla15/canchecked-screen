@@ -56,25 +56,26 @@ bool popLogLine(char* buf, size_t len) {
 }
 
 DeviceConfig getConfig() {
-    xSemaphoreTake(configMutex, portMAX_DELAY);
-    DeviceConfig copy = sharedConfig;
-    xSemaphoreGive(configMutex);
-    return copy;
+    const Lock lock(configMutex);
+    return sharedConfig;
 }
 
-bool updateConfig(void (*fn)(DeviceConfig&, void*), void* ctx) {
-    xSemaphoreTake(configMutex, portMAX_DELAY);
-    fn(sharedConfig, ctx);
-    DeviceConfig copy = sharedConfig;
-    configDirty.store(false);  // the copy includes earlier changes that waited
-    xSemaphoreGive(configMutex);
+bool updateConfig(const std::function<void(DeviceConfig&)>& change) {
+    DeviceConfig copy;
+    {
+        const Lock lock(configMutex);
+        change(sharedConfig);
+        copy = sharedConfig;
+        configDirty.store(false);  // the copy includes earlier changes that waited
+    }
     return config::save(copy);
 }
 
-void updateConfigLater(void (*fn)(DeviceConfig&, void*), void* ctx) {
-    xSemaphoreTake(configMutex, portMAX_DELAY);
-    fn(sharedConfig, ctx);
-    xSemaphoreGive(configMutex);
+void updateConfigLater(const std::function<void(DeviceConfig&)>& change) {
+    {
+        const Lock lock(configMutex);
+        change(sharedConfig);
+    }
     configChangedMs.store(millis());
     configDirty.store(true);
 }
@@ -83,6 +84,10 @@ void flushConfig(uint32_t nowMs) {
     if (!configDirty.load() || !dash::msElapsed(nowMs, configChangedMs.load(), kConfigQuietMs)) return;
     configDirty.store(false);
     if (!config::save(getConfig())) logf("[config] could not save device.json");
+}
+
+void requestRestart(uint32_t delayMs) {
+    requests.restartAtMs.store((millis() + delayMs) | 1u);  // 0 means none
 }
 
 const char* canStateName(CanState s) {

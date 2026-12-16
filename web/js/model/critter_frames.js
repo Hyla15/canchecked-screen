@@ -29,6 +29,7 @@ export function spriteBox(px) {
   }
   return x1 > x0 ? [x0, y0, x1, y1] : [0, 0, 0, 0];
 }
+
 export const SCALE = 2;
 // The sizes of an animal (background "animalSize" 1 to 5): its sprites this many times
 // enlarged; the default (3) is SCALE. As the firmware (critters.cpp critterScale).
@@ -62,11 +63,6 @@ export const FRAMES = {
 };
 
 export const ANIMAL_IDS = Object.keys(FRAMES);
-
-// Index of frame `name` of `animal`, or -1.
-export function frameIndex(animal, name) {
-  return (FRAMES[animal] || []).indexOf(name);
-}
 
 // The monkey's hanging frames lean from -40° to 40° in steps of 10°.
 export const HANG_STEP = 10;

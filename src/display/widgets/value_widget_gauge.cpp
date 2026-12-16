@@ -37,22 +37,28 @@ void centredText(lgfx::LGFX_Sprite& s, const char* text, int32_t x, int32_t y) {
     s.drawString(text, x, y);
 }
 
-// LovyanGFX's drawWedgeLine and drawSpot end by clearing the clip rectangle. These keep the
-// caller's: a needle redrawn in its strip, the dial redrawn over a changed piece of the
+// LovyanGFX's drawWedgeLine and drawSpot end by clearing the clip rectangle. This puts the
+// caller's back: a needle redrawn in its strip, the dial redrawn over a changed piece of the
 // background, overlapping items drawn only where something changed. Without them the rest is
 // drawn again outside the strip (slow, and antialiased edges darken with every redraw).
+class KeepClip {
+public:
+    explicit KeepClip(lgfx::LGFX_Sprite& s) : s_(s) { s.getClipRect(&x_, &y_, &w_, &h_); }
+    ~KeepClip() { s_.setClipRect(x_, y_, w_, h_); }
+
+private:
+    lgfx::LGFX_Sprite& s_;
+    int32_t x_, y_, w_, h_;
+};
+
 void wedge(lgfx::LGFX_Sprite& s, int32_t x0, int32_t y0, int32_t x1, int32_t y1, float r0, float r1, uint16_t c) {
-    int32_t x, y, w, h;
-    s.getClipRect(&x, &y, &w, &h);
+    const KeepClip keep(s);
     s.drawWedgeLine(x0, y0, x1, y1, r0, r1, c);
-    s.setClipRect(x, y, w, h);
 }
 
 void spot(lgfx::LGFX_Sprite& s, int32_t cx, int32_t cy, float r, uint16_t c) {
-    int32_t x, y, w, h;
-    s.getClipRect(&x, &y, &w, &h);
+    const KeepClip keep(s);
     s.drawSpot(cx, cy, r, c);
-    s.setClipRect(x, y, w, h);
 }
 
 uint16_t to565(uint32_t rgb) { return dash::toRgb565(rgb); }
@@ -65,10 +71,6 @@ uint32_t to888(uint16_t c) {
 
 float needleK(dash::GaugeThickness t) {
     return t == dash::GaugeThickness::Thin ? 0.6f : (t == dash::GaugeThickness::Thick ? 1.6f : 1.0f);
-}
-
-const lgfx::IFont* digitsFont(int16_t h) {
-    return h >= 110 ? &fonts::DejaVu72 : (h >= 70 ? &fonts::DejaVu56 : &fonts::DejaVu40);
 }
 
 const lgfx::IFont* serifDigitsFont(int16_t h) {
@@ -404,45 +406,55 @@ void ValueWidget::drawNeedleAndDigits(lgfx::LGFX_Sprite& s, int16_t ox, int16_t 
 
 namespace {
 
-Rect boxOf(float x0, float y0, float x1, float y1) {
-    const int16_t ix = int16_t(std::floor(x0)), iy = int16_t(std::floor(y0));
-    return Rect{ix, iy, int16_t(std::ceil(x1) - ix), int16_t(std::ceil(y1) - iy)};
-}
+// The smallest rectangle around points, each with room around it.
+class Box {
+public:
+    void add(float x, float y, float room) {
+        x0_ = std::min(x0_, x - room);
+        y0_ = std::min(y0_, y - room);
+        x1_ = std::max(x1_, x + room);
+        y1_ = std::max(y1_, y + room);
+    }
+    // Whole pixels; empty without points.
+    Rect rect() const {
+        if (x1_ <= x0_) return Rect{};
+        const int16_t x = int16_t(std::floor(x0_)), y = int16_t(std::floor(y0_));
+        return Rect{x, y, int16_t(std::ceil(x1_) - x), int16_t(std::ceil(y1_) - y)};
+    }
+
+private:
+    float x0_ = 1e9f, y0_ = 1e9f, x1_ = -1e9f, y1_ = -1e9f;
+};
 
 }  // namespace
 
 // Pixels the needle at `position` covers (with its hub and antialiasing), in the widget.
 Rect ValueWidget::needleBox(int16_t position) const {
+    Box box;
     if (look_.design != GaugeDesign::Classic) {
         std::vector<dash::GaugeShape> shapes;
         designValueShapes(position, shapes);
-        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
         for (const dash::GaugeShape& sh : shapes) {
             if (sh.kind == dash::GaugeShape::Kind::Line) {
-                const float pad = std::max(sh.t0, sh.t1) + 3;
-                x0 = std::min({x0, sh.x - pad, sh.x1 - pad});
-                y0 = std::min({y0, sh.y - pad, sh.y1 - pad});
-                x1 = std::max({x1, sh.x + pad, sh.x1 + pad});
-                y1 = std::max({y1, sh.y + pad, sh.y1 + pad});
+                const float room = std::max(sh.t0, sh.t1) + 3;
+                box.add(sh.x, sh.y, room);
+                box.add(sh.x1, sh.y1, room);
             } else if (sh.kind == dash::GaugeShape::Kind::Disc) {
-                const float pad = sh.r + 3;
-                x0 = std::min(x0, sh.x - pad);
-                y0 = std::min(y0, sh.y - pad);
-                x1 = std::max(x1, sh.x + pad);
-                y1 = std::max(y1, sh.y + pad);
+                box.add(sh.x, sh.y, sh.r + 3);
             }
         }
-        return x1 > x0 ? boxOf(x0, y0, x1, y1) : Rect{};
+        return box.rect();
     }
     const float r = geo_.r;
     const float a = dash::gaugeAngle(geo_, needleFraction(position));
     float tx, ty, bx, by;
     dash::gaugePoint(geo_, a, r * kNeedleLength, tx, ty);
     dash::gaugePoint(geo_, a + 180.0f, r * kNeedleTail, bx, by);
-    const float hub = std::max(3.0f, std::round(r * kHub)) + 2;
-    const float pad = std::max(1.5f, r * 0.03f) * needleK(look_.needle) + 3;
-    return boxOf(std::min({tx - pad, bx - pad, geo_.cx - hub}), std::min({ty - pad, by - pad, geo_.cy - hub}),
-                 std::max({tx + pad, bx + pad, geo_.cx + hub}), std::max({ty + pad, by + pad, geo_.cy + hub}));
+    const float room = std::max(1.5f, r * 0.03f) * needleK(look_.needle) + 3;
+    box.add(tx, ty, room);
+    box.add(bx, by, room);
+    box.add(geo_.cx, geo_.cy, std::max(3.0f, std::round(r * kHub)) + 2);
+    return box.rect();
 }
 
 // Ring and Segments: the part of the band between two positions (with the round end).
@@ -464,38 +476,23 @@ Rect ValueWidget::bandBox(int16_t from, int16_t to) const {
         a0 = dash::gaugeAngle(geo_, f0) - cap - 1;
         a1 = dash::gaugeAngle(geo_, f1) + cap + 1;
     }
-    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    Box box;
     auto add = [&](float a, float r) {
         float x, y;
         dash::gaugePoint(geo_, a, r, x, y);
-        x0 = std::min(x0, x);
-        y0 = std::min(y0, y);
-        x1 = std::max(x1, x);
-        y1 = std::max(y1, y);
+        box.add(x, y, 3);
     };
     for (float r : {outer, inner}) {
         add(a0, r);
         add(a1, r);
     }
     for (float q = std::ceil(a0 / 90.0f) * 90.0f; q < a1; q += 90.0f) add(q, outer);
-    return boxOf(x0 - 3, y0 - 3, x1 + 3, y1 + 3);
+    return box.rect();
 }
 
-// Copies `r` (widget coordinates) from the dial's sprite into the widget's sprite. Both
-// have the same size and rotation, so their buffers line up.
+// Copies `r` (widget coordinates) from the dial's sprite into the widget's sprite.
 void ValueWidget::restoreFromDial(const Rect& r) {
-    const uint8_t rotation = display_->rotation();
-    const bool swap = rotation & 1;
-    const int16_t bw = swap ? area_.h : area_.w;
-    const int16_t bh = swap ? area_.w : area_.h;
-    const Rect b = dash::rotateToPanel(r, rotation, bw, bh);
-    auto* dst = static_cast<uint8_t*>(sprite_.getBuffer());
-    const auto* src = static_cast<const uint8_t*>(dial_.getBuffer());
-    if (dst == nullptr || src == nullptr || b.x < 0 || b.y < 0 || b.right() > bw || b.bottom() > bh) return;
-    const size_t stride = size_t(bw) * 2;
-    for (int16_t y = b.y; y < b.bottom(); ++y) {
-        std::memcpy(dst + y * stride + size_t(b.x) * 2, src + y * stride + size_t(b.x) * 2, size_t(b.w) * 2);
-    }
+    backdrop::copy(sprite_, area_, dial_, area_, dash::offsetRect(r, area_.x, area_.y), display_->rotation());
 }
 
 // What moved since the gauge was drawn: the needle where it was and where it is now (or the

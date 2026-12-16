@@ -12,19 +12,22 @@ import {
 
 const TILE = 100;  // the previews are drawn on a 100 x 100 screen piece and scaled by CSS
 
-// A sample dial for the previews: `sample` { scale, zones, theme, label, unit, decimals }.
-function tileSvg(look, sample, style = 'both') {
-  const theme = sample.theme || {};
-  const rect = { x: 0, y: 0, w: TILE, h: TILE };
-  const dial = gaugeSvg(rect, { ...sample, style, look, value: sample.scale.min + (sample.scale.max - sample.scale.min) * 0.62 });
+// The picture of a tile: `kids` on the theme's background.
+function tilePic(theme, ...kids) {
   return svg('svg', { class: 'design-pic', viewBox: `0 0 ${TILE} ${TILE}`, 'aria-hidden': 'true' },
-    svg('rect', { x: 0, y: 0, width: TILE, height: TILE, rx: 12, fill: theme.background || '#000000' }), dial);
+    svg('rect', { x: 0, y: 0, width: TILE, height: TILE, rx: 12, fill: theme.background || '#000000' }), ...kids);
 }
 
-function numberSvg(sample) {
+// A sample dial for the previews: `sample` { scale, zones, theme, label, unit, decimals }.
+function dialPic(look, sample, style) {
+  const rect = { x: 0, y: 0, w: TILE, h: TILE };
+  const value = sample.scale.min + (sample.scale.max - sample.scale.min) * 0.62;
+  return tilePic(sample.theme || {}, gaugeSvg(rect, { ...sample, style, look, value }));
+}
+
+function numberPic(sample) {
   const theme = sample.theme || {};
-  return svg('svg', { class: 'design-pic', viewBox: `0 0 ${TILE} ${TILE}`, 'aria-hidden': 'true' },
-    svg('rect', { x: 0, y: 0, width: TILE, height: TILE, rx: 12, fill: theme.background || '#000000' }),
+  return tilePic(theme,
     svg('text', { x: TILE / 2, y: TILE * 0.47, style: `fill:${theme.value || '#FFFFFF'};font-size:34px;font-weight:700` }, '1234'),
     svg('text', { x: TILE / 2, y: TILE * 0.75, style: `fill:${theme.label || '#808080'};font-size:15px;font-weight:500` }, sample.label || ''));
 }
@@ -32,20 +35,13 @@ function numberSvg(sample) {
 // Buttons with a preview of each design; `current` is a design id (or "number"). `number`: a
 // "Number" choice in front. `onpick(id)`.
 export function designTiles(current, sample, onpick, { number = false, style = 'both' } = {}) {
-  const tiles = [];
-  if (number) {
-    tiles.push(h('button', {
-      type: 'button', class: `design-tile${current === 'number' ? ' on' : ''}`, 'aria-pressed': String(current === 'number'),
-      'data-choice': 'number', onclick: () => onpick('number'),
-    }, numberSvg(sample), h('span', null, 'Number')));
-  }
-  for (const d of DESIGNS) {
-    tiles.push(h('button', {
-      type: 'button', class: `design-tile${current === d.value ? ' on' : ''}`, 'aria-pressed': String(current === d.value),
-      'data-choice': d.value, onclick: () => onpick(d.value),
-    }, tileSvg({ design: d.value }, sample, style), h('span', null, d.label)));
-  }
-  return h('div', { class: 'design-tiles', role: 'group', 'aria-label': number ? 'Show as' : 'Design' }, tiles);
+  const tile = (id, pic, label) => h('button', {
+    type: 'button', class: `design-tile${current === id ? ' on' : ''}`, 'aria-pressed': String(current === id),
+    'data-choice': id, onclick: () => onpick(id),
+  }, pic, h('span', null, label));
+  return h('div', { class: 'design-tiles', role: 'group', 'aria-label': number ? 'Show as' : 'Design' },
+    number ? tile('number', numberPic(sample), 'Number') : null,
+    DESIGNS.map((d) => tile(d.value, dialPic({ design: d.value }, sample, style), d.label)));
 }
 
 // The look with one colour changed (stored form).
@@ -103,6 +99,3 @@ export function lookPanel(look, theme, { onInput, onChange }) {
     h('p', { class: 'small muted' }, 'Alert zones on the scale keep the colours of their alert rules. A dot marks a colour you changed.'),
     ...opts);
 }
-
-// The look with only its design kept (the design's own colours and options).
-export const designDefaults = (look) => ({ design: normalizeLook(look).design });

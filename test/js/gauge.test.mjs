@@ -4,19 +4,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import {
   GAUGE_DEFAULTS, STYLES, gaugeAngle, gaugeFraction, gaugeGeometry, gaugeMaxIntervals, gaugePoint, gaugeScale,
-  gaugeTickLabels, gaugeTickText, gaugeTicks, gaugeZones, hasDial, normalizeStyle, slotStyles,
+  gaugeTickLabels, gaugeTickText, gaugeTicks, gaugeZones, hasDial, normalizeStyle,
 } from '../../web/js/model/gauge.js';
 import {
   commonStyle, sameConfig, setAllStyles, setSlotStyle, setValueOverride, slotStyle, switchLayout, trimStyles,
 } from '../../web/js/model/screen.js';
 import { fromPreview, normalizeItem } from '../../web/js/model/custom_layout.js';
 import { CHANNELS } from '../../web/js/profile/channels.js';
-
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+import { root } from '../../tools/cli.mjs';
 
 const inside = (r, w, h) => r && r.w > 0 && r.h > 0 && r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h;
 
@@ -131,6 +129,8 @@ test('ticks: round steps, as the firmware picks them', () => {
   assert.deepEqual([t.step, t.first, t.majors], [10, 20, 7]);
   t = gaugeTicks({ min: 0, max: 1 }, 1);
   assert.deepEqual([t.majors, t.first, t.step], [2, 0, 1]);
+  t = gaugeTicks({ min: 0, max: 0.001 }, 4);
+  assert.deepEqual([t.majors, t.decimals], [5, 3], 'never more than three decimals');
   assert.equal(gaugeTicks({ min: 5, max: 5 }, 8).majors, 0);
   assert.equal(gaugeMaxIntervals(200), 10);
   assert.equal(gaugeMaxIntervals(30), 4);
@@ -159,7 +159,7 @@ test('page styles: per slot, trimmed as the firmware writes them, kept per layou
   assert.equal(commonStyle(page, 5), 'both');
   setSlotStyle(page, 4, 'number');
   assert.equal(commonStyle(page, 5), null);
-  assert.deepEqual(slotStyles(page, 6), ['both', 'both', 'both', 'both', 'number', 'number']);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => slotStyle(page, i)), ['both', 'both', 'both', 'both', 'number', 'number']);
   assert.deepEqual(trimStyles(['gauge', 'number', 'x']), ['gauge']);
   assert.equal(trimStyles([]), null);
 

@@ -27,6 +27,10 @@ struct SignalLayout {
     double offset = 0.0;
 };
 
+// The position after `pos` in a Motorola signal, from its most significant bit on: towards bit 0
+// of the byte, then on at bit 7 of the next one.
+constexpr int32_t nextMotorolaBit(int32_t pos) { return pos % 8 == 0 ? pos + 15 : pos - 1; }
+
 // Extracts the raw (unscaled) bits of a signal. Returns false when the signal does not fit
 // in a frame of `dlc` bytes or the layout is invalid; `raw` is then left unchanged.
 // For signed signals the result is sign-extended to 64 bits.

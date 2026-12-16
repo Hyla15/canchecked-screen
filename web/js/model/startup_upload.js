@@ -6,8 +6,9 @@
 import { encodeAnimation, rgb565, rgbFrom565 } from './boot_anim.js';
 import { SECONDS_MAX } from './startup.js';
 
-export const MAX_UPLOAD_BYTES = 1024 * 1024;  // as the firmware (dashcore/boot_anim.h kMaxUploadedAnimBytes)
-export const SCALES = [1, 2, 3, 4];           // tried in this order until the file fits
+export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;  // as the firmware (dashcore/boot_anim.h kMaxUploadedAnimBytes)
+export const SCALES = [1, 2, 3, 4];               // tried in this order until the file fits
+export const THINNING = [1, 2, 4, 8];             // then, at the last scale: one in so many frames
 export const MIN_FRAME_MS = 20;
 export const MAX_FRAME_MS = 1000;
 
@@ -185,11 +186,12 @@ export function reduceColors(frames, max = 256) {
   return frames.map((f) => f.map((c) => map.get(c)));
 }
 
-// source: { width, height, frames: [{ rgba, delayMs }] } (a GIF from model/gif.js, or one
+// source: { width, height, frames: [{ rgba, delayMs }], every } (a GIF from model/gif.js, or one
 // picture); `maxMs`: how long a GIF may run before it loops (page backgrounds: longer than the
-// startup screen). Returns { bytes, width, height, scale, frameCount, frameMs }: the sharpest
-// version (scale 1 is one pixel per screen pixel) that fits in `maxBytes`. Throws when even
-// the smallest is too large.
+// startup screen). Returns { bytes, width, height, scale, frameCount, frameMs, every }: the
+// sharpest version (scale 1 is one pixel per screen pixel) that fits in `maxBytes`. A GIF that
+// is still too large then keeps one in `every` frames, each shown that much longer. Throws when
+// even that is too large.
 export function buildStartupAnimation(source, {
   fit = 'whole', screen = screenOf(null), maxBytes = MAX_UPLOAD_BYTES, maxMs = SECONDS_MAX * 1000,
 } = {}) {
@@ -203,8 +205,17 @@ export function buildStartupAnimation(source, {
       if (!done.has(i)) done.set(i, fitFrame(source.frames[i].rgba, source.width, source.height, w, h, place));
       return done.get(i);
     });
-    const bytes = encodeAnimation({ width: w, height: h, frameMs, frames: reduceColors(frames) });
-    if (bytes.length <= maxBytes) return { bytes, width: w, height: h, scale, frameCount: frames.length, frameMs };
+    const reduced = reduceColors(frames);
+    for (const step of scale === SCALES[SCALES.length - 1] ? THINNING : [1]) {
+      const kept = reduced.filter((_, i) => i % step === 0);
+      if (step > 1 && kept.length < 2) break;  // a GIF has to move
+      const bytes = encodeAnimation({ width: w, height: h, frameMs: frameMs * step, frames: kept });
+      if (bytes.length <= maxBytes) {
+        return {
+          bytes, width: w, height: h, scale, frameCount: kept.length, frameMs: frameMs * step, every: (source.every || 1) * step,
+        };
+      }
+    }
   }
   throw new Error('This is too large for the dashboard, even at a lower sharpness. Use a shorter GIF or a simpler picture.');
 }

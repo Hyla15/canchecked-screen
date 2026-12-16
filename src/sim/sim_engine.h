@@ -48,7 +48,8 @@ public:
     void clearErrors();
     std::string valuesText();
     std::string ratesText();
-    std::string ecuList();
+    static std::string ecuList();
+    static std::string scenarioList();
 
     Led led(uint32_t nowMs);
     int ledPin();
@@ -56,10 +57,10 @@ public:
 private:
     void startCanLocked();
     void useEcuLocked(uint8_t index, uint32_t nowMs);
+    void startScenarioLocked(dash::sim::Scenario s);
     void updateSkipLocked();
-    int findMessageLocked(const char* idText, std::string& why) const;
+    int findMessageLocked(const char* text, std::string& why) const;
     double busLoadLocked() const;
-    std::string idText(uint32_t id, bool ext) const;
 
     SimCan& can_;
     std::mutex mu_;
@@ -75,7 +76,7 @@ private:
     std::string canProblem_;             // why CAN did not start, for status
 
     // Noise: a few IDs that are not in the ECU's DBC, at 5 Hz each.
-    std::vector<uint32_t> noiseIds_;  // bit 31 set for an extended one
+    std::vector<PackedId> noiseIds_;
     dash::sim::Schedule noiseSchedule_;
     uint32_t noiseCount_ = 0;
 

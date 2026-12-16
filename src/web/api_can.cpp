@@ -15,6 +15,11 @@ namespace web {
 namespace {
 
 constexpr size_t kMaxFrames = 128;  // as app::frameStats
+constexpr TickType_t kStatsWait = pdMS_TO_TICKS(50);
+
+esp_err_t sendBusy(httpd_req_t* req) {
+    return sendError(req, "503 Service Unavailable", "The CAN task is busy, try again.");
+}
 
 void hexBytes(const uint8_t* data, uint8_t len, char* out) {
     static const char kHex[] = "0123456789ABCDEF";
@@ -34,13 +39,13 @@ esp_err_t getFrames(httpd_req_t* req) {
     size_t count = 0;
     size_t ids = 0;
     uint32_t untracked = 0;
-    if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(50)) != pdTRUE) {
-        return sendError(req, "503 Service Unavailable", "The CAN task is busy, try again.");
+    {
+        const app::Lock lock(app::statsMutex, kStatsWait);
+        if (!lock) return sendBusy(req);
+        count = app::frameStats.snapshot(entries.get(), kMaxFrames);
+        ids = app::frameStats.size();
+        untracked = app::frameStats.untracked();
     }
-    count = app::frameStats.snapshot(entries.get(), kMaxFrames);
-    ids = app::frameStats.size();
-    untracked = app::frameStats.untracked();
-    xSemaphoreGive(app::statsMutex);
 
     const uint32_t now = millis();
     JsonDocument doc;
@@ -67,11 +72,11 @@ esp_err_t getFrames(httpd_req_t* req) {
 
 // POST /api/frames/reset: clears the counters (the IDs reappear with their next frame).
 esp_err_t postFramesReset(httpd_req_t* req) {
-    if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(50)) != pdTRUE) {
-        return sendError(req, "503 Service Unavailable", "The CAN task is busy, try again.");
+    {
+        const app::Lock lock(app::statsMutex, kStatsWait);
+        if (!lock) return sendBusy(req);
+        app::frameStats.reset();
     }
-    app::frameStats.reset();
-    xSemaphoreGive(app::statsMutex);
     return sendOk(req);
 }
 

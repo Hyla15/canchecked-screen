@@ -6,8 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { ARC_IDS, DESIGN_IDS, DESIGN_MIN_RADIUS, gaugeGeometry } from '../../web/js/model/gauge.js';
 import {
   ARCS, COLOR_ROLES, DESIGNS, DESIGN_DEFAULTS, THICKNESS, dialShapes, lookColor, lookColors, normalizeLook, sameLook,
@@ -15,8 +14,8 @@ import {
 } from '../../web/js/model/gauge_design.js';
 import { defaultRect, normalizeItem } from '../../web/js/model/custom_layout.js';
 import { buildTrace } from '../../tools/gauge_trace.mjs';
+import { root } from '../../tools/cli.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const cpp = readFileSync(join(root, 'lib/dashcore/src/dashcore/gauge_design.cpp'), 'utf8');
 const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 

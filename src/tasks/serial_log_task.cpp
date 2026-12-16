@@ -14,22 +14,25 @@ constexpr uint32_t kSummaryPeriodMs = 1000;
 constexpr uint32_t kIdleNoticeMs = 5000;
 constexpr size_t kMaxSummaryIds = 48;
 
+// Adds the data bytes as " D0 07 ..." to the `n` characters of `line`.
+template <size_t N>
+void addBytes(char (&line)[N], int n, const uint8_t* data, uint8_t count) {
+    for (uint8_t i = 0; i < count && n < int(N) - 4; ++i) n += snprintf(line + n, N - n, " %02X", data[i]);
+}
+
 void printFrame(const dash::CanFrame& f) {
     char line[96];
-    int n = snprintf(line, sizeof line, "%10.3f  %s%08lX  [%u] ", f.timestampMs / 1000.0,
-                     f.extended ? "x" : " ", (unsigned long)f.id, unsigned(f.dlc));
-    for (uint8_t i = 0; i < f.dlc && n < int(sizeof line) - 4; ++i) {
-        n += snprintf(line + n, sizeof line - n, " %02X", f.data[i]);
-    }
+    const int n = snprintf(line, sizeof line, "%10.3f  %s%08lX  [%u] ", f.timestampMs / 1000.0,
+                           f.extended ? "x" : " ", (unsigned long)f.id, unsigned(f.dlc));
+    addBytes(line, n, f.data, f.dlc);
     Serial.println(line);
 }
 
 void printSummary(uint32_t now) {
     static dash::FrameStatsEntry entries[kMaxSummaryIds];
     size_t count = 0;
-    if (xSemaphoreTake(app::statsMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(20)}) {
         count = app::frameStats.snapshot(entries, kMaxSummaryIds);
-        xSemaphoreGive(app::statsMutex);
     }
 
     static uint32_t lastIdleNotice = 0;
@@ -51,11 +54,9 @@ void printSummary(uint32_t now) {
         const dash::FrameStatsEntry& e = entries[i];
         if (dash::msSince(now, e.lastMs) > 5000) continue;  // gone quiet
         char line[96];
-        int n = snprintf(line, sizeof line, "%s%08lX %6.1f Hz [%u]", e.extended ? "x" : " ",
-                         (unsigned long)e.id, double(e.rateHz), unsigned(e.dlc));
-        for (uint8_t b = 0; b < e.dlc && n < int(sizeof line) - 4; ++b) {
-            n += snprintf(line + n, sizeof line - n, " %02X", e.data[b]);
-        }
+        const int n = snprintf(line, sizeof line, "%s%08lX %6.1f Hz [%u]", e.extended ? "x" : " ",
+                               (unsigned long)e.id, double(e.rateHz), unsigned(e.dlc));
+        addBytes(line, n, e.data, e.dlc);
         Serial.println(line);
     }
 }

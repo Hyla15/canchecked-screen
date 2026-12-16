@@ -2,6 +2,7 @@
 
 #include <LittleFS.h>
 
+#include <memory>
 #include <string>
 
 #include "server.h"
@@ -55,6 +56,10 @@ bool readJson(httpd_req_t* req, JsonDocument& doc, size_t maxLen) {
         return false;
     }
     return true;
+}
+
+void addTexts(JsonArray out, const std::vector<std::string>& texts) {
+    for (const std::string& text : texts) out.add(text);
 }
 
 bool queryValue(httpd_req_t* req, const char* key, std::string& out) {
@@ -120,11 +125,15 @@ int receivePiece(httpd_req_t* req, void* buf, size_t len) {
     }
 }
 
+esp_err_t sendBrokenUpload(httpd_req_t* req) {
+    return sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
+}
+
 bool receiveAll(httpd_req_t* req, uint8_t* buf, size_t len) {
     for (size_t got = 0; got < len;) {
         const int n = receivePiece(req, buf + got, len - got);
         if (n <= 0) {
-            sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
+            sendBrokenUpload(req);
             return false;
         }
         got += size_t(n);
@@ -132,7 +141,7 @@ bool receiveAll(httpd_req_t* req, uint8_t* buf, size_t len) {
     return true;
 }
 
-bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge, size_t replaced) {
+bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge) {
     const size_t len = req->content_len;
     if (len == 0) {
         sendError(req, "400 Bad Request", "The file is empty.");
@@ -142,7 +151,7 @@ bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge, size_t
         sendError(req, "413 Payload Too Large", tooLarge);
         return false;
     }
-    if (len + storage::kSpareBytes > storage::freeBytes() + replaced) {
+    if (len + storage::kSpareBytes > storage::freeBytes()) {
         sendError(req, "507 Insufficient Storage", storage::noRoomMessage());
         return false;
     }

@@ -181,3 +181,17 @@ test('extractBitDescriptions', () => {
   assert.equal(extractBitDescriptions('0 - only one'), null);
   assert.deepEqual(extractBitDescriptions('bit 3: Lambda\nBit 12 = Knock'), { 3: 'Lambda', 12: 'Knock' });
 });
+
+test('parts that are read over: names, comments of the network and of nodes, environment variables', () => {
+  const dbc = parseDbc('VERSION "1"\nNS_ :\n\tCM_\n\tBA_\nBS_:\nBU_: X\nBO_ 1 A: 8 X\n SG_ S : 0|8@1+ (1,0) [0|0] "" X\n'
+    + 'CM_ "the network";\nCM_ BU_ X "a node";\nVAL_ Env 0 "off";\nSIG_VALTYPE_ 1 Gone : 1;\nSG_MUL_VAL_ 1 S S 0-0;\n');
+  assert.equal(dbc.version, '1');
+  assert.equal(dbc.messages[0].signals[0].comment, null);
+  assert.equal(dbc.messages[0].signals[0].type, 'int');
+  assert.deepEqual(dbc.warnings, ['Extended multiplexing (SG_MUL_VAL_) is not supported; simple multiplexing is used.']);
+  assert.throws(() => parseDbc('BO_ 1 A: 8 X\n SG_ S : 0|8@1* (1,0) [0|0] "" X\n'), /invalid sign/);
+});
+
+test('the last statement of a file may be the list of names', () => {
+  assert.deepEqual(parseDbc('NS_ :\n\tCM_\n').messages, []);
+});

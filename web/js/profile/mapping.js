@@ -2,6 +2,7 @@
 // when a new version of the DBC arrives, and the edits of the Advanced section. Pure
 // functions (no DOM), tested with node (test/js/mapping.test.mjs).
 
+import { frameKey, idText } from '../dbc/can_id.js';
 import { autoMap } from './automap.js';
 import { CHANNELS, channelById } from './channels.js';
 import { conversionFor } from './units.js';
@@ -155,10 +156,6 @@ export function diffText(diff) {
   }).join(', ');
 }
 
-function messageText(id, ext) {
-  return ext ? `0x${id.toString(16).toUpperCase().padStart(8, '0')}` : `0x${id.toString(16).toUpperCase().padStart(3, '0')}`;
-}
-
 /**
  * Keeps the mapping when a new version of the DBC replaces the old one.
  *  - A mapped signal that still exists stays mapped; if it is defined differently than when
@@ -217,7 +214,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
       const diff = snap ? snapshotDiff(snap, signalSnapshot(to.sig)) : [];
       changes.push({
         kind: 'moved', channel: ch,
-        text: `${label(ch)}: ${ref.signal} moved from message ${messageText(ref.msg, ref.ext)} to ${messageText(next.msg, next.ext)} (${to.msg.name})${diff.length ? `, and is defined differently (${diffText(diff)})` : ''}.`,
+        text: `${label(ch)}: ${ref.signal} moved from message ${idText(ref.msg, ref.ext)} to ${idText(next.msg, next.ext)} (${to.msg.name})${diff.length ? `, and is defined differently (${diffText(diff)})` : ''}.`,
       });
     } else if (m.auto) {
       toRemap.push(ch);
@@ -226,7 +223,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
     } else {
       changes.push({
         kind: 'missing', channel: ch,
-        text: `${label(ch)}: ${ref.signal} (message ${messageText(ref.msg, ref.ext)}) is not in the new DBC. You chose it by hand, so it stays; the value shows "--" until you choose another signal.`,
+        text: `${label(ch)}: ${ref.signal} (message ${idText(ref.msg, ref.ext)}) is not in the new DBC. You chose it by hand, so it stays; the value shows "--" until you choose another signal.`,
       });
     }
   }
@@ -262,7 +259,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
     const found = findSignal(newSignals, o);
     if (!found) {
       if (!findManual(mapping, o)) {
-        changes.push({ kind: 'override-missing', text: `Correction of ${o.signal} (message ${messageText(o.msg, o.ext)}): that signal is not in the new DBC. The correction is kept but does nothing.` });
+        changes.push({ kind: 'override-missing', text: `Correction of ${o.signal} (message ${idText(o.msg, o.ext)}): that signal is not in the new DBC. The correction is kept but does nothing.` });
       }
       continue;
     }
@@ -280,7 +277,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
     if (!m) continue;
     const ref = { msg: Number(m[2]), ext: m[1] === 'x', signal: m[3] };
     if (!findSignal(newSignals, ref) && !findManual(mapping, ref)) {
-      changes.push({ kind: 'screen-missing', text: `The screen shows ${ref.signal} (message ${messageText(ref.msg, ref.ext)}), which is not in the new DBC: it shows "--".` });
+      changes.push({ kind: 'screen-missing', text: `The screen shows ${ref.signal} (message ${idText(ref.msg, ref.ext)}), which is not in the new DBC: it shows "--".` });
     }
   }
   return { mapping, changes };
@@ -348,7 +345,7 @@ export function checkManual(s, signalsLayer, mapping, replacing = null) {
   if (!Number.isFinite(d.offset)) return 'The offset must be a number.';
   if (!Number.isInteger(s.dlc) || s.dlc < 1 || s.dlc > 8) return 'The message length is 1 to 8 bytes.';
   const clash = (findSignal(signalsLayer, s) && 'the DBC') || (findManual(mapping, s) && !sameRef(replacing, s) && 'your own signals');
-  if (clash) return `Message ${messageText(s.msg, s.ext)} already has a signal ${s.signal} in ${clash}.`;
+  if (clash) return `Message ${idText(s.msg, s.ext)} already has a signal ${s.signal} in ${clash}.`;
   return '';
 }
 
@@ -376,17 +373,6 @@ export function removeManual(mapping, ref) {
   removeOverride(mapping, ref);
 }
 
-/** Parses a CAN identifier typed by the user: "0x360", "360h", "864". NaN if invalid. */
-export function parseCanId(text) {
-  const t = String(text ?? '').trim().toLowerCase();
-  if (/^0x[0-9a-f]+$/.test(t)) return parseInt(t.slice(2), 16);
-  if (/^[0-9a-f]+h$/.test(t)) return parseInt(t.slice(0, -1), 16);
-  if (/^\d+$/.test(t)) return parseInt(t, 10);
-  return NaN;
-}
-
-export { messageText };
-
 /**
  * signals.json as the dashboard decodes it: corrections applied and own signals added. A
  * signal that a correction moves to another CAN message is listed under that message. Every
@@ -396,9 +382,8 @@ export { messageText };
 export function effectiveLayer(signalsLayer, mapping) {
   const m = normalizeMapping(mapping);
   const out = new Map();
-  const key = (id, ext) => `${ext ? 'x' : ''}${id}`;
   const messageFor = (id, ext, template) => {
-    const k = key(id, ext);
+    const k = frameKey(id, ext);
     if (!out.has(k)) {
       out.set(k, template
         ? { ...template, signals: [] }

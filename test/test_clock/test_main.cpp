@@ -96,6 +96,29 @@ void test_time_zone_check() {
     TEST_ASSERT_FALSE(dash::validTimeZone(std::string("CET\0-1", 6)));
 }
 
+void test_rtc_before_1970_and_out_of_range() {
+    // 1969-12-31 23:59:59 was a Wednesday; the chip has no years before 2000 or after 2099.
+    uint8_t regs[dash::kRtcRegCount];
+    dash::rtcEncode(-1, regs);
+    const uint8_t expected[] = {0x59, 0x59, 0x23, 0x31, 3, 0x12, 0x00};
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, regs, dash::kRtcRegCount);
+    dash::rtcEncode(dash::daysFromCivil(2150, 1, 1) * 86400, regs);
+    TEST_ASSERT_EQUAL_HEX8(0x99, regs[6]);
+}
+
+void test_clock_samples() {
+    // The widest text of each form; the widget makes room for it.
+    TEST_ASSERT_EQUAL_STRING("12:00:00 PM", dash::clockSample(true, true));
+    TEST_ASSERT_EQUAL_STRING("12:00 PM", dash::clockSample(false, true));
+    TEST_ASSERT_EQUAL_STRING("00:00:00", dash::clockSample(true, false));
+    TEST_ASSERT_EQUAL_STRING("00:00", dash::clockSample(false, false));
+    char s[16] = "x";
+    dash::clockUnknown(true, s, sizeof s);
+    TEST_ASSERT_EQUAL_STRING("--:--:--", s);
+    dash::formatClock(1, 2, 3, true, false, s, 0);  // no room at all: nothing written
+    TEST_ASSERT_EQUAL_STRING("--:--:--", s);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_calendar);
@@ -103,5 +126,7 @@ int main(int, char**) {
     RUN_TEST(test_rtc_invalid);
     RUN_TEST(test_clock_text);
     RUN_TEST(test_time_zone_check);
+    RUN_TEST(test_rtc_before_1970_and_out_of_range);
+    RUN_TEST(test_clock_samples);
     return UNITY_END();
 }

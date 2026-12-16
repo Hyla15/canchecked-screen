@@ -302,11 +302,17 @@ export function createLayoutEditor({
     else toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
   }
 
+  // What the previews of the designs show for value `key` (look_editor.js).
+  function sampleOf(key) {
+    const { label, unit, decimals } = describe(key);
+    return { ...gauge(key, null), label, unit, decimals };
+  }
+
   // "Show as": the number or a gauge design. Resolves to "number" or a design id; tapping
   // beside it (or Escape) is the number.
   function chooseShow(item) {
     const last = lastChoice();
-    const sample = { ...gauge(item.key, null), label: describe(item.key).label, unit: describe(item.key).unit, decimals: describe(item.key).decimals };
+    const sample = sampleOf(item.key);
     return modal(`Show ${sample.label} as`, 'number', (done) => {
       const tiles = designTiles(last, sample, done, { number: true });
       return {
@@ -552,8 +558,7 @@ export function createLayoutEditor({
   function lookParts(it, edit) {
     const own = !!it.look;
     const look = own ? it.look : defaultLook();
-    const d = describe(it.key);
-    const sample = { ...gauge(it.key, null), label: d.label, unit: d.unit, decimals: d.decimals };
+    const sample = sampleOf(it.key);
     const design = normalizeLook(look).design;
     const setLook = (next) => edit(() => {
       it.look = next;

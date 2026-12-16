@@ -151,6 +151,7 @@ test('bit alerts, alert text and DBC bit names', async () => {
   assert.deepEqual(cfg.values[0].alerts[0], { when: 'bit', bit: 0, style: 'number', color: '#FF0000' });
   assert.ok(setAlert(cfg, 0, 0, 'bit', '6'));
   assert.equal(setAlert(cfg, 0, 0, 'bit', '32'), false);
+  assert.equal(setAlert(cfg, 0, 0, 'no such field', 1), false);
   assert.ok(setAlert(cfg, 0, 0, 'text', '  Overboost  '));
   assert.equal(alertSummary(cfg.values[0].alerts), 'Overboost (bit 6)');
   assert.ok(setAlert(cfg, 0, 0, 'when', 'above'));

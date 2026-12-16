@@ -6,8 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 import {
   ANCHOR_FEET, ANCHOR_HAND, ANCHOR_MID, ANIMAL_IDS, FRAMES, HANG_STEP, SCALE, SIZE_SCALES, SPRITE,
@@ -18,8 +17,8 @@ import {
 } from '../../web/js/model/critters.js';
 import { decodeAnimation } from '../../web/js/model/boot_anim.js';
 import { buildTrace, critterBoxes } from '../../tools/critter_trace.mjs';
+import { root } from '../../tools/cli.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const cpp = readFileSync(join(root, 'lib/dashcore/src/dashcore/critters.cpp'), 'utf8');
 const header = readFileSync(join(root, 'lib/dashcore/src/dashcore/critters.h'), 'utf8');
 const num = (text, name) => Number(text.match(new RegExp(`${name}(?:\\[2\\])? = \\{?(\\d+)`))[1]);

@@ -1,9 +1,11 @@
-// The sniffer's decoding of one frame (web/js/pages/can.js).
+// CAN identifiers (web/js/dbc/can_id.js) and the sniffer's decoding of one frame
+// (web/js/pages/can.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { decodeFrame, idText, numText } from '../../web/js/pages/can.js';
+import { frameKey, idText, parseCanId } from '../../web/js/dbc/can_id.js';
+import { decodeFrame, numText } from '../../web/js/pages/can.js';
 import { hexToBytes } from '../../web/js/dbc/decode.js';
 
 const signals = JSON.parse(readFileSync(new URL('../../profiles/me442/signals.json', import.meta.url), 'utf8'));
@@ -13,6 +15,24 @@ test('ID text', () => {
   assert.equal(idText(0x300, false), '0x300');
   assert.equal(idText(0x7, false), '0x007');
   assert.equal(idText(0x18FF50E5, true), '0x18FF50E5');
+  assert.equal(idText(0x300, true), '0x00000300');
+});
+
+test('a standard and an extended ID with the same number have another key', () => {
+  assert.equal(frameKey(0x300, false), '768');
+  assert.equal(frameKey(0x300, true), 'x768');
+});
+
+test('CAN identifiers as typed', () => {
+  assert.equal(parseCanId('0x360'), 0x360);
+  assert.equal(parseCanId('360h'), 0x360);
+  assert.equal(parseCanId(' 864 '), 864);
+  assert.ok(Number.isNaN(parseCanId('0x')));
+  assert.ok(Number.isNaN(parseCanId('12g')));
+  assert.ok(Number.isNaN(parseCanId(null)));
+});
+
+test('numbers as the sniffer shows them', () => {
   assert.equal(numText(85.30000001), '85.3');
   assert.equal(numText(2000), '2000');
   assert.equal(numText(NaN), '--');

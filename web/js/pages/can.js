@@ -3,10 +3,11 @@
 // previous look light up for a moment.
 
 import { api } from '../api.js';
+import { frameKey, idText } from '../dbc/can_id.js';
 import { decodeSignal, hexToBytes } from '../dbc/decode.js';
 import { bitNames } from '../model/screen.js';
 import { loadSignals } from '../model/signals.js';
-import { h, replace, switchRow } from '../ui.js';
+import { h, kvRows, replace, switchRow } from '../ui.js';
 
 const POLL_MS = 300;
 const STALE_MS = 2000;   // no frame for this long: shown dimmed
@@ -15,10 +16,6 @@ const CHANGED_MS = 1000; // how long a changed byte stays lit
 // At most three decimals, without trailing zeros: 85.3, 14.65, 2000.
 export function numText(v) {
   return Number.isFinite(v) ? String(Number(v.toFixed(3))) : '--';
-}
-
-export function idText(id, ext) {
-  return ext ? `0x${id.toString(16).toUpperCase().padStart(8, '0')}` : `0x${id.toString(16).toUpperCase().padStart(3, '0')}`;
 }
 
 // Decoded signals of one frame: [{ name, value, unit, text }]. `text` names the active
@@ -63,7 +60,7 @@ export async function mount(view, ctx) {
   replace(view, head, list);
 
   signals = await loadSignals(await ctx.catalog.get().catch(() => null));
-  const messages = new Map((signals.messages || []).map((m) => [`${m.ext ? 'x' : ''}${m.id}`, m]));
+  const messages = new Map((signals.messages || []).map((m) => [frameKey(m.id, m.ext), m]));
 
   const pauseBtn = h('button', { class: 'small', onclick: () => { paused = !paused; pauseBtn.textContent = paused ? 'Resume' : 'Pause'; if (!paused) poll(); } }, 'Pause');
   const resetBtn = h('button', {
@@ -102,7 +99,7 @@ export async function mount(view, ctx) {
   }
 
   function bytesView(f, bytes) {
-    const p = prev.get(`${f.ext ? 'x' : ''}${f.id}`);
+    const p = prev.get(frameKey(f.id, f.ext));
     const now = performance.now();
     return h('span', { class: 'bytes mono' }, Array.from(bytes, (b, i) => h('span', {
       class: p && now - p.changedAt[i] < CHANGED_MS ? 'byte changed' : 'byte',
@@ -113,7 +110,7 @@ export async function mount(view, ctx) {
     if (!last) return;
     const shown = [];
     for (const f of last.frames) {
-      const key = `${f.ext ? 'x' : ''}${f.id}`;
+      const key = frameKey(f.id, f.ext);
       const message = messages.get(key);
       if (!matches(f, message)) continue;
       const bytes = hexToBytes(f.data);
@@ -133,7 +130,7 @@ export async function mount(view, ctx) {
     replace(list,
       shown.length ? h('div', { class: 'list' }, shown)
         : h('p', { class: 'muted' }, last.frames.length ? 'No ID matches the filter.' : 'No CAN frames yet. Is the dashboard connected to the car, with the ignition on? The CAN pill at the top shows the bus state.'));
-    const known = last.frames.filter((f) => messages.has(`${f.ext ? 'x' : ''}${f.id}`)).length;
+    const known = last.frames.filter((f) => messages.has(frameKey(f.id, f.ext))).length;
     summary.textContent = `${last.ids} ID${last.ids === 1 ? '' : 's'} on the bus (${known} in the DBC)`
       + (last.untracked ? ` · ${last.untracked} frames of IDs that did not fit` : '')
       + (paused ? ' · paused' : '');
@@ -143,17 +140,16 @@ export async function mount(view, ctx) {
     if (!message) return h('p', { class: 'small muted frame-signals' }, 'The profile has no signals in this ID.');
     const rows = decodeFrame(message, bytes, dlc);
     if (!rows.length) return h('p', { class: 'small muted frame-signals' }, 'No signal fits in this frame.');
-    return h('dl', { class: 'kv frame-signals' }, rows.flatMap((r) => [
-      h('dt', null, r.name),
-      h('dd', null, h('span', { class: 'mono' }, `${numText(r.value)}${r.unit ? ` ${r.unit}` : ''}`),
-        r.text ? h('span', { class: 'small muted' }, ` ${r.text}`) : null),
-    ]));
+    return h('dl', { class: 'kv frame-signals' }, kvRows(rows.map((r) => [r.name, [
+      h('span', { class: 'mono' }, `${numText(r.value)}${r.unit ? ` ${r.unit}` : ''}`),
+      r.text ? h('span', { class: 'small muted' }, ` ${r.text}`) : null,
+    ]])));
   }
 
   function remember(frames) {
     const now = performance.now();
     for (const f of frames) {
-      const key = `${f.ext ? 'x' : ''}${f.id}`;
+      const key = frameKey(f.id, f.ext);
       const bytes = hexToBytes(f.data);
       const p = prev.get(key);
       if (!p) {

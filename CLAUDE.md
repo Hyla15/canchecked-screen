@@ -26,6 +26,9 @@ This file adds what is easy to get wrong.
 
 - `lib/dashcore`: everything that can run on the host, with native tests in `test/`. `src/`
   is what needs the ESP32. Native tests read repository files with `test/support/repo_file.h`.
+  Its building blocks: `text_util.h` (enum names, colours, cutting UTF-8), `json_doc.h`
+  (opening one of the dashboard's JSON files), `json_scan.h` (reading JSON as a stream),
+  `line_reader.h` (a line typed on the serial console).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs and the animals; also the encoder (the simulator in C++, the mock server in
   JS). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
@@ -41,16 +44,20 @@ This file adds what is easy to get wrong.
   the animals are meant to change. `src/generated/` is made at build time, not in git.
 - Web page: plain ES modules, no build step, no packages.
   - `web/js/ui.js` has the building blocks: `h`, `svg`, `field`, `switchRow`, `segmented`,
-    `modal` / `ask` / `askText`, `createSaveBar`, `toast`, `debounce`.
+    `modal` / `ask` / `askText`, `createSaveBar`, `kvRows`, `rowButton`, `toast`, `debounce`.
   - A tab is `mount(view, ctx)` in `web/js/pages/`. A large tab is split into card modules,
     `createXCard({ st, changed, ... })` returning `{ el, render }` (see `pages/display.js`).
+  - How a CAN ID is written, read and looked up: `dbc/can_id.js`.
   - Converting and uploading a picture or GIF: `pages/picture_upload.js`. Screen settings:
     `model/screen.js`.
   - Logic that can be tested without a browser goes in `model/`, `dbc/` or `profile/`, with
-    a test in `test/js/`.
+    a test in `test/js/`. The pages are tested too: `test/js/fake_browser.mjs` is the browser,
+    `test/js/mock_dashboard.mjs` the mock server behind it (`pageBench` opens one tab).
+- The scripts in `tools/` share `tools/cli.mjs` (`root`, `isMain`).
 - Firmware: widgets on the screen derive from `CanvasWidget`
   (`src/display/widgets/canvas_widget.h`). HTTP handlers use `src/web/http.h`, picture and
-  animation uploads `src/web/animation_upload.h`.
+  animation uploads `src/web/animation_upload.h`. Take a mutex with `app::Lock`
+  (`src/app/lock.h`), restart with `app::requestRestart`.
 - One place per rule: look for an existing helper before writing one, and when the same lines
   turn up twice, give them a name.
 

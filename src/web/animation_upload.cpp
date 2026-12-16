@@ -1,7 +1,5 @@
 #include "animation_upload.h"
 
-#include <LittleFS.h>
-
 #include <string>
 
 #include "app/app_state.h"
@@ -14,15 +12,10 @@
 namespace web {
 
 bool storeAnimation(httpd_req_t* req, const char* path, const char* what, const char* logName, JsonDocument& answer) {
-    size_t replaced = 0;
-    {
-        File f = LittleFS.open(path, "r");
-        if (f && !f.isDirectory()) replaced = f.size();
-    }
     const std::string tooLarge = std::string("The ") + what + " is larger than " +
                                  std::to_string(dash::kMaxUploadedAnimBytes / (1024 * 1024)) +
                                  " MB, too large for the dashboard.";
-    if (!checkUpload(req, dash::kMaxUploadedAnimBytes, tooLarge.c_str(), replaced)) return false;
+    if (!checkUpload(req, dash::kMaxUploadedAnimBytes, tooLarge.c_str())) return false;
     const size_t len = req->content_len;
     psram::Ptr<uint8_t> buf = psram::alloc<uint8_t>(len);
     if (!buf) {

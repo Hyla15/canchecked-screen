@@ -1,0 +1,337 @@
+// The Update tab (web/js/pages/update.js): a new version from GitHub or from a file, the two
+// confirmations, and the result after the restart. The answers of the dashboard are given
+// here, so every state of an update is seen; the page's timers run 10 times faster.
+
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, test } from 'node:test';
+
+import { byText, hasText, press, until, wait } from './fake_browser.mjs';
+import { pageBench, startDashboard } from './mock_dashboard.mjs';
+import * as update from '../../web/js/pages/update.js';
+
+const RELEASE = { version: '0.9.0', name: 'Better things', size: 1500000, newer: true, notes: '' };
+
+let dash;
+let bench;
+let view;
+let state;
+let info;
+
+beforeEach(async () => {
+  dash = await startDashboard({ server: false });
+  bench = pageBench(dash);
+  ({ view } = bench);
+  state = {
+    version: '0.8.0', app: 'canchecked-screen', hw: 'esp32s3-16mb', chipId: 9, maxBytes: 4000000, running: 'app0', next: 'app1',
+    uploading: false, pendingVerify: false, last: null, online: { internet: true, state: 'idle' },
+  };
+  info = {
+    firmware: { version: '0.8.0', built: '2026-12-15', idf: 'v5.5', arduino: '3.3' },
+    device: { chip: 'ESP32-S3', uptimeS: 3700, reset: 'powerOn', heapFree: 100000, heapMin: 90000, psramFree: 5000000, fsUsed: 1000, fsTotal: 2000 },
+  };
+  dash.answers = {
+    'GET /api/update': () => ({ json: state }),
+    'GET /api/info': () => ({ json: info }),
+    'POST /api/update/check': { json: { ok: true } },
+    'POST /api/update/install': { json: { ok: true } },
+    'DELETE /api/update/last': { json: { ok: true } },
+    'POST /api/restart': { json: { ok: true } },
+  };
+});
+afterEach(async () => {
+  await bench.close();
+  dash.stop();
+});
+
+const result = () => view.children[0];
+const online = () => view.children[1];
+const install = () => view.children[2];
+const device = () => view.children[3];
+const title = (card) => card.querySelector('h2').textContent;
+
+// Opens the tab while the dashboard's online update is in `state`.
+const openWith = (o) => {
+  state.online = { internet: true, ...o };
+  return bench.open(update);
+};
+
+// Answers the two questions before an install.
+async function confirm() {
+  const first = await bench.dialog();
+  press(first, 'Continue');
+  const second = await until(() => document.body.querySelectorAll('.overlay').find((o) => o !== first && o.textContent.includes('Keep the power on')));
+  press(second, 'Start the update');
+  return first.textContent;
+}
+
+// ---- a new version from GitHub -----------------------------------------------------------------------
+
+test('what the dashboard knows about a new version', async () => {
+  await openWith({ state: 'idle' });
+  const says = async (o, text) => {
+    bench.leave();
+    await openWith(o);
+    assert.ok(hasText(online(), 'p', text) || hasText(online(), 'div', text), `${o.state}: ${online().textContent}`);
+  };
+  assert.ok(hasText(online(), 'button', 'Check now'));
+  await says({ state: 'idle', internet: false }, /^The dashboard has no internet now\./);
+  assert.equal(byText(online(), 'a', 'Open Network').getAttribute('href') ?? byText(online(), 'a', 'Open Network').href, '#/network');
+  await says({ state: 'checking' }, 'Looking for a new version on GitHub…');
+  await says({ state: 'upToDate', latest: { version: '0.8.0' }, checkedAgoS: 5 }, 'You have the latest version (0.8.0). Checked just now.');
+  await says({ state: 'upToDate', checkedAgoS: 600 }, 'You have the latest version. Checked 10 min ago.');
+  await says({ state: 'noRelease', checkedAgoS: 7200 }, 'No release has been published yet. Checked 2 h ago.');
+  await says({ state: 'noRelease', message: 'Nothing here.' }, 'Nothing here.');
+  await says({ state: 'failed' }, 'That did not work.');
+  await says({ state: 'failed', message: 'GitHub did not answer.' }, 'GitHub did not answer.');
+  await says({ state: 'available', latest: RELEASE, internet: false }, /^The dashboard lost its internet connection\./);
+  state.online = undefined;
+  bench.leave();
+  await bench.open(update);
+  assert.ok(hasText(online(), 'a', 'Open Network'), 'firmware without online updates');
+});
+
+test('the notes of a release are shown as text, never as HTML', async () => {
+  await openWith({
+    state: 'available',
+    latest: {
+      ...RELEASE,
+      notes: '# News\n\n### Small\n\nA **bold** and *thin* `code` [link](https://example.com/x)  \nnext <b>x</b>\n\n- one\n- two\n\n1. first\n\n```\nraw\n```\n\n---\n',
+    },
+  });
+  assert.ok(hasText(online(), 'strong', 'Version 0.9.0 is available'));
+  assert.ok(online().textContent.includes(' · Better things'));
+  const md = online().querySelector('.md');
+  for (const tag of ['h3', 'h4', 'p', 'strong', 'em', 'code', 'a', 'br', 'ul', 'ol', 'pre', 'hr']) {
+    assert.ok(md.querySelector(tag), tag);
+  }
+  assert.equal(md.querySelector('a').rel, 'noopener noreferrer');
+  assert.equal(md.querySelector('b'), null);
+  assert.ok(md.textContent.includes('<b>x</b>'));
+});
+
+test('look for a new version', async () => {
+  await openWith({ state: 'idle' });
+  dash.answers['POST /api/update/check'] = { status: 409, json: { error: 'Already checking.' } };
+  press(online(), 'Check now');
+  await bench.toasted('Already checking.');
+  dash.answers['POST /api/update/check'] = { json: { ok: true } };
+  press(online(), 'Check now');
+  await until(() => hasText(online(), 'p', 'Looking for a new version on GitHub…'));
+  state.online = { internet: true, state: 'checking' };
+  const asked = dash.asked('GET /api/update').length;
+  await until(() => dash.asked('GET /api/update').length > asked + 1);
+  dash.offline = true;
+  await wait(120);
+  assert.ok(hasText(online(), 'p', 'Looking for a new version on GitHub…'), 'no answer: still looking');
+  dash.offline = false;
+  state.online = { internet: true, state: 'available', latest: RELEASE };
+  await until(() => hasText(online(), 'button', 'Install 0.9.0'));
+});
+
+test('install a release: progress, the restart and the new version', async () => {
+  await openWith({ state: 'available', latest: RELEASE });
+  press(online(), 'Install 0.9.0');
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  assert.equal(dash.asked('POST /api/update/install').length, 0);
+  press(online(), 'Install 0.9.0');
+  const question = await confirm();
+  assert.ok(question.includes('The dashboard now runs 0.8.0. It downloads the new version from GitHub, installs it and restarts.'));
+  state.online = { internet: true, state: 'downloading', latest: RELEASE };
+  await until(() => title(online()) === 'Installing 0.9.0');
+  assert.deepEqual(dash.asked('POST /api/update/install')[0].body, { version: '0.9.0' });
+  assert.equal(install().hidden, true, 'one update at a time');
+
+  state.online = { internet: true, state: 'downloading', latest: RELEASE, total: 1000, received: 250 };
+  await until(() => hasText(online(), 'p', /^Downloading… 25% \(250 B of /));
+  assert.equal(online().querySelector('.progress').children[0].style.width, '25%');
+  state.online.retrying = true;
+  await until(() => hasText(online(), 'p', /^The connection to GitHub dropped at 25% .*\. Trying again/));
+  state.online.retrying = false;
+  dash.offline = true;
+  await wait(250);
+  assert.equal(title(online()), 'Installing 0.9.0', 'no answer halfway: it goes on');
+  dash.offline = false;
+  state.online.received = 1000;
+  await until(() => hasText(online(), 'p', 'Checking and installing…'));
+  dash.offline = true;  // it restarts
+  await until(() => title(online()) === 'Restarting');
+  assert.ok(online().textContent.includes('Version 0.9.0 is installed.'));
+  await wait(50);
+  Object.assign(state, { version: '0.9.0', online: { internet: true, state: 'upToDate' }, last: { result: 'installed', from: '0.8.0', version: '0.9.0' } });
+  dash.offline = false;
+  await bench.toasted('The dashboard runs 0.9.0 now.');
+  await until(() => hasText(result(), 'div', /^Updated from 0\.8\.0 to 0\.9\.0\. It runs normally\./));
+  assert.equal(install().hidden, false);
+});
+
+test('a download that fails, and an install that is refused', async () => {
+  await openWith({ state: 'available', latest: RELEASE });
+  dash.answers['POST /api/update/install'] = { status: 409, json: { error: 'Check again.' } };
+  press(online(), 'Install 0.9.0');
+  await confirm();
+  await bench.toasted('Not installed: Check again.');
+  dash.answers['POST /api/update/install'] = { json: { ok: true } };
+  press(online(), 'Install 0.9.0');
+  state.online = { internet: true, state: 'failed', message: 'The file is damaged.' };
+  await confirm();
+  await bench.toasted('Not installed: The file is damaged.');
+  assert.equal(install().hidden, false);
+  assert.ok(hasText(online(), 'button', 'Try again'));
+});
+
+test('opened while it downloads: the page follows it; and a dashboard that does not come back', async () => {
+  await openWith({ state: 'installed', latest: RELEASE });
+  await until(() => title(online()) === 'Restarting');
+  dash.offline = true;
+  // 60 looks, 2 s apart: 12 s here, so the clock is moved on instead.
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => real(fn, 0);
+  try {
+    await until(() => hasText(online(), 'div', 'The dashboard did not come back. Reconnect to its Wi-Fi and reload this page.'), 'giving up', 15000);
+  } finally {
+    globalThis.setTimeout = real;
+  }
+  assert.equal(title(online()), 'Updates from the internet');
+  assert.equal(install().hidden, false);
+});
+
+// ---- from a file -------------------------------------------------------------------------------------
+
+// A firmware file as the page checks it (see firmware.test.mjs).
+function firmware(version, name = 'firmware.bin') {
+  const b = new Uint8Array(4096);
+  b.set([0xe9], 0);
+  b.set([9, 0], 12);
+  b.set([0x32, 0x54, 0xcd, 0xab], 32);
+  b.set(new TextEncoder().encode(`#CANDASH-FW#app=canchecked-screen;hw=esp32s3-16mb;ver=${version};`), 1000);
+  return new File([b], name);
+}
+async function choose(file) {
+  const input = install().querySelector('input');
+  input.files = file ? [file] : [];
+  input.fire('change');
+  if (file) await until(() => hasText(install(), 'div', file.name));
+}
+
+test('a file is checked before it can be installed', async () => {
+  await bench.open(update);
+  await choose(null);
+  assert.ok(hasText(install(), 'button', 'Choose file'));
+  await choose(new File(['hello'], 'photo.jpg'));
+  assert.ok(install().querySelector('.banner-bad'));
+  assert.ok(!hasText(install(), 'button', 'Install'));
+  assert.ok(hasText(install(), 'button', 'Choose another file'));
+  state.maxBytes = 1000;
+  await until(() => dash.asked('GET /api/update').length > 1);
+  await wait(20);
+  await choose(firmware('0.9.0', 'large.bin'));
+  assert.ok(hasText(install(), 'div', /^The file is .*; the dashboard has room for /));
+  state.maxBytes = 0;
+  const looked = dash.asked('GET /api/update').length;
+  await until(() => dash.asked('GET /api/update').length > looked + 1);
+  for (const [version, kind, text] of [['0.9.0', 'banner-ok', 'newer than'], ['0.8.0', 'banner-warn', 'the same as'], ['0.7.0', 'banner-warn', 'older than']]) {
+    await choose(firmware(version, `${version}.bin`));
+    assert.ok(hasText(install().querySelector(`.${kind}`).parentNode, 'div', `Dashboard firmware ${version}, ${text} the running 0.8.0.`));
+  }
+  press(install(), 'Install');
+  const q = await bench.dialog();
+  assert.ok(q.textContent.includes('This version is OLDER.'));
+  press(q, 'Cancel');
+});
+
+test('install a file', async () => {
+  await bench.open(update);
+  await choose(firmware('0.8.0'));
+  dash.answers['POST /api/update'] = { status: 400, json: { error: 'The file is damaged.' } };
+  press(install(), 'Install');
+  assert.ok((await confirm()).includes('This is the same version. It installs the file and restarts.'));
+  await bench.toasted('Not installed: The file is damaged.');
+
+  let sent;
+  dash.answers['POST /api/update'] = (request) => {
+    sent = request;
+    assert.equal(title(install()), 'Installing');
+    return { json: { ok: true, version: '0.8.0', restartInMs: 1500 } };
+  };
+  press(install(), 'Install');
+  await confirm();
+  await until(() => title(install()) === 'Restarting');
+  assert.equal(sent.body.length, 4096);
+  await bench.toasted('The dashboard runs 0.8.0 now.');
+  await until(() => title(install()) === 'Install a file');
+  assert.ok(hasText(install(), 'button', 'Choose file'), 'nothing chosen any more');
+});
+
+test('a file installed, and the dashboard does not come back', async () => {
+  await bench.open(update);
+  await choose(firmware('0.9.0'));
+  dash.answers['POST /api/update'] = { json: { ok: true, version: '0.9.0' } };
+  press(install(), 'Install');
+  await confirm();
+  await until(() => title(install()) === 'Restarting');
+  dash.offline = true;
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => real(fn, 0);
+  try {
+    await until(() => hasText(install(), 'div', /^The dashboard did not come back\./), 'giving up', 15000);
+  } finally {
+    globalThis.setTimeout = real;
+  }
+  assert.equal(title(install()), 'Firmware');
+});
+
+// ---- the rest ------------------------------------------------------------------------------------------
+
+test('what the last update came to', async () => {
+  state.last = { result: 'rolledBack', version: '0.9.0', message: 'It crashed.' };
+  state.pendingVerify = true;
+  state.uploading = true;
+  await bench.open(update);
+  assert.ok(hasText(result(), 'div', /^The update to 0\.9\.0 did not start properly, so the dashboard went back to the previous firmware\./));
+  assert.ok(hasText(result(), 'div', 'It crashed.'));
+  assert.ok(hasText(result(), 'div', /^This firmware is new and is being tried out\./));
+  assert.ok(hasText(install(), 'p', 'Another update is running right now.'));
+  assert.equal(byText(install(), 'button', 'Choose file').disabled, true);
+  dash.answers['DELETE /api/update/last'] = { status: 500 };
+  state.pendingVerify = false;
+  press(result(), 'OK');
+  await until(() => !hasText(result(), 'div', /^The update to 0\.9\.0/), 'gone here, also when the dashboard did not answer');
+});
+
+test('the device, and restarting it', async () => {
+  await bench.open(update);
+  const rows = () => device().querySelectorAll('dd').map((d) => d.textContent);
+  assert.equal(rows()[0], '0.8.0');
+  assert.equal(rows()[5], 'power on');
+  device().open = true;
+  info.device.reset = 'strange';
+  await until(() => rows()[5] === 'strange', 'the page looks again by itself');
+  assert.equal(device().open, true);
+  info.device.reset = '';
+  await until(() => rows()[5] === 'unknown');
+
+  press(device(), 'Restart dashboard');
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  press(device(), 'Restart dashboard');
+  press(await bench.dialog(), 'Restart');
+  await bench.toasted('Restarting…');
+  dash.answers['POST /api/restart'] = { status: 503, json: { error: 'An update is running.' } };
+  press(device(), 'Restart dashboard');
+  press(await bench.dialog(), 'Restart');
+  await bench.toasted('An update is running.');
+});
+
+test('no answer, and a page in the background', async () => {
+  dash.offline = true;
+  await bench.open(update);
+  assert.equal(title(install()), 'Firmware');
+  dash.offline = false;
+  await until(() => title(install()) === 'Install a file');
+  document.visibilityState = 'hidden';
+  await wait(20);
+  const asked = dash.requests.length;
+  await wait(600);
+  assert.equal(dash.requests.length, asked, 'nothing is asked');
+});

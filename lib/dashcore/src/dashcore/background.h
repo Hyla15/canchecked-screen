@@ -30,7 +30,8 @@ struct PageBackground {
     Animal animal = Animal::None;
     uint8_t animalSize = kCritterDefaultSize;  // 1..kCritterSizes, with an animal
 
-    bool usesFile() const { return (type == BackgroundType::Picture || type == BackgroundType::Gif) && file > 0; }
+    bool hasPicture() const { return type == BackgroundType::Picture || type == BackgroundType::Gif; }
+    bool usesFile() const { return hasPicture() && file > 0; }
     bool isDefault() const { return *this == PageBackground{}; }
     bool operator==(const PageBackground& o) const;
     bool operator!=(const PageBackground& o) const { return !(*this == o); }

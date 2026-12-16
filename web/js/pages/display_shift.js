@@ -11,7 +11,6 @@ export function createShiftCard({ st, changed }) {
 
   function render() {
     const d = st.draft;
-    const open = el.open;
     const cur = normalizeShiftLight(d.shiftLight);
     const set = (next) => {
       d.shiftLight = { ...cur, ...next };
@@ -37,9 +36,7 @@ export function createShiftCard({ st, changed }) {
         cur.enabled ? shiftLegend(cur.rpm) : null,
         noRpm ? h('div', { class: 'banner banner-warn' }, 'The active profile has no RPM, so the shift lights stay off.') : null,
         cur.enabled ? h('p', { class: 'small muted' }, 'A light that is off shows nothing, so the dots only cover what is under them while they are on. Try them with Demo on the Live tab.') : null));
-    el.open = open;
   }
-
 
   // The dots in a row with the RPM where each colour comes on.
   function shiftLegend(rpm) {

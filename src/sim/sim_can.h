@@ -75,6 +75,9 @@ private:
     Slot slots_[kSlots] = {};
     std::atomic<bool> busy_[kSlots] = {};
     size_t nextSlot_ = 0;
+    void freeAllSlots() {
+        for (auto& b : busy_) b.store(false);
+    }
 
     twai_node_handle_t node_ = nullptr;
     std::atomic<uint8_t> state_{uint8_t(State::Stopped)};  // as the driver last reported it

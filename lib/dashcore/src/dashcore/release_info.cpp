@@ -8,6 +8,8 @@
 #include <cstring>
 #include <vector>
 
+#include "text_util.h"
+
 namespace dash {
 namespace {
 
@@ -38,13 +40,7 @@ bool endsWith(const std::string& s, const char* suffix) {
 }
 
 bool hexByte(const char* p, uint8_t& out) {
-    auto nib = [](char c) -> int {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-        return -1;
-    };
-    const int hi = nib(p[0]), lo = nib(p[1]);
+    const int hi = hexDigit(p[0]), lo = hexDigit(p[1]);
     if (hi < 0 || lo < 0) return false;
     out = uint8_t(hi * 16 + lo);
     return true;
@@ -103,9 +99,7 @@ bool parseRelease(const char* json, size_t len, ReleaseInfo& out, std::string& e
     out.name = doc["name"] | "";
     out.notes = doc["body"] | "";
     if (out.notes.size() > kMaxReleaseNotes) {
-        size_t cut = kMaxReleaseNotes;
-        while (cut > 0 && (static_cast<unsigned char>(out.notes[cut]) & 0xC0) == 0x80) --cut;
-        out.notes.resize(cut);
+        cutUtf8(out.notes, kMaxReleaseNotes);
         out.notes += "…";
     }
     out.published = doc["published_at"] | "";

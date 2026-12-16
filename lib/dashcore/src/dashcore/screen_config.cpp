@@ -7,7 +7,9 @@
 #include <cstring>
 
 #include "gauge_design.h"
+#include "json_doc.h"
 #include "json_number.h"
+#include "text_util.h"
 
 namespace dash {
 namespace {
@@ -22,24 +24,6 @@ const char* const kDefaultValueKeys[] = {
 // Redraw interval per refresh level (ms), see refreshIntervalMs().
 const uint16_t kRefreshMs[kRefreshMax + 1] = {2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0};
 
-bool parseColor(JsonVariantConst v, uint32_t& out) {
-    const char* s = v.as<const char*>();
-    if (s == nullptr || s[0] != '#') return false;
-    uint32_t rgb = 0;
-    int digits = 0;
-    for (const char* c = s + 1; *c; ++c, ++digits) {
-        int d;
-        if (*c >= '0' && *c <= '9') d = *c - '0';
-        else if (*c >= 'a' && *c <= 'f') d = *c - 'a' + 10;
-        else if (*c >= 'A' && *c <= 'F') d = *c - 'A' + 10;
-        else return false;
-        rgb = (rgb << 4) | uint32_t(d);
-    }
-    if (digits != 6) return false;
-    out = rgb;
-    return true;
-}
-
 std::string colorText(uint32_t rgb) {
     static const char kHex[] = "0123456789ABCDEF";
     std::string s = "#";
@@ -47,41 +31,38 @@ std::string colorText(uint32_t rgb) {
     return s;
 }
 
+// The whole number nearest to `v`, within `lo` to `hi`.
+long clampRound(double v, double lo, double hi) { return std::lround(std::fmax(lo, std::fmin(hi, v))); }
+
 constexpr size_t kMaxSlotStyles = 16;
 
-// "assign", "settings" and "styles" of a page or of a saved layout.
-void readLayoutState(JsonObjectConst o, bool& autoAssign, std::vector<std::string>& assign,
-                     LayoutSettings& settings, std::vector<WidgetStyle>& styles) {
+// "assign", "settings" and "styles" of a page or of a saved layout, into an empty state.
+void readLayoutState(JsonObjectConst o, LayoutState& out) {
     JsonVariantConst a = o["assign"];
-    autoAssign = true;
-    assign.clear();
     if (a.is<JsonArrayConst>()) {
-        autoAssign = false;
+        out.autoAssign = false;
         for (JsonVariantConst k : a.as<JsonArrayConst>()) {
-            assign.push_back(k.is<const char*>() ? k.as<const char*>() : "");
+            out.assign.push_back(k.is<const char*>() ? k.as<const char*>() : "");
         }
     }
     for (JsonPairConst kv : o["settings"].as<JsonObjectConst>()) {
         JsonVariantConst v = kv.value();
         if (v.is<bool>()) {
-            settings.set(kv.key().c_str(), v.as<bool>() ? 1.0 : 0.0);
+            out.settings.set(kv.key().c_str(), v.as<bool>() ? 1.0 : 0.0);
         } else if (v.is<double>()) {
-            settings.set(kv.key().c_str(), jsonNumber(v, 0));
+            out.settings.set(kv.key().c_str(), jsonNumber(v, 0));
         }
     }
     // A style this firmware does not know (a newer one's) draws as a number.
-    styles.clear();
     for (JsonVariantConst st : o["styles"].as<JsonArrayConst>()) {
-        if (styles.size() >= kMaxSlotStyles) break;
+        if (out.styles.size() >= kMaxSlotStyles) break;
         WidgetStyle style = WidgetStyle::Number;
         widgetStyleFromName(st.as<const char*>(), style);
-        styles.push_back(style);
+        out.styles.push_back(style);
     }
-    while (!styles.empty() && styles.back() == WidgetStyle::Number) styles.pop_back();
+    while (!out.styles.empty() && out.styles.back() == WidgetStyle::Number) out.styles.pop_back();
 }
 
-// "custom" of a page. Items that make no sense are dropped with a warning; positions are
-// not limited to the canvas (the firmware clips them to the screen).
 // true/false, or a number (0 is false), as the web UI reads it.
 bool jsonFlag(JsonVariantConst v, bool fallback) {
     if (v.is<bool>()) return v.as<bool>();
@@ -123,7 +104,7 @@ void readLook(JsonObjectConst o, GaugeLook& out) {
         uint32_t rgb;
         if (text != nullptr && std::strcmp(text, "none") == 0) {
             out.setColor(role, kNoColor);
-        } else if (parseColor(kv.value(), rgb)) {
+        } else if (parseHexColor(text, rgb)) {
             out.setColor(role, rgb);
         }
     }
@@ -160,24 +141,25 @@ void readBackground(JsonObjectConst o, PageBackground& out, const std::string& w
     const int id = file.is<const char*>() ? std::atoi(file.as<const char*>()) : (file | 0);
     if (id >= 1 && id <= kBackgroundFiles) out.file = uint8_t(id);
     const double darken = jsonNumber(o["darken"], 0);
-    out.darken = uint8_t(std::lround(std::fmax(0, std::fmin(kMaxDarken, darken))));
+    out.darken = uint8_t(clampRound(darken, 0, kMaxDarken));
     const char* animal = o["animal"] | "";
     if (animal[0] && !animalFromName(animal, out.animal)) {
         warnings.push_back(std::string("display.json: ") + where + ": unknown animal \"" + animal + "\"");
     }
     const double size = jsonNumber(o["animalSize"], kCritterDefaultSize);
-    out.animalSize = uint8_t(std::lround(std::fmax(1, std::fmin(kCritterSizes, size))));
+    out.animalSize = uint8_t(clampRound(size, 1, kCritterSizes));
 }
 
 void writeBackground(JsonObject o, const PageBackground& b) {
     if (b.type != BackgroundType::Theme) o["type"] = backgroundTypeName(b.type);
-    const bool file = b.type == BackgroundType::Picture || b.type == BackgroundType::Gif;
-    if (file && b.file > 0) o["file"] = std::to_string(b.file);
-    if (file && b.darken > 0) o["darken"] = b.darken;
+    if (b.usesFile()) o["file"] = std::to_string(b.file);
+    if (b.hasPicture() && b.darken > 0) o["darken"] = b.darken;
     if (b.animal != Animal::None) o["animal"] = animalName(b.animal);
     if (b.animal != Animal::None && b.animalSize != kCritterDefaultSize) o["animalSize"] = b.animalSize;
 }
 
+// "custom" of a page. Items that make no sense are dropped with a warning; positions are
+// not limited to the canvas (the firmware clips them to the screen).
 void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& where,
                       std::vector<std::string>& warnings) {
     out = CustomLayout{};
@@ -214,7 +196,7 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         }
         const auto coord = [&](const char* k) {
             const double v = jsonNumber(it[k], 0);
-            return int16_t(std::lround(std::fmax(-kCustomMaxCanvas, std::fmin(kCustomMaxCanvas, v))));
+            return int16_t(clampRound(v, -kCustomMaxCanvas, kCustomMaxCanvas));
         };
         item.rect = Rect{coord("x"), coord("y"), coord("w"), coord("h")};
         item.big = jsonFlag(it["big"], false);
@@ -272,21 +254,20 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
     }
 }
 
-void writeLayoutState(JsonObject o, bool autoAssign, const std::vector<std::string>& assign,
-                      const LayoutSettings& settings, const std::vector<WidgetStyle>& styles) {
-    if (autoAssign) {
+void writeLayoutState(JsonObject o, const LayoutState& state) {
+    if (state.autoAssign) {
         o["assign"] = "auto";
     } else {
         JsonArray a = o["assign"].to<JsonArray>();
-        for (const std::string& k : assign) a.add(k);
+        for (const std::string& k : state.assign) a.add(k);
     }
     JsonObject s = o["settings"].to<JsonObject>();
-    for (const auto& kv : settings.items()) s[kv.first] = kv.second;
-    size_t n = styles.size();
-    while (n > 0 && styles[n - 1] == WidgetStyle::Number) --n;
+    for (const auto& kv : state.settings.items()) s[kv.first] = kv.second;
+    size_t n = state.styles.size();
+    while (n > 0 && state.styles[n - 1] == WidgetStyle::Number) --n;
     if (n > 0) {
         JsonArray a = o["styles"].to<JsonArray>();
-        for (size_t i = 0; i < n; ++i) a.add(widgetStyleName(styles[i]));
+        for (size_t i = 0; i < n; ++i) a.add(widgetStyleName(state.styles[i]));
     }
 }
 
@@ -298,35 +279,23 @@ uint32_t refreshIntervalMs(uint8_t level) {
 
 void PageConfig::switchLayout(const std::string& id) {
     if (id == layout) return;
-    LayoutState current;
-    current.layout = layout;
-    current.autoAssign = autoAssign;
-    current.assign = assign;
-    current.settings = settings;
-    current.styles = styles;
-
-    LayoutState next;
-    next.layout = id;
-    for (auto it = saved.begin(); it != saved.end(); ++it) {
-        if (it->layout == id) {
-            next = *it;
+    // Takes the state of a layout out of `saved`; a new one when it is not there.
+    const auto takeSaved = [this](const std::string& name) {
+        LayoutState state;
+        state.layout = name;
+        for (auto it = saved.begin(); it != saved.end(); ++it) {
+            if (it->layout != name) continue;
+            state = *it;
             saved.erase(it);
             break;
         }
-    }
-    for (auto it = saved.begin(); it != saved.end(); ++it) {
-        if (it->layout == current.layout) {
-            saved.erase(it);
-            break;
-        }
-    }
-    saved.push_back(current);
-
-    layout = next.layout;
-    autoAssign = next.autoAssign;
-    assign = next.assign;
-    settings = next.settings;
-    styles = next.styles;
+        return state;
+    };
+    LayoutState& shown = *this;
+    const LayoutState next = takeSaved(id);
+    takeSaved(layout);  // replaced by how it is now
+    saved.push_back(shown);
+    shown = next;
 }
 
 double LayoutSettings::get(const std::string& key, double fallback) const {
@@ -394,21 +363,8 @@ ScreenConfig defaultScreenConfig() {
 bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                        std::vector<std::string>& warnings, std::string& err) {
     JsonDocument doc;
-    DeserializationError e = deserializeJson(doc, json, len);
-    if (e) {
-        err = std::string("display.json: ") + e.c_str();
-        return false;
-    }
+    if (!parseJsonFile(doc, json, len, "display.json", kScreenSchema, err)) return false;
     JsonObjectConst root = doc.as<JsonObjectConst>();
-    if (root.isNull()) {
-        err = "display.json: not a JSON object";
-        return false;
-    }
-    int schema = root["schema"] | kScreenSchema;
-    if (schema > kScreenSchema) {
-        err = "display.json was written by newer firmware (schema " + std::to_string(schema) + ")";
-        return false;
-    }
 
     ScreenConfig cfg = defaultScreenConfig();
     if (root["values"].is<JsonArrayConst>()) {
@@ -457,12 +413,8 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                     if (!std::isfinite(r.limit)) continue;
                 }
                 r.text = a["text"] | "";
-                if (r.text.size() > kMaxAlertText) {
-                    size_t cut = kMaxAlertText;
-                    while (cut > 0 && (static_cast<unsigned char>(r.text[cut]) & 0xC0) == 0x80) --cut;  // whole UTF-8 characters
-                    r.text.resize(cut);
-                }
-                if (!a["color"].isNull() && !parseColor(a["color"], r.color)) {
+                cutUtf8(r.text, kMaxAlertText);
+                if (!a["color"].isNull() && !parseHexColor(a["color"].as<const char*>(), r.color)) {
                     warnings.push_back("display.json: an alert colour of " + v.key + " is not #RRGGBB");
                 }
                 v.alerts.push_back(r);
@@ -482,21 +434,20 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             PageConfig p;
             p.layout = o["layout"] | "big1small4";
             if (p.layout.empty()) p.layout = "big1small4";
-            readLayoutState(o, p.autoAssign, p.assign, p.settings, p.styles);
+            readLayoutState(o, p);
             for (JsonPairConst kv : o["saved"].as<JsonObjectConst>()) {
                 if (kv.key() == p.layout.c_str() || !kv.value().is<JsonObjectConst>()) continue;
                 LayoutState st;
                 st.layout = kv.key().c_str();
-                readLayoutState(kv.value().as<JsonObjectConst>(), st.autoAssign, st.assign, st.settings, st.styles);
+                readLayoutState(kv.value().as<JsonObjectConst>(), st);
                 p.saved.push_back(st);
             }
+            const std::string where = "page " + std::to_string(cfg.pages.size() + 1);
             if (o["custom"].is<JsonObjectConst>()) {
-                readCustomLayout(o["custom"].as<JsonObjectConst>(), p.custom,
-                                 "page " + std::to_string(cfg.pages.size() + 1), warnings);
+                readCustomLayout(o["custom"].as<JsonObjectConst>(), p.custom, where, warnings);
             }
             if (o["background"].is<JsonObjectConst>()) {
-                readBackground(o["background"].as<JsonObjectConst>(), p.background,
-                               "page " + std::to_string(cfg.pages.size() + 1), warnings);
+                readBackground(o["background"].as<JsonObjectConst>(), p.background, where, warnings);
             }
             cfg.pages.push_back(p);
         }
@@ -542,8 +493,8 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         cfg.stillWhileDriving.enabled = jsonFlag(still["enabled"], false);
         const double speed = jsonNumber(still["speed"], cfg.stillWhileDriving.speed);
         const double rpm = jsonNumber(still["rpm"], cfg.stillWhileDriving.rpm);
-        cfg.stillWhileDriving.speed = uint16_t(std::lround(std::fmax(0, std::fmin(kStillSpeedMax, speed))));
-        cfg.stillWhileDriving.rpm = uint16_t(std::lround(std::fmax(0, std::fmin(kStillRpmMax, rpm))));
+        cfg.stillWhileDriving.speed = uint16_t(clampRound(speed, 0, kStillSpeedMax));
+        cfg.stillWhileDriving.rpm = uint16_t(clampRound(rpm, 0, kStillRpmMax));
     }
 
     JsonObjectConst theme = root["theme"];
@@ -556,7 +507,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     for (const auto& c : colors) {
         JsonVariantConst v = theme[c.key];
         if (v.isNull()) continue;
-        if (!parseColor(v, *c.dst)) {
+        if (!parseHexColor(v.as<const char*>(), *c.dst)) {
             warnings.push_back(std::string("display.json: theme.") + c.key + " is not #RRGGBB");
         }
     }
@@ -583,14 +534,7 @@ const char* alertWhenName(AlertWhen w) {
 }
 
 bool alertStyleFromName(const char* name, AlertStyle& out) {
-    if (name == nullptr) return false;
-    for (AlertStyle s : {AlertStyle::Number, AlertStyle::Background, AlertStyle::Flash}) {
-        if (std::strcmp(name, alertStyleName(s)) == 0) {
-            out = s;
-            return true;
-        }
-    }
-    return false;
+    return enumFromName(name, alertStyleName, 0, size_t(AlertStyle::Flash) + 1, out);
 }
 
 std::string serializeScreenConfig(const ScreenConfig& cfg) {
@@ -623,13 +567,12 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     for (const PageConfig& p : cfg.pages) {
         JsonObject o = pages.add<JsonObject>();
         o["layout"] = p.layout;
-        writeLayoutState(o, p.autoAssign, p.assign, p.settings, p.styles);
+        writeLayoutState(o, p);
         if (!p.saved.empty()) {
             JsonObject saved = o["saved"].to<JsonObject>();
             for (const LayoutState& st : p.saved) {
                 if (st.layout.empty() || st.layout == p.layout) continue;
-                writeLayoutState(saved[st.layout].to<JsonObject>(), st.autoAssign, st.assign,
-                                 st.settings, st.styles);
+                writeLayoutState(saved[st.layout].to<JsonObject>(), st);
             }
         }
         if (p.custom.isSet() || !p.custom.items.empty()) writeCustomLayout(o["custom"].to<JsonObject>(), p.custom);

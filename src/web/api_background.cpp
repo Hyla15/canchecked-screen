@@ -26,11 +26,16 @@
 namespace web {
 namespace {
 
-// The id at the end of the URI ("/api/background/2?x" -> 2), 0 if it is not 1..kBackgroundFiles.
-uint8_t idOf(httpd_req_t* req) {
+// The id at the end of the URI ("/api/background/2?x" -> 2). Not 1..kBackgroundFiles: an error
+// response has been sent.
+bool readId(httpd_req_t* req, uint8_t& id) {
     const std::string rest = uriTail(req, "/api/background/");
-    if (rest.size() != 1 || rest[0] < '1' || rest[0] > char('0' + dash::kBackgroundFiles)) return 0;
-    return uint8_t(rest[0] - '0');
+    if (rest.size() != 1 || rest[0] < '1' || rest[0] > char('0' + dash::kBackgroundFiles)) {
+        sendError(req, "404 Not Found", "No such background (1 to 4).");
+        return false;
+    }
+    id = uint8_t(rest[0] - '0');
+    return true;
 }
 
 esp_err_t getBackgroundList(httpd_req_t* req) {
@@ -60,15 +65,15 @@ esp_err_t getBackgroundList(httpd_req_t* req) {
 }
 
 esp_err_t getBackgroundFile(httpd_req_t* req) {
-    const uint8_t id = idOf(req);
-    if (id == 0) return sendError(req, "404 Not Found", "No such background (1 to 4).");
+    uint8_t id = 0;
+    if (!readId(req, id)) return ESP_OK;
     return sendFile(req, backdrop::filePath(id).c_str(), "application/octet-stream", "No picture has been uploaded here.");
 }
 
 // Checked as the startup picture is (animation_upload.h); the dashboard only stores it.
 esp_err_t putBackgroundFile(httpd_req_t* req) {
-    const uint8_t id = idOf(req);
-    if (id == 0) return sendError(req, "404 Not Found", "No such background (1 to 4).");
+    uint8_t id = 0;
+    if (!readId(req, id)) return ESP_OK;
     const std::string logName = "background " + std::to_string(id);
     JsonDocument doc;
     if (!storeAnimation(req, backdrop::filePath(id).c_str(), "picture", logName.c_str(), doc)) return ESP_OK;
@@ -78,8 +83,8 @@ esp_err_t putBackgroundFile(httpd_req_t* req) {
 }
 
 esp_err_t deleteBackgroundFile(httpd_req_t* req) {
-    const uint8_t id = idOf(req);
-    if (id == 0) return sendError(req, "404 Not Found", "No such background (1 to 4).");
+    uint8_t id = 0;
+    if (!readId(req, id)) return ESP_OK;
     if (!storage::removeFile(backdrop::filePath(id).c_str())) {
         return sendError(req, "500 Internal Server Error", "The picture could not be removed.");
     }

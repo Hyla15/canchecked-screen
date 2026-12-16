@@ -32,8 +32,7 @@ void putProfileResult(JsonDocument& doc) {
     loaded["id"] = rt->profile.meta.id;
     loaded["fromSeed"] = rt->profileFromSeed;
     loaded["problem"] = rt->profileProblem;
-    JsonArray w = loaded["warnings"].to<JsonArray>();
-    for (const std::string& s : rt->profile.warnings) w.add(s);
+    addTexts(loaded["warnings"].to<JsonArray>(), rt->profile.warnings);
 }
 
 // GET /api/profiles
@@ -97,7 +96,7 @@ bool fileParams(httpd_req_t* req, std::string& id, std::string& name) {
         return false;
     }
     if (!dash::isValidProfileId(id)) {
-        sendError(req, "400 Bad Request", "A profile id uses a to z, 0 to 9, _ and -, at most 32 characters.");
+        sendError(req, "400 Bad Request", dash::kProfileIdRule);
         return false;
     }
     if (!dash::isProfileFileName(name)) {
@@ -129,7 +128,7 @@ esp_err_t putFile(httpd_req_t* req) {
         if (n <= 0) {
             f.close();
             LittleFS.remove(path.c_str());
-            return sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
+            return sendBrokenUpload(req);
         }
         if (f.write(reinterpret_cast<const uint8_t*>(buf.get()), size_t(n)) != size_t(n)) {
             f.close();
@@ -159,8 +158,7 @@ esp_err_t sendCommitResult(httpd_req_t* req, const profiles::CommitResult& resul
     JsonDocument doc;
     doc["ok"] = true;
     doc["created"] = result.created;
-    JsonArray w = doc["warnings"].to<JsonArray>();
-    for (const std::string& s : result.warnings) w.add(s);
+    addTexts(doc["warnings"].to<JsonArray>(), result.warnings);
     putProfileResult(doc);
     return sendJson(req, doc);
 }

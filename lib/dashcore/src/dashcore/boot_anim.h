@@ -43,8 +43,9 @@ constexpr uint16_t kBootAnimMaxSide = 1024;
 constexpr uint16_t kBootAnimMaxFrames = 255;
 constexpr uint16_t kBootAnimMaxPalette = 256;
 // An uploaded animation (your own startup picture, a page background), as the web page's
-// MAX_UPLOAD_BYTES (web/js/model/startup_upload.js).
-constexpr uint32_t kMaxUploadedAnimBytes = 1048576;
+// MAX_UPLOAD_BYTES (web/js/model/startup_upload.js). While one is replaced the old and the new
+// one are both in PSRAM: 4 of the 7 MB that are free there; the rest is for the gauges' dials.
+constexpr uint32_t kMaxUploadedAnimBytes = 2097152;  // 2 MB
 
 struct BootAnim {
     const uint8_t* data = nullptr;  // the whole file; must outlive this

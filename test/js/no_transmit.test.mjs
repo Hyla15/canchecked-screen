@@ -5,9 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from '../../tools/cli.mjs';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
 const TRANSMIT = /\btwai_(node_)?transmit\w*\s*\(/;
 
 function sources(dir) {

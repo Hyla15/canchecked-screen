@@ -5,12 +5,12 @@
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
 
 #include <algorithm>
 #include <atomic>
 
 #include "app/app_state.h"
+#include "app/lock.h"
 #include "dashcore/ms_time.h"
 #include "storage/fs_util.h"
 
@@ -54,9 +54,9 @@ std::atomic<bool> evGotIp{false};
 std::atomic<bool> evDisconnected{false};
 std::atomic<int> evReason{0};
 
-struct Lock {
-    Lock() { xSemaphoreTake(mutex, portMAX_DELAY); }
-    ~Lock() { xSemaphoreGive(mutex); }
+// Guards the state above for the tasks that share it.
+struct Lock : app::Lock {
+    Lock() : app::Lock(mutex) {}
 };
 
 IPAddress apIp() { return IPAddress(kApIp[0], kApIp[1], kApIp[2], kApIp[3]); }
@@ -188,6 +188,15 @@ void apply(const dash::WifiConfig& next, uint32_t now, bool first) {
     if (staChanged && applied.staEnabled) startSta(now);
 }
 
+// The network was not joined: say why, and try again later.
+void joinFailed(uint32_t now, int reason) {
+    ++staFailures;
+    staLoginFailures = loginFailed(reason) ? uint8_t(staLoginFailures + 1) : 0;
+    staProblem = reasonText(reason, staLoginFailures);
+    sta = StaState::Waiting;
+    staNextTryMs = now + retryDelayMs(staFailures);
+}
+
 void handleSta(uint32_t now) {
     if (!applied.staEnabled) return;
 
@@ -206,21 +215,13 @@ void handleSta(uint32_t now) {
             staNextTryMs = now + kReconnectAfterLossMs;
             staProblem = "Connection lost; reconnecting.";
         } else if (sta == StaState::Connecting && reason != WIFI_REASON_ASSOC_LEAVE) {
-            ++staFailures;
-            staLoginFailures = loginFailed(reason) ? uint8_t(staLoginFailures + 1) : 0;
-            staProblem = reasonText(reason, staLoginFailures);
-            sta = StaState::Waiting;
-            staNextTryMs = now + retryDelayMs(staFailures);
+            joinFailed(now, reason);
             app::logf("[wifi] '%s': %s", applied.staSsid.c_str(), staProblem.c_str());
         }
     }
     if (sta == StaState::Connecting && dash::msElapsed(now, staTryStartMs, kConnectTimeoutMs)) {
         WiFi.disconnect(false, false);
-        ++staFailures;
-        staLoginFailures = 0;
-        staProblem = reasonText(0, 0);
-        sta = StaState::Waiting;
-        staNextTryMs = now + retryDelayMs(staFailures);
+        joinFailed(now, 0);
     }
     if (sta == StaState::Waiting && dash::msReached(now, staNextTryMs)) startSta(now);
 }
@@ -233,14 +234,14 @@ void handleApTimeout(uint32_t now) {
     setMode(false, applied.staEnabled);
 }
 
+bool scanning() {
+    Lock l;
+    return scanRunning;
+}
+
 void handleScan(uint32_t now) {
     if (scanRequested.exchange(false)) {
-        bool running;
-        {
-            Lock l;
-            running = scanRunning;
-        }
-        if (!running && (apOn || applied.staEnabled)) {
+        if (!scanning() && (apOn || applied.staEnabled)) {
             if (WiFi.scanNetworks(true, false) == WIFI_SCAN_FAILED) {
                 app::logf("[wifi] scan failed to start");
             } else {
@@ -249,12 +250,7 @@ void handleScan(uint32_t now) {
             }
         }
     }
-    bool running;
-    {
-        Lock l;
-        running = scanRunning;
-    }
-    if (!running) return;
+    if (!scanning()) return;
     const int16_t n = WiFi.scanComplete();
     if (n == WIFI_SCAN_RUNNING) return;
     std::vector<ScanEntry> found;

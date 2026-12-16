@@ -110,6 +110,8 @@ private:
     void rebuild();
     void buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy, std::vector<Rect>& rects,
                      std::vector<int>& members);
+    const dash::Layout* buildLayout(const dash::PageConfig& page, int16_t dx, int16_t dy, std::vector<Rect>& rects,
+                                    std::vector<int>& members);
     void addShiftLights(int16_t dx, int16_t dy, std::vector<Rect>& rects, std::vector<int>& members);
     bool compose(const std::vector<Rect>& rects, const std::vector<int>& members);
     Item* addItem(const dash::AssignedValue& a, const Rect& r, dash::WidgetKind kind, bool bar,
@@ -125,6 +127,8 @@ private:
     void sendBand(const Rect& band, bool layers);
     void paintWholeBackdrop();
     void setupBackground(const dash::PageBackground& b, int16_t dx, int16_t dy);
+    Fill pageFill() const { return backdrop_.active() ? Fill{&backdrop_, backdrop_.color()} : Fill{nullptr, themeBg_}; }
+    void showFill(const Fill& fill);
     lgfx::LGFX_Sprite* layerSprite(const Layer& l);
     void updateStatus(uint32_t nowMs, bool force);
     void updateClock(bool force);
@@ -135,7 +139,6 @@ private:
     std::shared_ptr<const app::Runtime> rt_;
     uint32_t generation_ = 0;
     bool built_ = false;
-    const dash::Layout* layout_ = nullptr;
     std::vector<std::unique_ptr<Item>> items_;
     std::vector<std::unique_ptr<Group>> groups_;
     std::vector<int> members_;     // everything drawn on the page, in drawing order

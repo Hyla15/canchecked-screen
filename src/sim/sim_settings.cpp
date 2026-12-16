@@ -9,6 +9,13 @@ namespace {
 
 constexpr const char* kNamespace = "sim";
 
+// Writes a value only when it changed.
+template <typename T>
+void putChanged(Preferences& p, const char* key, T value, T (Preferences::*get)(const char*, T),
+                size_t (Preferences::*put)(const char*, T)) {
+    if (!p.isKey(key) || (p.*get)(key, T{}) != value) (p.*put)(key, value);
+}
+
 }  // namespace
 
 Settings loadSettings() {
@@ -25,8 +32,8 @@ Settings loadSettings() {
     s.running = p.getBool("run", s.running);
     s.noise = p.getBool("noise", s.noise);
     const size_t len = p.isKey("skip") ? p.getBytesLength("skip") : 0;
-    if (len > 0 && len % sizeof(uint32_t) == 0 && len <= sizeof s.skip) {
-        s.skipCount = uint8_t(p.getBytes("skip", s.skip, sizeof s.skip) / sizeof(uint32_t));
+    if (len > 0 && len % sizeof(PackedId) == 0 && len <= sizeof s.skip) {
+        s.skipCount = uint8_t(p.getBytes("skip", s.skip, sizeof s.skip) / sizeof(PackedId));
     }
     p.end();
     return s;
@@ -39,20 +46,20 @@ void saveSettings(const Settings& s) {
         log_e("cannot open NVS namespace '%s'", kNamespace);
         return;
     }
-    if (!p.isKey("ecu") || p.getUChar("ecu") != s.ecu) p.putUChar("ecu", s.ecu);
-    if (!p.isKey("scenario") || p.getUChar("scenario") != s.scenario) p.putUChar("scenario", s.scenario);
-    if (!p.isKey("bitrate") || p.getULong("bitrate") != s.bitrate) p.putULong("bitrate", s.bitrate);
-    if (!p.isKey("tx") || p.getChar("tx") != s.txPin) p.putChar("tx", s.txPin);
-    if (!p.isKey("rx") || p.getChar("rx") != s.rxPin) p.putChar("rx", s.rxPin);
-    if (!p.isKey("led") || p.getChar("led") != s.ledPin) p.putChar("led", s.ledPin);
-    if (!p.isKey("ack") || p.getBool("ack") != s.needAck) p.putBool("ack", s.needAck);
-    if (!p.isKey("run") || p.getBool("run") != s.running) p.putBool("run", s.running);
-    if (!p.isKey("noise") || p.getBool("noise") != s.noise) p.putBool("noise", s.noise);
-    const size_t bytes = s.skipCount * sizeof(uint32_t);
+    putChanged(p, "ecu", s.ecu, &Preferences::getUChar, &Preferences::putUChar);
+    putChanged(p, "scenario", s.scenario, &Preferences::getUChar, &Preferences::putUChar);
+    putChanged(p, "bitrate", s.bitrate, &Preferences::getULong, &Preferences::putULong);
+    putChanged(p, "tx", s.txPin, &Preferences::getChar, &Preferences::putChar);
+    putChanged(p, "rx", s.rxPin, &Preferences::getChar, &Preferences::putChar);
+    putChanged(p, "led", s.ledPin, &Preferences::getChar, &Preferences::putChar);
+    putChanged(p, "ack", s.needAck, &Preferences::getBool, &Preferences::putBool);
+    putChanged(p, "run", s.running, &Preferences::getBool, &Preferences::putBool);
+    putChanged(p, "noise", s.noise, &Preferences::getBool, &Preferences::putBool);
+    const size_t bytes = s.skipCount * sizeof(PackedId);
     if (bytes == 0) {
         if (p.isKey("skip")) p.remove("skip");
     } else {
-        uint32_t old[Settings::kMaxSkip] = {};
+        PackedId old[Settings::kMaxSkip] = {};
         const bool same = p.isKey("skip") && p.getBytesLength("skip") == bytes &&
                           p.getBytes("skip", old, sizeof old) == bytes && std::memcmp(old, s.skip, bytes) == 0;
         if (!same) p.putBytes("skip", s.skip, bytes);

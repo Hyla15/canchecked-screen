@@ -6,6 +6,8 @@
 #include <cstring>
 #include <string>
 
+#include "dashcore/line_reader.h"
+
 namespace sim {
 namespace {
 
@@ -32,107 +34,158 @@ void reply(bool ok, const std::string& why, const char* done) {
     else Serial.printf("Not changed: %s.\n", why.c_str());
 }
 
+// One function per command: what it does with its arguments (nullptr: not given), and the
+// answer on the serial port.
+void cmdHelp(Engine&, const char*, const char*) { printHelp(); }
+
+void cmdStatus(Engine& engine, const char*, const char*) { Serial.print(engine.statusText().c_str()); }
+
+void cmdErrors(Engine& engine, const char* what, const char*) {
+    if (what != nullptr && strcasecmp(what, "clear") == 0) {
+        engine.clearErrors();
+        Serial.println("Error codes cleared.");
+    } else {
+        Serial.print(engine.errorsText().c_str());
+    }
+}
+
+void cmdValues(Engine& engine, const char*, const char*) { Serial.print(engine.valuesText().c_str()); }
+
+void cmdEcu(Engine& engine, const char* id, const char*) {
+    if (id == nullptr) {
+        Serial.printf("ECUs: %s. 'ecu <name>' switches.\n", engine.ecuList().c_str());
+        return;
+    }
+    std::string why;
+    reply(engine.setEcu(id, why), why, "ECU changed.");
+}
+
+void cmdScenario(Engine& engine, const char* name, const char*) {
+    if (name == nullptr) {
+        Serial.printf("Scenarios: %s.\n", engine.scenarioList().c_str());
+        return;
+    }
+    std::string why;
+    reply(engine.setScenario(name, why), why, "Scenario changed.");
+}
+
+void cmdSet(Engine& engine, const char* channel, const char* value) {
+    if (channel == nullptr) {
+        Serial.println("Usage: set <channel> <value>|off, or set off (all back to idle values)");
+        return;
+    }
+    const bool all = strcasecmp(channel, "off") == 0 || strcasecmp(channel, "none") == 0;
+    std::string why;
+    reply(engine.setFixed(channel, value, why), why, all ? "Fixed values cleared: idle values." : "Set (scenario fixed).");
+}
+
+void cmdRate(Engine& engine, const char* id, const char* hz) {
+    if (id == nullptr) {
+        Serial.print(engine.ratesText().c_str());
+        return;
+    }
+    std::string why;
+    reply(engine.setRate(id, hz, why), why, "Rate changed (until the next 'ecu' or restart).");
+}
+
+void cmdSkip(Engine& engine, const char* id, const char*) {
+    if (id == nullptr) {
+        Serial.print(engine.ratesText().c_str());
+        return;
+    }
+    std::string why;
+    reply(engine.skip(id, why), why, strcasecmp(id, "none") == 0 ? "All messages are sent." : "Left out.");
+}
+
+void cmdNoise(Engine& engine, const char* text, const char*) {
+    bool on = false;
+    if (!parseOnOff(text, on)) {
+        Serial.println("Usage: noise on|off");
+        return;
+    }
+    engine.setNoise(on);
+    Serial.println(on ? "Also sending IDs that are not in the DBC." : "No extra IDs.");
+}
+
+void cmdBitrate(Engine& engine, const char* text, const char*) {
+    long kbps = 0;
+    if (!parseInt(text, kbps)) {
+        Serial.println("Usage: bitrate 125|250|500|1000");
+        return;
+    }
+    std::string why;
+    reply(engine.setBitrate(uint32_t(kbps) * 1000u, why), why, "Bitrate changed.");
+}
+
+void cmdAck(Engine& engine, const char* text, const char*) {
+    bool on = false;
+    if (!parseOnOff(text, on)) {
+        Serial.println("Usage: ack on|off (off: frames need no ACK, the controller's self-test mode)");
+        return;
+    }
+    engine.setNeedAck(on);
+    Serial.println(on ? "Frames need an ACK (normal mode)." : "Frames need no ACK (self-test mode).");
+}
+
+void cmdPins(Engine& engine, const char* txText, const char* rxText) {
+    long tx = 0, rx = 0;
+    if (!parseInt(txText, tx) || !parseInt(rxText, rx)) {
+        Serial.println("Usage: pins <tx> <rx>, for example: pins 21 22");
+        return;
+    }
+    std::string why;
+    reply(engine.setPins(int(tx), int(rx), why), why, "Pins changed.");
+}
+
+void cmdLed(Engine& engine, const char* text, const char*) {
+    long pin = -1;
+    if (text == nullptr || (strcasecmp(text, "off") != 0 && !parseInt(text, pin))) {
+        Serial.println("Usage: led <pin>|off");
+        return;
+    }
+    std::string why;
+    reply(engine.setLedPin(int(pin), why), why, "LED changed.");
+}
+
+void cmdStart(Engine& engine, const char*, const char*) {
+    engine.setRunning(true);
+    Serial.println("Sending.");
+}
+
+void cmdStop(Engine& engine, const char*, const char*) {
+    engine.setRunning(false);
+    Serial.println("Stopped: no frames until 'start'.");
+}
+
+void cmdReboot(Engine&, const char*, const char*) {
+    Serial.println("Restarting.");
+    Serial.flush();
+    ESP.restart();
+}
+
+const struct {
+    const char* name;
+    void (*run)(Engine& engine, const char* a1, const char* a2);
+} kCommands[] = {
+    {"help", cmdHelp},         {"?", cmdHelp},     {"status", cmdStatus}, {"errors", cmdErrors},
+    {"values", cmdValues},     {"ecu", cmdEcu},    {"scenario", cmdScenario}, {"set", cmdSet},
+    {"rate", cmdRate},         {"skip", cmdSkip},  {"noise", cmdNoise},   {"bitrate", cmdBitrate},
+    {"ack", cmdAck},           {"pins", cmdPins},  {"led", cmdLed},       {"start", cmdStart},
+    {"stop", cmdStop},         {"reboot", cmdReboot},
+};
+
 void handle(Engine& engine, char* line) {
-    const char* cmd = strtok(line, " \t");
-    if (cmd == nullptr) return;
+    const char* name = strtok(line, " \t");
+    if (name == nullptr) return;
     const char* a1 = strtok(nullptr, " \t");
     const char* a2 = strtok(nullptr, " \t");
-    std::string why;
-    bool on = false;
-
-    if (strcasecmp(cmd, "help") == 0 || strcmp(cmd, "?") == 0) {
-        printHelp();
-    } else if (strcasecmp(cmd, "status") == 0) {
-        Serial.print(engine.statusText().c_str());
-    } else if (strcasecmp(cmd, "errors") == 0) {
-        if (a1 != nullptr && strcasecmp(a1, "clear") == 0) {
-            engine.clearErrors();
-            Serial.println("Error codes cleared.");
-        } else {
-            Serial.print(engine.errorsText().c_str());
-        }
-    } else if (strcasecmp(cmd, "values") == 0) {
-        Serial.print(engine.valuesText().c_str());
-    } else if (strcasecmp(cmd, "ecu") == 0) {
-        if (a1 == nullptr) {
-            Serial.printf("ECUs: %s. 'ecu <name>' switches.\n", engine.ecuList().c_str());
+    for (const auto& command : kCommands) {
+        if (strcasecmp(name, command.name) == 0) {
+            command.run(engine, a1, a2);
             return;
         }
-        reply(engine.setEcu(a1, why), why, "ECU changed.");
-    } else if (strcasecmp(cmd, "scenario") == 0) {
-        if (a1 == nullptr) {
-            Serial.println("Scenarios: idle, sweep, drive, warmup, alerts, flags, limits, dropout, fixed.");
-            return;
-        }
-        reply(engine.setScenario(a1, why), why, "Scenario changed.");
-    } else if (strcasecmp(cmd, "set") == 0) {
-        if (a1 == nullptr) {
-            Serial.println("Usage: set <channel> <value>|off, or set off (all back to idle values)");
-            return;
-        }
-        const bool all = strcasecmp(a1, "off") == 0 || strcasecmp(a1, "none") == 0;
-        reply(engine.setFixed(a1, a2, why), why,
-              all ? "Fixed values cleared: idle values." : "Set (scenario fixed).");
-    } else if (strcasecmp(cmd, "rate") == 0) {
-        if (a1 == nullptr) {
-            Serial.print(engine.ratesText().c_str());
-            return;
-        }
-        reply(engine.setRate(a1, a2, why), why, "Rate changed (until the next 'ecu' or restart).");
-    } else if (strcasecmp(cmd, "skip") == 0) {
-        if (a1 == nullptr) {
-            Serial.print(engine.ratesText().c_str());
-            return;
-        }
-        reply(engine.skip(a1, why), why, strcasecmp(a1, "none") == 0 ? "All messages are sent." : "Left out.");
-    } else if (strcasecmp(cmd, "noise") == 0) {
-        if (!parseOnOff(a1, on)) {
-            Serial.println("Usage: noise on|off");
-            return;
-        }
-        engine.setNoise(on);
-        Serial.println(on ? "Also sending IDs that are not in the DBC." : "No extra IDs.");
-    } else if (strcasecmp(cmd, "bitrate") == 0) {
-        long kbps = 0;
-        if (!parseInt(a1, kbps)) {
-            Serial.println("Usage: bitrate 125|250|500|1000");
-            return;
-        }
-        reply(engine.setBitrate(uint32_t(kbps) * 1000u, why), why, "Bitrate changed.");
-    } else if (strcasecmp(cmd, "ack") == 0) {
-        if (!parseOnOff(a1, on)) {
-            Serial.println("Usage: ack on|off (off: frames need no ACK, the controller's self-test mode)");
-            return;
-        }
-        engine.setNeedAck(on);
-        Serial.println(on ? "Frames need an ACK (normal mode)." : "Frames need no ACK (self-test mode).");
-    } else if (strcasecmp(cmd, "pins") == 0) {
-        long tx = 0, rx = 0;
-        if (!parseInt(a1, tx) || !parseInt(a2, rx)) {
-            Serial.println("Usage: pins <tx> <rx>, for example: pins 21 22");
-            return;
-        }
-        reply(engine.setPins(int(tx), int(rx), why), why, "Pins changed.");
-    } else if (strcasecmp(cmd, "led") == 0) {
-        long pin = -1;
-        if (a1 == nullptr || (strcasecmp(a1, "off") != 0 && !parseInt(a1, pin))) {
-            Serial.println("Usage: led <pin>|off");
-            return;
-        }
-        reply(engine.setLedPin(int(pin), why), why, "LED changed.");
-    } else if (strcasecmp(cmd, "start") == 0) {
-        engine.setRunning(true);
-        Serial.println("Sending.");
-    } else if (strcasecmp(cmd, "stop") == 0) {
-        engine.setRunning(false);
-        Serial.println("Stopped: no frames until 'start'.");
-    } else if (strcasecmp(cmd, "reboot") == 0) {
-        Serial.println("Restarting.");
-        Serial.flush();
-        ESP.restart();
-    } else {
-        Serial.printf("Unknown command '%s'. Type 'help'.\n", cmd);
     }
+    Serial.printf("Unknown command '%s'. Type 'help'.\n", name);
 }
 
 }  // namespace
@@ -161,22 +214,12 @@ void printHelp() {
 }
 
 void consolePoll(Engine& engine) {
-    static char line[kLineMax];
-    static size_t len = 0;
+    static dash::LineReader<kLineMax> reader;
     while (Serial.available() > 0) {
-        const int ch = Serial.read();
-        if (ch == '\r' || ch == '\n') {
-            if (len > 0) {
-                line[len] = '\0';
-                Serial.printf("> %s\n", line);
-                handle(engine, line);
-                len = 0;
-            }
-        } else if (ch == 0x08 || ch == 0x7F) {
-            if (len > 0) --len;
-        } else if (len < kLineMax - 1 && ch >= 0x20) {
-            line[len++] = char(ch);
-        }
+        char* line = reader.feed(Serial.read());
+        if (line == nullptr) continue;
+        Serial.printf("> %s\n", line);
+        handle(engine, line);
     }
 }
 

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { decodeAnimation, rgb565 } from '../../web/js/model/boot_anim.js';
 import { decodeGif } from '../../web/js/model/gif.js';
 import {
-  MAX_FRAME_MS, buildStartupAnimation, fitFrame, placement, reduceColors, retime, screenOf,
+  MAX_FRAME_MS, MAX_UPLOAD_BYTES, buildStartupAnimation, fitFrame, placement, reduceColors, retime, screenOf,
 } from '../../web/js/model/startup_upload.js';
 import { makeGif } from './gif_maker.mjs';
 
@@ -84,6 +84,33 @@ test('GIF: refused, cut off, without trailer, stopped early', () => {
   assert.throws(() => decodeGif(gif.slice(0, 20)), /cut off/);
   assert.equal(decodeGif(makeGif({ width: 1, height: 1, palette: [RED, GREEN], frames: [{ indices: [1] }], trailer: false })).frames.length, 1);
   assert.equal(decodeGif(gif, { maxMs: 400 }).frames.length, 1, 'the first frame already lasts 500 ms');
+  const broken = (at, value) => { const b = gif.slice(); b[at] = value; return b; };
+  const image = gif.indexOf(0x2c);
+  assert.throws(() => decodeGif(broken(image, 0x55)), /The GIF is broken/);
+  assert.throws(() => decodeGif(broken(image + 10, 1)), /The GIF is broken/, 'code size');
+  assert.throws(() => decodeGif(broken(image + 12, 0xff)), /The GIF is broken/, 'a code that is not there yet');
+  assert.throws(() => decodeGif(broken(10, 0)), /The GIF has no colours|broken/);
+  assert.throws(() => decodeGif(broken(7, 0xff)), /The GIF is too large/);
+});
+
+test('GIF: one with too many pixels for the phone keeps one in so many frames, as long in all', () => {
+  const ten = makeGif({
+    width: 2, height: 1, palette: Array.from({ length: 16 }, (_, i) => [i * 8, 0, 0]),
+    frames: Array.from({ length: 10 }, (_, i) => ({ indices: [i, i], delay: i + 2 })),  // 20 to 110 ms
+  });
+  const kept = (maxPixels) => {
+    const g = decodeGif(ten, { maxPixels });
+    return { every: g.every, frames: g.frames.map((f) => [f.rgba[0] / 8, f.delayMs]) };
+  };
+  assert.deepEqual(kept(20), { every: 1, frames: Array.from({ length: 10 }, (_, i) => [i, i * 10 + 20]) });
+  assert.deepEqual(kept(18), { every: 2, frames: [[0, 50], [2, 90], [4, 130], [6, 170], [8, 210]] });
+  assert.deepEqual(kept(10), { every: 2, frames: [[0, 50], [2, 90], [4, 130], [6, 170], [8, 210]] });
+  assert.deepEqual(kept(8), { every: 4, frames: [[0, 140], [4, 300], [8, 210]] });
+  assert.equal(decodeGif(ten, { maxPixels: 8, maxMs: 200 }).frames.reduce((a, f) => a + f.delayMs, 0), 200, 'stops at the same moment');
+
+  const many = makeGif({ width: 1, height: 1, palette: [RED, GREEN], frames: Array.from({ length: 1001 }, () => ({ indices: [1], delay: 2 })) });
+  const g = decodeGif(many);
+  assert.deepEqual([g.every, g.frames.length, g.frames[0].delayMs, g.frames[500].delayMs], [2, 501, 40, 20]);
 });
 
 // ---- making the animation -------------------------------------------------------------
@@ -157,19 +184,46 @@ test('a picture becomes an animation the dashboard plays', () => {
   assert.equal(a.frame(0)[0], 0, 'black above the picture');
 });
 
-test('a busy animation gets less sharp until it fits; too large is refused', () => {
+// `count` frames of `side` x `side` without two pixels alike next to each other: the worst there is.
+function noisyFrames(count, side) {
   let seed = 3;
-  const noise = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) & 255;
-  const frames = Array.from({ length: 6 }, () => {
-    const rgba = new Uint8ClampedArray(120 * 120 * 4);
+  const noise = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 16 & 255;
+  return Array.from({ length: count }, () => {
+    const rgba = new Uint8ClampedArray(side * side * 4);
     for (let i = 0; i < rgba.length; i += 4) rgba.set([noise(), noise(), noise(), 255], i);
     return { rgba, delayMs: 100 };
   });
-  const source = { width: 120, height: 120, frames };
+}
+
+test('a busy animation gets less sharp until it fits; too large is refused', () => {
+  const source = { width: 120, height: 120, frames: noisyFrames(6, 120) };
   const built = buildStartupAnimation(source, { fit: 'larger', maxBytes: 200 * 1024 });
   assert.ok(built.scale > 1, `scale ${built.scale}`);
   assert.ok(built.bytes.length <= 200 * 1024);
   assert.equal(built.frameCount, 6);
   assert.equal(built.frameMs, 100);
+  assert.equal(built.every, 1);
   assert.throws(() => buildStartupAnimation(source, { maxBytes: 10 * 1024 }), /too large/);
+});
+
+test('an animation that does not fit at the lowest sharpness keeps fewer frames', () => {
+  const source = { width: 120, height: 120, frames: noisyFrames(6, 120) };  // up to 27 KB a frame at scale 4
+  const built = buildStartupAnimation(source, { fit: 'fill', maxBytes: 100 * 1024 });
+  assert.deepEqual([built.scale, built.every, built.frameCount, built.frameMs], [4, 2, 3, 200], 'as long as it was');
+  assert.ok(built.bytes.length <= 100 * 1024);
+  const all = decodeAnimation(buildStartupAnimation(source, { fit: 'fill', maxBytes: 200 * 1024, maxMs: 600 }).bytes);
+  const some = decodeAnimation(built.bytes);
+  assert.deepEqual([all.frameCount, some.frameCount], [6, 3]);
+  for (let i = 0; i < 3; i++) assert.deepEqual(some.frame(i), all.frame(i * 2));
+  assert.equal(buildStartupAnimation({ ...source, every: 2 }, { fit: 'fill', maxBytes: 100 * 1024 }).every, 4, 'with what the reader left out');
+  // Never a single frame: that would be a still picture.
+  assert.throws(() => buildStartupAnimation(source, { fit: 'fill', maxBytes: 40 * 1024 }), /too large/);
+});
+
+test('the longest and busiest GIF fits on the dashboard', () => {
+  const four = noisyFrames(4, 117);
+  const source = { width: 117, height: 117, frames: Array.from({ length: 255 }, (_, i) => ({ ...four[i % 4], delayMs: 70 })) };
+  const built = buildStartupAnimation(source, { fit: 'fill', maxMs: 20000 });
+  assert.ok(built.bytes.length <= MAX_UPLOAD_BYTES);
+  assert.deepEqual([built.scale, built.every, built.frameCount, built.frameMs], [4, 4, 64, 280]);
 });

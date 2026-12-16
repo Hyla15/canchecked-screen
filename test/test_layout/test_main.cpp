@@ -1032,6 +1032,224 @@ void test_still_while_driving() {
     TEST_ASSERT_FALSE(backgroundStill(s, false, 0, false, 0));      // nothing known: moves
 }
 
+// --- Page plans, alerts and the parser's error paths --------------------------------------
+
+void test_plan_page() {
+    const Layout* grid = LayoutRegistry::find("grid6");
+    const ValueCatalog catalog = catalogWith({Channel::Rpm, Channel::Clt});
+    const Viewport vp(466, 466, true);
+    ScreenConfig cfg;
+    for (const char* key : {"rpm", "clt"}) {
+        ScreenValue v;
+        v.key = key;
+        cfg.values.push_back(v);
+    }
+    PageConfig page;
+    page.layout = "grid6";
+    const PagePlan plan = planPage(*grid, page, cfg, catalog, vp);
+    // The same as assigning and arranging by hand: only slots with a value get room.
+    const std::vector<AssignedValue> assigned = assignValues(grid->meta(), page, cfg, catalog);
+    std::vector<bool> used;
+    for (const AssignedValue& a : assigned) used.push_back(a.slot >= 0);
+    const LayoutPlacement placement = grid->arrange(vp, page.settings, used);
+    TEST_ASSERT_EQUAL(grid->meta().slots.size(), plan.assigned.size());
+    TEST_ASSERT_EQUAL(plan.assigned.size(), plan.placement.slots.size());
+    int shown = 0;
+    for (size_t i = 0; i < plan.assigned.size(); ++i) {
+        TEST_ASSERT_EQUAL(assigned[i].slot, plan.assigned[i].slot);
+        TEST_ASSERT_EQUAL(assigned[i].screenValue, plan.assigned[i].screenValue);
+        TEST_ASSERT_EQUAL(used[i], !plan.placement.slots[i].empty());
+        TEST_ASSERT_EQUAL(placement.slots[i].x, plan.placement.slots[i].x);
+        TEST_ASSERT_EQUAL(placement.slots[i].w, plan.placement.slots[i].w);
+        shown += used[i] ? 1 : 0;
+    }
+    TEST_ASSERT_EQUAL(2, shown);
+    TEST_ASSERT_EQUAL(placement.status.y, plan.placement.status.y);
+}
+
+void test_layout_lookup() {
+    // A setting the layout does not know: as it is in the file, or 0.
+    const Layout* big = LayoutRegistry::find("big1small4");
+    LayoutSettings settings;
+    TEST_ASSERT_EQUAL_DOUBLE(0, big->setting(settings, "ofNewerFirmware"));
+    settings.set("ofNewerFirmware", 3.5);
+    TEST_ASSERT_EQUAL_DOUBLE(3.5, big->setting(settings, "ofNewerFirmware"));
+
+    // A layout that is not there, or does not fit: the first that does fit.
+    bool fallback = false;
+    TEST_ASSERT_TRUE(LayoutRegistry::forScreen("grid6", Viewport(466, 466, true), fallback) == LayoutRegistry::find("grid6"));
+    TEST_ASSERT_FALSE(fallback);
+    const Layout* first = LayoutRegistry::forScreen("ofNewerFirmware", Viewport(466, 466, true), fallback);
+    TEST_ASSERT_TRUE(fallback);
+    TEST_ASSERT_TRUE(first == LayoutRegistry::all().front());
+    TEST_ASSERT_NULL(LayoutRegistry::forScreen("grid6", Viewport(40, 40, true), fallback));
+    TEST_ASSERT_TRUE(fallback);
+    TEST_ASSERT_FALSE(LayoutRegistry::add(nullptr));
+    TEST_ASSERT_FALSE(LayoutRegistry::add(big));  // an id only once
+}
+
+void test_layout_settings() {
+    LayoutSettings s;
+    s.set("barMax", 7000);
+    s.set("x", 1);
+    s.set("barMax", 8000);  // replaced, not added
+    TEST_ASSERT_EQUAL(2, s.items().size());
+    TEST_ASSERT_EQUAL_DOUBLE(8000, s.get("barMax", 0));
+    TEST_ASSERT_TRUE(s.has("x"));
+    TEST_ASSERT_FALSE(s.has("y"));
+    TEST_ASSERT_EQUAL_DOUBLE(9, s.get("y", 9));
+}
+
+void test_switch_layout_replaces_an_old_copy() {
+    // A file that (wrongly) has the current layout among the saved ones: one copy stays.
+    PageConfig page;
+    page.layout = "grid6";
+    page.assign = {"rpm"};
+    page.autoAssign = false;
+    LayoutState old;
+    old.layout = "grid6";
+    page.saved = {old};
+    page.switchLayout("big1small4");
+    TEST_ASSERT_EQUAL(1, page.saved.size());
+    TEST_ASSERT_EQUAL_STRING("grid6", page.saved[0].layout.c_str());
+    TEST_ASSERT_FALSE(page.saved[0].autoAssign);
+    TEST_ASSERT_EQUAL(1, page.saved[0].assign.size());
+    TEST_ASSERT_TRUE(page.autoAssign);  // big1small4 starts afresh
+}
+
+void test_screen_config_errors() {
+    ScreenConfig cfg;
+    cfg.refresh = 9;
+    std::vector<std::string> warnings;
+    std::string err;
+    const auto parse = [&](const std::string& json) { return parseScreenConfig(json.data(), json.size(), cfg, warnings, err); };
+    TEST_ASSERT_FALSE(parse("{\"values\":["));
+    TEST_ASSERT_EQUAL_STRING("display.json: IncompleteInput", err.c_str());
+    TEST_ASSERT_FALSE(parse("[]"));
+    TEST_ASSERT_EQUAL_STRING("display.json: not a JSON object", err.c_str());
+    TEST_ASSERT_FALSE(parse(R"({"schema":2})"));
+    TEST_ASSERT_EQUAL_STRING("display.json was written by newer firmware (schema 2)", err.c_str());
+    TEST_ASSERT_EQUAL(9, cfg.refresh);  // a refused file changes nothing
+
+    // Every alert beyond the fourth is dropped, with one warning; a text is cut between
+    // characters.
+    const std::string a = R"({"limit":1,"style":"number"},)";
+    TEST_ASSERT_TRUE(parse(R"({"values":[{"key":"clt","alerts":[)" + a + a + a +
+                           R"({"limit":1,"style":"flash","text":"1234567890123456789é"},)" + a + a +
+                           R"({"limit":1,"style":"number"}]}]})"));
+    TEST_ASSERT_EQUAL(1, warnings.size());
+    TEST_ASSERT_EQUAL_STRING("display.json: clt has more than 4 alerts, the rest is ignored", warnings[0].c_str());
+    TEST_ASSERT_EQUAL(kMaxAlertsPerValue, cfg.values[0].alerts.size());
+    TEST_ASSERT_EQUAL_STRING("1234567890123456789", cfg.values[0].alerts[3].text.c_str());
+
+    // Numbers outside their range are brought back into it, with a warning where the user
+    // chose them.
+    warnings.clear();
+    TEST_ASSERT_TRUE(parse(R"({"refresh":-3,"activePage":-1,"shiftLight":{"enabled":1,"rpm":99999},
+        "startup":{"animation":"dog","seconds":0},"stillWhileDriving":{"enabled":true,"speed":-4,"rpm":1e6},
+        "pages":[{"layout":""}]})"));
+    TEST_ASSERT_EQUAL(3, warnings.size());
+    TEST_ASSERT_EQUAL(0, cfg.refresh);
+    TEST_ASSERT_EQUAL(0, cfg.activePage);
+    TEST_ASSERT_TRUE(cfg.shiftLight.enabled);
+    TEST_ASSERT_EQUAL(kShiftRpmMax, cfg.shiftLight.rpm);
+    TEST_ASSERT_TRUE(cfg.startup.animation == StartupAnimation::Raccoon);
+    TEST_ASSERT_EQUAL(kStartupSecondsMin, cfg.startup.seconds);
+    TEST_ASSERT_EQUAL(0, cfg.stillWhileDriving.speed);
+    TEST_ASSERT_EQUAL(kStillRpmMax, cfg.stillWhileDriving.rpm);
+    TEST_ASSERT_EQUAL_STRING("big1small4", cfg.pages[0].layout.c_str());
+    TEST_ASSERT_EQUAL(2000, refreshIntervalMs(0));
+    TEST_ASSERT_EQUAL(0, refreshIntervalMs(200));  // as the highest level
+}
+
+void test_names_round_trip() {
+    for (AlertStyle s : {AlertStyle::Number, AlertStyle::Background, AlertStyle::Flash}) {
+        AlertStyle back;
+        TEST_ASSERT_TRUE(alertStyleFromName(alertStyleName(s), back));
+        TEST_ASSERT_TRUE(back == s);
+    }
+    for (BackgroundType t : {BackgroundType::Theme, BackgroundType::Picture, BackgroundType::Gif}) {
+        BackgroundType back;
+        TEST_ASSERT_TRUE(backgroundTypeFromName(backgroundTypeName(t), back));
+        TEST_ASSERT_TRUE(back == t);
+    }
+    for (Animal a : {Animal::Raccoon, Animal::Cat, Animal::Monkey}) {
+        Animal back;
+        TEST_ASSERT_TRUE(animalFromName(animalName(a), back));
+        TEST_ASSERT_TRUE(back == a);
+    }
+    for (StartupAnimation a : {StartupAnimation::Off, StartupAnimation::Raccoon, StartupAnimation::Cat,
+                               StartupAnimation::Monkey, StartupAnimation::Custom}) {
+        StartupAnimation back;
+        TEST_ASSERT_TRUE(startupAnimationFromName(startupAnimationName(a), back));
+        TEST_ASSERT_TRUE(back == a);
+    }
+    // "No animal" is left out of the file: its name is empty and reads as nothing.
+    TEST_ASSERT_EQUAL_STRING("", animalName(Animal::None));
+    Animal animal = Animal::Cat;
+    TEST_ASSERT_FALSE(animalFromName("", animal));
+    TEST_ASSERT_TRUE(animal == Animal::Cat);  // unknown: untouched
+
+    AlertStyle style;
+    BackgroundType type;
+    StartupAnimation startup;
+    for (const char* bad : {static_cast<const char*>(nullptr), "", "Flash", "Gif", "Off", "dog"}) {
+        TEST_ASSERT_FALSE(alertStyleFromName(bad, style));
+        TEST_ASSERT_FALSE(backgroundTypeFromName(bad, type));
+        TEST_ASSERT_FALSE(animalFromName(bad, animal));
+        TEST_ASSERT_FALSE(startupAnimationFromName(bad, startup));
+    }
+}
+
+void test_alert_text_of_a_milder_rule() {
+    // The strongest rule decides colour and style; without a text of its own it shows the
+    // text of another active rule.
+    std::vector<ScreenValue> values(1);
+    values[0].key = "clt";
+    AlertRule warm = rule(AlertWhen::Above, 100, AlertStyle::Number, 0xFFA500);
+    warm.text = "WARM";
+    values[0].alerts = {rule(AlertWhen::Below, 0, AlertStyle::Number, 0x0000FF), warm,
+                        rule(AlertWhen::Above, 110, AlertStyle::Flash, 0xFF0000)};
+    values[0].alerts[0].text = "COLD";
+    AlertEvaluator ev;
+    ev.configure(values);
+    ev.update(0, fresh(120), 1000);
+    const AlertState s = ev.state(0);
+    TEST_ASSERT_TRUE(s.style == AlertStyle::Flash);
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000, s.color);
+    TEST_ASSERT_EQUAL_STRING("WARM", s.text);
+    TEST_ASSERT_FALSE(ev.state(7).active);  // no such value
+}
+
+void test_custom_item_too_small_for_the_screen() {
+    // What is left of an item at the edge must be at least 8 pixels.
+    CustomLayout c;
+    c.width = c.height = 466;
+    CustomItem item;
+    item.key = "rpm";
+    item.rect = Rect{460, 200, 60, 60};
+    c.items = {item};
+    TEST_ASSERT_TRUE(arrangeCustom(c, Viewport(466, 466, true), 0)[0].empty());
+}
+
+void test_colours_must_be_rrggbb() {
+    ScreenConfig cfg;
+    for (const char* bad : {"#12345G", "#12345", "#1234567", "123456", "", "red"}) {
+        const std::string json = std::string(R"({"theme":{"value":")") + bad + "\"}}";
+        std::vector<std::string> warnings;
+        std::string err;
+        TEST_ASSERT_TRUE(parseScreenConfig(json.data(), json.size(), cfg, warnings, err));
+        TEST_ASSERT_EQUAL_MESSAGE(1, warnings.size(), bad);
+        TEST_ASSERT_EQUAL_STRING("display.json: theme.value is not #RRGGBB", warnings[0].c_str());
+        TEST_ASSERT_EQUAL_HEX32(0xFFFFFF, cfg.theme.value);
+    }
+}
+
+void test_split_into_nothing() {
+    TEST_ASSERT_EQUAL(0, splitColumns(Rect{0, 0, 100, 100}, 0, 4).size());
+    TEST_ASSERT_EQUAL(0, splitRows(Rect{0, 0, 100, 100}, -1, 4).size());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_registry_has_both_layouts);
@@ -1062,5 +1280,15 @@ int main(int, char**) {
     RUN_TEST(test_designs_and_backgrounds_round_trip);
     RUN_TEST(test_old_files_unchanged);
     RUN_TEST(test_still_while_driving);
+    RUN_TEST(test_plan_page);
+    RUN_TEST(test_layout_lookup);
+    RUN_TEST(test_layout_settings);
+    RUN_TEST(test_switch_layout_replaces_an_old_copy);
+    RUN_TEST(test_screen_config_errors);
+    RUN_TEST(test_names_round_trip);
+    RUN_TEST(test_alert_text_of_a_milder_rule);
+    RUN_TEST(test_custom_item_too_small_for_the_screen);
+    RUN_TEST(test_colours_must_be_rrggbb);
+    RUN_TEST(test_split_into_nothing);
     return UNITY_END();
 }

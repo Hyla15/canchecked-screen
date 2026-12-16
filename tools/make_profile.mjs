@@ -8,12 +8,11 @@
 // content changes, so running it twice changes nothing.
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { join, dirname, basename, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, dirname, basename } from 'node:path';
 import { buildProfile, toJsonText } from '../web/js/profile/build.js';
+import { isMain, root } from './cli.mjs';
 import { SEEDS } from './profiles/index.mjs';
 
-export const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SEEDS_FILE = 'profiles/seeds.json';
 
 /** createdAt/updatedAt of the profile in the repository, or null. */
@@ -90,6 +89,4 @@ async function main() {
   if (!outOfDate.length) console.log('The seed profiles are up to date.');
 }
 
-const invokedDirectly = process.argv[1]
-  && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
-if (invokedDirectly) await main();
+if (isMain(import.meta.url)) await main();

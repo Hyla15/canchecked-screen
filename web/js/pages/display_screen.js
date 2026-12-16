@@ -18,7 +18,6 @@ export function createScreenCard({ st, changed, toast, renderAll, schedulePrevie
 
   function render() {
     const d = st.draft;
-    const open = el.open;
     const dev = st.device || { brightness: 200, rotation: 0 };
     const pct = (v) => `${Math.round((v / 255) * 100)}%`;
     const label = h('span', null, `Brightness: ${pct(dev.brightness)}`);
@@ -63,7 +62,6 @@ export function createScreenCard({ st, changed, toast, renderAll, schedulePrevie
           h('div', { class: 'small muted' }, '0 is calm (one new number every 2 seconds), 10 shows every change. Averaging keeps values like AFR readable. The big value always runs at full speed.')),
         h('div', { 'data-keep': 'pixel-shift' }, switchRow('Pixel shift', d.pixelShift !== false, (on) => { d.pixelShift = on; changed({ pages: false, editor: false }); },
           'Moves the picture a few pixels now and then, so the AMOLED screen does not burn in.'))));
-    el.open = open;
   }
 
   return { el, render };

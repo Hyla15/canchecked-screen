@@ -18,7 +18,6 @@ uint8_t decimalsForFactor(double factor);
 struct Conversion {
     double scale = 1.0;
     double offset = 0.0;
-    bool isIdentity() const { return scale == 1.0 && offset == 0.0; }
     double apply(double v) const { return v * scale + offset; }
 };
 

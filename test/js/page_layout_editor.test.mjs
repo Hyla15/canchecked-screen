@@ -1,0 +1,445 @@
+// The editor of a page of "Your own" (web/js/pages/layout_editor.js, with the looks of
+// look_editor.js): dragging with a finger, adding, and the panel of the selected item. The
+// screen is 466 x 466 and drawn as large, so a finger's place is a place on the screen.
+
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, test } from 'node:test';
+
+import { byText, control, enter, hasText, installBrowser, press, until, wait } from './fake_browser.mjs';
+import { createLayoutEditor } from '../../web/js/pages/layout_editor.js';
+
+const SCREEN = { w: 466, h: 466, round: true };
+const LABELS = {
+  rpm: { label: 'RPM', unit: '', decimals: 0, available: true },
+  clt: { label: 'CLT', unit: '°C', decimals: 0, available: true },
+  afr: { label: 'AFR', unit: '', decimals: 1, available: true },
+  '5:X': { label: 'X', unit: 'V', decimals: 2, available: false },
+};
+
+let browser;
+let editor;
+let custom;
+let toasts;
+let changes;
+let defaultLook;
+let backdrops;
+let shift;
+let time;
+
+beforeEach(() => {
+  browser = installBrowser({ page: true, speed: 10 });
+  toasts = [];
+  changes = 0;
+  defaultLook = { design: 'classic' };
+  backdrops = [];
+  shift = null;
+  time = async () => ({ valid: false, rtc: false });
+  editor = createLayoutEditor({
+    screen: SCREEN,
+    toast: (text) => toasts.push(text),
+    onChange: () => { changes++; },
+    describe: (key) => LABELS[key],
+    values: () => ['rpm', 'clt', 'afr'].map((key) => ({ key, label: LABELS[key].label })),
+    gauge: (key, look) => ({ scale: { min: 0, max: 100 }, zones: [], theme: { needle: '#FF4A1C' }, look: look || defaultLook }),
+    clockStatus: () => time(),
+    shiftLights: () => shift,
+    backdrop: (occupied) => { backdrops.push(occupied); return null; },
+    defaultLook: () => defaultLook,
+    setDefaultLook: (look) => { defaultLook = look; },
+  });
+  document.getElementById('view').append(editor.el);
+  edit([
+    { type: 'value', key: 'rpm', x: 116, y: 78, w: 232, h: 116, big: true, bar: false },
+    { type: 'value', key: 'clt', x: 98, y: 232, w: 116, h: 78, big: false, bar: false },
+    { type: 'status', x: 136, y: 388, w: 194, h: 38 },
+  ]);
+});
+afterEach(() => browser.uninstall());
+
+function edit(items, mode = 'easy') {
+  custom = { mode, w: 466, h: 466, items };
+  editor.setCustom(custom, true);
+}
+const svgEl = () => editor.el.querySelector('.editor');
+const itemEl = (i) => svgEl().querySelectorAll('.item').find((g) => g.dataset.item === String(i));
+const corner = (c) => svgEl().querySelectorAll('.handle').find((g) => g.dataset.corner === c);
+const at = (x, y, extra) => ({ clientX: x, clientY: y, pointerId: 1, ...extra });
+const rect = (i) => { const { x, y, w, h } = custom.items[i]; return [x, y, w, h]; };
+const help = () => editor.el.children[1].textContent;
+const panel = () => editor.el.lastChild;
+const chip = (text) => byText(editor.el, 'button', `+ ${text}`);
+
+function drag(el, from, to, { drop = true } = {}) {
+  el.fire('pointerdown', at(...from));
+  svgEl().fire('pointermove', at(...to));
+  if (drop) svgEl().fire('pointerup', at(...to));
+}
+const tap = (i) => drag(itemEl(i), [0, 0], [1, 1]);
+
+// ---- dragging ------------------------------------------------------------------------------------
+
+test('drag an item: it snaps to the grid, and Undo brings it back', async () => {
+  const before = rect(1);
+  drag(itemEl(1), [150, 270], [150 + 120, 270 + 1], { drop: false });
+  assert.equal(editor.dragging(), true);
+  let idle = false;
+  editor.whenIdle(() => { idle = true; });
+  await until(() => svgEl().querySelector('.dragging') && svgEl().querySelector('.grid'));
+  svgEl().fire('pointermove', at(0, 0, { pointerId: 2 }));  // another finger: nothing
+  svgEl().fire('pointerup', at(0, 0, { pointerId: 2 }));
+  assert.equal(idle, false, 'a redraw waits for the finger');
+  svgEl().fire('pointerup', at(270, 271));
+  assert.equal(idle, true);
+  assert.notDeepEqual(rect(1), before);
+  assert.equal(rect(1)[0] % 2, 0);
+  assert.equal(changes, 1);
+  press(editor.el, 'Undo');
+  assert.deepEqual(rect(1), before);
+  assert.equal(byText(editor.el, 'button', 'Undo').disabled, true);
+  editor.whenIdle(() => { idle = 'at once'; });
+  assert.equal(idle, 'at once');
+});
+
+test('a tap selects; a tap beside the items lets go', () => {
+  assert.ok(hasText(panel(), 'p', 'Tap an item on the screen to change it.'));
+  tap(0);
+  assert.equal(changes, 0);
+  assert.ok(hasText(panel(), 'h3', 'RPM'));
+  assert.equal(svgEl().querySelectorAll('.handle').length, 4);
+  svgEl().fire('pointerdown', at(5, 5));
+  assert.equal(svgEl().querySelectorAll('.handle').length, 0);
+  svgEl().fire('pointerdown', at(5, 5));
+  itemEl(0).fire('pointerdown', at(0, 0, { button: 2 }));
+  assert.equal(editor.dragging(), false, 'the right button does nothing');
+});
+
+test('drag a corner to resize', () => {
+  tap(1);
+  drag(corner('se'), [214, 310], [214 + 40, 310]);
+  assert.ok(rect(1)[2] > 116);
+  assert.equal(rect(1)[3], 78);
+});
+
+test('in Easy mode nothing lands on another item or off the round screen', () => {
+  const before = rect(1);
+  drag(itemEl(1), [150, 270], [150 + 60, 270 - 150]);  // onto RPM: goes to the nearest free place
+  const [x, y, w, h] = rect(1);
+  assert.deepEqual([w, h], before.slice(2));
+  assert.ok(x + w <= 116 || x >= 348 || y + h <= 78 || y >= 194, `${x}, ${y} is not on RPM`);
+
+  edit([{ type: 'value', key: 'rpm', x: 78, y: 78, w: 310, h: 310, big: true, bar: false }, { type: 'value', key: 'clt', x: 0, y: 0, w: 310, h: 310 }]);
+  drag(itemEl(1), [10, 10], [60, 60]);
+  assert.deepEqual(toasts, ['No room there: items cannot overlap or stick out in Easy mode.']);
+  assert.deepEqual(rect(1), [0, 0, 310, 310]);
+});
+
+test('drag an item off the screen to remove it; a broken-off drag changes nothing', async () => {
+  drag(itemEl(1), [150, 270], [150, 500], { drop: false });
+  const note = byText(editor.el, 'div', 'Release to remove');
+  await until(() => !note.hidden);
+  svgEl().fire('pointercancel', at(150, 500));
+  assert.equal(custom.items.length, 3);
+  assert.equal(note.hidden, true);
+  drag(itemEl(1), [150, 270], [150, 500]);
+  assert.equal(custom.items.length, 2);
+  assert.deepEqual(toasts, ['CLT removed. Undo brings it back.']);
+  press(editor.el, 'Undo');
+  assert.equal(custom.items.length, 3);
+});
+
+// ---- adding --------------------------------------------------------------------------------------
+
+const question = () => until(() => document.body.querySelector('.overlay'), 'the question');
+const choice = (root, id) => root.querySelectorAll('[data-choice]').find((b) => b.dataset.choice === id);
+
+test('tap a value to add it: a number, or a gauge in one of the designs', async () => {
+  chip('AFR').fire('pointerdown', at(0, 0));
+  editor.el.querySelectorAll('.chip').forEach((c) => c.fire('pointerup', at(0, 0)));
+  let q = await question();
+  assert.equal(document.activeElement, choice(q, 'number'));
+  choice(q, 'number').click();
+  await until(() => custom.items.length === 4);
+  assert.equal(custom.items[3].key, 'afr');
+  assert.equal(custom.items[3].style, undefined);
+  assert.ok(!hasText(editor.el, 'button', '+ AFR'), 'a value is on a page once');
+
+  press(panel(), 'Remove');
+  chip('AFR').fire('keydown', { key: 'a' });
+  chip('AFR').fire('keydown', { key: 'Enter' });
+  q = await question();
+  choice(q, 'ring').click();
+  await until(() => custom.items.length === 4);
+  assert.equal(custom.items[3].style, 'both');
+  assert.deepEqual(custom.items[3].look, { design: 'ring' });
+
+  press(panel(), 'Remove');
+  chip('AFR').fire('keydown', { key: ' ' });
+  q = await question();
+  assert.equal(document.activeElement, choice(q, 'ring'), 'the last choice');
+  choice(q, 'classic').click();
+  await until(() => custom.items.length === 4);
+  assert.equal(custom.items[3].look, undefined, 'the design of the default look: it follows that');
+});
+
+test('the last choice is a number when the storage is blocked or holds nonsense', async () => {
+  localStorage.setItem('canchecked.showAs', 'no such design');
+  chip('AFR').fire('keydown', { key: 'Enter' });
+  assert.equal(document.activeElement, choice(await question(), 'number'));
+  document.activeElement.fire('keydown', { key: 'Escape' });
+  await until(() => custom.items.length === 4);
+  localStorage.blocked = true;
+  press(panel(), 'Remove');
+  chip('AFR').fire('keydown', { key: 'Enter' });
+  choice(await question(), 'sport').click();
+  await until(() => custom.items.length === 4);
+});
+
+// Drags a chip to a place and lets go there.
+function dragChip(text, to, { cancel = false, drop = true } = {}) {
+  const c = chip(text);
+  c.fire('pointerdown', at(0, 600));
+  c.fire('pointermove', at(1, 600));
+  c.fire('pointermove', at(...to));
+  if (drop) c.fire(cancel ? 'pointercancel' : 'pointerup', at(...to));
+  return c;
+}
+
+test('drag something onto the screen to add it there', async () => {
+  dragChip('Clock', [300, 260], { drop: false });
+  const ghost = document.body.querySelector('.drag-ghost');
+  assert.equal(ghost.hidden, false);
+  assert.equal(ghost.style.left, '300px');
+  await until(() => svgEl().querySelector('.dragging'), 'the place it gets');
+  chip('Clock').fire('pointermove', at(300, 700));
+  await until(() => !svgEl().querySelector('.dragging'), 'nothing while beside the screen');
+  chip('Clock').fire('pointermove', at(300, 260));
+  chip('Clock').fire('pointerup', at(300, 260));
+  assert.equal(document.body.querySelector('.drag-ghost'), null);
+  await until(() => custom.items.length === 4);
+  const clock = custom.items[3];
+  assert.deepEqual([clock.type, clock.seconds, clock.hour12], ['clock', false, false]);
+  assert.ok(Math.abs(clock.x + clock.w / 2 - 300) < 25 && Math.abs(clock.y + clock.h / 2 - 260) < 25);
+
+  press(panel(), 'Remove');
+  dragChip('Clock', [300, 700]);
+  dragChip('Clock', [300, 260], { cancel: true });
+  await wait(5);
+  assert.equal(custom.items.length, 3, 'beside the screen, or broken off: nothing');
+  dragChip('Clock', [230, 130]);  // on RPM: where there is room
+  await until(() => custom.items.length === 4);
+  assert.ok(custom.items[3].y >= 194 || custom.items[3].y + custom.items[3].h <= 78);
+});
+
+test('a full page, a page without room, and nothing left to add', async () => {
+  edit([{ type: 'value', key: 'rpm', x: 68, y: 68, w: 330, h: 330, big: true, bar: false }]);
+  chip('CAN status').fire('keydown', { key: 'Enter' });
+  await until(() => custom.items.length === 2 || toasts.length);
+  edit([{ type: 'value', key: 'rpm', x: 0, y: 0, w: 466, h: 466, big: true, bar: false }]);
+  toasts.length = 0;
+  chip('Clock').fire('keydown', { key: 'Enter' });
+  await until(() => toasts.length);
+  assert.deepEqual(toasts, ['No free room on the screen. Make items smaller, or use Advanced.']);
+
+  edit(Array.from({ length: 12 }, (_, i) => ({ type: 'value', key: 'rpm', x: i * 30, y: 0, w: 30, h: 30 })), 'free');
+  assert.ok(hasText(editor.el, 'p', 'A page holds at most 12 items.'));
+  assert.equal(chip('Clock').disabled, true);
+  chip('Clock').fire('keydown', { key: 'Enter' });
+  await until(() => toasts.length === 2);
+  assert.equal(toasts[1], 'A page holds at most 12 items.');
+
+  edit([...['rpm', 'clt', 'afr'].map((key, i) => ({ type: 'value', key, x: 0, y: i * 60, w: 60, h: 40 })),
+    { type: 'status', x: 200, y: 0, w: 60, h: 20 }, { type: 'clock', x: 200, y: 60, w: 60, h: 24 }], 'free');
+  assert.ok(hasText(editor.el, 'p', /^Every value of the value list is on this page\./));
+});
+
+// ---- the two modes ---------------------------------------------------------------------------------
+
+test('Advanced lets items overlap; back to Easy they are put in order', async () => {
+  press(editor.el, 'Easy');
+  press(editor.el, 'Advanced');
+  assert.equal(custom.mode, 'free');
+  assert.match(help(), /^Place and size freely/);
+  press(editor.el, 'Easy');
+  assert.equal(custom.mode, 'easy', 'nothing to put in order');
+  press(editor.el, 'Advanced');
+  drag(itemEl(1), [150, 270], [152, 120]);
+  assert.deepEqual(rect(1), [100, 82, 116, 78], 'where the finger left it');
+  assert.ok(svgEl().querySelector('.warn'));
+
+  press(editor.el, 'Easy');
+  let q = await question();
+  assert.match(q.textContent, /One item gets a new place, smaller if needed: CLT\./);
+  press(q, 'Cancel');
+  await wait(5);
+  assert.equal(custom.mode, 'free');
+  press(editor.el, 'Easy');
+  press(q = await question(), 'Tidy up');
+  await until(() => custom.mode === 'easy');
+  assert.notDeepEqual(rect(1), [100, 82, 116, 78]);
+  assert.match(help(), /^Drag to move/);
+});
+
+test('a page too full for Easy stays in Advanced', () => {
+  edit(Array.from({ length: 12 }, () => ({ type: 'value', key: 'rpm', x: 0, y: 0, w: 400, h: 400 })), 'free');
+  press(editor.el, 'Easy');
+  assert.deepEqual(toasts, ['There is not enough room for every item in Easy mode. Remove some first, or stay in Advanced.']);
+  assert.equal(custom.mode, 'free');
+});
+
+test('Advanced: place and size as numbers, and what lies on top', () => {
+  press(editor.el, 'Advanced');
+  tap(0);
+  enter(control(panel(), 'X'), '21');
+  enter(control(panel(), 'Width'), '9999');
+  assert.deepEqual(rect(0), [0, 78, 466, 116]);
+  enter(control(panel(), 'Height'), 'x');
+  assert.equal(control(panel(), 'Height').value, '116');
+  assert.equal(byText(panel(), 'button', 'Backward').disabled, true);
+  press(panel(), 'Forward');
+  assert.equal(custom.items[1].key, 'rpm');
+  assert.ok(hasText(panel(), 'h3', 'RPM'), 'still selected');
+  press(panel(), 'Backward');
+  assert.equal(custom.items[0].key, 'rpm');
+  assert.ok(hasText(editor.el, 'p', '1 item sticks out of the screen: the corners of the round screen are not visible.'));
+});
+
+test('values the profile does not have are marked', () => {
+  edit([{ type: 'value', key: '5:X', x: 116, y: 78, w: 100, h: 60 }]);
+  assert.ok(svgEl().querySelector('.missing'));
+  assert.ok(hasText(editor.el, 'p', /^1 value is not in the CAN data of this profile/));
+  edit([{ type: 'value', key: '5:X', x: 116, y: 78, w: 100, h: 60 }, { type: 'value', key: '5:X', x: 116, y: 178, w: 100, h: 60 }]);
+  assert.ok(hasText(editor.el, 'p', /^2 values are not in the CAN data/));
+});
+
+// ---- the panel of an item ----------------------------------------------------------------------------
+
+test('a number: which value, big, and a bar with its ends', () => {
+  tap(1);
+  enter(control(panel(), 'Value'), 'afr');
+  assert.equal(custom.items[1].key, 'afr');
+  control(panel(), 'Big number').click();
+  assert.equal(custom.items[1].big, true);
+  control(panel(), 'Bar').click();
+  enter(control(panel(), 'Bar start'), '10');
+  enter(control(panel(), 'Bar end'), '20.5');
+  assert.deepEqual([custom.items[1].barMin, custom.items[1].barMax], [10, 20.5]);
+  assert.ok(itemEl(1).querySelector('.bar'));
+  custom.items[1].key = '5:X';
+  editor.setCustom(custom, false);
+  assert.ok(hasText(panel(), 'option', 'X (off in the value list)'));
+  assert.ok(hasText(panel(), 'p', /pixels; the grid is 19 pixels, the smallest size 60 × 40\.$/));
+});
+
+test('the clock: its settings, and where the dashboard has the time from', async () => {
+  edit([{ type: 'clock', x: 136, y: 200, w: 194, h: 60, seconds: false, hour12: false }]);
+  time = async () => ({ valid: true, now: Date.now(), source: 'phone', zone: 'Europe/Amsterdam', rtc: true, rtcKept: false });
+  tap(0);
+  control(panel(), 'Seconds').click();
+  control(panel(), '12-hour clock').click();
+  assert.deepEqual([custom.items[0].seconds, custom.items[0].hour12], [true, true]);
+  assert.match(svgEl().querySelector('.clock-text').textContent, /^\d+:\d\d:\d\d [AP]M$/);
+  await until(() => hasText(panel(), 'p', /^The dashboard's time: \d\d:\d\d, from your phone, time zone Europe\/Amsterdam\. Its clock chip had no time/));
+  svgEl().querySelector('.clock-text').textContent = '';
+  await until(() => svgEl().querySelector('.clock-text').textContent, 'the clock to tick');
+
+  time = async () => ({ valid: false });
+  control(panel(), 'Seconds').click();
+  await until(() => hasText(panel(), 'p', /^The dashboard does not know the time yet\./));
+  time = async () => { throw new Error('offline'); };
+  control(panel(), 'Seconds').click();
+  await until(() => hasText(panel(), 'p', /^The dashboard gets the time from your phone/));
+});
+
+test('a gauge: its design, and one look for all', () => {
+  tap(0);
+  press(panel(), 'Gauge + number');
+  assert.equal(custom.items[0].style, 'both');
+  assert.ok(itemEl(0).querySelector('.gauge'));
+  assert.ok(hasText(panel(), 'div', /^The default look \(Classic\)/));
+  choice(panel(), 'classic').click();
+  assert.equal(custom.items[0].look, undefined, 'the same design: nothing changes');
+  choice(panel(), 'ring').click();
+  assert.deepEqual(custom.items[0].look, { design: 'ring' });
+  assert.ok(hasText(panel(), 'div', /^Its own look: Ring\.$/));
+
+  tap(1);
+  press(panel(), 'Gauge');
+  tap(0);
+  press(panel(), 'Use this look for all gauges on this page');
+  assert.deepEqual(custom.items[1].look, { design: 'ring' });
+  assert.deepEqual(toasts, ['All 2 gauges on this page have this look now.']);
+  press(panel(), 'Make this the default look');
+  assert.deepEqual(defaultLook, { design: 'ring' });
+  assert.deepEqual([custom.items[0].look, custom.items[1].look], [undefined, undefined], 'both follow the default now');
+
+  choice(panel(), 'sport').click();
+  press(panel(), 'Use the default look');
+  assert.equal(custom.items[0].look, undefined);
+  press(panel(), 'Reset to design defaults');
+  assert.deepEqual(custom.items[0].look, { design: 'ring' });
+  assert.ok(hasText(panel(), 'div', 'Its own look: Ring, the same as the default look.'));
+  press(panel(), 'Use the default look');
+  tap(1);
+  choice(panel(), 'vintage').click();
+  tap(0);
+  press(panel(), 'Use this look for all gauges on this page');
+  assert.equal(custom.items[1].look, undefined, 'the default look for both');
+  press(panel(), 'Number');
+  assert.equal(custom.items[0].style, undefined);
+});
+
+test('the colours and options of a gauge; a colour picked is one step to undo', async () => {
+  tap(0);
+  press(panel(), 'Gauge');
+  const details = panel().querySelector('.look-details');
+  details.open = true;
+  await wait(5);
+  const look = () => custom.items[0].look;
+  const steps = changes;
+  const needle = control(panel(), 'Needle');
+  for (const c of ['#111111', '#222222']) {
+    needle.value = c;
+    needle.fire('input');
+  }
+  needle.fire('change');
+  assert.equal(look().colors.needle, '#222222');
+  assert.equal(changes, steps + 3);
+  assert.equal(panel().querySelector('.look-details').open, true, 'stays open');
+  assert.ok(panel().querySelector('.own-mark'));
+
+  const see = control(panel(), 'See-through dial');
+  if (see.checked) see.click();
+  control(panel(), 'See-through dial').click();
+  press(panel(), '180°');
+  for (const name of ['Scale numbers', 'Minor ticks']) byText(panel(), '.switch', name).querySelector('input').click();
+  press(panel(), 'Thick');
+  assert.equal(look().arc, '180');
+  assert.equal(look().needle, 'thick');
+  assert.ok('scaleNumbers' in look() && 'minorTicks' in look());
+  choice(panel(), 'segments').click();
+  assert.ok(hasText(panel(), 'span', 'Band thickness'));
+  press(panel(), 'Thin');
+  assert.equal(look().band, 'thin');
+});
+
+// ---- around the items --------------------------------------------------------------------------------
+
+test('the shift lights are drawn over the items, and the background hears where they are', () => {
+  shift = [{ x: 233, y: 20, r: 8 }];
+  custom = { mode: 'easy', w: 233, h: 233, items: [{ type: 'status', x: 60, y: 100, w: 100, h: 20 }] };
+  editor.setCustom(custom, true);
+  const dot = svgEl().querySelector('.shift-dot');
+  assert.deepEqual(['cx', 'cy', 'r'].map((k) => Number(dot.getAttribute(k))), [116.5, 10, 4], 'in the pixels of the page');
+  assert.deepEqual(backdrops.at(-1), [{ x: 120, y: 200, w: 200, h: 40 }], 'in the pixels of the screen');
+});
+
+test('an editor without its options still works', async () => {
+  const plain = createLayoutEditor({ screen: { w: 240, h: 320 }, toast() {}, onChange() {}, describe: (key) => LABELS[key], values: () => [] });
+  plain.setCustom({ items: [{ type: 'clock', x: 10, y: 10, w: 100, h: 40 }, { type: 'value', key: 'rpm', x: 10, y: 100, w: 100, h: 100, style: 'both' }], mode: 'free' }, true);
+  const g = plain.el.querySelectorAll('.item');
+  assert.equal(g.length, 2);
+  g[0].fire('pointerdown', at(0, 0));
+  plain.el.querySelector('.editor').fire('pointerup', at(0, 0));
+  assert.ok(hasText(plain.el, 'h3', 'Clock'));
+  assert.ok(!hasText(plain.el, 'p', 'Asking the dashboard for its time…'));
+});

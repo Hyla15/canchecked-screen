@@ -11,9 +11,9 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { decodeAnimation, encodeAnimation, rgb565 } from '../web/js/model/boot_anim.js';
+import { isMain, root } from './cli.mjs';
 import { castRay, outline } from './ellipsoids.mjs';
 
 export const SIZE = 120;     // pixels per side; the firmware enlarges it 3x on the 466 px screen
@@ -226,8 +226,7 @@ export function makeAnimation(name) {
   return encodeAnimation({ width: SIZE, height: SIZE, frameMs: FRAME_MS, frames });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+if (isMain(import.meta.url)) {
   for (const name of ANIMAL_NAMES) {
     const file = join(root, 'assets', 'boot', `${name}.anim`);
     const bytes = makeAnimation(name);

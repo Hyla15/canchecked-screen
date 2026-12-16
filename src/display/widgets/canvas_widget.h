@@ -16,6 +16,11 @@ class CanvasWidget {
 public:
     virtual ~CanvasWidget() = default;
 
+    // The font for digits about `h` pixels high: the closest size, as scaling costs sharpness.
+    static const lgfx::IFont* digitsFont(int16_t h) {
+        return h >= 110 ? &fonts::DejaVu72 : (h >= 70 ? &fonts::DejaVu56 : &fonts::DejaVu40);
+    }
+
     // Own sprite (alone on its area). False without memory.
     bool allocate();
     // Shared canvas, which covers `canvasArea` of the screen: the widget's area starts at

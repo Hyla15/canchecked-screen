@@ -24,10 +24,9 @@ constexpr int kBrightnessMin = 8;
 void changeBrightness(DisplayDriver& display, int delta) {
     int level = int(app::getConfig().display.brightness) + delta;
     level = level < kBrightnessMin ? kBrightnessMin : (level > 255 ? 255 : level);
-    uint8_t value = uint8_t(level);
+    const uint8_t value = uint8_t(level);
     display.setBrightness(value);
-    app::updateConfigLater([](DeviceConfig& c, void* p) { c.display.brightness = *static_cast<uint8_t*>(p); },
-                           &value);
+    app::updateConfigLater([&](DeviceConfig& c) { c.display.brightness = value; });
 }
 
 void handleNav(dash::NavAction a, DisplayDriver& display, LayoutEngine& screen) {

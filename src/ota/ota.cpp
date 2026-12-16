@@ -4,13 +4,13 @@
 #include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
 
 #include <atomic>
 #include <memory>
 #include <string>
 
 #include "app/app_state.h"
+#include "app/lock.h"
 #include "app/firmware_info.h"
 #include "dashcore/firmware_check.h"
 #include "storage/fs_util.h"
@@ -32,9 +32,9 @@ std::atomic<uint32_t> received{0};
 std::atomic<uint32_t> total{0};
 std::atomic<bool> pendingVerify{false};
 
-struct Lock {
-    Lock() { xSemaphoreTake(mutex, portMAX_DELAY); }
-    ~Lock() { xSemaphoreGive(mutex); }
+// Guards the state above for the tasks that share it.
+struct Lock : app::Lock {
+    Lock() : app::Lock(mutex) {}
 };
 
 void writeLast(const char* result, const std::string& version, const std::string& from,
@@ -252,7 +252,7 @@ esp_err_t handleUpload(httpd_req_t* req) {
     doc["from"] = fwinfo::version();
     doc["restartInMs"] = kRestartDelayMs;
     const esp_err_t sent = web::sendJson(req, doc);
-    app::requests.restartAtMs.store((millis() + kRestartDelayMs) | 1u);  // 0 means none
+    app::requestRestart(kRestartDelayMs);
     return sent;
 }
 

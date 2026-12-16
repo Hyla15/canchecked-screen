@@ -5,8 +5,7 @@
 void ClockWidget::setup(DisplayDriver* display, Rect area, const char* sample) {
     place(display, area);
     sample_ = sample;
-    // The source font closest to the final size: less scaling, crisper digits.
-    font_ = area_.h >= 110 ? &fonts::DejaVu72 : (area_.h >= 70 ? &fonts::DejaVu56 : &fonts::DejaVu40);
+    font_ = digitsFont(area_.h);
 }
 
 void ClockWidget::targetChanged() {

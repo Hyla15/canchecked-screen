@@ -1,0 +1,739 @@
+// The Display tab (web/js/pages/display.js and its cards) against the mock server: what a person
+// can change there, and what the dashboard gets when it is saved. The editor of a page of "Your
+// own" has its own test (page_layout_editor.test.mjs).
+
+import assert from 'node:assert/strict';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
+
+import { byText, control, enter, hasText, press, until, wait } from './fake_browser.mjs';
+import { makeGif } from './gif_maker.mjs';
+import { pageBench, startDashboard } from './mock_dashboard.mjs';
+import * as display from '../../web/js/pages/display.js';
+import { builtSummary } from '../../web/js/pages/picture_upload.js';
+
+let dash;
+let bench;
+let view;
+let original;  // the screen settings at the start; every test begins with them
+const JSON_TYPE = { 'Content-Type': 'application/json' };
+before(async () => {
+  dash = await startDashboard();
+  original = (await (await fetch('/api/screen')).json()).config;
+});
+after(() => dash.stop());
+beforeEach(async () => {
+  await fetch('/api/screen', { method: 'PUT', body: JSON.stringify(original), headers: JSON_TYPE });
+  bench = pageBench(dash);
+  ({ view } = bench);
+});
+afterEach(() => bench.close());
+
+const card = (title) => view.children.find((c) => c.querySelector('h2, summary')?.textContent.startsWith(title));
+const savebar = () => document.body.querySelector('.savebar');
+const saved = () => dash.asked('PUT /api/screen').at(-1)?.body;
+// The config as the page would save it now (kept in the draft of this tab).
+const draft = () => JSON.parse(sessionStorage.getItem('draft.display')).draft;
+
+async function open(titles = []) {
+  await bench.open(display);
+  for (const t of titles) card(t).open = true;
+  await until(() => hasText(view, 'text', 'RPM'), 'the preview');
+}
+async function save() {
+  const n = dash.asked('PUT /api/screen').length;
+  press(savebar(), 'Save');
+  await until(() => dash.asked('PUT /api/screen').length > n && savebar().hidden, 'the save');
+  return saved();
+}
+async function changeElsewhere(change) {
+  const screen = await (await fetch('/api/screen')).json();
+  await fetch('/api/screen', { method: 'PUT', body: JSON.stringify({ ...screen.config, ...change }), headers: JSON_TYPE });
+  dash.requests.length = 0;
+}
+
+// ---- pages ---------------------------------------------------------------------------------------
+
+test('opens with the pages, the first one selected, and nothing to save', async () => {
+  await open();
+  assert.ok(hasText(view, 'span', '2 of 8'));
+  assert.ok(hasText(card('Pages'), 'span', 'On screen'));
+  assert.equal(byText(view, 'button', 'On screen now').disabled, true);
+  assert.equal(savebar().hidden, true);
+  assert.equal(display.isDirty(), false);
+  bench.leave();
+  assert.equal(savebar(), null);
+  assert.equal(bench.live.listeners.size, 0);
+});
+
+test('notes of the dashboard are shown once', async () => {
+  dash.answers['GET /api/screen'] = { json: { gen: 1, config: original, warnings: ['Too many pages.', 'The rest was left out.'] } };
+  await open();
+  assert.deepEqual(bench.toasts, [['The dashboard noted: Too many pages. The rest was left out.', 'info']]);
+});
+
+test('add, move and delete pages', async () => {
+  await open();
+  press(view, '+ Add page');
+  assert.ok(hasText(view, 'h2', 'Page 3'));
+  assert.equal(savebar().hidden, false);
+  assert.equal(display.isDirty(), true);
+  control(view, 'Move page 3 up').click();
+  assert.ok(hasText(view, 'h2', 'Page 2'), 'the selected page moves along');
+  control(view, 'Move page 1 down').click();
+  assert.ok(hasText(view, 'h2', 'Page 1'));
+  control(view, 'Move page 1 down').click();
+  assert.ok(hasText(view, 'h2', 'Page 2'));
+  control(view, 'Move page 3 up').click();
+  assert.ok(hasText(view, 'h2', 'Page 3'));
+  assert.ok(hasText(view, 'span', 'On screen after saving'));
+  press(view, 'Delete');
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  assert.ok(hasText(view, 'span', '3 of 8'));
+  press(view, 'Delete');
+  press(await bench.dialog(), 'Delete');
+  await until(() => hasText(view, 'span', '2 of 8'));
+  assert.ok(hasText(view, 'h2', 'Page 2'));
+  for (let i = 0; i < 6; i++) press(view, '+ Add page');
+  assert.equal(byText(view, 'button', '+ Add page').disabled, true);
+
+  press(savebar(), 'Discard');
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  assert.equal(savebar().hidden, false);
+  press(savebar(), 'Discard');
+  press(await bench.dialog(), 'Discard');
+  await until(() => savebar().hidden);
+  assert.ok(hasText(view, 'span', '2 of 8'));
+});
+
+// Chooses a layout of the selected page by its name.
+const pick = (name) => view.querySelectorAll('.layout-card').find((b) => b.querySelector('.name').textContent === name).click();
+
+test('another layout keeps the choices of the old one', async () => {
+  await open();
+  control(view, 'Choose automatically').click();
+  enter(control(view, 'Value of Main value'), 'clt');
+  pick('Grid');
+  pick('Grid');
+  assert.equal(control(view, 'Choose automatically').checked, true);
+  pick('One big + four small');
+  assert.equal(control(view, 'Choose automatically').checked, false);
+  assert.equal(control(view, 'Value of Main value').value, 'clt');
+  const cfg = await save();
+  assert.equal(cfg.pages[0].assign[0], 'clt');
+  assert.deepEqual(Object.keys(cfg.pages[0].saved), ['grid6']);
+  assert.deepEqual(bench.toasts.at(-1), ['Saved. The screen shows it now.', 'ok']);
+});
+
+test('values by hand start as the screen has them now', async () => {
+  await open();
+  assert.equal(control(view, 'Value of Main value').disabled, true);
+  control(view, 'Choose automatically').click();
+  assert.deepEqual(draft().pages[0].assign, ['rpm', 'clt', 'afr', 'batt', 'oil_temp']);
+  enter(control(view, 'Value of Small 2'), '');
+  assert.deepEqual(draft().pages[0].assign, ['rpm', 'clt', '', 'batt', 'oil_temp']);
+  card('Values (').open = true;
+  control(view, 'Show RPM').click();
+  assert.ok(hasText(control(view, 'Value of Main value'), 'option', 'RPM (off in the value list)'));
+  control(view, 'Choose automatically').click();
+  assert.equal(draft().pages[0].assign, 'auto');
+});
+
+test('gauges for the whole page or one place, and the settings of the layout', async () => {
+  await open();
+  press(view, 'Gauges');
+  assert.deepEqual(draft().pages[0].styles, ['gauge', 'gauge', 'gauge', 'gauge', 'gauge']);
+  assert.ok(byText(view, 'div', 'One big + four small · values chosen automatically · 5 gauges'));
+  assert.ok(view.textContent.includes('Only when the main value shows a number, not a gauge.'));
+  await until(() => view.querySelector('.page-preview .gauge'), 'the dials in the preview');
+  enter(control(view, 'How Main value shows its value'), 'number');
+  enter(control(view, 'How Small 1 shows its value'), 'both');
+  for (const n of [2, 3, 4]) enter(control(view, `How Small ${n} shows its value`), 'number');
+  assert.deepEqual(draft().pages[0].styles, ['number', 'both']);
+  assert.ok(byText(view, 'div', / · 1 gauge$/));
+  press(view, 'Numbers');
+  assert.equal(draft().pages[0].styles, undefined);
+
+  control(view, 'Bar under the main value').click();
+  const end = () => control(view, 'Bar end');
+  for (const [typed, used] of [['8000.4', '8000'], ['999999', '100000'], ['x', '7500']]) {
+    enter(end(), typed);
+    assert.equal(end().value, used);
+  }
+  assert.deepEqual((await save()).pages[0].settings, { bigBar: false, barMax: 7500 });
+});
+
+// The editor of "Your own" on this tab; tap selects one of its items.
+const editorSvg = () => view.querySelector('.editor');
+function tapItem(text) {
+  const item = editorSvg().querySelectorAll('.item').find((g) => hasText(g, 'text', text));
+  const at = { clientX: 0, clientY: 0, pointerId: 1 };
+  item.fire('pointerdown', at);
+  editorSvg().fire('pointerup', at);
+}
+
+test('a layout of your own starts as a copy of the page', async () => {
+  await open();
+  pick('Your own');
+  await until(() => editorSvg(), 'the editor');
+  const page = draft().pages[0];
+  assert.equal(page.layout, 'custom');
+  assert.ok(page.custom.items.some((i) => i.type === 'value' && i.key === 'rpm'));
+
+  // The page is drawn again, but not under a finger.
+  const finger = { clientX: 0, clientY: 0, pointerId: 1 };
+  editorSvg().querySelector('.item').fire('pointerdown', finger);
+  const dragged = editorSvg();
+  control(card('Shift lights'), 'Shift lights').click();
+  assert.equal(editorSvg() === dragged, true);
+  editorSvg().fire('pointerup', finger);
+  assert.ok(editorSvg().querySelector('.shift-dot'));
+
+  tapItem('RPM');
+  press(view, 'Gauge');
+  byText(view, 'button', /Ring$/).click();
+  press(view, 'Make this the default look');
+  assert.deepEqual(draft().gaugeLook, { design: 'ring' });
+  byText(view, 'button', /Classic$/).click();
+  press(view, 'Make this the default look');
+  assert.equal(draft().gaugeLook, undefined, 'the look of the firmware is not stored');
+
+  const config = await save();
+  assert.equal(config.pages[0].layout, 'custom');
+  pick('One big + four small');
+  assert.equal(draft().pages[0].layout, 'big1small4');
+  pick('Your own');
+  await until(() => editorSvg());
+  assert.deepEqual(draft().pages[0].custom, config.pages[0].custom, 'and back');
+});
+
+test('a layout of your own starts empty when there is no preview to copy', async () => {
+  await open();
+  dash.answers['POST /api/preview'] = { status: 500 };
+  pick('Your own');
+  await until(() => editorSvg(), 'the editor');
+  assert.deepEqual(draft().pages[0].custom.items, []);
+});
+
+test('show a page on the screen, saving first when there is something to save', async () => {
+  await open();
+  byText(card('Pages'), 'button', /^Page 2/).click();
+  press(view, 'Show on screen');
+  await bench.toasted('Page 2 is on the screen now.');
+  await until(() => hasText(view, 'button', 'On screen now'));
+
+  byText(card('Pages'), 'button', /^Page 1/).click();
+  dash.answers['POST /api/page'] = { status: 400, json: { error: 'The screen is busy.' } };
+  press(view, 'Show on screen');
+  await bench.toasted('The screen is busy.');
+
+  control(view, 'Pixel shift').click();
+  press(view, 'Show on screen');
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  assert.equal(saved(), undefined);
+  press(view, 'Show on screen');
+  press(await bench.dialog(), 'Save and show');
+  await until(() => saved());
+  assert.equal(saved().activePage, 0);
+  assert.equal(saved().pixelShift, false);
+});
+
+test('a save that fails keeps the changes; notes of the dashboard are shown', async () => {
+  await open();
+  control(view, 'Pixel shift').click();
+  dash.answers['PUT /api/screen'] = { status: 500, json: { error: 'The storage is full.' } };
+  press(savebar(), 'Save');
+  assert.equal(byText(savebar(), 'button', 'Saving…').disabled, true);
+  await bench.toasted('Not saved: The storage is full.');
+  await until(() => hasText(savebar(), 'button', 'Save'));
+  assert.equal(display.isDirty(), true);
+  dash.answers['PUT /api/screen'] = { json: { ok: true, gen: 2, warnings: ['', 'X was left out.'] } };
+  press(savebar(), 'Save');
+  await bench.toasted('Saved. Note: X was left out.');
+});
+
+test('a draft from before a reload comes back', async () => {
+  await open();
+  control(view, 'Pixel shift').click();
+  byText(card('Pages'), 'button', /^Page 2/).click();
+  const kept = sessionStorage.getItem('draft.display');
+  bench.leave();
+  // The knob changed the page meanwhile; the draft follows that.
+  await fetch('/api/page', { method: 'POST', body: '{"index":1}', headers: JSON_TYPE });
+  sessionStorage.setItem('draft.display', kept);
+  await bench.open(display);
+  assert.equal(display.isDirty(), true);
+  assert.ok(hasText(view, 'h2', 'Page 2'));
+  assert.equal(control(view, 'Pixel shift').checked, false);
+  assert.equal((await save()).activePage, 1);
+});
+
+test('a draft from before a change elsewhere asks which one to keep', async () => {
+  await open();
+  control(view, 'Pixel shift').click();
+  bench.leave();
+  await changeElsewhere({ refresh: 9 });
+  await bench.open(display);
+  assert.ok(hasText(view, 'button', 'Use theirs'));
+});
+
+test('follows changes made elsewhere while there is nothing unsaved', async () => {
+  await open();
+  await changeElsewhere({ refresh: 9 });
+  bench.live.say({ gen: 999 });
+  bench.live.say({ t: 'other', gen: 1000 });
+  await until(() => control(view, 'Refresh speed').value === '9');
+  await changeElsewhere({ activePage: 1 });
+  document.fire('visibilitychange');
+  await until(() => hasText(card('Pages'), 'button', /^Page 2On screen/));
+  dash.offline = true;
+  bench.live.say({ gen: 1001, pg: 7 });
+  await wait(20);
+  assert.equal(savebar().hidden, true, 'no answer: it asks again later');
+});
+
+test('a page shown by the knob is followed without losing the edits', async () => {
+  await open();
+  control(view, 'Pixel shift').click();
+  await changeElsewhere({ activePage: 1 });
+  bench.live.say({ gen: 999 });
+  await until(() => hasText(card('Pages'), 'button', /^Page 2On screen after saving/));
+  assert.equal(control(view, 'Pixel shift').checked, false);
+  assert.ok(!hasText(view, 'button', 'Use theirs'));
+});
+
+for (const [choice, refresh, pixelShift] of [['Use theirs', '9', true], ['Keep mine', '5', false]]) {
+  test(`changed here and elsewhere: "${choice}"`, async () => {
+    await open();
+    control(view, 'Pixel shift').click();
+    await changeElsewhere({ refresh: 9 });
+    bench.live.say({ gen: 999 });
+    await until(() => hasText(view, 'button', choice), 'the question');
+    press(view, choice);
+    await until(() => !hasText(view, 'button', choice));
+    assert.equal(control(view, 'Refresh speed').value, refresh);
+    assert.equal(control(view, 'Pixel shift').checked, pixelShift);
+    assert.equal(display.isDirty(), choice === 'Keep mine');
+    if (choice === 'Keep mine') assert.equal((await save()).refresh, 5);
+  });
+}
+
+test('a preview that cannot be made says why; a layout that does not fit too', async () => {
+  dash.answers['POST /api/preview'] = { status: 500, json: { error: 'The dashboard is busy.' } };
+  await bench.open(display);
+  await until(() => hasText(view, 'p', 'Preview not available: The dashboard is busy.'));
+  dash.answers['POST /api/preview'] = {
+    json: { screen: { w: 466, h: 466, round: true }, fallback: true, layout: 'grid6', slots: [{ name: 'a', kind: 'value' }] },
+  };
+  control(view, 'Pixel shift').click();
+  await until(() => hasText(view, 'div', 'This layout does not fit the screen; the dashboard shows Grid instead.'));
+});
+
+test('a redraw keeps the control that was used in its place', async () => {
+  await open(['Background and colours']);
+  const type = byText(look(), 'button', 'Picture');
+  type.closest('[data-keep]').rect = { left: 0, top: 40, width: 10, height: 10 };
+  type.fire('pointerdown');
+  type.click();  // drawn again: the new one stands at 0 in the fake browser
+  assert.deepEqual(window.scrolled[0], [0, -40]);
+});
+
+// ---- values --------------------------------------------------------------------------------------
+
+const list = () => card('Values (');
+
+test('a value gets its own label, unit, decimals and gauge range', async () => {
+  await open(['Values (']);
+  const i = original.values.findIndex((v) => v.key === 'rpm');
+  byText(list(), 'button', /^RPMrpm/).click();
+  enter(control(list(), 'Label'), 'Revs');
+  assert.ok(hasText(list(), 'div', 'Revs'));
+  enter(control(list(), 'Unit'), 'x1');
+  enter(control(list(), 'Decimals'), '1');
+  enter(control(list(), 'Gauge from'), '9000');
+  assert.ok(hasText(list(), 'div', /^The end must be above the start/));
+  enter(control(list(), 'Gauge to'), '9500,5');
+  assert.ok(hasText(list(), 'div', /^For the gauges of this value\./));
+  assert.deepEqual(draft().values[i], { key: 'rpm', label: 'Revs', unit: 'x1', decimals: 1, gaugeMin: 9000, gaugeMax: 9500.5 });
+  enter(control(list(), 'Label'), '');
+  assert.ok(hasText(list(), 'div', 'RPM'));
+  assert.deepEqual((await save()).values[i], { key: 'rpm', unit: 'x1', decimals: 1, gaugeMin: 9000, gaugeMax: 9500.5 });
+  byText(list(), 'button', /^RPMrpm · x1 · 1 decimals/).click();
+  assert.ok(!hasText(list(), 'span', 'Label'), 'closed again');
+});
+
+test('the list of values: order, off, remove and add', async () => {
+  await open(['Values (']);
+  const keys = () => draft().values.map((v) => v.key);
+  byText(list(), 'button', /^RPMrpm/).click();
+  press(list(), '↓ Later');
+  assert.equal(keys().indexOf('rpm'), 1);
+  press(list(), '↑ Earlier');
+  assert.equal(keys().indexOf('rpm'), 0);
+  press(list(), 'Remove');
+  assert.ok(!keys().includes('rpm'));
+  control(list(), 'Show CLT').click();
+  assert.equal(draft().values.find((v) => v.key === 'clt').enabled, false);
+  assert.equal(list().querySelector('summary').textContent, `Values (${original.values.length - 2} on)`);
+
+  const add = () => control(list(), 'Value to add');
+  enter(add(), '');
+  enter(add(), 'rpm');
+  assert.equal(keys().at(-1), 'rpm');
+  assert.ok(hasText(list(), 'span', 'Label'), 'its editor is open');
+  enter(add(), '__signals');
+  await until(() => hasText(add(), 'option', /^TPS \(ME1_/), 'the signals');
+  const signal = byText(add(), 'option', /^TPS \(ME1_/).value;
+  enter(add(), signal);
+  assert.equal(keys().at(-1), signal);
+  assert.ok(hasText(list(), 'span', 'No data'), 'until it is saved');
+  assert.ok((await save()).values.some((v) => v.key === signal));
+});
+
+test('alerts: limits, bits, texts and colours', async () => {
+  await open(['Values (']);
+  const alerts = () => draft().values.find((v) => v.key === 'clt').alerts;
+  byText(list(), 'button', /^CLT/).click();
+  press(list(), '+ Add alert');
+  assert.deepEqual(alerts(), [{ when: 'above', limit: 0, style: 'number', color: '#FF0000' }]);
+  enter(control(list(), 'Limit'), '105,5');
+  assert.equal(alerts()[0].limit, 105.5);
+  enter(control(list(), 'Limit'), 'x');
+  assert.equal(control(list(), 'Limit').style.outline, '2px solid var(--danger)');
+  enter(control(list(), 'Limit'), '110');
+  assert.equal(control(list(), 'Limit').style.outline, '');
+  enter(control(list(), 'When'), 'below');
+  enter(control(list(), 'How it shows'), 'flash');
+  enter(control(list(), 'Alert colour'), '#ff8800');
+  enter(control(list(), 'Text on the screen'), 'TOO COLD');
+  assert.deepEqual(alerts(), [{ when: 'below', limit: 110, style: 'flash', color: '#FF8800', text: 'TOO COLD' }]);
+
+  enter(control(list(), 'When'), 'bit');
+  const bit = control(list(), 'Bit number (0 to 31)');
+  enter(bit, '40');
+  assert.equal(bit.style.outline, '2px solid var(--danger)');
+  enter(bit, '3');
+  assert.deepEqual(alerts(), [{ when: 'bit', bit: 3, style: 'flash', color: '#FF8800', text: 'TOO COLD' }]);
+  for (let i = 0; i < 3; i++) press(list(), '+ Add alert');
+  assert.ok(!hasText(list(), 'button', '+ Add alert'), 'four at most');
+  assert.equal((await save()).values.find((v) => v.key === 'clt').alerts.length, 4);
+  assert.ok(hasText(list(), 'div', 'Alerts: TOO COLD (bit 3), above 0, above 0, above 0'));
+  control(list(), 'Show CLT').click();
+  assert.ok(hasText(list(), 'p', 'This value is off, so its alerts are off too.'));
+  for (let i = 0; i < 4; i++) control(list(), 'Remove this alert').click();
+  assert.equal(alerts(), undefined);
+});
+
+test('alerts on a bit mask use the names of the DBC', async () => {
+  await open(['Values (']);
+  enter(control(list(), 'Value to add'), 'protection_flags');
+  await until(() => hasText(list(), 'p', /one of these bits is on/), 'the names');
+  const alert = () => draft().values.find((v) => v.key === 'protection_flags').alerts[0];
+  press(list(), '+ Add alert');
+  enter(control(list(), 'When'), 'bit');
+  assert.equal(alert().text, 'Oil Temperature', 'the name is the text');
+  enter(control(list(), 'Bit'), '1');
+  assert.deepEqual([alert().bit, alert().text], [1, 'Oil Pressure']);
+  assert.equal(control(list(), 'Text on the screen').value, 'Oil Pressure');
+  enter(control(list(), 'Text on the screen'), 'OIL!');
+  enter(control(list(), 'Bit'), '0');
+  assert.equal(alert().text, 'OIL!', 'a text of your own stays');
+});
+
+// ---- shift lights and startup screen ----------------------------------------------------------------
+
+test('shift lights: on, and the RPM to shift at', async () => {
+  await open(['Shift lights']);
+  const c = () => card('Shift lights');
+  control(c(), 'Shift lights').click();
+  assert.deepEqual(draft().shiftLight, { enabled: true, rpm: 6500 });
+  assert.equal(c().querySelectorAll('circle').length, 11);
+  assert.ok(c().textContent.includes('Green from 5200 · Orange from 5850 · Red from 6283 · All flash at 6500 rpm'));
+  for (const [typed, used] of [['7200.4', 7200], ['100', 1000], ['99999', 20000], ['', 6500]]) {
+    enter(control(c(), 'Shift at (RPM)'), typed);
+    assert.equal(draft().shiftLight.rpm, used);
+  }
+  await until(() => view.querySelectorAll('.shift-dot').length === 11, 'the dots in the preview');
+  assert.ok(!c().textContent.includes('has no RPM'));
+  assert.equal(c().querySelector('summary').textContent, 'Shift lights: shift at 6500 rpm');
+});
+
+test('shift lights without an RPM in the profile say so', async () => {
+  const catalog = await (await fetch('/api/catalog')).json();
+  catalog.channels.find((c) => c.id === 'rpm').mapped = false;
+  await bench.open(display, { catalog: { get: async () => catalog } });
+  control(card('Shift lights'), 'Shift lights').click();
+  assert.ok(card('Shift lights').textContent.includes('The active profile has no RPM, so the shift lights stay off.'));
+});
+
+const gif = (colors) => new File([makeGif({
+  width: 8, height: 8, palette: [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255]],
+  frames: colors.map((c) => ({ indices: new Array(64).fill(c), delay: 10 })),
+})], 'spin.gif');
+function photo(width, height) {
+  const file = new File([new Uint8Array(100)], 'car.jpg');
+  file.picture = { width, height };
+  return file;
+}
+
+// Picks `file` with the file input of `root`, as the browser's file dialog does.
+function choose(root, file) {
+  const input = root.querySelectorAll('input').find((i) => i.type === 'file');
+  input.files = file ? [file] : [];
+  input.fire('change');
+}
+const UPLOAD = 'Upload to the dashboard';
+const converted = (root) => until(() => hasText(root, 'button', UPLOAD) && !byText(root, 'button', UPLOAD).disabled, 'the picture to be converted');
+const startup = () => card('Startup screen');
+
+test('startup screen: an animal, how long, or none', async () => {
+  await open(['Startup screen']);
+  const title = () => startup().querySelector('summary').textContent;
+  assert.equal(title(), 'Startup screen: raccoon, 3 s');
+  await until(() => startup().querySelector('canvas').getContext('2d').calls.filter(([f]) => f === 'drawImage').length > 1, 'the animation to move');
+  press(startup(), 'Cat');
+  enter(control(startup(), 'How long, in seconds'), 1);
+  assert.deepEqual(draft().startup, { animation: 'cat', seconds: 1 });
+  assert.ok(hasText(startup(), 'span', 'At most 1 second'));
+  press(startup(), 'Off');
+  assert.equal(title(), 'Startup screen: off');
+  assert.equal(startup().querySelector('canvas'), null);
+
+  const failed = 'The animation could not be loaded from the dashboard.';
+  dash.answers['GET /api/startup/monkey'] = { status: 500 };
+  press(startup(), 'Monkey');
+  await until(() => hasText(startup(), 'div', failed));
+  delete dash.answers['GET /api/startup/monkey'];
+  press(startup(), 'Cat');
+  press(startup(), 'Monkey');
+  await until(() => startup().querySelector('canvas').width > 1, 'it to be fetched again');
+  assert.equal(dash.asked('GET /api/startup/monkey').length, 2);
+});
+
+test('what a converted picture is, in words', () => {
+  const screen = { w: 466, h: 466 };
+  const gifOf = (extra) => ({ width: 116, height: 116, frameCount: 64, frameMs: 280, ...extra });
+  assert.equal(builtSummary(gifOf({ every: 1 }), screen), '116 × 116, 4 × 4 screen pixels per pixel, 64 frames, 17.9 s, then again');
+  assert.equal(builtSummary(gifOf({ every: 4 }), screen),
+    '116 × 116, 4 × 4 screen pixels per pixel, 64 frames, 17.9 s, then again (1 in 4 frames of the GIF, to make it fit)');
+});
+
+test('startup screen: a GIF of your own', async () => {
+  await open(['Startup screen']);
+  press(startup(), 'Your own');
+  await until(() => hasText(startup(), 'p', /^No picture on the dashboard yet\./));
+  choose(startup(), null);
+  choose(startup(), gif([1, 2]));
+  assert.equal(byText(startup(), 'button', UPLOAD).disabled, true);
+  await converted(startup());
+  assert.ok(hasText(startup(), 'p', /^466 × 466, full sharpness, 2 frames, 0\.2 s, then again · \d+ KB of 2048 KB$/));
+  press(startup(), 'Fill the screen');
+  assert.ok(hasText(startup(), 'p', 'Converting…'));
+  await converted(startup());
+  press(startup(), 'Cancel');
+  assert.ok(hasText(startup(), 'button', 'Choose a picture or GIF'));
+
+  choose(startup(), gif([1, 2]));
+  await converted(startup());
+  dash.answers['PUT /api/startup/custom'] = { status: 507, json: { error: 'Not enough room.' } };
+  press(startup(), UPLOAD);
+  await until(() => hasText(startup(), 'p', 'Not enough room.'));
+  delete dash.answers['PUT /api/startup/custom'];
+  press(startup(), UPLOAD);
+  await bench.toasted('Uploaded. Save to use it at the next start.');
+  await until(() => hasText(startup(), 'p', /^On the dashboard: 466 × 466/));
+  await save();
+
+  await until(() => hasText(startup(), 'button', 'Choose another'));
+  choose(startup(), gif([3]));
+  await converted(startup());
+  assert.ok(hasText(startup(), 'p', /a still picture/));
+  press(startup(), UPLOAD);
+  await bench.toasted('Uploaded. The dashboard shows it at the next start.');
+  await until(() => hasText(startup(), 'button', 'Choose another'));
+
+  press(startup(), 'Remove');
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  dash.answers['DELETE /api/startup/custom'] = { status: 500, json: { error: 'Busy.' } };
+  press(startup(), 'Remove');
+  const question = await bench.dialog();
+  assert.ok(question.textContent.includes('It is the startup screen now'));
+  press(question, 'Remove');
+  await bench.toasted('Busy.');
+  delete dash.answers['DELETE /api/startup/custom'];
+  press(startup(), 'Remove');
+  press(await bench.dialog(), 'Remove');
+  await until(() => hasText(startup(), 'p', /^No picture on the dashboard yet\./));
+});
+
+test('startup screen: a photo, a file that is none, and a dashboard that does not answer', async () => {
+  await open(['Startup screen']);
+  dash.answers['GET /api/startup/custom'] = { status: 500 };
+  press(startup(), 'Your own');
+  await until(() => hasText(startup(), 'p', 'The dashboard could not be reached.'));
+  choose(startup(), photo(2000, 1000));
+  await converted(startup());
+  assert.ok(hasText(startup(), 'div', 'New: car.jpg'));
+  press(startup(), 'Cancel');
+  choose(startup(), new File(['hello'], 'notes.txt'));
+  await until(() => hasText(startup(), 'p', 'This file is not a picture the browser can read. Use a JPG, PNG, WebP or GIF.'));
+  press(startup(), 'Cancel');
+  choose(startup(), new File(['GIF89a and nothing more'], 'broken.gif'));
+  await until(() => startup().querySelector('.warn-text'));
+});
+
+// ---- background and colours --------------------------------------------------------------------------
+
+const look = () => card('Background and colours');
+const background = (page = 0) => draft().pages[page].background;
+const drawn = (canvas) => canvas.getContext('2d').calls.filter(([f]) => f === 'drawImage').length;
+
+test('colours of every page', async () => {
+  await open(['Background and colours']);
+  enter(control(look(), 'Background'), '#112233');
+  enter(control(look(), 'Numbers'), '#ffee00');
+  assert.equal(draft().theme.background, '#112233');
+  assert.equal(draft().theme.value, '#FFEE00');
+  press(look(), 'Default colours');
+  assert.equal(draft().theme.background, '#000000');
+  assert.equal(control(look(), 'Numbers').value, '#ffffff');
+});
+
+test('an animal walks over the page, in a size, and does what is asked', async () => {
+  await open(['Background and colours']);
+  press(look(), 'Cat');
+  assert.deepEqual(background(), { animal: 'cat' });
+  await until(() => drawn(look().querySelector('.screen-bg')) > 3, 'the cat to walk');
+  assert.equal(dash.asked('GET /api/critters/cat').length, 1, 'one request for both previews');
+  for (const what of ['Laser dot', 'High RPM', 'Shift lights', 'Idling']) press(look(), what);
+  const size = control(look(), 'Animal size');
+  size.value = '5';
+  size.fire('input');
+  assert.ok(hasText(look(), 'span', 'Size: Huge'));
+  size.fire('change');
+  assert.deepEqual(background(), { animal: 'cat', animalSize: 5 });
+
+  press(look(), 'Use this background on every page');
+  assert.deepEqual(background(1), { animal: 'cat', animalSize: 5 });
+  assert.equal(byText(look(), 'button', 'Use this background on every page').disabled, true);
+  press(look(), 'Page 2');
+  press(look(), 'None');
+  assert.equal(background(1), undefined);
+  press(look(), 'Use this background on every page');
+  assert.equal(background(0), undefined);
+});
+
+test('still while driving is asked when something moves', async () => {
+  await open(['Background and colours']);
+  assert.ok(!hasText(look(), 'h3', 'While driving'));
+  press(look(), 'Monkey');
+  const still = () => draft().stillWhileDriving;
+  control(look(), 'Still while driving').click();
+  assert.deepEqual(still(), { enabled: true, speed: 10, rpm: 2500 });
+  enter(control(look(), 'Speed (km/h)'), '400');
+  enter(control(look(), 'RPM'), '3000.4');
+  assert.deepEqual(still(), { enabled: true, speed: 300, rpm: 3000 });
+  enter(control(look(), 'RPM'), 'x');
+  assert.equal(control(look(), 'RPM').value, '3000');
+  enter(control(look(), 'RPM'), '2500');
+  enter(control(look(), 'Speed (km/h)'), '10');
+  control(look(), 'Still while driving').click();
+  assert.equal(still(), undefined, 'as the firmware has it by default');
+});
+
+test('a GIF or picture as background: upload, darken, share and remove', async () => {
+  await open(['Background and colours']);
+  const files = () => look().querySelectorAll('.bg-file');
+  press(look(), 'GIF');
+  await until(() => hasText(look(), 'p', /0 of 4 places on the dashboard are used/));
+  choose(look(), gif([1, 2]));
+  await converted(look());
+  press(look(), UPLOAD);
+  await bench.toasted('Uploaded. Save to show it on the screen.');
+  assert.deepEqual(background(), { type: 'gif', file: '1' });
+  assert.equal(files().length, 1);
+  assert.equal(files()[0].querySelector('button').getAttribute('aria-pressed'), 'true');
+
+  const dark = control(look(), 'Darken');
+  dark.value = '40';
+  dark.fire('input');
+  assert.ok(hasText(look(), 'span', 'Darken: 40 %'));
+  dark.fire('change');
+  assert.equal(background().darken, 40);
+  await until(() => drawn(look().querySelector('.screen-bg')) > 2, 'the GIF to play');
+
+  // Page 2 gets a picture: another place on the dashboard.
+  press(look(), 'Page 2');
+  press(look(), 'Picture');
+  await until(() => hasText(look(), 'button', 'Choose a picture'));
+  assert.equal(files().length, 0, 'the GIF is not a picture');
+  choose(look(), photo(900, 900));
+  await converted(look());
+  press(look(), UPLOAD);
+  await until(() => background(1)?.file === '2');
+  press(look(), 'GIF');
+  files().find((f) => f.textContent.startsWith('GIF 1')).querySelector('.bg-pick').click();
+  assert.deepEqual(background(1), { type: 'gif', file: '1' });
+
+  // No page uses the picture now.
+  press(look(), 'Picture');
+  const picture = () => files().find((f) => f.textContent.startsWith('Picture 2'));
+  press(picture(), 'Remove');
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  dash.answers['DELETE /api/background/2'] = { status: 500, json: { error: 'Busy.' } };
+  press(picture(), 'Remove');
+  press(await bench.dialog(), 'Remove');
+  await bench.toasted('Busy.');
+  delete dash.answers['DELETE /api/background/2'];
+  press(picture(), 'Remove');
+  press(await bench.dialog(), 'Remove');
+  await until(() => !picture());
+});
+
+test('no free place for another picture; a list that cannot be read', async () => {
+  const of = (file) => ({ ...original.pages[0], background: { type: 'picture', file } });
+  await changeElsewhere({ pages: [original.pages[0], of('1'), of('2'), of('3'), of('4')] });
+  dash.answers['GET /api/background'] = { status: 500 };
+  await open(['Background and colours']);
+  press(look(), 'Picture');
+  await until(() => hasText(look(), 'p', 'The pictures on the dashboard could not be listed.'));
+  choose(look(), photo(100, 100));
+  await converted(look());
+  press(look(), UPLOAD);
+  await until(() => hasText(look(), 'p', /^All 4 places for pictures are used by other pages\./));
+});
+
+// ---- screen ------------------------------------------------------------------------------------------
+
+test('brightness and rotation go to the dashboard at once, the rest is saved', async () => {
+  await open(['Screen']);
+  const c = () => card('Screen');
+  const bright = control(c(), 'Brightness');
+  for (const v of ['255', '128']) {
+    bright.value = v;
+    bright.fire('input');
+  }
+  assert.ok(hasText(c(), 'span', 'Brightness: 50%'));
+  await until(() => dash.asked('PUT /api/device').length);
+  assert.deepEqual(dash.asked('PUT /api/device').map((r) => r.body), [{ brightness: 128 }], 'one request for the whole slide');
+  press(c(), '90°');
+  await until(() => byText(c(), 'button', '90°').getAttribute('aria-pressed') === 'true');
+  assert.equal(savebar().hidden, true);
+
+  const refresh = control(c(), 'Refresh speed');
+  refresh.value = '10';
+  refresh.fire('input');
+  assert.ok(hasText(c(), 'div', 'Every frame (about 30 times per second), no averaging'));
+  assert.equal((await save()).refresh, 10);
+
+  const busy = () => bench.toasts.filter(([t]) => t === 'Busy.').length;
+  dash.answers['PUT /api/device'] = { status: 500, json: { error: 'Busy.' } };
+  press(c(), '0°');
+  await until(() => busy() === 1);
+  control(c(), 'Brightness').fire('input');
+  await until(() => busy() === 2);
+});

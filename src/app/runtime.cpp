@@ -1,12 +1,11 @@
 #include "runtime.h"
 
 #include <Arduino.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
 
 #include <atomic>
 
 #include "app/app_state.h"
+#include "app/lock.h"
 #include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
 #include "storage/fs_util.h"
@@ -37,9 +36,10 @@ std::atomic<bool> pagePending{false};
 std::atomic<uint32_t> pageChangedMs{0};
 
 void publish(std::shared_ptr<const Runtime> rt) {
-    xSemaphoreTake(publishMutex(), portMAX_DELAY);
-    current = std::move(rt);
-    xSemaphoreGive(publishMutex());
+    {
+        const Lock lock(publishMutex());
+        current = std::move(rt);
+    }
     generation.fetch_add(1);
 }
 
@@ -79,14 +79,6 @@ bool reloadLocked(std::string& err) {
     return true;
 }
 
-bool sameSources(const std::vector<dash::ValueSource>& a, const std::vector<dash::ValueSource>& b) {
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i) {
-        if (!(a[i] == b[i])) return false;
-    }
-    return true;
-}
-
 bool writeScreen(const dash::ScreenConfig& cfg) {
     return storage::writeFileAtomic(kScreenPath, dash::serializeScreenConfig(cfg));
 }
@@ -94,10 +86,8 @@ bool writeScreen(const dash::ScreenConfig& cfg) {
 }  // namespace
 
 std::shared_ptr<const Runtime> runtime() {
-    xSemaphoreTake(publishMutex(), portMAX_DELAY);
-    std::shared_ptr<const Runtime> copy = current;
-    xSemaphoreGive(publishMutex());
-    return copy;
+    const Lock lock(publishMutex());
+    return current;
 }
 
 uint32_t runtimeGeneration() { return generation.load(); }
@@ -105,7 +95,7 @@ uint32_t runtimeGeneration() { return generation.load(); }
 bool readStoredScreen(std::string& text) { return storage::readFile(kScreenPath, text); }
 
 bool reloadRuntime(std::string& err) {
-    xSemaphoreTake(reloadMutex(), portMAX_DELAY);
+    const Lock lock(reloadMutex());
     bool ok = reloadLocked(err);
     if (!ok && !runtime()) {
         // Nothing usable at all: publish an empty runtime so the tasks still run (the
@@ -116,23 +106,21 @@ bool reloadRuntime(std::string& err) {
         empty->profileGeneration = ++profileGeneration;
         publish(std::move(empty));
     }
-    xSemaphoreGive(reloadMutex());
     return ok;
 }
 
 bool changeProfiles(const std::function<bool(std::string& err)>& change, bool reload, std::string& err) {
-    xSemaphoreTake(reloadMutex(), portMAX_DELAY);
+    const Lock lock(reloadMutex());
     bool ok = change(err);
     if (ok && reload) {
         leaveSafeMode();
         ok = reloadLocked(err);
     }
-    xSemaphoreGive(reloadMutex());
     return ok;
 }
 
 bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std::string>* warnings) {
-    xSemaphoreTake(reloadMutex(), portMAX_DELAY);
+    const Lock lock(reloadMutex());
     bool ok = writeScreen(cfg);
     if (!ok) {
         err = "The screen settings could not be saved (/config/display.json).";
@@ -141,7 +129,7 @@ bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std
         const bool wasSafe = safeMode();
         leaveSafeMode();
         const std::shared_ptr<const Runtime> cur = runtime();
-        if (!wasSafe && cur && sameSources(cur->screen.sources(), cfg.sources())) {
+        if (!wasSafe && cur && cur->screen.sources() == cfg.sources()) {
             // Same values to decode: keep the profile and the value slots.
             auto rt = std::make_shared<Runtime>(*cur);
             rt->screen = cfg;
@@ -156,13 +144,13 @@ bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std
         *warnings = rt->screenWarnings;
         warnings->insert(warnings->end(), rt->profile.warnings.begin(), rt->profile.warnings.end());
     }
-    xSemaphoreGive(reloadMutex());
     return ok;
 }
 
 bool showPage(uint8_t index) {
     // The display task calls this; do not let it wait long behind a profile reload.
-    if (xSemaphoreTake(reloadMutex(), pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    const Lock lock(reloadMutex(), pdMS_TO_TICKS(100));
+    if (!lock) return false;
     bool ok = false;
     const std::shared_ptr<const Runtime> cur = runtime();
     if (cur && index < cur->screen.pages.size()) {
@@ -175,7 +163,6 @@ bool showPage(uint8_t index) {
             pagePending.store(true);
         }
     }
-    xSemaphoreGive(reloadMutex());
     return ok;
 }
 
@@ -186,12 +173,12 @@ void flushPendingSaves(uint32_t nowMs) {
         return;
     }
     if (!pagePending.load() || !dash::msElapsed(nowMs, pageChangedMs.load(), kQuietBeforeSaveMs)) return;
-    if (xSemaphoreTake(reloadMutex(), 0) != pdTRUE) return;  // busy: next time
+    const Lock lock(reloadMutex(), 0);
+    if (!lock) return;  // busy: next time
     if (pagePending.exchange(false)) {
         const std::shared_ptr<const Runtime> rt = runtime();
         if (rt && !writeScreen(rt->screen)) logf("[screen] could not save the active page");
     }
-    xSemaphoreGive(reloadMutex());
 }
 
 }  // namespace app

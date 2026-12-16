@@ -15,7 +15,7 @@
 
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { toJsonText } from '../web/js/profile/build.js';
+import { fileContent, onBusNow, sendOrder } from '../web/js/profile/device.js';
 import { newProfileFiles, readDbc } from '../web/js/profile/files.js';
 import { decodeSignal, hexToBytes } from '../web/js/dbc/decode.js';
 import { effectiveSignal } from '../web/js/profile/mapping.js';
@@ -60,20 +60,11 @@ async function call(method, path, body, { timeout = 30000, type = 'application/j
   return data;
 }
 
-// As liveFrames() in web/js/profile/device.js: the IDs seen in the last 5 s.
-async function liveFrames() {
-  const data = await call('GET', '/api/frames');
-  return (data.frames || []).filter((f) => f.n > 0 && !(f.age > 5000));
-}
-
 // As storeProfile() in web/js/profile/device.js: every file, then one commit.
 async function store(id, files, activate) {
-  const names = Object.keys(files);
-  names.sort((a, b) => (b === 'source.dbc') - (a === 'source.dbc'));
+  const names = sendOrder(files);
   for (const name of names) {
-    const v = files[name];
-    const body = v instanceof Uint8Array ? v : typeof v === 'string' ? v : toJsonText(v);
-    await call('PUT', `/api/profiles/file?id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`, body,
+    await call('PUT', `/api/profiles/file?id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`, fileContent(files[name]),
       { type: 'application/octet-stream', timeout: 120000 });
   }
   return call('POST', '/api/profiles/commit', JSON.stringify({ id, files: names, activate }), { timeout: 60000 });
@@ -82,7 +73,7 @@ async function store(id, files, activate) {
 async function make(dbcPath, name) {
   const bytes = new Uint8Array(readFileSync(dbcPath));
   const parsed = readDbc(bytes);
-  const frames = flag('no-frames') ? [] : await liveFrames();
+  const frames = flag('no-frames') ? [] : onBusNow(await call('GET', '/api/frames'));
   const list = await call('GET', '/api/profiles');
   const kbps = option('bitrate');
   const can = kbps ? { bitrate: Number(kbps) * 1000, bitrateMode: flag('fixed') ? 'fixed' : 'auto' } : null;

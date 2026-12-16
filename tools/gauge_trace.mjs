@@ -7,12 +7,10 @@
 //   node tools/gauge_trace.mjs
 
 import { writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { ARC_IDS, DESIGN_IDS, gaugeGeometry } from '../web/js/model/gauge.js';
 import { dialShapes, lookColors, normalizeLook, valueShapes } from '../web/js/model/gauge_design.js';
-
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+import { isMain, root } from './cli.mjs';
 
 export const THEME = {
   background: '#101418', value: '#F0F0F0', label: '#8A8A8A', unit: '#C0C0C0', bar: '#9C9C9C', needle: '#FF4A1C',
@@ -100,7 +98,7 @@ export function buildTrace() {
   return { theme: THEME, zones: ZONES, geometry: geometryCases(), shapes: shapeCases() };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   const path = join(root, 'test/fixtures/gauge_designs.json');
   writeFileSync(path, `${JSON.stringify(buildTrace())}\n`);
   console.log(`wrote ${path}`);

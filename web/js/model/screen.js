@@ -6,6 +6,7 @@
 // "styles" (how each slot draws its value: "number", "gauge" or "both") is left out when every
 // slot shows a number, as the firmware writes it.
 
+import { frameKey } from '../dbc/can_id.js';
 import { normalizeStyle } from './gauge.js';
 
 export const REFRESH_MS = [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0];
@@ -218,7 +219,7 @@ function padKeys(keys, n) {
 
 // Value keys: "rpm" (channel), "768:RPM" (standard frame), "x419360254:Name" (extended).
 export function signalKey(id, ext, name) {
-  return `${ext ? 'x' : ''}${id}:${name}`;
+  return `${frameKey(id, ext)}:${name}`;
 }
 
 export function parseKey(key) {

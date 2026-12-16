@@ -46,12 +46,19 @@ ValueWidget::Style styleFor(dash::WidgetKind kind, const Rect& r, const dash::Th
         s.labelFont = &fonts::DejaVu24;
         s.labelHeightFrac = 0.14f;
     } else {
-        // Pick the source font closest to the final size: less scaling, crisper digits.
-        s.valueFont = r.h >= 110 ? &fonts::DejaVu72 : (r.h >= 70 ? &fonts::DejaVu56 : &fonts::DejaVu40);
+        s.valueFont = CanvasWidget::digitsFont(r.h);
         s.labelFont = r.h >= 90 ? &fonts::DejaVu24 : &fonts::DejaVu18;
         s.labelHeightFrac = 0.26f;
     }
     return s;
+}
+
+// The reading of `slot` (-1: none) into `value`, when it is fresh.
+bool readFresh(int slot, uint32_t nowMs, float& value) {
+    if (slot < 0) return false;
+    const dash::ValueReading r = app::values.read(size_t(slot), nowMs, app::kStaleAfterMs);
+    value = r.value;
+    return r.state == dash::ValueState::Fresh;
 }
 
 }  // namespace
@@ -127,6 +134,44 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
         rects.push_back(r);
     }
     if (!status) status_.setup(display_, Rect{}, &fonts::DejaVu24);
+}
+
+// The values and the status line of a page with a fixed layout, as buildCustom() does: the
+// page's layout, or the first that fits this screen; nullptr when none does.
+const dash::Layout* LayoutEngine::buildLayout(const dash::PageConfig& page, int16_t dx, int16_t dy,
+                                              std::vector<Rect>& rects, std::vector<int>& members) {
+    const Viewport& vp = display_->viewport();
+    bool fallback = false;
+    const dash::Layout* layout = dash::LayoutRegistry::forScreen(page.layout, vp, fallback);
+    if (fallback) {
+        app::logf("[display] layout '%s' is unknown or does not fit this screen; using '%s'", page.layout.c_str(),
+                  layout ? layout->meta().id : "none");
+    }
+    if (layout == nullptr) return nullptr;
+
+    const dash::LayoutMeta& meta = layout->meta();
+    const dash::PagePlan plan = dash::planPage(*layout, page, rt_->screen, rt_->profile.catalog, vp);
+    const std::vector<dash::AssignedValue>& assigned = plan.assigned;
+    const dash::LayoutPlacement& placement = plan.placement;
+    for (size_t i = 0; i < assigned.size() && i < placement.slots.size(); ++i) {
+        if (assigned[i].slot < 0 || placement.slots[i].empty()) continue;
+        const Rect r = dash::offsetRect(placement.slots[i], dx, dy);
+        const bool big = meta.slots[i].kind == dash::WidgetKind::BigValue;
+        addItem(assigned[i], r, meta.slots[i].kind, big && layout->setting(page.settings, "bigBar") != 0,
+                float(layout->setting(page.settings, "barMin")), float(layout->setting(page.settings, "barMax")),
+                page.styleOf(i));
+        rects.push_back(r);
+        members.push_back(int(items_.size() - 1));
+        occupied_.push_back(placement.slots[i]);
+    }
+    const Rect status = dash::offsetRect(placement.status, dx, dy);
+    status_.setup(display_, status, &fonts::DejaVu24);
+    if (!placement.status.empty()) {
+        rects.push_back(status);
+        members.push_back(kStatusMember);
+        occupied_.push_back(placement.status);
+    }
+    return layout;
 }
 
 // The shift-light dots, when they are on and the profile has an RPM, after the widgets (so
@@ -388,18 +433,9 @@ void LayoutEngine::animate(uint32_t nowMs, bool flash) {
     }
     const uint32_t start = micros();
     if (pending_.empty()) {
-        bool haveRpm = false, haveSpeed = false;
         float rpm = 0, speed = 0;
-        if (moodRpmSlot_ >= 0) {
-            const dash::ValueReading r = app::values.read(size_t(moodRpmSlot_), nowMs, app::kStaleAfterMs);
-            haveRpm = r.state == dash::ValueState::Fresh;
-            rpm = r.value;
-        }
-        if (speedSlot_ >= 0) {
-            const dash::ValueReading r = app::values.read(size_t(speedSlot_), nowMs, app::kStaleAfterMs);
-            haveSpeed = r.state == dash::ValueState::Fresh;
-            speed = r.value;
-        }
+        const bool haveRpm = readFresh(moodRpmSlot_, nowMs, rpm);
+        const bool haveSpeed = readFresh(speedSlot_, nowMs, speed);
         const bool still = flash || dash::backgroundStill(rt_->screen.stillWhileDriving, haveSpeed, speed, haveRpm, rpm);
         const bool shifting = !dots_.empty() && shiftLight_.level() > dash::kShiftSteps;
         const dash::CarMood mood = dash::carMood(haveRpm, rpm, haveSpeed, speed, shifting);
@@ -456,6 +492,18 @@ void LayoutEngine::animate(uint32_t nowMs, bool flash) {
     }
 }
 
+// The whole screen in `fill`, and behind the status line and the clock from now on.
+void LayoutEngine::showFill(const Fill& fill) {
+    shownFill_ = fill;
+    status_.setBackground(fill);
+    clock_.setBackground(fill);
+    if (fill.backdrop != nullptr) {
+        paintWholeBackdrop();
+    } else {
+        display_->fill(fill.color);
+    }
+}
+
 // The page's background (after the widgets have their places): the backdrop when it has a
 // picture or an animal, otherwise its colour; then the whole screen in it.
 void LayoutEngine::setupBackground(const dash::PageBackground& b, int16_t dx, int16_t dy) {
@@ -469,23 +517,14 @@ void LayoutEngine::setupBackground(const dash::PageBackground& b, int16_t dx, in
             backdrop_.clear();
         }
     }
-    shownFill_ = backdrop_.active() ? Fill{&backdrop_, backdrop_.color()} : Fill{nullptr, themeBg_};
     app::status.bgBytes.store(backdrop_.active()
                                   ? uint32_t(backdrop_.memoryBytes() + size_t(display_->viewport().width()) * tileRows_ * 2)
                                   : 0);
-    status_.setBackground(shownFill_);
-    clock_.setBackground(shownFill_);
-    if (shownFill_.backdrop != nullptr) {
-        paintWholeBackdrop();
-    } else {
-        display_->fill(themeBg_);
-    }
+    showFill(pageFill());
     buildLayers();
 }
 
 void LayoutEngine::rebuild() {
-    DisplayDriver* gfx = display_;
-    const Viewport& vp = display_->viewport();
     items_.clear();  // pushes are synchronous, so no sprite is still being sent
     groups_.clear();
     dots_.clear();
@@ -497,9 +536,8 @@ void LayoutEngine::rebuild() {
     occupied_.clear();
     clock_.setup(display_, Rect{}, "00:00");  // a custom page with a clock sets it up
     const dash::ScreenConfig& screen = rt_->screen;
-    const uint16_t background = dash::toRgb565(screen.theme.background);
-    themeBg_ = background;
-    shownFill_ = Fill{nullptr, background};
+    themeBg_ = dash::toRgb565(screen.theme.background);
+    shownFill_ = Fill{nullptr, themeBg_};
     moodRpmSlot_ = rt_->profile.catalog.findChannel(dash::Channel::Rpm);
     speedSlot_ = rt_->profile.catalog.findChannel(dash::Channel::Speed);
     backgrounds_ = app::requests.backgrounds.load();
@@ -521,61 +559,25 @@ void LayoutEngine::rebuild() {
 
     std::vector<Rect> rects;   // what goes where, for compose()
     std::vector<int> members;
+    std::string name = "custom layout";
+    bool fits = true;
     if (page.isCustom()) {
-        layout_ = nullptr;
         buildCustom(page, dx, dy, rects, members);
+    } else if (const dash::Layout* layout = buildLayout(page, dx, dy, rects, members)) {
+        name = std::string("layout '") + layout->meta().id + "'";
+    } else {
+        fits = false;  // no layout for this screen: only the background
+    }
+    if (fits) {
         addShiftLights(dx, dy, rects, members);
         if (!compose(rects, members)) app::logf("[display] not enough memory for all widgets");
-        setupBackground(page.background, dx, dy);
-        app::logf("[display] page %u: custom layout, %u values%s%s", unsigned(screen.activePage + 1),
-                  unsigned(items_.size()), groups_.empty() ? "" : " (some overlap)",
-                  dots_.empty() ? "" : ", shift lights");
-        built_ = true;
-        return;
     }
-
-    bool fallback = false;
-    layout_ = dash::LayoutRegistry::forScreen(page.layout, vp, fallback);
-    if (fallback) {
-        app::logf("[display] layout '%s' is unknown or does not fit this screen; using '%s'", page.layout.c_str(),
-                  layout_ ? layout_->meta().id : "none");
-    }
-    if (layout_ == nullptr) {
-        setupBackground(page.background, dx, dy);
-        built_ = true;
-        return;
-    }
-
-    const dash::LayoutMeta& meta = layout_->meta();
-    const dash::PagePlan plan = dash::planPage(*layout_, page, screen, rt_->profile.catalog, vp);
-    const std::vector<dash::AssignedValue>& assigned = plan.assigned;
-    const dash::LayoutPlacement& placement = plan.placement;
-
-    for (size_t i = 0; i < assigned.size() && i < placement.slots.size(); ++i) {
-        if (assigned[i].slot < 0 || placement.slots[i].empty()) continue;
-        const Rect r = dash::offsetRect(placement.slots[i], dx, dy);
-        const bool big = meta.slots[i].kind == dash::WidgetKind::BigValue;
-        addItem(assigned[i], r, meta.slots[i].kind, big && layout_->setting(page.settings, "bigBar") != 0,
-                float(layout_->setting(page.settings, "barMin")), float(layout_->setting(page.settings, "barMax")),
-                page.styleOf(i));
-        rects.push_back(r);
-        members.push_back(int(items_.size() - 1));
-        occupied_.push_back(placement.slots[i]);
-    }
-    const Rect status = dash::offsetRect(placement.status, dx, dy);
-    status_.setup(gfx, status, &fonts::DejaVu24);
-    if (!placement.status.empty()) {
-        rects.push_back(status);
-        members.push_back(kStatusMember);
-        occupied_.push_back(placement.status);
-    }
-    addShiftLights(dx, dy, rects, members);
-    if (!compose(rects, members)) app::logf("[display] not enough memory for all widgets");
     setupBackground(page.background, dx, dy);
-
-    app::logf("[display] page %u: layout '%s', %u values%s", unsigned(screen.activePage + 1), meta.id,
-              unsigned(items_.size()), dots_.empty() ? "" : ", shift lights");
     built_ = true;
+    if (!fits) return;
+    app::logf("[display] page %u: %s, %u values%s%s", unsigned(screen.activePage + 1), name.c_str(),
+              unsigned(items_.size()), page.isCustom() && !groups_.empty() ? " (some overlap)" : "",
+              dots_.empty() ? "" : ", shift lights");
 }
 
 void LayoutEngine::update(uint32_t nowMs) {
@@ -615,38 +617,29 @@ void LayoutEngine::update(uint32_t nowMs) {
     uint32_t flashRgb = 0;
     const bool flashAlert = alerts_.flash(flashRgb);
     const bool flashing = flashAlert && dash::flashOn(nowMs);
-    const Fill pageFill = flashing ? Fill{nullptr, dash::toRgb565(flashRgb)}
-                                   : (backdrop_.active() ? Fill{&backdrop_, backdrop_.color()} : Fill{nullptr, themeBg_});
-    if (pageFill != shownFill_) {
-        shownFill_ = pageFill;
+    const Fill behind = flashing ? Fill{nullptr, dash::toRgb565(flashRgb)} : pageFill();
+    if (behind != shownFill_) {
         pending_.clear();
-        if (pageFill.backdrop != nullptr) {
-            paintWholeBackdrop();
-        } else {
-            display_->fill(pageFill.color);
-        }
-        status_.setBackground(pageFill);
-        clock_.setBackground(pageFill);
+        showFill(behind);
         force = true;
     }
-    const uint16_t pageBg = pageFill.backdrop != nullptr ? backdrop_.color() : pageFill.color;
 
     for (auto& item : items_) {
         const dash::AlertState a =
             item->screenValue >= 0 ? alerts_.state(size_t(item->screenValue)) : dash::AlertState{};
         uint16_t value = item->baseValue;
-        uint16_t bg = pageBg;
-        Fill fill = pageFill;
+        Fill fill = behind;
         if (a.active) {
             const uint16_t c = dash::toRgb565(a.color);
             if (a.style == dash::AlertStyle::Background) {
-                bg = c;
                 fill = Fill{nullptr, c};  // over the picture too
             } else if (a.style == dash::AlertStyle::Number || !flashing) {
                 value = c;  // a flashing value also shows its number in colour between flashes
             }
         }
-        if (value == bg) value = bg == item->baseValue ? uint16_t(~bg) : item->baseValue;  // stay readable
+        if (value == fill.color) {  // stay readable
+            value = fill.color == item->baseValue ? uint16_t(~fill.color) : item->baseValue;
+        }
         const bool recolor = item->widget.setColors(value, fill) | item->widget.setAlertText(a.active ? a.text : nullptr);
         const dash::ValueReading raw = app::values.read(item->slot, nowMs, app::kStaleAfterMs);
         const bool due = item->smoother.feed(raw, nowMs);
@@ -695,7 +688,7 @@ void LayoutEngine::updateClock(bool force) {
     } else {
         dash::clockUnknown(clockSeconds_, text, sizeof text);
     }
-    const uint16_t bg = shownFill_.backdrop != nullptr ? backdrop_.color() : shownFill_.color;
+    const uint16_t bg = shownFill_.color;
     const uint16_t color = clockColor_ == bg ? uint16_t(~bg) : clockColor_;  // stay readable
     if (clockGroup_ == nullptr) {
         clock_.update(text, color, force);

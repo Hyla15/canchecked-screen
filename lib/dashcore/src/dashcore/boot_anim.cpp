@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "text_util.h"
+
 namespace dash {
 namespace {
 
@@ -24,19 +26,7 @@ const char* startupAnimationName(StartupAnimation a) {
 }
 
 bool startupAnimationFromName(const char* name, StartupAnimation& out) {
-    if (!name) return false;
-    if (std::strcmp(name, "off") == 0) {
-        out = StartupAnimation::Off;
-        return true;
-    }
-    for (StartupAnimation a : {StartupAnimation::Raccoon, StartupAnimation::Cat, StartupAnimation::Monkey,
-                               StartupAnimation::Custom}) {
-        if (std::strcmp(name, startupAnimationName(a)) == 0) {
-            out = a;
-            return true;
-        }
-    }
-    return false;
+    return enumFromName(name, startupAnimationName, 0, size_t(StartupAnimation::Custom) + 1, out);
 }
 
 bool parseBootAnim(const uint8_t* data, size_t size, BootAnim& out, std::string& err) {

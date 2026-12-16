@@ -4,7 +4,8 @@
 // profile back, and the Advanced settings of the active profile (pages/profile_advanced.js).
 
 import { api } from '../api.js';
-import { idText, summarize } from '../profile/automap.js';
+import { idText } from '../dbc/can_id.js';
+import { summarize } from '../profile/automap.js';
 import { channelById } from '../profile/channels.js';
 import {
   activateProfile, addBuiltinProfile, deleteProfile, listProfiles, liveFrames, readBytesFile, readJsonFile, storeProfile,
@@ -14,7 +15,7 @@ import {
   readDbc, readExport, uniqueName,
 } from '../profile/files.js';
 import { emptyMapping, mappedChannels, updateMapping } from '../profile/mapping.js';
-import { ask, askText, fmtBytes, fmtValue, h, replace } from '../ui.js';
+import { ask, askText, fmtBytes, fmtValue, h, replace, rowButton } from '../ui.js';
 import { createAdvanced } from './profile_advanced.js';
 
 const VALID_ID = /^[a-z0-9_-]{1,32}$/;
@@ -39,7 +40,7 @@ export async function mount(view, ctx) {
     list: null,       // GET /api/profiles
     open: null,       // id of the profile whose actions are shown
     busy: '',         // what is going on (an upload); buttons are off meanwhile
-    result: null,     // what the last action did: { title, kind, lines, lists, actions }
+    result: null,     // what the last action did: { title, kind, lines, lists (null: left out), actions }
   };
 
   const busyHost = h('div');
@@ -94,6 +95,9 @@ export async function mount(view, ctx) {
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
+  // The catalog again after the active profile changed. Without an answer the next page asks.
+  const freshCatalog = () => catalog.get(true).catch(() => null);
+
   const ids = () => st.list.profiles.map((p) => p.id);
   const names = () => st.list.profiles.map((p) => p.name);
 
@@ -108,6 +112,16 @@ export async function mount(view, ctx) {
     cfg.values.push(...add.map((key) => ({ key })));
     await api('PUT', '/api/screen', JSON.stringify(cfg));
     return add;
+  }
+
+  // What reading the DBC noted, as a list of a result; null without notes.
+  function dbcNotes(warnings) {
+    return warnings.length ? { title: `Notes on the DBC (${warnings.length})`, items: warnings.map((w) => h('li', null, w)) } : null;
+  }
+
+  // Asks before an action that drops the changes in Advanced.
+  function askToDiscard(why) {
+    return ask({ title: 'Discard your changes in Advanced?', body: why, ok: 'Discard', danger: true });
   }
 
   // What the dashboard said after loading the profile.
@@ -157,7 +171,7 @@ export async function mount(view, ctx) {
       } catch (e) {
         // the value list stays as it was
       }
-      await catalog.get(true).catch(() => null);
+      await freshCatalog();
       st.result = newProfileResult(name, auto, res, parsed.warnings, added);
       await refreshList();
     });
@@ -193,7 +207,7 @@ export async function mount(view, ctx) {
         items: auto.rejected.map((r) => h('li', null, `${channelById(r.channel).label}: ${r.signal} (${r.msgName}): ${r.reason}`)),
       });
     }
-    if (warnings.length) lists.push({ title: `Notes on the DBC (${warnings.length})`, items: warnings.map((w) => h('li', null, w)) });
+    lists.push(dbcNotes(warnings));
     return {
       title: `"${name}" is active`, kind: auto.found.length && !auto.busMismatch ? 'ok' : 'warn', lines, lists,
       actions: [
@@ -204,9 +218,7 @@ export async function mount(view, ctx) {
   }
 
   async function newVersion(p) {
-    if (p.active && isDirty() && !(await ask({
-      title: 'Discard your changes in Advanced?', body: 'A new DBC replaces the mapping you are editing.', ok: 'Discard', danger: true,
-    }))) return;
+    if (p.active && isDirty() && !(await askToDiscard('A new DBC replaces the mapping you are editing.'))) return;
     const dbc = await pickDbc();
     if (!dbc) return;
     const { file, bytes, parsed } = dbc;
@@ -230,7 +242,7 @@ export async function mount(view, ctx) {
       }, { onProgress: progress });
       if (p.active) {
         advanced.reload();
-        await catalog.get(true).catch(() => null);
+        await freshCatalog();
       }
       const serious = changes.filter((c) => c.kind !== 'new');
       st.result = {
@@ -241,8 +253,8 @@ export async function mount(view, ctx) {
         ],
         lists: [
           changes.length ? { items: changes.map((c) => h('li', null, c.text)), open: true } : null,
-          parsed.warnings.length ? { title: `Notes on the DBC (${parsed.warnings.length})`, items: parsed.warnings.map((w) => h('li', null, w)) } : null,
-        ].filter(Boolean),
+          dbcNotes(parsed.warnings),
+        ],
         actions: [],
       };
       await refreshList();
@@ -262,7 +274,7 @@ export async function mount(view, ctx) {
       const res = await storeProfile(id, {
         'signals.json': emptySignals(), 'mapping.json': emptyMapping(), 'profile.json': profile,
       }, { activate: true, onProgress: progress });
-      await catalog.get(true).catch(() => null);
+      await freshCatalog();
       st.result = {
         title: `"${name}" is active`, kind: 'ok',
         lines: ['It has no signals yet. Add them under Advanced (Your own signals), then choose them for the channels.', ...loadedLines(res)],
@@ -300,7 +312,7 @@ export async function mount(view, ctx) {
           name !== p.name ? `A profile named "${p.name}" was here already, so this one is called "${name}".` : 'The dashboard keeps using the profile it has now.',
           ...((res && res.warnings) || []),
         ],
-        lists: data.warnings.length ? [{ title: `Notes on the DBC (${data.warnings.length})`, items: data.warnings.map((w) => h('li', null, w)) }] : [],
+        lists: [dbcNotes(data.warnings)],
         actions: [{ label: 'Use this profile', primary: true, onclick: () => use({ id, name }) }],
       };
       await refreshList();
@@ -308,13 +320,11 @@ export async function mount(view, ctx) {
   }
 
   async function use(p) {
-    if (isDirty() && !(await ask({
-      title: 'Discard your changes in Advanced?', body: 'They belong to the profile that is active now.', ok: 'Discard', danger: true,
-    }))) return;
+    if (isDirty() && !(await askToDiscard('They belong to the profile that is active now.'))) return;
     await run(`Switching to "${p.name}"…`, async () => {
       const res = await activateProfile(p.id);
       advanced.discard();
-      await catalog.get(true).catch(() => null);
+      await freshCatalog();
       st.result = null;
       const notes = loadedLines(res);
       toast(notes.length ? `The dashboard uses "${p.name}" now. ${notes.join(' ')}` : `The dashboard uses "${p.name}" now.`, notes.length ? 'info' : 'ok', notes.length ? 8000 : 3500);
@@ -331,7 +341,7 @@ export async function mount(view, ctx) {
     await run('Renaming…', async (progress) => {
       const profile = await readJsonFile(p.id, 'profile.json');
       await storeProfile(p.id, { 'profile.json': { ...profile, name, updatedAt: nowIso() } }, { onProgress: progress });
-      if (p.active) await catalog.get(true).catch(() => null);
+      if (p.active) await freshCatalog();
       await refreshList();
     });
   }
@@ -392,7 +402,7 @@ export async function mount(view, ctx) {
     replace(resultHost, h('section', { class: `card result ${r.kind || ''}` },
       h('h2', null, r.title),
       r.lines.map((t) => h('p', null, t)),
-      r.lists.map((l) => (l.title
+      r.lists.filter(Boolean).map((l) => (l.title
         ? h('details', { open: !!l.open }, h('summary', null, l.title), l.note ? h('p', { class: 'small muted' }, l.note) : null, h('ul', { class: 'facts' }, l.items))
         : h('ul', { class: 'facts' }, l.items))),
       h('div', { class: 'row end' },
@@ -417,14 +427,11 @@ export async function mount(view, ctx) {
       const isOpen = st.open === p.id;
       return h('div', { class: 'item' },
         h('div', { class: 'row' },
-          h('button', {
-            class: 'ghost grow', style: { textAlign: 'left', padding: '4px 0' }, 'aria-expanded': String(isOpen),
-            onclick: () => { st.open = isOpen ? null : p.id; renderList(); },
-          },
-          h('div', { class: 'title' }, p.name,
-            p.active ? h('span', { class: 'badge on' }, 'active') : null,
-            p.problem ? h('span', { class: 'badge warn' }, 'damaged') : null),
-          h('div', { class: 'sub' }, profileSub(p)))),
+          rowButton(isOpen, () => { st.open = isOpen ? null : p.id; renderList(); },
+            h('div', { class: 'title' }, p.name,
+              p.active ? h('span', { class: 'badge on' }, 'active') : null,
+              p.problem ? h('span', { class: 'badge warn' }, 'damaged') : null),
+            h('div', { class: 'sub' }, profileSub(p)))),
         isOpen ? h('div', { class: 'edit row' },
           p.active ? null : h('button', { class: 'primary small', disabled: off, onclick: () => use(p) }, 'Use this profile'),
           h('button', { class: 'small', disabled: off, onclick: () => newVersion(p) }, p.hasDbc ? 'New version of the DBC…' : 'Add a DBC…'),

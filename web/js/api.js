@@ -7,6 +7,29 @@ export class ApiError extends Error {
   }
 }
 
+// The error for an answer that is none: `data` is the dashboard's JSON, which says why, or null.
+function refused(data, status) {
+  return new ApiError((data && data.error) || `The dashboard answered ${status}.`, status);
+}
+
+// fetch(), with an error that says what to check when there is no answer.
+async function reach(path, init) {
+  try {
+    return await fetch(path, init);
+  } catch (e) {
+    throw new ApiError('The dashboard is not reachable. Check the Wi-Fi connection.', 0);
+  }
+}
+
+// The answer's JSON, or null when it has none.
+async function jsonOf(res) {
+  try {
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
+}
+
 // The fetch options of an API call. Every request that changes something says
 // application/json, also without a body: the dashboard refuses changes of any other type,
 // the kind another website could send through this browser (docs/web-api.md, Security).
@@ -24,21 +47,12 @@ export async function api(method, path, body, { timeout = 8000 } = {}) {
   const timer = setTimeout(() => ctrl.abort(), timeout);
   let res;
   try {
-    res = await fetch(path, requestInit(method, body, ctrl.signal));
-  } catch (e) {
-    throw new ApiError('The dashboard is not reachable. Check the Wi-Fi connection.', 0);
+    res = await reach(path, requestInit(method, body, ctrl.signal));
   } finally {
     clearTimeout(timer);
   }
-  let data = null;
-  try {
-    data = await res.json();
-  } catch (e) {
-    data = null;
-  }
-  if (!res.ok) {
-    throw new ApiError((data && data.error) || `The dashboard answered ${res.status}.`, res.status);
-  }
+  const data = await jsonOf(res);
+  if (!res.ok) throw refused(data, res.status);
   return data;
 }
 
@@ -53,7 +67,7 @@ export function upload(path, file, onProgress, { method = 'POST' } = {}) {
       let data = null;
       try { data = JSON.parse(xhr.responseText); } catch (e) { data = null; }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-      else reject(new ApiError((data && data.error) || `The dashboard answered ${xhr.status}.`, xhr.status));
+      else reject(refused(data, xhr.status));
     };
     xhr.onerror = () => reject(new ApiError('The connection broke off during the upload. Nothing was changed; try again.', 0));
     xhr.ontimeout = () => reject(new ApiError('The upload took too long. Nothing was changed; try again.', 0));
@@ -67,17 +81,8 @@ export async function download(path, { as = 'bytes', timeout = 20000 } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   try {
-    let res;
-    try {
-      res = await fetch(path, { cache: 'no-store', signal: ctrl.signal });
-    } catch (e) {
-      throw new ApiError('The dashboard is not reachable. Check the Wi-Fi connection.', 0);
-    }
-    if (!res.ok) {
-      let data = null;
-      try { data = await res.json(); } catch (e) { data = null; }
-      throw new ApiError((data && data.error) || `The dashboard answered ${res.status}.`, res.status);
-    }
+    const res = await reach(path, { cache: 'no-store', signal: ctrl.signal });
+    if (!res.ok) throw refused(await jsonOf(res), res.status);
     return as === 'text' ? await res.text() : new Uint8Array(await res.arrayBuffer());
   } finally {
     clearTimeout(timer);

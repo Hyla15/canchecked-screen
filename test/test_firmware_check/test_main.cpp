@@ -249,6 +249,68 @@ void test_firmware_proven_only_after_the_wait() {
     TEST_ASSERT_TRUE(firmwareProven(0xFFFFFF01u + 8000u, 0xFFFFFF01u, wait));
 }
 
+void test_chip_names() {
+    const struct {
+        uint16_t id;
+        const char* name;
+    } chips[] = {{0, "ESP32"}, {2, "ESP32-S2"}, {5, "ESP32-C3"}, {9, "ESP32-S3"}, {12, "ESP32-C2"},
+                 {13, "ESP32-C6"}, {16, "ESP32-H2"}, {18, "ESP32-P4"}, {77, "chip id 77"}};
+    for (const auto& c : chips) TEST_ASSERT_EQUAL_STRING(c.name, chipName(c.id).c_str());
+}
+
+void test_marker_that_is_no_text_is_skipped() {
+    // A prefix followed by binary data, or by more text than a marker can hold, is not the
+    // marker: the one after it is still found.
+    for (const std::string& junk : {std::string("app=x\x01;hw="), std::string(200, 'a'), std::string("\xFF")}) {
+        const auto d = image(kChipIdEsp32S3, true, std::string(kPrefix) + junk + goodMarker());
+        FirmwareChecker c(kChipIdEsp32S3, kPrefix, kApp, kHw);
+        TEST_ASSERT_TRUE_MESSAGE(run(d, 64, c), c.error().c_str());
+        TEST_ASSERT_EQUAL_STRING("0.3.1", c.id().version.c_str());
+        TEST_ASSERT_EQUAL(d.size(), c.bytes());
+    }
+}
+
+void test_checker_keeps_its_first_error() {
+    FirmwareChecker c(kChipIdEsp32S3, kPrefix, kApp, kHw);
+    TEST_ASSERT_FALSE(run(image(0, true, goodMarker()), 4096, c));
+    const std::string first = c.error();
+    TEST_ASSERT_EQUAL_STRING("This firmware is for an ESP32; the dashboard is an ESP32-S3.", first.c_str());
+    const uint8_t more[4] = {};
+    TEST_ASSERT_FALSE(c.feed(more, sizeof more));
+    TEST_ASSERT_FALSE(c.finish());
+    TEST_ASSERT_EQUAL_STRING(first.c_str(), c.error().c_str());
+}
+
+// A release with this tag, notes and digest, and one firmware.bin.
+static std::string releaseJson(const std::string& tag, const std::string& body, const std::string& digest) {
+    return R"({"tag_name":")" + tag + R"(","body":")" + body +
+           R"(","assets":[{"name":"firmware.bin","size":3,"browser_download_url":"https://x/a","digest":")" + digest + "\"}]}";
+}
+
+void test_parse_release_digest_and_notes() {
+    dash::ReleaseInfo r;
+    std::string err;
+    const auto parse = [&](const std::string& json) { return dash::parseRelease(json.data(), json.size(), r, err); };
+    // Upper case hex is fine; a digest that is not hex, or too short, is as none at all.
+    TEST_ASSERT_TRUE(parse(releaseJson("V1.2.0-rc1+b5", "", "sha256:" + std::string(64, 'A'))));
+    TEST_ASSERT_EQUAL_STRING("1.2.0-rc1+b5", r.version.c_str());
+    TEST_ASSERT_TRUE(r.hasDigest);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, r.sha256[31]);
+    TEST_ASSERT_TRUE(parse(releaseJson("v1.2.0", "", "sha256:" + std::string(63, 'a') + "g")));
+    TEST_ASSERT_FALSE(r.hasDigest);
+    TEST_ASSERT_TRUE(parse(releaseJson("v1.2.0", "", "sha256:abc")));
+    TEST_ASSERT_FALSE(r.hasDigest);
+    TEST_ASSERT_FALSE(parse(releaseJson("v" + std::string(32, '1'), "", "")));  // too long to show
+
+    // Notes that fit stay whole; longer ones are cut between characters.
+    const std::string fits(dash::kMaxReleaseNotes, 'x');
+    TEST_ASSERT_TRUE(parse(releaseJson("v1", fits, "")));
+    TEST_ASSERT_EQUAL_STRING(fits.c_str(), r.notes.c_str());
+    const std::string before(dash::kMaxReleaseNotes - 1, 'x');
+    TEST_ASSERT_TRUE(parse(releaseJson("v1", before + "é and more", "")));
+    TEST_ASSERT_EQUAL_STRING((before + "…").c_str(), r.notes.c_str());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_accepts_dashboard_firmware_in_any_chunk_size);
@@ -264,5 +326,9 @@ int main(int, char**) {
     RUN_TEST(test_parse_content_range);
     RUN_TEST(test_resume_skip);
     RUN_TEST(test_firmware_proven_only_after_the_wait);
+    RUN_TEST(test_chip_names);
+    RUN_TEST(test_marker_that_is_no_text_is_skipped);
+    RUN_TEST(test_checker_keeps_its_first_error);
+    RUN_TEST(test_parse_release_digest_and_notes);
     return UNITY_END();
 }
