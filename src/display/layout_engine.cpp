@@ -188,11 +188,7 @@ void LayoutEngine::rebuild() {
 
     // Alerts cover every value with rules, also those on other pages: a flash shows on
     // whatever page is up.
-    alerts_.configure(screen.values);
-    alertSlots_.assign(screen.values.size(), -1);
-    for (size_t i = 0; i < screen.values.size(); ++i) {
-        if (alerts_.hasRules(i)) alertSlots_[i] = rt_->profile.catalog.findKey(screen.values[i].key);
-    }
+    alerts_.configure(screen.values, rt_->profile.catalog);
 
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
@@ -249,10 +245,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     if (!rt_) return;  // nothing loaded yet
 
     // Alerts react to the raw readings, not to the averaged ones.
-    for (size_t i = 0; i < alertSlots_.size(); ++i) {
-        if (alertSlots_[i] < 0) continue;
-        alerts_.update(i, app::values.read(size_t(alertSlots_[i]), nowMs, app::kStaleAfterMs), nowMs);
-    }
+    alerts_.update(app::values, nowMs, app::kStaleAfterMs);
     // A flash fills the whole screen with its colour; between flashes (and after) the page's
     // background comes back.
     uint32_t flashRgb = 0;

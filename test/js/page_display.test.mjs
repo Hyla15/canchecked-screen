@@ -430,6 +430,39 @@ test('alerts: limits, bits, texts and colours', async () => {
   assert.equal(alerts(), undefined);
 });
 
+test('an alert only if another value is there too, and only when it lasts', async () => {
+  await open(['Values (']);
+  const alert = () => draft().values.find((v) => v.key === 'oil_press').alerts[0];
+  byText(list(), 'button', /^Oil P/).click();
+  press(list(), '+ Add alert');
+  enter(control(list(), 'When'), 'below');
+  enter(control(list(), 'Limit'), '100');
+  assert.equal(control(list(), 'Condition').value, '');
+  assert.ok(!hasText(list(), 'option', 'Only if Oil P is'));
+  enter(control(list(), 'Condition'), 'rpm');
+  assert.deepEqual(alert().if, { key: 'rpm', when: 'above', limit: 500 });
+  enter(control(list(), 'When the condition is true'), 'below');
+  enter(control(list(), 'When the condition is true'), 'above');
+  enter(control(list(), 'Limit of the condition'), '');
+  assert.equal(control(list(), 'Limit of the condition').style.outline, '2px solid var(--danger)');
+  enter(control(list(), 'Limit of the condition'), '1500');
+  enter(control(list(), 'Seconds it must last'), '2');
+  const { alerts } = (await save()).values.find((v) => v.key === 'oil_press');
+  assert.deepEqual(alerts, [{
+    when: 'below', limit: 100, style: 'number', color: '#FF0000', if: { key: 'rpm', when: 'above', limit: 1500 }, forMs: 2000,
+  }]);
+  assert.ok(hasText(list(), 'div', 'Alerts: below 100 if RPM above 1500 for 2 s'));
+
+  // A value without data: that alert would never come.
+  const noData = () => hasText(list(), 'p', /^There is no data for Lambda in this profile/);
+  assert.ok(!noData());
+  enter(control(list(), 'Condition'), 'lambda');
+  assert.ok(noData());
+  enter(control(list(), 'Condition'), '');
+  assert.equal(alert().if, undefined);
+  assert.throws(() => control(list(), 'Limit of the condition'));
+});
+
 test('alerts on a bit mask use the names of the DBC', async () => {
   await open(['Values (']);
   enter(control(list(), 'Value to add'), 'protection_flags');

@@ -287,6 +287,8 @@ export function slotLabel(name, kind) {
 // Alerts per value (display.json values[].alerts), as lib/dashcore/screen_config.
 export const MAX_ALERTS = 4;
 export const MAX_ALERT_TEXT = 20; // bytes, as the firmware
+export const MAX_ALERT_FOR_S = 60;
+const ENGINE_RUNS_RPM = 500; // above this the engine runs: what a condition on the RPM starts with
 export const ALERT_STYLES = [
   { value: 'number', label: 'Number in colour' },
   { value: 'background', label: 'Background in colour' },
@@ -311,13 +313,24 @@ export function removeAlert(cfg, index, rule) {
   return true;
 }
 
+// A number as typed, with a point or a comma; NaN when it is not one.
+function typedNumber(value) {
+  const text = String(value ?? '').trim();
+  return text ? Number(text.replace(',', '.')) : NaN;
+}
+
 export function setAlert(cfg, index, rule, field, value) {
   const a = cfg.values[index]?.alerts?.[rule];
   if (!a) return false;
   if (field === 'limit') {
-    const n = Number(String(value).replace(',', '.'));
-    if (String(value).trim() === '' || !Number.isFinite(n)) return false;
+    const n = typedNumber(value);
+    if (!Number.isFinite(n)) return false;
     a.limit = n;
+  } else if (field === 'forS') {  // how long it must last; nothing or 0: it shows at once
+    const n = String(value ?? '').trim() ? typedNumber(value) : 0;
+    if (!(n >= 0 && n <= MAX_ALERT_FOR_S)) return false;
+    if (Math.round(n * 1000)) a.forMs = Math.round(n * 1000);
+    else delete a.forMs;
   } else if (field === 'when') {
     const when = ['above', 'below', 'bit'].includes(value) ? value : 'above';
     if (when === 'bit' && a.when !== 'bit') {
@@ -348,11 +361,46 @@ export function setAlert(cfg, index, rule, field, value) {
   return true;
 }
 
-// One line for the value list, e.g. "above 105 · below 10".
-export function alertSummary(alerts) {
+// The condition of a rule, "if": one other value (`key`; '' takes the condition away) that
+// must be above or below a limit as well.
+export function setAlertCondition(cfg, index, rule, field, value) {
+  const a = cfg.values[index]?.alerts?.[rule];
+  if (!a) return false;
+  if (field === 'key') {
+    if (value) a.if = { key: value, when: 'above', limit: value === 'rpm' ? ENGINE_RUNS_RPM : 0 };
+    else delete a.if;
+  } else if (!a.if) {
+    return false;
+  } else if (field === 'when') {
+    a.if.when = value === 'below' ? 'below' : 'above';
+  } else if (field === 'limit') {
+    const n = typedNumber(value);
+    if (!Number.isFinite(n)) return false;
+    a.if.limit = n;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+// The values a condition can look at: what the profile has and what is in the value list,
+// without `own`, the value the alert is of.
+export function conditionValues(cfg, catalog, own) {
+  const keys = new Set([...(catalog?.values || []), ...cfg.values].map((v) => v.key));
+  keys.delete(own);
+  return [...keys].map((key) => ({ key, label: valueDisplay(key, cfg, catalog).label }));
+}
+
+// One line for the value list, e.g. "above 105, below 100 if RPM above 500 for 2 s".
+// `labelOf` names the value of a condition.
+export function alertSummary(alerts, labelOf = (key) => key) {
+  const limit = (a) => `${a.when === 'below' ? 'below' : 'above'} ${a.limit}`;
   return (alerts || []).map((a) => {
-    if (a.when === 'bit') return a.text ? `${a.text} (bit ${a.bit})` : `bit ${a.bit}`;
-    return `${a.when === 'below' ? 'below' : 'above'} ${a.limit}`;
+    let text = limit(a);
+    if (a.when === 'bit') text = a.text ? `${a.text} (bit ${a.bit})` : `bit ${a.bit}`;
+    if (a.if) text += ` if ${labelOf(a.if.key)} ${limit(a.if)}`;
+    if (a.forMs) text += ` for ${a.forMs / 1000} s`;
+    return text;
   }).join(', ');
 }
 

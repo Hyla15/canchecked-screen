@@ -144,6 +144,37 @@ test('alerts per value', async () => {
   assert.equal(cfg.values[1].alerts, undefined, 'no empty list left in display.json');
 });
 
+test('the condition and duration of an alert', async () => {
+  const { addAlert, alertSummary, conditionValues, setAlert, setAlertCondition } = await import('../../web/js/model/screen.js');
+  const cfg = config();
+  addAlert(cfg, 1);
+  const a = cfg.values[1].alerts[0];
+  assert.equal(setAlertCondition(cfg, 1, 0, 'limit', '5'), false, 'no condition yet');
+  assert.ok(setAlertCondition(cfg, 1, 0, 'key', 'afr'));
+  assert.deepEqual(a.if, { key: 'afr', when: 'above', limit: 0 });
+  assert.ok(setAlertCondition(cfg, 1, 0, 'key', 'rpm'));
+  assert.deepEqual(a.if, { key: 'rpm', when: 'above', limit: 500 }, 'with the engine running');
+  assert.ok(setAlertCondition(cfg, 1, 0, 'limit', '1500,5'));
+  assert.equal(setAlertCondition(cfg, 1, 0, 'limit', ''), false);
+  assert.ok(setAlertCondition(cfg, 1, 0, 'when', 'below'));
+  assert.equal(setAlertCondition(cfg, 1, 0, 'bit', 1), false);
+  assert.equal(setAlertCondition(cfg, 1, 3, 'key', 'rpm'), false, 'no such alert');
+  assert.deepEqual(a.if, { key: 'rpm', when: 'below', limit: 1500.5 });
+
+  assert.ok(setAlert(cfg, 1, 0, 'forS', '1,5'));
+  assert.equal(a.forMs, 1500);
+  for (const bad of ['-1', '61', 'x']) assert.equal(setAlert(cfg, 1, 0, 'forS', bad), false, bad);
+  assert.equal(a.forMs, 1500);
+  assert.equal(alertSummary([a]), 'above 0 if rpm below 1500.5 for 1.5 s');
+  assert.equal(alertSummary([{ when: 'bit', bit: 2, if: { key: 'rpm', when: 'above', limit: 500 } }], () => 'RPM'), 'bit 2 if RPM above 500');
+  assert.ok(setAlert(cfg, 1, 0, 'forS', ''));
+  assert.ok(setAlertCondition(cfg, 1, 0, 'key', ''));
+  assert.deepEqual(a, { when: 'above', limit: 0, style: 'number', color: '#FF0000' }, 'as before, without either');
+
+  const catalog = { values: [{ key: 'rpm', label: 'RPM' }, { key: 'clt', label: 'CLT' }, { key: 'gear', label: 'Gear' }], channels: [] };
+  assert.deepEqual(conditionValues(cfg, catalog, 'clt').map((c) => c.label), ['RPM', 'Gear', 'afr'], 'not the value itself');
+});
+
 test('bit alerts, alert text and DBC bit names', async () => {
   const { addAlert, setAlert, alertSummary, bitNames, findSignalDef, truncateUtf8 } = await import('../../web/js/model/screen.js');
   const { readFileSync } = await import('node:fs');

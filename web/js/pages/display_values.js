@@ -6,8 +6,9 @@ import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
 import { field, focusOn, h, replace } from '../ui.js';
 import {
-  ALERT_STYLES, MAX_ALERTS, MAX_ALERT_TEXT, addAlert, addValue, addableValues, alertSummary, bitNames,
-  findSignalDef, moveItem, removeAlert, removeValue, setAlert, setValueEnabled, setValueOverride, valueDisplay,
+  ALERT_STYLES, MAX_ALERTS, MAX_ALERT_FOR_S, MAX_ALERT_TEXT, addAlert, addValue, addableValues, alertSummary, bitNames,
+  conditionValues, findSignalDef, moveItem, removeAlert, removeValue, setAlert, setAlertCondition, setValueEnabled,
+  setValueOverride, valueDisplay,
 } from '../model/screen.js';
 
 export function createValuesCard({ st, changed }) {
@@ -35,7 +36,7 @@ export function createValuesCard({ st, changed }) {
           class: 'ghost grow', style: { textAlign: 'left', padding: '0' }, 'aria-expanded': String(st.openValue === v.key),
           onclick: () => { st.openValue = st.openValue === v.key ? null : v.key; render(); },
         }, title, h('div', { class: 'sub' }, `${v.key}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`),
-        v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts)}`) : null),
+        v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts, (key) => valueDisplay(key, d, st.cat).label)}`) : null),
         h('label', { class: 'switch' }, toggle));
       item.append(head);
       if (st.openValue === v.key) {
@@ -113,11 +114,49 @@ export function createValuesCard({ st, changed }) {
       h('div', { style: { marginTop: '12px' } }, addSel));
   }
 
-  // Alert rules of value `i`: above/below a limit, how it shows, which colour.
+  // Alert rules of value `i`: above/below a limit, maybe only if another value is too and
+  // only when it lasts, how it shows, which colour.
   function alertsEditor(i, unit) {
     const d = st.draft;
     const box = h('div', { class: 'stack' });
     const edited = () => changed({ pages: false, editor: false });
+    // A field for a number; `set` answers whether it took what was typed.
+    const numberField = (value, label, set, props = {}) => {
+      const input = h('input', {
+        type: 'number', step: 'any', value: String(value), 'aria-label': label, ...props,
+        oninput: () => {
+          const ok = set(input.value);
+          input.style.outline = ok ? '' : '2px solid var(--danger)';
+          if (ok) edited();
+        },
+      });
+      return input;
+    };
+    // "Only if RPM is | above | 500 rpm".
+    const conditionRows = (a, j) => {
+      const key = a.if ? a.if.key : '';
+      const choices = conditionValues(d, st.cat, d.values[i].key);
+      if (key && !choices.some((c) => c.key === key)) choices.push({ key, label: valueDisplay(key, d, st.cat).label });
+      const sel = h('select', {
+        'aria-label': 'Condition',
+        onchange: () => { setAlertCondition(d, i, j, 'key', sel.value); edited(); draw(); },
+      }, h('option', { value: '' }, 'Always'),
+      choices.map((c) => h('option', { value: c.key, selected: c.key === key }, `Only if ${c.label} is`)));
+      if (!key) return [h('div', { class: 'row' }, sel)];
+      const when = h('select', {
+        'aria-label': 'When the condition is true',
+        onchange: () => { setAlertCondition(d, i, j, 'when', when.value); edited(); },
+      }, h('option', { value: 'above', selected: a.if.when !== 'below' }, 'above'),
+      h('option', { value: 'below', selected: a.if.when === 'below' }, 'below'));
+      const other = valueDisplay(key, d, st.cat);
+      return [
+        h('div', { class: 'row' }, sel),
+        h('div', { class: 'row' }, when,
+          numberField(a.if.limit, 'Limit of the condition', (text) => setAlertCondition(d, i, j, 'limit', text)),
+          other.unit ? h('span', { class: 'muted' }, other.unit) : null),
+        other.available ? null : h('p', { class: 'small warn-text' }, `There is no data for ${other.label} in this profile (a value you just added gets it after saving). Without it this alert never shows.`),
+      ];
+    };
     // Bit names from the DBC (signals.json), for bit masks such as EPS_Ev_Msk.
     const entry = st.cat?.values?.find((c) => c.key === d.values[i]?.key);
     let names = {};
@@ -166,19 +205,9 @@ export function createValuesCard({ st, changed }) {
                 },
               }, Array.from({ length: 32 }, (_, b) => b).filter((b) => names[b] || b === a.bit)
                 .map((b) => h('option', { value: String(b), selected: b === a.bit }, names[b] ? `${b}: ${names[b]}` : `Bit ${b}`)))
-              : h('input', {
-                type: 'number', min: 0, max: 31, step: 1, value: String(a.bit ?? 0), 'aria-label': 'Bit number (0 to 31)',
-                oninput: () => { const ok = setAlert(d, i, j, 'bit', target.value); target.style.outline = ok ? '' : '2px solid var(--danger)'; if (ok) edited(); },
-              });
+              : numberField(a.bit ?? 0, 'Bit number (0 to 31)', (text) => setAlert(d, i, j, 'bit', text), { min: 0, max: 31, step: 1 });
           }
-          const limit = a.when === 'bit' ? null : h('input', {
-            type: 'number', step: 'any', value: String(a.limit), 'aria-label': 'Limit',
-            oninput: () => {
-              const ok = setAlert(d, i, j, 'limit', limit.value);
-              limit.style.outline = ok ? '' : '2px solid var(--danger)';
-              if (ok) edited();
-            },
-          });
+          const limit = a.when === 'bit' ? null : numberField(a.limit, 'Limit', (text) => setAlert(d, i, j, 'limit', text));
           const style = h('select', { 'aria-label': 'How it shows', onchange: () => { setAlert(d, i, j, 'style', style.value); edited(); } },
             ALERT_STYLES.map((s) => h('option', { value: s.value, selected: s.value === a.style }, s.label)));
           const color = h('input', { type: 'color', value: (a.color || '#FF0000').toLowerCase(), 'aria-label': 'Alert colour',
@@ -187,13 +216,17 @@ export function createValuesCard({ st, changed }) {
             a.when === 'bit'
               ? [h('div', { class: 'row' }, when), h('div', { class: 'row' }, target)]  // bit names need the width
               : h('div', { class: 'row' }, when, limit, unit ? h('span', { class: 'muted' }, unit) : null),
+            conditionRows(a, j),
+            h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'For at least'),
+              numberField((a.forMs || 0) / 1000, 'Seconds it must last', (text) => setAlert(d, i, j, 'forS', text), { min: 0, max: MAX_ALERT_FOR_S }),
+              h('span', { class: 'muted' }, 's')),
             h('div', { class: 'row' }, style),
             h('div', { class: 'row' }, textInput),
             h('div', { class: 'row' }, color, h('span', { class: 'grow small muted' }, 'Colour'),
               h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
         }),
         list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
-        list.length ? h('p', { class: 'small muted' }, 'Works on every page, whichever page is shown. An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. When several alerts are on, the strongest wins: flash, then background, then number. A click on the knob (or the middle button on the Live tab) stops the flashing until the alert is over. The text replaces the label while the alert is on.') : null,
+        list.length ? h('p', { class: 'small muted' }, 'Works on every page, whichever page is shown. An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). When several alerts are on, the strongest wins: flash, then background, then number. A click on the knob (or the middle button on the Live tab) stops the flashing until the alert is over. The text replaces the label while the alert is on.') : null,
         v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
     };
     draw();

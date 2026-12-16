@@ -39,6 +39,15 @@ enum class AlertWhen : uint8_t {
 
 const char* alertWhenName(AlertWhen w);
 
+// What an alert can ask of one other value, e.g. "only above 1500 rpm" (JSON "if").
+struct AlertCondition {
+    std::string key;  // ValueSource key; empty: no condition
+    AlertWhen when = AlertWhen::Above;  // Above or Below
+    float limit = 0.0f;
+
+    bool operator==(const AlertCondition& o) const { return key == o.key && when == o.when && limit == o.limit; }
+};
+
 // One alert rule of a value.
 struct AlertRule {
     AlertWhen when = AlertWhen::Above;
@@ -47,16 +56,19 @@ struct AlertRule {
     uint32_t color = 0xFF0000;  // 0xRRGGBB
     uint8_t bit = 0;            // Bit: 0..31
     std::string text;           // optional: shown instead of the label while active
+    AlertCondition onlyIf;      // optional: only while this is true as well
+    uint32_t forMs = 0;         // how long all of it must last first
 
     bool operator==(const AlertRule& o) const {
         return when == o.when && limit == o.limit && style == o.style && color == o.color &&
-               bit == o.bit && text == o.text;
+               bit == o.bit && text == o.text && onlyIf == o.onlyIf && forMs == o.forMs;
     }
     bool operator!=(const AlertRule& o) const { return !(*this == o); }
 };
 
 constexpr size_t kMaxAlertsPerValue = 4;
 constexpr size_t kMaxAlertText = 20;  // bytes (UTF-8)
+constexpr uint32_t kMaxAlertForMs = 60000;
 
 // One value the user wants available on screen, with optional display overrides.
 struct ScreenValue {
@@ -161,8 +173,8 @@ struct ScreenConfig {
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }
     // Value sources that are not plain mapped channels and must be decoded as well: the
-    // value list, the explicit assignments of every page and the values of custom pages
-    // (not the saved layouts).
+    // value list, the explicit assignments of every page, the values of custom pages (not the
+    // saved layouts) and what alerts look at.
     std::vector<ValueSource> sources() const;
 };
 

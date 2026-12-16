@@ -598,6 +598,13 @@ If the file is missing, the defaults apply.
     the DBC (the signal's `bits` in `signals.json`, or a value table of powers of two).
   - `text` (optional, at most 20 bytes): shown instead of the value's label while the alert
     is on, in the alert colour.
+  - `if` (optional): `{"key": "rpm", "when": "above"|"below", "limit": 500}`: the alert is only
+    on while this other value is at or above (below) its limit too, such as a low oil pressure
+    only with the engine running. One condition per alert. Without data for that value the
+    alert does not come on. An `if` that cannot be read is left out with a warning, and the
+    alert works without it.
+  - `forMs` (optional, at most 60000): the alert (with its condition) must last this long, in
+    milliseconds, before it comes on. Missing or 0: at once.
   - `number`: the number turns that colour.
   - `background`: the background of that value turns that colour.
   - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page.
@@ -621,6 +628,8 @@ If the file is missing, the defaults apply.
   fields when it saves the file itself.
   Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file;
   firmware before the startup screen does the same with `startup`.
+  Firmware before `if` and `forMs` shows such an alert without its condition and at once, and
+  drops both when it saves the file itself.
   Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
   it with a warning.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update

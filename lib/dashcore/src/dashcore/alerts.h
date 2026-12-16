@@ -5,11 +5,12 @@
 #include <vector>
 
 #include "screen_config.h"
+#include "value_catalog.h"
 #include "value_table.h"
 
 namespace dash {
 
-// An alert stays on this long after its condition ended, so a value that hovers around
+// An alert stays on this long after what it is for has ended, so a value that hovers around
 // the limit does not make the screen flicker.
 constexpr uint32_t kAlertHoldMs = 1000;
 // Whole-screen flash: this long on, then this long off.
@@ -24,17 +25,18 @@ struct AlertState {
 };
 
 // Checks the alert rules of the screen values (display.json "values[].alerts"). Values
-// that are missing or stale never alert. When several rules of a value are active, the
-// most severe style wins; with the same style, the last rule in the list.
+// that are missing or stale never alert, and neither does a rule whose condition looks at
+// such a value. When several rules of a value are active, the most severe style wins; with
+// the same style, the last rule in the list.
 class AlertEvaluator {
 public:
-    // Takes the rules. Rules that did not change keep their state (hold time, acknowledged).
-    void configure(const std::vector<ScreenValue>& values);
-    size_t size() const { return rules_.size(); }
-    bool hasRules(size_t index) const { return index < rules_.size() && !rules_[index].empty(); }
+    // Takes the rules; `catalog` says in which slot of the value table each value is. Rules
+    // that did not change keep their state (hold time, acknowledged).
+    void configure(const std::vector<ScreenValue>& values, const ValueCatalog& catalog);
 
-    // Feeds the latest reading of screen value `index`.
-    void update(size_t index, const ValueReading& reading, uint32_t nowMs);
+    // Checks every rule against what is in the table now.
+    void update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs);
+    // The alert of screen value `index`.
     AlertState state(size_t index) const;
 
     // The flash of the most important value (list order) with an active flash rule that
@@ -49,12 +51,18 @@ public:
 private:
     struct Rule {
         AlertRule rule;
-        uint32_t lastTrueMs = 0;
-        bool everTrue = false;
+        int conditionSlot = -1;   // slot of rule.onlyIf.key, -1: not in the profile
+        bool isTrue = false;      // at the last update, with its condition
+        uint32_t trueSinceMs = 0;
+        uint32_t lastTrueMs = 0;  // while active
         bool active = false;
         bool acked = false;
     };
-    std::vector<std::vector<Rule>> rules_;
+    struct Watched {
+        int slot = -1;  // of the value; -1: not in the profile
+        std::vector<Rule> rules;
+    };
+    std::vector<Watched> values_;  // as display.json "values"
 };
 
 // True in the "on" half of the flash period.

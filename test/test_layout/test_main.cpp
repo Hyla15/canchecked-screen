@@ -2,6 +2,7 @@
 
 #include <unity.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -815,13 +816,6 @@ void test_rotate_to_panel_matches_sprite_rotation() {
     TEST_ASSERT_EQUAL_INT(0, py);
 }
 
-static dash::ValueReading fresh(float v) {
-    dash::ValueReading r;
-    r.state = dash::ValueState::Fresh;
-    r.value = v;
-    return r;
-}
-
 void test_alert_rules_round_trip_and_tolerance() {
     const char* json = R"({"schema":1,"values":[
         {"key":"clt","alerts":[
@@ -866,6 +860,22 @@ static dash::AlertRule rule(dash::AlertWhen when, float limit, dash::AlertStyle 
     return r;
 }
 
+// An evaluator with the channels it looks at; their slot is their place in the list.
+struct AlertBench {
+    explicit AlertBench(const std::vector<Channel>& channels) : catalog(catalogWith(channels)), table(channels.size()) {}
+    // A new reading, and the rules checked.
+    void at(size_t slot, float value, uint32_t nowMs) {
+        table.set(slot, value, nowMs);
+        ev.update(table, nowMs, kStaleMs);
+    }
+    bool active(size_t index = 0) const { return ev.state(index).active; }
+
+    static constexpr uint32_t kStaleMs = 500;
+    ValueCatalog catalog;
+    ValueTable table;
+    AlertEvaluator ev;
+};
+
 void test_alert_evaluator() {
     std::vector<dash::ScreenValue> values(3);
     values[0].key = "clt";
@@ -876,49 +886,160 @@ void test_alert_evaluator() {
     values[1].enabled = false;  // a value that is off never alerts
     values[1].alerts = {rule(dash::AlertWhen::Below, 12, dash::AlertStyle::Flash, 0x00FF00)};
     values[2].key = "afr";
-    dash::AlertEvaluator ev;
-    ev.configure(values);
-    TEST_ASSERT_TRUE(ev.hasRules(0));
-    TEST_ASSERT_FALSE(ev.hasRules(1));
-    TEST_ASSERT_FALSE(ev.hasRules(2));
+    AlertBench bench({Channel::Clt, Channel::Batt, Channel::Afr});
+    AlertEvaluator& ev = bench.ev;
+    ev.configure(values, bench.catalog);
 
-    ev.update(0, fresh(90), 0);
+    bench.at(0, 90, 0);
     TEST_ASSERT_FALSE(ev.state(0).active);
-    ev.update(0, fresh(106), 100);
+    bench.at(0, 106, 100);
     TEST_ASSERT_TRUE(ev.state(0).active);
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Number);
     TEST_ASSERT_EQUAL_HEX32(0xFFA500, ev.state(0).color);
     uint32_t color = 0;
     TEST_ASSERT_FALSE(ev.flash(color));
 
-    ev.update(0, fresh(111), 200);  // both active: the flash wins
+    bench.at(0, 111, 200);  // both active: the flash wins
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Flash);
     TEST_ASSERT_TRUE(ev.flash(color));
     TEST_ASSERT_EQUAL_HEX32(0xFF0000, color);
 
-    ev.update(0, fresh(107), 300);  // below the flash limit: the flash is held for a second
+    bench.at(0, 107, 300);  // below the flash limit: the flash is held for a second
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Flash);
-    ev.update(0, fresh(100), 200 + dash::kAlertHoldMs);
+    bench.at(0, 100, 200 + dash::kAlertHoldMs);
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Number);  // the number rule held longer
-    ev.update(0, fresh(100), 100 + dash::kAlertHoldMs + 400);
+    bench.at(0, 100, 100 + dash::kAlertHoldMs + 400);
     TEST_ASSERT_FALSE(ev.state(0).active);
 
-    ev.update(0, fresh(115), 5000);
-    dash::ValueReading stale;
-    stale.state = dash::ValueState::Stale;
-    stale.value = 115;
-    ev.update(0, stale, 5050);  // missing data ends the alert at once
+    bench.at(0, 115, 5000);
+    bench.table.clear(0);
+    ev.update(bench.table, 5050, AlertBench::kStaleMs);  // missing data ends the alert at once
     TEST_ASSERT_FALSE(ev.state(0).active);
     TEST_ASSERT_FALSE(ev.flash(color));
 
-    ev.update(0, fresh(5), 6000);
+    bench.at(0, 5, 6000);
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Background);
     TEST_ASSERT_EQUAL_HEX32(0x0000FF, ev.state(0).color);
 
-    ev.update(1, fresh(11), 6000);
+    bench.at(1, 11, 6000);
     TEST_ASSERT_FALSE(ev.state(1).active);
     TEST_ASSERT_TRUE(dash::flashOn(0));
     TEST_ASSERT_FALSE(dash::flashOn(dash::kFlashHalfPeriodMs));
+}
+
+// "Oil pressure too low, but only with the engine running."
+void test_alert_with_a_condition() {
+    std::vector<ScreenValue> values(1);
+    values[0].key = "oil_press";
+    values[0].alerts = {rule(AlertWhen::Below, 100, AlertStyle::Flash, 0xFF0000)};
+    values[0].alerts[0].onlyIf = {"rpm", AlertWhen::Above, 500};
+    constexpr size_t kOil = 0, kRpm = 1;
+    AlertBench bench({Channel::OilPress, Channel::Rpm});
+    bench.ev.configure(values, bench.catalog);
+
+    bench.at(kOil, 0, 0);  // no RPM yet: not known, so no alert
+    TEST_ASSERT_FALSE(bench.active());
+    bench.at(kRpm, 0, 100);  // ignition on, engine off
+    TEST_ASSERT_FALSE(bench.active());
+    bench.at(kRpm, 500, 200);  // "above" is at or above
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(kRpm, 499, 300);  // held for a second, as without a condition
+    bench.at(kOil, 0, 300);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(kRpm, 0, 200 + kAlertHoldMs);
+    TEST_ASSERT_FALSE(bench.active());
+    bench.at(kOil, 300, 1300);  // enough pressure: the condition alone is no alert
+    bench.at(kRpm, 3000, 1300);
+    TEST_ASSERT_FALSE(bench.active());
+
+    // The RPM does not come any more: it counts as not known, not as its last value.
+    bench.at(kOil, 0, 1400);
+    TEST_ASSERT_TRUE(bench.active());
+    for (uint32_t t = 1500; t <= 1400 + ValueTable::kMaxStaleAfterMs + kAlertHoldMs + 100; t += 100) bench.at(kOil, 0, t);
+    TEST_ASSERT_FALSE(bench.active());
+
+    // Below, and a value the profile does not have.
+    values[0].alerts[0].onlyIf = {"rpm", AlertWhen::Below, 500};
+    bench.ev.configure(values, bench.catalog);
+    bench.at(kOil, 0, 10000);
+    bench.at(kRpm, 400, 10000);
+    TEST_ASSERT_TRUE(bench.active());
+    values[0].alerts[0].onlyIf.key = "tps";
+    bench.ev.configure(values, bench.catalog);
+    bench.at(kOil, 0, 10100);
+    TEST_ASSERT_FALSE(bench.active());
+}
+
+// "Too lean, for at least two seconds."
+void test_alert_that_must_last() {
+    std::vector<ScreenValue> values(1);
+    values[0].key = "afr";
+    values[0].alerts = {rule(AlertWhen::Above, 15, AlertStyle::Flash, 0xFF0000)};
+    values[0].alerts[0].forMs = 2000;
+    values[0].alerts[0].onlyIf = {"tps", AlertWhen::Above, 80};
+    constexpr size_t kAfr = 0, kTps = 1;
+    AlertBench bench({Channel::Afr, Channel::Tps});
+    bench.ev.configure(values, bench.catalog);
+    const auto at = [&](uint32_t t, float afr, float tps) {
+        bench.table.set(kTps, tps, t);
+        bench.at(kAfr, afr, t);
+        return bench.active();
+    };
+    TEST_ASSERT_FALSE(at(1000, 16, 100));
+    TEST_ASSERT_FALSE(at(2900, 16, 100));
+    TEST_ASSERT_FALSE(at(2950, 14, 100));  // fine again in time
+    TEST_ASSERT_FALSE(at(3100, 16, 100));  // counts from the start again
+    TEST_ASSERT_FALSE(at(4500, 16, 20));   // the condition must last as long
+    TEST_ASSERT_FALSE(at(4600, 16, 100));
+    bench.ev.configure(values, bench.catalog);  // another page: keeps counting
+    TEST_ASSERT_FALSE(at(6599, 16, 100));
+    TEST_ASSERT_TRUE(at(6600, 16, 100));
+    TEST_ASSERT_TRUE(at(7000, 14, 100));   // held for a second
+    TEST_ASSERT_TRUE(at(7100, 16, 100));   // still on: no new wait
+    TEST_ASSERT_TRUE(at(8000, 14, 100));
+    TEST_ASSERT_FALSE(at(8100, 14, 100));
+    TEST_ASSERT_FALSE(at(8200, 16, 100));  // over: waits again
+}
+
+void test_alert_condition_in_the_file() {
+    const char* json = R"({"values":[{"key":"oil_press","alerts":[
+        {"when":"below","limit":100,"style":"flash","if":{"key":"768:RPM","when":"above","limit":1500.5},"forMs":1500},
+        {"when":"below","limit":90,"style":"flash","if":{"key":"clt","limit":60},"forMs":999999},
+        {"when":"below","limit":80,"style":"flash","if":{"key":"rpm"},"forMs":-5},
+        {"when":"below","limit":70,"style":"flash","if":{"key":"rpm","when":"bit","limit":1},"forMs":"x"}]}]})";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(json, std::strlen(json), cfg, warnings, err));
+    const auto& a = cfg.values[0].alerts;
+    TEST_ASSERT_EQUAL(4, a.size());
+    TEST_ASSERT_EQUAL_STRING("768:RPM", a[0].onlyIf.key.c_str());
+    TEST_ASSERT_TRUE(a[0].onlyIf.when == AlertWhen::Above);
+    TEST_ASSERT_EQUAL_FLOAT(1500.5f, a[0].onlyIf.limit);
+    TEST_ASSERT_EQUAL(1500, a[0].forMs);
+    TEST_ASSERT_TRUE(a[1].onlyIf.when == AlertWhen::Above);
+    TEST_ASSERT_EQUAL(kMaxAlertForMs, a[1].forMs);
+    // A condition that cannot be read: the alert works without it, and the file says so.
+    for (size_t i : {2, 3}) {
+        TEST_ASSERT_TRUE(a[i].onlyIf.key.empty());
+        TEST_ASSERT_EQUAL(0, a[i].forMs);
+    }
+    TEST_ASSERT_EQUAL(2, warnings.size());
+    TEST_ASSERT_EQUAL_STRING("display.json: the condition of an alert of oil_press is not complete; the alert works without it",
+                             warnings[0].c_str());
+
+    // What a condition looks at is decoded, also when no page shows it.
+    const std::vector<ValueSource> sources = cfg.sources();
+    TEST_ASSERT_TRUE(std::any_of(sources.begin(), sources.end(), [](const ValueSource& s) { return s.key() == "768:RPM"; }));
+
+    const std::string text = serializeScreenConfig(cfg);
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"if\""));
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"forMs\""));
+    ScreenConfig back;
+    warnings.clear();
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_EQUAL(0, warnings.size());
+    TEST_ASSERT_TRUE(back.values[0].alerts == a);
 }
 
 void test_alert_bits_text_and_acknowledge() {
@@ -947,11 +1068,12 @@ void test_alert_bits_text_and_acknowledge() {
     TEST_ASSERT_TRUE(dash::parseScreenConfig(text.data(), text.size(), back, warnings, err));
     TEST_ASSERT_TRUE(back.values[0].alerts[0] == a[0]);
 
-    dash::AlertEvaluator ev;
-    ev.configure(cfg.values);
-    ev.update(0, fresh(4), 0);  // bit 2 only: no rule
+    AlertBench bench({Channel::ProtectionFlags});
+    AlertEvaluator& ev = bench.ev;
+    ev.configure(cfg.values, bench.catalog);
+    bench.at(0, 4, 0);  // bit 2 only: no rule
     TEST_ASSERT_FALSE(ev.state(0).active);
-    ev.update(0, fresh(3), 100);  // bits 0 and 1
+    bench.at(0, 3, 100);  // bits 0 and 1
     dash::AlertState s = ev.state(0);
     TEST_ASSERT_TRUE(s.style == dash::AlertStyle::Flash);
     TEST_ASSERT_EQUAL_STRING("OIL PRESSURE", s.text);
@@ -964,24 +1086,24 @@ void test_alert_bits_text_and_acknowledge() {
     TEST_ASSERT_TRUE(s.acknowledged);
     TEST_ASSERT_TRUE(s.style == dash::AlertStyle::Background);
     TEST_ASSERT_FALSE(ev.flash(color));
-    ev.configure(cfg.values);  // same rules (page switch, pixel shift): stays acknowledged
-    ev.update(0, fresh(3), 200);
+    ev.configure(cfg.values, bench.catalog);  // same rules (page switch, pixel shift): stays acknowledged
+    bench.at(0, 3, 200);
     TEST_ASSERT_FALSE(ev.flash(color));
 
-    ev.update(0, fresh(1), 300);                       // bit 1 gone, held
-    ev.update(0, fresh(1), 300 + dash::kAlertHoldMs);  // ended: the acknowledgement too
+    bench.at(0, 1, 300);                       // bit 1 gone, held
+    bench.at(0, 1, 300 + dash::kAlertHoldMs);  // ended: the acknowledgement too
     TEST_ASSERT_EQUAL_STRING(a[1].text.c_str(), ev.state(0).text);
-    ev.update(0, fresh(2), 3000);  // again: flashes again
+    bench.at(0, 2, 3000);  // again: flashes again
     TEST_ASSERT_TRUE(ev.flash(color));
-    ev.update(0, fresh(-2), 3100);  // negative values have no bits
-    ev.update(0, fresh(-2), 3100 + dash::kAlertHoldMs);
+    bench.at(0, -2, 3100);  // negative values have no bits
+    bench.at(0, -2, 3100 + dash::kAlertHoldMs);
     TEST_ASSERT_FALSE(ev.state(0).active);
 
     cfg.values[0].alerts[0].color = 0x00FF00;  // a changed rule starts fresh
-    ev.update(0, fresh(2), 5000);
+    bench.at(0, 2, 5000);
     ev.acknowledge();
-    ev.configure(cfg.values);
-    ev.update(0, fresh(2), 5100);
+    ev.configure(cfg.values, bench.catalog);
+    bench.at(0, 2, 5100);
     TEST_ASSERT_TRUE(ev.flash(color));
     TEST_ASSERT_EQUAL_HEX32(0x00FF00, color);
 }
@@ -1283,9 +1405,10 @@ void test_alert_text_of_a_milder_rule() {
     values[0].alerts = {rule(AlertWhen::Below, 0, AlertStyle::Number, 0x0000FF), warm,
                         rule(AlertWhen::Above, 110, AlertStyle::Flash, 0xFF0000)};
     values[0].alerts[0].text = "COLD";
-    AlertEvaluator ev;
-    ev.configure(values);
-    ev.update(0, fresh(120), 1000);
+    AlertBench bench({Channel::Clt});
+    const AlertEvaluator& ev = bench.ev;
+    bench.ev.configure(values, bench.catalog);
+    bench.at(0, 120, 1000);
     const AlertState s = ev.state(0);
     TEST_ASSERT_TRUE(s.style == AlertStyle::Flash);
     TEST_ASSERT_EQUAL_HEX32(0xFF0000, s.color);
@@ -1351,6 +1474,9 @@ int main(int, char**) {
     RUN_TEST(test_nav_actions_and_pages);
     RUN_TEST(test_alert_rules_round_trip_and_tolerance);
     RUN_TEST(test_alert_evaluator);
+    RUN_TEST(test_alert_with_a_condition);
+    RUN_TEST(test_alert_that_must_last);
+    RUN_TEST(test_alert_condition_in_the_file);
     RUN_TEST(test_alert_bits_text_and_acknowledge);
     RUN_TEST(test_designs_and_backgrounds_round_trip);
     RUN_TEST(test_old_files_unchanged);

@@ -94,7 +94,6 @@ private:
     dash::ShiftLight shiftLight_;
     int rpmSlot_ = -1;             // catalog slot of the RPM channel, -1: no shift lights
     dash::AlertEvaluator alerts_;
-    std::vector<int> alertSlots_;  // per display.json value: catalog slot, -1 without rules
     std::vector<Rect> changed_;    // by the background's animation
     int speedSlot_ = -1;           // catalog slots the animal reacts to, -1: none
     int moodRpmSlot_ = -1;

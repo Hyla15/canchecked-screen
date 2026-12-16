@@ -80,6 +80,22 @@ void readGaugeEnd(JsonVariantConst v, bool& has, float& out) {
     has = true;
 }
 
+// The condition of an alert ("if"); false when it is not complete.
+bool readCondition(JsonVariantConst v, AlertCondition& out) {
+    ValueSource probe;
+    AlertCondition c;
+    c.key = v["key"] | "";
+    const char* when = v["when"] | "above";
+    const bool below = std::strcmp(when, "below") == 0;
+    if (!ValueSource::fromKey(c.key, probe) || (!below && std::strcmp(when, "above") != 0)) return false;
+    if (!v["limit"].is<float>()) return false;
+    c.when = below ? AlertWhen::Below : AlertWhen::Above;
+    c.limit = v["limit"].as<float>();
+    if (!std::isfinite(c.limit)) return false;
+    out = c;
+    return true;
+}
+
 // A gauge's look ("look" of an item, "gaugeLook" of the root). Unknown names fall back to the
 // defaults, as the web page reads them.
 void readLook(JsonObjectConst o, GaugeLook& out) {
@@ -342,6 +358,9 @@ std::vector<ValueSource> ScreenConfig::sources() const {
             for (const std::string& key : p.assign) addKey(key);  // explicit keys not in the list
         }
     }
+    for (const ScreenValue& v : values) {
+        for (const AlertRule& r : v.alerts) addKey(r.onlyIf.key);
+    }
     return out;
 }
 
@@ -417,6 +436,13 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 if (!a["color"].isNull() && !parseHexColor(a["color"].as<const char*>(), r.color)) {
                     warnings.push_back("display.json: an alert colour of " + v.key + " is not #RRGGBB");
                 }
+                // Rather an alert too often than one that never comes.
+                if (!a["if"].isNull() && !readCondition(a["if"], r.onlyIf)) {
+                    warnings.push_back("display.json: the condition of an alert of " + v.key +
+                                       " is not complete; the alert works without it");
+                }
+                const double forMs = jsonNumber(a["forMs"], 0);
+                if (forMs > 0) r.forMs = forMs < kMaxAlertForMs ? uint32_t(forMs) : kMaxAlertForMs;
                 v.alerts.push_back(r);
             }
             cfg.values.push_back(v);
@@ -560,6 +586,13 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
                 a["style"] = alertStyleName(r.style);
                 a["color"] = colorText(r.color);
                 if (!r.text.empty()) a["text"] = r.text;
+                if (!r.onlyIf.key.empty()) {
+                    JsonObject c = a["if"].to<JsonObject>();
+                    c["key"] = r.onlyIf.key;
+                    c["when"] = alertWhenName(r.onlyIf.when);
+                    c["limit"] = r.onlyIf.limit;
+                }
+                if (r.forMs > 0) a["forMs"] = r.forMs;
             }
         }
     }
