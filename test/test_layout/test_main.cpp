@@ -1316,6 +1316,9 @@ void test_alert_strip() {
     TEST_ASSERT_EQUAL_STRING("0.0", valueText(r, 1).c_str());
     r.value = -12.6f;
     TEST_ASSERT_EQUAL_STRING("-13", valueText(r, 0).c_str());
+    r.value = 1e9f;
+    TEST_ASSERT_EQUAL_STRING("1000000000.0000", valueText(r, 4).c_str());
+    TEST_ASSERT_EQUAL_STRING("1e+09", valueText(r, 6).c_str());  // never the first part of a number
     r.state = ValueState::Stale;
     TEST_ASSERT_EQUAL_STRING("--", valueText(r, 0).c_str());
 }

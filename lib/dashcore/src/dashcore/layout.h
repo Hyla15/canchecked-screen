@@ -135,7 +135,9 @@ struct ValueDisplay {
 ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
                         const ValueCatalog& catalog);
 
-// A reading as the screen writes it: "--" when it is not fresh, and never "-0".
+// A reading as the screen writes it, in at most kMaxValueText characters: "--" when it is not
+// fresh, and never "-0".
+constexpr size_t kMaxValueText = 15;
 std::string valueText(const ValueReading& reading, uint8_t decimals);
 
 // Where an alert of a value that is not on the page shows: a strip across the screen, over the

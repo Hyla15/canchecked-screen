@@ -9,6 +9,7 @@
 #include "dashcore/alerts.h"
 #include "dashcore/gauge.h"
 #include "dashcore/gauge_design.h"
+#include "dashcore/layout.h"
 #include "dashcore/value_table.h"
 #include "dashcore/widget_style.h"
 
@@ -86,6 +87,7 @@ private:
     void drawLabel(lgfx::LGFX_Sprite& s);
     void drawGaugeDigits();
     void drawNeedle();
+    float scaleFor(const char* text, int16_t room);
     void useValueFont();
     int16_t unitGap();
     Rect placeDigits(const Rect& box);
@@ -111,10 +113,12 @@ private:
     const char* sample_ = "8888";
     uint8_t decimals_ = 0;
     Style style_;
-    float valueScale_ = 1.0f;
+    float valueScale_ = 1.0f;     // of the value's font, for a number as wide as the sample
+    float digitsScale_ = 1.0f;    // and for the number shown: smaller when it is wider (placeDigits())
+    float drawnScale_ = 1.0f;     // of the number in the sprite (Number only)
     float labelScale_ = 1.0f;
-    char shown_[16] = {};         // what take() took last, and what is in the sprite
-    char drawnText_[16] = {};
+    char shown_[dash::kMaxValueText + 1] = {};  // what take() took last, and what is in the sprite
+    char drawnText_[dash::kMaxValueText + 1] = {};
     bool shownFresh_ = false;
     bool drawnFresh_ = false;
     char alertText_[24] = {};

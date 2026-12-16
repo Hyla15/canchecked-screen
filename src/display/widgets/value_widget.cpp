@@ -141,8 +141,8 @@ void ValueWidget::computeFontScale() {
 
     float byHeight = fontH > 0 ? float(valueH) * 0.85f / fontH : 1.0f;
     float byWidth = sampleW > 0 ? avail / sampleW : byHeight;
-    valueScale_ = byHeight < byWidth ? byHeight : byWidth;
-    if (valueScale_ < 0.5f) valueScale_ = 0.5f;
+    valueScale_ = std::max(0.5f, std::min(byHeight, byWidth));
+    valueScale_ = scaleFor(sample_, area_.w);
 }
 
 // drawUnit() for its own unit, in the label font.
@@ -155,11 +155,23 @@ int16_t ValueWidget::drawOwnUnit(int16_t x, int16_t baseline, uint16_t color, bo
 
 void ValueWidget::useValueFont() {
     sprite_.setFont(style_.valueFont);
-    sprite_.setTextSize(valueScale_);
+    sprite_.setTextSize(digitsScale_);
+}
+
+// The size at which `text` with the unit fits in `room` pixels: valueScale_, or smaller for a
+// number wider than the sample. Cut off it would read as another number: 12500 as 2500.
+float ValueWidget::scaleFor(const char* text, int16_t room) {
+    const float forNumber = float(room - drawOwnUnit(0, 0, 0, /*measureOnly=*/true));
+    digitsScale_ = valueScale_;
+    useValueFont();
+    const float w = float(sprite_.textWidth(text) + unitGap());
+    return w > forNumber && forNumber > 0 ? valueScale_ * forNumber / w : valueScale_;
 }
 
 // Where the value with its unit goes, centred in `box`: as wide as they are, as high as the box.
+// Sets the size of the number (useValueFont()).
 Rect ValueWidget::placeDigits(const Rect& box) {
+    digitsScale_ = scaleFor(shown_, box.w);
     const int16_t unitW = drawOwnUnit(0, 0, 0, /*measureOnly=*/true);
     useValueFont();
     const int16_t w = int16_t(sprite_.textWidth(shown_) + unitGap() + unitW);
@@ -182,11 +194,11 @@ void ValueWidget::drawDigits(const Rect& place, uint16_t valueColor, uint16_t un
 }
 
 // The part of the number to draw again now that it goes to `place`: all of it, or, when it
-// keeps its place, from the first character that differs (a digit is as wide as any other).
+// keeps its place and size, from the first character that differs (a digit is as wide as any other).
 Rect ValueWidget::changedDigits(const Rect& place) {
     constexpr int16_t kRoom = 4;  // a glyph may stick out of its width
     Rect part = dash::unite(digits_, place);
-    if (place.x == digits_.x && place.w == digits_.w && shownFresh_ == drawnFresh_) {
+    if (place.x == digits_.x && place.w == digits_.w && digitsScale_ == drawnScale_ && shownFresh_ == drawnFresh_) {
         char same[sizeof shown_] = {};
         for (size_t i = 0; shown_[i] != '\0' && shown_[i] == drawnText_[i]; ++i) same[i] = shown_[i];
         useValueFont();
@@ -231,6 +243,7 @@ void ValueWidget::drawNumber() {
         s.clearClipRect();
         drawn(number);
         digits_ = place;
+        drawnScale_ = digitsScale_;
     }
 
     if (barH > 0 && (!drawnOnce_ || shownBarPx_ != drawnBarPx_)) {

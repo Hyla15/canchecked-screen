@@ -221,8 +221,10 @@ std::string valueText(const ValueReading& reading, uint8_t decimals) {
     double v = double(reading.value);
     // Avoid "-0" / "-0.0" for values that round to zero.
     if (std::fabs(v) < 0.5 * std::pow(10.0, -int(decimals))) v = 0.0;
-    char text[16];
-    snprintf(text, sizeof text, "%.*f", int(decimals), v);
+    char text[kMaxValueText + 1];
+    if (snprintf(text, sizeof text, "%.*f", int(decimals), v) >= int(sizeof text)) {
+        snprintf(text, sizeof text, "%.3g", v);  // half a number would read as another one
+    }
     return text;
 }
 

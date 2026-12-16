@@ -130,6 +130,7 @@ void ValueWidget::computeGaugeScale() {
         const float byHeight = fontH > 0 ? float(geo_.number.h) * 0.9f / fontH : 1.0f;
         const float byWidth = sampleW > 0 ? (float(geo_.number.w) * 0.96f - unitW) / sampleW : byHeight;
         valueScale_ = std::max(0.3f, std::min(byHeight, byWidth));
+        valueScale_ = scaleFor(sample_, geo_.number.w);
     }
 
     // Tick numbers (Classic; the other designs size theirs per shape).
