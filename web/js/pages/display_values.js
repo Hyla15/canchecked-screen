@@ -6,9 +6,9 @@ import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
 import { field, focusOn, h, replace } from '../ui.js';
 import {
-  ALERT_STYLES, MAX_ALERTS, MAX_ALERT_FOR_S, MAX_ALERT_TEXT, addAlert, addValue, addableValues, alertSummary, bitNames,
-  conditionValues, findSignalDef, moveItem, removeAlert, removeValue, setAlert, setAlertCondition, setValueEnabled,
-  setValueOverride, valueDisplay,
+  ALERT_STYLES, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_TEXT, addAlert, addValue, addableValues,
+  alertSummary, bitNames, conditionValues, findSignalDef, moveItem, removeAlert, removeValue, setAlert,
+  setAlertCondition, setValueEnabled, setValueOverride, tooWideForBits, valueDisplay,
 } from '../model/screen.js';
 
 export function createValuesCard({ st, changed }) {
@@ -160,9 +160,15 @@ export function createValuesCard({ st, changed }) {
     // Bit names from the DBC (signals.json), for bit masks such as EPS_Ev_Msk.
     const entry = st.cat?.values?.find((c) => c.key === d.values[i]?.key);
     let names = {};
+    let tooWide = false;
+    const lookUp = () => {
+      const signal = findSignalDef(st.signals, entry);
+      tooWide = tooWideForBits(signal);
+      names = bitNames(signal);
+    };
     if (entry && entry.signal) {
-      if (st.signals) names = bitNames(findSignalDef(st.signals, entry));
-      else loadSignals().then(() => { names = bitNames(findSignalDef(st.signals, entry)); draw(); });
+      if (st.signals) lookUp();
+      else loadSignals().then(() => { lookUp(); draw(); });
     }
     const draw = () => {
       const v = d.values[i];
@@ -170,7 +176,7 @@ export function createValuesCard({ st, changed }) {
       const hasNames = Object.keys(names).length > 0;
       replace(box,
         h('h3', null, 'Alerts'),
-        list.length ? null : h('p', { class: 'small muted' }, hasNames
+        list.length ? null : h('p', { class: 'small muted' }, hasNames && !tooWide
           ? 'Colour the number, colour the background, or flash the whole screen when one of these bits is on, or when the value is too high or too low.'
           : 'Colour the number, colour the background, or flash the whole screen when this value is too high or too low.'),
         list.map((a, j) => {
@@ -186,7 +192,8 @@ export function createValuesCard({ st, changed }) {
           },
           h('option', { value: 'above', selected: a.when === 'above' || !a.when }, 'Above'),
           h('option', { value: 'below', selected: a.when === 'below' }, 'Below'),
-          h('option', { value: 'bit', selected: a.when === 'bit' }, 'Bit is on'));
+          h('option', { value: 'bit', selected: a.when === 'bit', disabled: tooWide && a.when !== 'bit' },
+            tooWide ? `Bit is on (not for more than ${MAX_ALERT_BITS} bits)` : 'Bit is on'));
           const textInput = h('input', {
             type: 'text', value: a.text || '', maxLength: MAX_ALERT_TEXT, placeholder: 'Text on the screen (optional)',
             'aria-label': 'Text on the screen', autocapitalize: 'characters',
@@ -216,6 +223,7 @@ export function createValuesCard({ st, changed }) {
             a.when === 'bit'
               ? [h('div', { class: 'row' }, when), h('div', { class: 'row' }, target)]  // bit names need the width
               : h('div', { class: 'row' }, when, limit, unit ? h('span', { class: 'muted' }, unit) : null),
+            a.when === 'bit' && tooWide ? h('p', { class: 'small warn-text' }, `This value has more than ${MAX_ALERT_BITS} bits, and the dashboard cannot tell the bits apart then: this alert can come on for another bit. Use Above or Below, or remove it.`) : null,
             conditionRows(a, j),
             h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'For at least'),
               numberField((a.forMs || 0) / 1000, 'Seconds it must last', (text) => setAlert(d, i, j, 'forS', text), { min: 0, max: MAX_ALERT_FOR_S }),

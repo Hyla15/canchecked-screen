@@ -433,6 +433,11 @@ export function bitNames(signal) {
   return names;
 }
 
+// The dashboard keeps a value as a float, which is exact up to 24 bits: in a wider signal it
+// cannot tell the bits apart, so a bit alert could look at the wrong one.
+export const MAX_ALERT_BITS = 24;
+export const tooWideForBits = (signal) => (signal?.len || 0) > MAX_ALERT_BITS;
+
 // The signals.json entry of a catalog value ({ msg, ext, signal }), or null.
 export function findSignalDef(signals, ref) {
   if (!signals || !ref || ref.signal === undefined) return null;

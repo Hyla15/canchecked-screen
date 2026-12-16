@@ -595,7 +595,9 @@ If the file is missing, the defaults apply.
   `{"when": "bit", "bit": 1, "style": "flash", "color": "#FF0000", "text": "OIL PRESSURE"}`.
   - `above` / `below`: on while the value is at or above (below) `limit`.
   - `bit` (0–31): on while that bit of the value is 1. The Display tab names the bits from
-    the DBC (the signal's `bits` in `signals.json`, or a value table of powers of two).
+    the DBC (the signal's `bits` in `signals.json`, or a value table of powers of two). It
+    refuses this for a signal of more than 24 bits: values are kept as a float, which cannot
+    tell those bits apart.
   - `text` (optional, at most 20 bytes): shown instead of the value's label while the alert
     is on, in the alert colour.
   - `if` (optional): `{"key": "rpm", "when": "above"|"below", "limit": 500}`: the alert is only

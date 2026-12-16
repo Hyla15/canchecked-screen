@@ -479,6 +479,31 @@ test('alerts on a bit mask use the names of the DBC', async () => {
   assert.equal(alert().text, 'OIL!', 'a text of your own stays');
 });
 
+test('no bit alerts on a value of more than 24 bits', async () => {
+  const signals = await (await fetch('/api/signals')).json();
+  signals.messages.flatMap((m) => m.signals).find((s) => s.name === 'EPS_Ev_Msk').len = 32;
+  dash.answers['GET /api/signals'] = { json: signals };
+  await open(['Values (']);
+  enter(control(list(), 'Value to add'), 'protection_flags');
+  press(list(), '+ Add alert');
+  await until(() => hasText(list(), 'option', 'Bit is on (not for more than 24 bits)'), 'the signal');
+  const bit = () => control(list(), 'When').options.find((o) => o.value === 'bit');
+  assert.equal(bit().disabled, true);
+  const warning = () => hasText(list(), 'p', /cannot tell the bits apart/);
+  assert.ok(!warning());
+
+  // One that was made before: it can still be seen and changed, and says what is wrong.
+  await changeElsewhere({ values: [{ key: 'rpm' }, { key: 'protection_flags', alerts: [{ when: 'bit', bit: 1, style: 'flash', color: '#FF0000' }] }] });
+  bench.leave();
+  sessionStorage.removeItem('draft.display');
+  await open(['Values (']);
+  byText(list(), 'button', /^Prot/).click();
+  await until(warning, 'the warning');
+  assert.equal(control(list(), 'When').value, 'bit');
+  enter(control(list(), 'When'), 'above');
+  assert.ok(!warning());
+});
+
 // ---- shift lights and startup screen ----------------------------------------------------------------
 
 test('shift lights: on, and the RPM to shift at', async () => {
