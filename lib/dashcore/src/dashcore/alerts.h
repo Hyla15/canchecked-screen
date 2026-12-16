@@ -29,7 +29,6 @@ struct AlertState {
 struct Behind {
     uint32_t color = 0;     // 0xRRGGBB; of a picture: on average
     bool covered = false;   // an alert's colour over the whole screen instead of the page's background
-    bool flashing = false;  // covered by a flash, for a moment
 };
 
 // The colours of a value (0xRRGGBB).
@@ -41,11 +40,13 @@ struct ValueColors {
 };
 
 // The alert colour `alert` over the whole screen.
-Behind coveredBy(uint32_t alert, bool flashing);
+Behind coveredBy(uint32_t alert);
 
 // The colours of a value with the alert `a` (or none), whose number is `base` otherwise. An
-// alert's colour is taken as it was chosen, whatever the page's background is. Only a text that
-// is not in an alert's colour itself turns black or white where such a colour would hide it.
+// alert colours one thing: the number, its background or the screen, so the number keeps its own
+// colour while the screen flashes, also between the flashes. That colour is taken as it was
+// chosen, whatever the page's background is. Only a text that is not in an alert's colour itself
+// turns black or white where such a colour would hide it.
 // `onFace`: the number lies on the face of a dial, and not on what is behind the value.
 ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind, bool onFace = false);
 

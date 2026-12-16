@@ -281,9 +281,9 @@ void LayoutEngine::update(uint32_t nowMs) {
 dash::Behind LayoutEngine::showAlertColor(uint32_t nowMs, bool& animationWaits) {
     uint32_t rgb = 0;
     dash::Behind behind = page_;
-    if (alerts_.wholeScreen(rgb)) behind = dash::coveredBy(rgb, /*flashing=*/false);
+    if (alerts_.wholeScreen(rgb)) behind = dash::coveredBy(rgb);
     const bool flash = alerts_.flash(rgb);
-    if (flash && dash::flashOn(nowMs)) behind = dash::coveredBy(rgb, /*flashing=*/true);
+    if (flash && dash::flashOn(nowMs)) behind = dash::coveredBy(rgb);
     if (behind.covered) {
         compositor_.showColor(dash::toRgb565(behind.color));
     } else {

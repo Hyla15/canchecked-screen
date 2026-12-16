@@ -1185,11 +1185,19 @@ void test_alert_colors() {
         behind.color = page;
         for (uint32_t rgb : colors) {
             for (bool onFace : {false, true}) {
-                for (AlertStyle style : {AlertStyle::Number, AlertStyle::Flash}) {
-                    const ValueColors c = valueColors(alert(style, rgb), kRed, behind, onFace);
-                    TEST_ASSERT_EQUAL_HEX32(rgb, c.number);
+                const ValueColors c = valueColors(alert(AlertStyle::Number, rgb), kRed, behind, onFace);
+                TEST_ASSERT_EQUAL_HEX32(rgb, c.number);
+                TEST_ASSERT_FALSE(c.filled);
+                TEST_ASSERT_EQUAL_HEX32(kNoColor, c.alertBehind);
+            }
+            // One or the other: an alert that takes the screen leaves the number as it is, between
+            // the flashes and in them.
+            for (AlertStyle style : {AlertStyle::Screen, AlertStyle::Flash}) {
+                for (const Behind& b : {behind, coveredBy(rgb)}) {
+                    const ValueColors c = valueColors(alert(style, rgb), kRed, b);
+                    TEST_ASSERT_EQUAL_HEX32(valueColors(AlertState{}, kRed, b).number, c.number);
+                    if (standsOut(kRed, b.color)) TEST_ASSERT_EQUAL_HEX32(kRed, c.number);
                     TEST_ASSERT_FALSE(c.filled);
-                    TEST_ASSERT_EQUAL_HEX32(kNoColor, c.alertBehind);
                 }
             }
             ValueColors c = valueColors(alert(AlertStyle::Background, rgb), kRed, behind);
@@ -1199,7 +1207,7 @@ void test_alert_colors() {
             TEST_ASSERT_TRUE(standsOut(c.number, rgb));  // also a red number on red
 
             // The whole screen: the numbers without an alert of their own can still be read.
-            const Behind covered = coveredBy(rgb, /*flashing=*/false);
+            const Behind covered = coveredBy(rgb);
             TEST_ASSERT_EQUAL_HEX32(rgb, covered.color);
             c = valueColors(AlertState{}, kRed, covered);
             TEST_ASSERT_FALSE(c.filled);
@@ -1217,7 +1225,7 @@ void test_alert_colors() {
     const Behind black;
     TEST_ASSERT_EQUAL_HEX32(0x101010, valueColors(AlertState{}, 0x101010, black).number);  // without an alert
     // The digits of a dial lie on its own face, whatever is around it.
-    TEST_ASSERT_EQUAL_HEX32(kWhite, valueColors(AlertState{}, kWhite, coveredBy(kWhite, false), true).number);
+    TEST_ASSERT_EQUAL_HEX32(kWhite, valueColors(AlertState{}, kWhite, coveredBy(kWhite), true).number);
 
     for (uint32_t v = 0; v <= 0xFFFF; ++v) TEST_ASSERT_EQUAL(v, toRgb565(toRgb888(uint16_t(v))));
 

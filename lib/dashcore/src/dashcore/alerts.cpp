@@ -28,11 +28,10 @@ bool coversScreen(AlertStyle s) { return s == AlertStyle::Screen || s == AlertSt
 
 }  // namespace
 
-Behind coveredBy(uint32_t alert, bool flashing) {
+Behind coveredBy(uint32_t alert) {
     Behind out;
     out.color = alert;
     out.covered = true;
-    out.flashing = flashing;
     return out;
 }
 
@@ -47,8 +46,8 @@ ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind
         out.filled = true;
         out.fill = out.alertBehind = a.color;
         out.number = onFace ? base : readableOn(base, a.color);
-    } else if (a.style == AlertStyle::Number || (a.style == AlertStyle::Flash && !behind.flashing)) {
-        out.number = a.color;  // a flashing value also shows its number in colour between flashes
+    } else if (a.style == AlertStyle::Number) {
+        out.number = a.color;
     }
     return out;
 }

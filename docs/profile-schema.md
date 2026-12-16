@@ -599,7 +599,7 @@ If the file is missing, the defaults apply.
     refuses this for a signal of more than 24 bits: values are kept as a float, which cannot
     tell those bits apart.
   - `text` (optional, at most 20 bytes): shown instead of the value's label while the alert
-    is on, in the alert colour.
+    is on, in the colour the number has then.
   - `if` (optional): `{"key": "rpm", "when": "above"|"below", "limit": 500}`: the alert is only
     on while this other value is at or above (below) its limit too, such as a low oil pressure
     only with the engine running. One condition per alert. Without data for that value the
@@ -624,7 +624,7 @@ If the file is missing, the defaults apply.
     page's colour, picture or animal, on every page (see `otherPages`).
   - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page (see
     `otherPages`).
-    Between the flashes the value's number shows in that colour.
+    The number keeps its own colour, also between the flashes.
   - An alert's colour is taken as it is, whatever the page's background is: a black number on a black
     page cannot be seen. Only the strip changes its two colours round where it would be lost. Texts
     that are not in an alert's colour themselves turn black or white where that colour lies behind
