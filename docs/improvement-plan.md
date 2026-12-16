@@ -268,6 +268,10 @@ The most important part for driving, and where the biggest functional gaps are.
 <a id="al3"></a>
 ### AL3 – A value that is off must not show (P1)
 
+**Done 2026-12-16** with step 3. The value is left out, as an empty place: in a fixed layout the
+others get its room. The documentation said `--`, and is changed. The page marks such a value in your
+own layout, and tells "off in the value list" from "not in the value list".
+
 - **Wrong:** on a layout of your own, or with values assigned by hand, a value that is switched
   off is still shown live, but its alerts are off. The documentation says it shows `--`
   (profile-schema.md:344) and the page says it is never shown. So you can be looking at an oil
@@ -519,6 +523,10 @@ All without new packages. Each has room for one test in `test/js`.
 <a id="web1"></a>
 ### WEB1 – A corrected unit loses its conversion (P1)
 
+**Done 2026-12-16** with step 3. The same went wrong when a new version of the DBC gave the signal
+another unit; that is right now too. A profile that was saved without its conversion stays as it was
+saved: open the channel under Advanced, and press "Convert from °F to °C" or choose the signal again.
+
 - **Wrong:** you correct a signal's unit from nothing to °F and the page converts it. Then "Map
   all channels again", "Choose automatically" or choosing the signal again drops the conversion,
   while the correction stays. 194 °F is then shown as 194 °C, and the alerts use that number.
@@ -540,7 +548,7 @@ All without new packages. Each has room for one test in `test/js`.
 | WEB9 | "New profile" throws away unsaved changes in Advanced without asking. | `pages/profiles.js:152,264` | Call `askToDiscard`, as "New version" does. |
 | WEB10 | A request or WebSocket that stalls halfway hangs for good; the page looks alive but is not. | `api.js:49`, `live.js:112` | Keep the timer until the body is read; also replace a socket that stays in "connecting". |
 | WEB11 | One CAN FD message makes the page refuse the whole DBC. | `dbc/parser.js:224` | Skip that signal with a warning. |
-| WEB12 | **One test fails here:** `page_update.test.mjs:266`. It shows a real bug: "The dashboard did not come back. Reconnect…" is replaced by a vaguer message within 5 s. | `pages/update.js:74` | Keep the first message until the dashboard answers. |
+| WEB12 | **Done 2026-12-16** with step 3. **One test fails here:** `page_update.test.mjs:266`. It shows a real bug: "The dashboard did not come back. Reconnect…" is replaced by a vaguer message within 5 s. | `pages/update.js:74` | Keep the first message until the dashboard answers. |
 
 ### Small (P3)
 
@@ -700,13 +708,11 @@ the repository itself has no licence file, and without one nobody may use it.
 Each package can be done on its own, except where noted. All of them go on one branch.
 
 **Where it stands (2026-12-16):** steps 0, 1 and 2 are built, pushed on the branch
-`improvement-plan`, and on the board. The next one is step 3, and only **after the user has approved
-it**: they asked for that, and test the keyboard of their phone first. For whoever goes on, also on
-another computer:
+`improvement-plan`, and on the board. Step 3 is built and pushed, and **not yet on the board**: ask
+before flashing. The next one is step 4, and it starts with a question to the user: how AL1 shows
+(see "First ask" there). For whoever goes on, also on another computer:
 
 - Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
-- Until WEB12 (step 3) is done, one JavaScript test can fail with a Node newer than 20: "a file
-  installed, and the dashboard does not come back". CI uses Node 20, where it passes.
 - The board is on the home network, with the hotspot on its list too. It asks for the page's password
   there, which only the user knows.
 - What the user decided while trying steps 1 and 2 is in [roadmap.md](roadmap.md): no strip over the
@@ -756,7 +762,10 @@ another computer:
    network. Then first do the tests of steps 1 and 2 that belong to the home network: no values and
    no changes without logging in, and everything works after it. Only when those pass: step 3.
 
-3. **Wrong numbers:** WEB1, AL3, WEB12. After this all tests pass again.
+3. **Wrong numbers:** WEB1, AL3, WEB12. After this all tests pass again. **Built 2026-12-16.** Both
+   test suites pass, also with Node 24, and the firmware builds. WEB1 and AL3 were also looked at in
+   a browser with the mock server. Still to be seen on the board: a value that is switched off goes
+   from a page of your own, and from one with values chosen by hand.
 4. **Alerts:** AL2, then AL1. AL4 and AL5 with them.
 5. **Backup:** NEW1. Before anything that touches storage.
 6. **Safe updates and storage:** FW1, ST1, NEW3.
