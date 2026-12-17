@@ -28,13 +28,16 @@ This file adds what is easy to get wrong.
 
 - `lib/dashcore`: everything that can run on the host, with native tests in `test/`. `src/`
   is what needs the ESP32. Native tests read repository files with `test/support/repo_file.h`.
+  Every value stays in its channel's own unit (°C, kPa, km/h), also in display.json; only
+  `ValueDisplay` (`layout.h`) and the web page convert, for what a person sees or types.
   Its building blocks: `text_util.h` (enum names, colours, cutting UTF-8), `json_doc.h`
   (opening one of the dashboard's JSON files), `json_scan.h` (reading JSON as a stream),
   `line_reader.h` (a line typed on the serial console), `viewport.h` (rectangles, turning them
   with the screen), `pixels.h` (blocks of pixels as the panel takes them), `anim_clock.h` (the
   pace of an animation), `wifi_join.h` (which network to join, and when), `fast_code.h` (include it last in a file with loops per pixel).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
-  gauge designs and the animals; also the encoder (the simulator in C++, the mock server in
+  gauge designs, the animals and the units a person can choose (`shown_unit.h`,
+  `profile/units.js`; examples in `test/fixtures/shown_units.json`); also the encoder (the simulator in C++, the mock server in
   JS). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
   `node tools/critter_trace.mjs`) and run both test suites.
 - The bench simulator (`env:sim`, `src/sim/`, docs/simulator.md) is a second, classic ESP32.

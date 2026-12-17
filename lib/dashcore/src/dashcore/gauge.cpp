@@ -102,6 +102,20 @@ bool divides(double range, double step) {
     return std::fabs(n - std::round(n)) < kTol;
 }
 
+// Round ends around lo..hi: whole steps of 1, 2 or 5 x 10^n, at most ten of them. What lies
+// outside the last whole step may be lost when it is at most a twentieth of the scale.
+void roundEnds(double& lo, double& hi) {
+    const double range = hi - lo, least = range / 10, slack = range / 20;
+    double step = std::pow(10.0, std::floor(std::log10(least)));
+    for (double m : {1.0, 2.0, 5.0, 10.0}) {
+        if (m * step < least * (1 - kTol)) continue;
+        step *= m;
+        break;
+    }
+    lo = std::floor((lo + slack) / step) * step;
+    hi = std::ceil((hi - slack) / step) * step;
+}
+
 }  // namespace
 
 bool defaultGaugeScale(Channel ch, GaugeScale& out) {
@@ -125,13 +139,26 @@ GaugeScale defaultGaugeScale(const CatalogEntry& e) {
     return s;
 }
 
-GaugeScale gaugeScaleFor(const CatalogEntry& e, const ScreenValue* overrides) {
-    const GaugeScale def = defaultGaugeScale(e);
-    if (overrides == nullptr) return def;
-    GaugeScale s = def;
-    if (overrides->hasGaugeMin) s.min = overrides->gaugeMin;
-    if (overrides->hasGaugeMax) s.max = overrides->gaugeMax;
-    return s.min < s.max ? s : def;
+GaugeScale gaugeScaleFor(const CatalogEntry& e, const ScreenValue* overrides, const ShownUnitInfo* in) {
+    GaugeScale s = defaultGaugeScale(e);
+    bool ownMin = overrides != nullptr && overrides->hasGaugeMin;
+    bool ownMax = overrides != nullptr && overrides->hasGaugeMax;
+    const float min = ownMin ? overrides->gaugeMin : s.min;
+    const float max = ownMax ? overrides->gaugeMax : s.max;
+    if (min < max) {
+        s.min = min;
+        s.max = max;
+    } else {
+        ownMin = ownMax = false;
+    }
+    if (in == nullptr || in->shown.isIdentity()) return s;
+    const double lo = shownNumber(*in, s.min), hi = shownNumber(*in, s.max);
+    const auto typed = [&](bool own, double v) { return own && decimalsOf(v) <= in->decimals + 1; };
+    double roundLo = lo, roundHi = hi;
+    roundEnds(roundLo, roundHi);
+    s.min = float(typed(ownMin, lo) ? lo : roundLo);
+    s.max = float(typed(ownMax, hi) ? hi : roundHi);
+    return s;
 }
 
 GaugeGeometry gaugeGeometry(int16_t w, int16_t h, WidgetStyle style) {
@@ -253,11 +280,11 @@ std::string gaugeTickText(const GaugeTicks& t, double value) {
     return buf;
 }
 
-std::vector<GaugeZone> gaugeZones(const std::vector<AlertRule>& rules, const GaugeScale& scale) {
+std::vector<GaugeZone> gaugeZones(const std::vector<AlertRule>& rules, const GaugeScale& scale, const Conversion& shown) {
     std::vector<GaugeZone> zones;
     for (const AlertRule& rule : rules) {
         if (rule.when == AlertWhen::Bit) continue;
-        const float f = gaugeFraction(rule.limit, scale);
+        const float f = gaugeFraction(float(shown.apply(rule.limit)), scale);
         GaugeZone z;
         z.color = rule.color;
         if (rule.when == AlertWhen::Above) {

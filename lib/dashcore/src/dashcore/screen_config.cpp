@@ -81,6 +81,15 @@ void readGaugeEnd(JsonVariantConst v, bool& has, float& out) {
     has = true;
 }
 
+// A unit to show values of the kind `q` in; Own, with a warning, for what is not one.
+ShownUnit readShownUnit(JsonVariantConst v, Quantity q, const std::string& where, std::vector<std::string>& warnings) {
+    if (v.isNull()) return ShownUnit::Own;
+    ShownUnit u = ShownUnit::Own;
+    if (shownUnitFromName(v.as<const char*>(), u) && shownUnitInfo(u)->quantity == q) return u;
+    warnings.push_back("display.json: " + where + " is not a unit for this");
+    return ShownUnit::Own;
+}
+
 // A time in milliseconds, cut to `most`; 0 for what is not one.
 uint32_t readMs(JsonVariantConst v, uint32_t most) {
     const double ms = jsonNumber(v, 0);
@@ -435,6 +444,11 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             v.enabled = o["enabled"] | true;
             v.label = o["label"] | "";
             v.unit = o["unit"] | "";
+            if (!o["showIn"].isNull()) {
+                const Quantity q = probe.kind == ValueSource::Kind::Channel ? channelInfo(probe.channel).quantity
+                                                                            : Quantity::Count;
+                v.showIn = readShownUnit(o["showIn"], q, "the unit of " + v.key, warnings);
+            }
             int d = o["decimals"] | -1;
             v.decimals = int8_t(d < -1 ? -1 : (d > 6 ? 6 : d));
             readGaugeEnd(o["gaugeMin"], v.hasGaugeMin, v.gaugeMin);
@@ -561,6 +575,11 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         cfg.stillWhileDriving.rpm = uint16_t(clampRound(rpm, 0, kStillRpmMax));
     }
 
+    JsonObjectConst units = root["units"];
+    cfg.units.temperature = readShownUnit(units["temperature"], Quantity::Temperature, "units.temperature", warnings);
+    cfg.units.pressure = readShownUnit(units["pressure"], Quantity::Pressure, "units.pressure", warnings);
+    cfg.units.speed = readShownUnit(units["speed"], Quantity::VehicleSpeed, "units.speed", warnings);
+
     JsonObjectConst theme = root["theme"];
     struct {
         const char* key;
@@ -612,6 +631,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         if (!v.enabled) o["enabled"] = false;
         if (!v.label.empty()) o["label"] = v.label;
         if (!v.unit.empty()) o["unit"] = v.unit;
+        if (v.showIn != ShownUnit::Own) o["showIn"] = shownUnitName(v.showIn);
         if (v.decimals >= 0) o["decimals"] = v.decimals;
         if (v.hasGaugeMin) o["gaugeMin"] = v.gaugeMin;
         if (v.hasGaugeMax) o["gaugeMax"] = v.gaugeMax;
@@ -670,6 +690,15 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     startup["animation"] = startupAnimationName(cfg.startup.animation);
     startup["seconds"] = cfg.startup.seconds;
     // Newer fields only when they differ from the default, so the file stays as it was.
+    if (!(cfg.units == UnitChoice{})) {
+        JsonObject units = doc["units"].to<JsonObject>();
+        const auto put = [&](const char* kind, ShownUnit u) {
+            if (u != ShownUnit::Own) units[kind] = shownUnitName(u);
+        };
+        put("temperature", cfg.units.temperature);
+        put("pressure", cfg.units.pressure);
+        put("speed", cfg.units.speed);
+    }
     if (!isDefaultLook(cfg.gaugeLook)) writeLook(doc["gaugeLook"].to<JsonObject>(), cfg.gaugeLook);
     if (!(cfg.stillWhileDriving == StillWhileDriving{})) {
         JsonObject still = doc["stillWhileDriving"].to<JsonObject>();

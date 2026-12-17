@@ -10,6 +10,7 @@
 #include "custom_layout.h"
 #include "gauge_look.h"
 #include "shift_light.h"
+#include "shown_unit.h"
 #include "value_catalog.h"
 #include "widget_style.h"
 
@@ -81,11 +82,12 @@ struct ScreenValue {
     std::string key;    // ValueSource key: "rpm", "768:RPM", "x419360254:Name"
     bool enabled = true;
     std::string label;  // empty: default label
-    std::string unit;   // empty: default unit
+    std::string unit;   // a text of the user's own, shown instead of the unit; empty: none
+    ShownUnit showIn = ShownUnit::Own;  // Own: as the whole dashboard (ScreenConfig::units)
     int8_t decimals = -1;  // -1: default
     std::vector<AlertRule> alerts;
-    // Scale of the value's gauges (JSON "gaugeMin", "gaugeMax"); unset: the default for
-    // the channel (dash::defaultGaugeScale), or its plausible range.
+    // Scale of the value's gauges (JSON "gaugeMin", "gaugeMax"), in the channel's own unit;
+    // unset: the default for the channel (dash::defaultGaugeScale), or its plausible range.
     bool hasGaugeMin = false;
     bool hasGaugeMax = false;
     float gaugeMin = 0.0f;
@@ -185,6 +187,7 @@ struct ScreenConfig {
     bool pixelShift = true;  // move the picture a few pixels now and then (AMOLED burn-in)
     uint8_t refresh = kRefreshDefault;  // 0..kRefreshMax, see refreshIntervalMs()
     Theme theme;
+    UnitChoice units;             // what temperatures, pressures and the speed are shown in
     ShiftLightConfig shiftLight;  // on every page, driven by the RPM channel
     StartupConfig startup;        // the animation while the dashboard starts
     // The look of every gauge without one of its own (JSON "gaugeLook"): the gauges of the

@@ -7,7 +7,9 @@
 // slot shows a number, as the firmware writes it.
 
 import { frameKey } from '../dbc/can_id.js';
+import { ownNumber, shownDecimals } from '../profile/units.js';
 import { normalizeStyle } from './gauge.js';
+import { shownUnit } from './shown_unit.js';
 
 export const REFRESH_MS = [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0];
 export const REFRESH_MAX = REFRESH_MS.length - 1;
@@ -179,7 +181,8 @@ export function setValueEnabled(cfg, index, on) {
   else v.enabled = false;
 }
 
-// Sets a value override; empty text or -1 decimals removes it (the default applies).
+// Sets a value override; empty text or -1 decimals removes it (the default applies). The ends of
+// the gauge are typed in the unit the value is shown in.
 export function setValueOverride(cfg, index, field, value) {
   const v = cfg.values[index];
   if (!v) return;
@@ -191,7 +194,7 @@ export function setValueOverride(cfg, index, field, value) {
     const text = String(value ?? '').trim().replace(',', '.');
     const n = Number(text);
     if (!text || !Number.isFinite(n)) delete v[field];
-    else v[field] = n;
+    else v[field] = ownNumber(shownUnit(v.key, cfg), n);
   } else {
     const text = String(value ?? '').trim();
     if (text) v[field] = text;
@@ -229,7 +232,7 @@ export function parseKey(key) {
 }
 
 // Label, unit and decimals of a value: the dashboard's defaults (catalog or channel list)
-// with the overrides from the value list. `available`: the profile can decode it. `off`: it is
+// with the chosen unit and the overrides from the value list. `available`: the profile can decode it. `off`: it is
 // switched off in the value list, so no page shows it.
 export function valueDisplay(key, cfg, catalog) {
   const entry = catalog?.values?.find((v) => v.key === key);
@@ -239,10 +242,13 @@ export function valueDisplay(key, cfg, catalog) {
     label: parsed.kind === 'signal' ? parsed.name : key, unit: '', decimals: 0,
   };
   const ov = cfg?.values?.find((v) => v.key === key) || {};
+  const chosen = shownUnit(key, cfg);
+  const unit = chosen ? chosen.text : (base.unit || '');
+  const decimals = chosen ? shownDecimals(key, chosen) : (base.decimals ?? 0);
   return {
     label: ov.label || base.label || key,
-    unit: ov.unit !== undefined ? ov.unit : (base.unit || ''),
-    decimals: Number.isFinite(ov.decimals) ? ov.decimals : (base.decimals ?? 0),
+    unit: ov.unit !== undefined ? ov.unit : unit,
+    decimals: Number.isFinite(ov.decimals) ? ov.decimals : decimals,
     available: entry ? entry.available : (channel ? !!channel.mapped : false),
     off: ov.enabled === false,
   };
@@ -322,13 +328,15 @@ function typedNumber(value) {
   return text ? Number(text.replace(',', '.')) : NaN;
 }
 
+// Limits are typed in the unit the value is shown in, and kept in the channel's own: another unit
+// never changes when an alert goes off.
 export function setAlert(cfg, index, rule, field, value) {
   const a = cfg.values[index]?.alerts?.[rule];
   if (!a) return false;
   if (field === 'limit') {
     const n = typedNumber(value);
     if (!Number.isFinite(n)) return false;
-    a.limit = n;
+    a.limit = ownNumber(shownUnit(cfg.values[index].key, cfg), n);
   } else if (field === 'forS') {  // how long it must last; nothing or 0: it shows at once
     const n = String(value ?? '').trim() ? typedNumber(value) : 0;
     if (!(n >= 0 && n <= MAX_ALERT_FOR_S)) return false;
@@ -392,7 +400,7 @@ export function setAlertCondition(cfg, index, rule, field, value) {
   } else if (field === 'limit') {
     const n = typedNumber(value);
     if (!Number.isFinite(n)) return false;
-    a.if.limit = n;
+    a.if.limit = ownNumber(shownUnit(a.if.key, cfg), n);
   } else {
     return false;
   }
@@ -408,13 +416,14 @@ export function conditionValues(cfg, catalog, own) {
 }
 
 // One line for the value list, e.g. "above 105, below 100 if RPM above 500 for 2 s".
-// `labelOf` names the value of a condition.
-export function alertSummary(alerts, labelOf = (key) => key) {
-  const limit = (a) => `${a.when === 'below' ? 'below' : 'above'} ${a.limit}`;
+// `labelOf` names the value of a condition; `shown` gives a limit as a person sees it, of that
+// value or (without a key) of the alert's own.
+export function alertSummary(alerts, labelOf = (key) => key, shown = (limit) => limit) {
+  const limit = (a, key) => `${a.when === 'below' ? 'below' : 'above'} ${shown(a.limit, key)}`;
   return (alerts || []).map((a) => {
     let text = limit(a);
     if (a.when === 'bit') text = a.text ? `${a.text} (bit ${a.bit})` : `bit ${a.bit}`;
-    if (a.if) text += ` if ${labelOf(a.if.key)} ${limit(a.if)}`;
+    if (a.if) text += ` if ${labelOf(a.if.key)} ${limit(a.if, a.if.key)}`;
     if (a.forMs) text += ` for ${a.forMs / 1000} s`;
     const shows = [];
     if (a.keepMs) shows.push(`at least ${a.keepMs / 1000} s`);

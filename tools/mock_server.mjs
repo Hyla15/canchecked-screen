@@ -23,6 +23,7 @@ import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.j
 import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { GAUGE_DEFAULTS, normalizeStyle } from '../web/js/model/gauge.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
+import { valueDisplay } from '../web/js/model/screen.js';
 import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
 import { decodeAnimation } from '../web/js/model/boot_anim.js';
 import { BACKGROUND_FILES } from '../web/js/model/background.js';
@@ -265,7 +266,7 @@ function customPreview(cfg, page) {
     const o = { name: `item${i + 1}`, item: i, kind: it.big ? 'big' : 'value', style: normalizeStyle(it.style), key: it.key };
     if (r) o.rect = r;
     o.label = ov.label || (entry ? entry.label : it.key);
-    o.unit = ov.unit ?? (entry ? entry.unit : '');
+    o.unit = valueDisplay(it.key, cfg, { values: entry ? cat : [] }).unit;
     o.available = !!(entry && entry.available);
     out.slots.push(o);
   });
@@ -297,7 +298,7 @@ function preview(cfg, index) {
         o.rect = rect(layout.rects[i]);
         o.key = keys[i];
         o.label = ov.label || entry.label;
-        o.unit = ov.unit ?? entry.unit;
+        o.unit = valueDisplay(keys[i], cfg, { values: cat }).unit;
         o.available = true;
       }
       return o;
@@ -803,7 +804,9 @@ const routes = {
     if (!Array.isArray(cfg.pages) || !cfg.pages.length) return [400, { ok: false, error: 'display.json needs at least one page' }];
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
     safeMode = false;
-    state.screen = { ...state.screen, ...cfg, schema: 1 };
+    // As the firmware: without one of these the default applies, not what was there before.
+    const { units, gaugeLook, stillWhileDriving, ...kept } = state.screen;
+    state.screen = { ...kept, ...cfg, schema: 1 };
     state.screen.shiftLight = normalizeShiftLight(state.screen.shiftLight);
     state.screen.startup = normalizeStartup(state.screen.startup);
     // As the firmware: a custom page is stored normalized (unknown items dropped).

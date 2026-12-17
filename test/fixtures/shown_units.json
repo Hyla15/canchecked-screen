@@ -1,0 +1,50 @@
+{
+  "comment": "Units a person can choose: the same examples for lib/dashcore (test/test_shown_unit) and the web page (test/js/shown_unit.test.mjs). 'own' is in the channel's own unit, 'shown' in the chosen one; a gauge's 'min' and 'max' are display.json's gaugeMin and gaugeMax.",
+  "numbers": [
+    { "unit": "degC", "own": 87.5, "shown": 87.5 },
+    { "unit": "degF", "own": 100, "shown": 212 },
+    { "unit": "degF", "own": -40, "shown": -40 },
+    { "unit": "degF", "own": 0, "shown": 32 },
+    { "unit": "degF", "own": -17.7777778, "shown": 0 },
+    { "unit": "degF", "own": 110, "shown": 230 },
+    { "unit": "degF", "own": 110.555556, "shown": 231 },
+    { "unit": "bar", "own": 100, "shown": 1 },
+    { "unit": "bar", "own": 135, "shown": 1.35 },
+    { "unit": "psi", "own": 100, "shown": 14.5038 },
+    { "unit": "psi", "own": 206.842719, "shown": 30 },
+    { "unit": "mph", "own": 100, "shown": 62.1371 },
+    { "unit": "mph", "own": 96.56064, "shown": 60 },
+    { "unit": "km/h", "own": 0, "shown": 0 }
+  ],
+  "decimals": [
+    { "channel": "map", "unit": "kPa", "decimals": 0 },
+    { "channel": "map", "unit": "bar", "decimals": 2 },
+    { "channel": "map", "unit": "psi", "decimals": 0 },
+    { "channel": "oil_press", "unit": "bar", "decimals": 1 },
+    { "channel": "fuel_press", "unit": "bar", "decimals": 1 },
+    { "channel": "clt", "unit": "degF", "decimals": 0 },
+    { "channel": "speed", "unit": "mph", "decimals": 0 }
+  ],
+  "gauges": [
+    { "channel": "clt", "unit": "degC", "shown": [40, 120] },
+    { "channel": "clt", "unit": "degF", "shown": [100, 260] },
+    { "channel": "iat", "unit": "degF", "shown": [20, 180] },
+    { "channel": "oil_temp", "unit": "degF", "shown": [100, 350] },
+    { "channel": "egt1", "unit": "degF", "shown": [0, 1800] },
+    { "channel": "map", "unit": "kPa", "shown": [0, 200] },
+    { "channel": "map", "unit": "bar", "shown": [0, 2] },
+    { "channel": "map", "unit": "psi", "shown": [0, 30] },
+    { "channel": "oil_press", "unit": "bar", "shown": [0, 7] },
+    { "channel": "oil_press", "unit": "psi", "shown": [0, 100] },
+    { "channel": "fuel_press", "unit": "bar", "shown": [0, 6] },
+    { "channel": "fuel_press", "unit": "psi", "shown": [0, 90] },
+    { "channel": "speed", "unit": "mph", "shown": [0, 120] },
+    { "channel": "oil_press", "unit": "psi", "max": 1200, "shown": [0, 180] },
+    { "channel": "oil_press", "unit": "bar", "max": 1200, "shown": [0, 12] },
+    { "channel": "oil_press", "unit": "psi", "max": 1199.68777, "shown": [0, 174] },
+    { "channel": "map", "unit": "bar", "min": 35, "max": 145, "shown": [0.35, 1.45] },
+    { "channel": "clt", "unit": "degF", "max": 115.555556, "shown": [100, 240] },
+    { "channel": "clt", "unit": "degF", "min": 200, "shown": [100, 260] },
+    { "channel": "speed", "unit": "mph", "max": 300, "shown": [0, 180] }
+  ]
+}

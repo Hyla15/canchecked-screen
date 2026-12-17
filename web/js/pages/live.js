@@ -6,6 +6,9 @@
 
 import { api, repeat } from '../api.js';
 import { busErrorsText } from '../model/bus_errors.js';
+import { valueDisplay } from '../model/screen.js';
+import { shownUnit } from '../model/shown_unit.js';
+import { shownNumber } from '../profile/units.js';
 import { fmtValue, h, kvRows, replace, switchRow } from '../ui.js';
 
 const ODD_AFTER_MS = 1000;
@@ -22,6 +25,7 @@ const NAV = [
 export async function mount(view, ctx) {
   const { live, catalog, toast } = ctx;
   let cat = null;
+  let config = null;  // display.json, for the units
   let tiles = [];
   let lastMsg = null;
   let demoBusy = false;
@@ -118,17 +122,20 @@ export async function mount(view, ctx) {
     tiles = [];
     const values = cat ? cat.values : [];
     replace(valuesGrid, ...values.map((v, slot) => {
+      const chosen = shownUnit(v.key, config);
+      const { unit, decimals } = chosen ? valueDisplay(v.key, config, cat) : v;
       const num = h('span', { class: 'num' }, '--');
+      const end = (n) => fmtValue(shownNumber(chosen, n), decimals);
       const ranged = Number.isFinite(v.min) && Number.isFinite(v.max);
       const odd = ranged ? h('div', { class: 'note odd', hidden: true },
-        `Outside ${fmtValue(v.min, v.decimals)} to ${fmtValue(v.max, v.decimals)}${v.unit ? ` ${v.unit}` : ''}: check the profile`) : null;
+        `Outside ${end(v.min)} to ${end(v.max)}${unit ? ` ${unit}` : ''}: check the profile`) : null;
       const tile = h('div', { class: `value${v.available ? '' : ' missing'}` },
         h('div', { class: 'label', title: v.label }, v.label),
-        h('div', null, num, v.unit ? h('span', { class: 'unit' }, v.unit) : null),
+        h('div', null, num, unit ? h('span', { class: 'unit' }, unit) : null),
         v.available ? null : h('div', { class: 'note' }, 'Not in the CAN data of this profile'),
         odd);
       tiles[slot] = {
-        num, tile, decimals: v.decimals, shown: null, odd, min: ranged ? v.min : null, max: ranged ? v.max : null,
+        num, tile, chosen, decimals, shown: null, odd, min: ranged ? v.min : null, max: ranged ? v.max : null,
         outSince: 0, isOdd: false,
       };
       return tile;
@@ -154,7 +161,7 @@ export async function mount(view, ctx) {
       const t = tiles[i];
       if (!t) continue;
       const v = values[i];
-      const text = fmtValue(v, t.decimals);
+      const text = fmtValue(shownNumber(t.chosen, v), t.decimals);
       if (text !== t.shown) {
         t.num.textContent = text;
         t.shown = text;
@@ -194,7 +201,9 @@ export async function mount(view, ctx) {
 
   async function loadCatalog(force) {
     try {
-      cat = await catalog.get(force);
+      const [values, screen] = await Promise.all([catalog.get(force), api('GET', '/api/screen')]);
+      cat = values;
+      config = screen.config;
     } catch (e) {
       cat = null;
       replace(valuesGrid, h('p', { class: 'muted' }, e.message));

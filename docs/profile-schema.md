@@ -303,6 +303,7 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "values": [
     { "key": "rpm" },
     { "key": "clt", "label": "Water", "gaugeMin": 40, "gaugeMax": 130 },
+    { "key": "map", "showIn": "kPa" },
     { "key": "774:Knock_Evs_Cnt", "label": "Knock", "enabled": false, "decimals": 0 }
   ],
   "pages": [
@@ -310,6 +311,7 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
       "styles": ["both", "gauge"] },
     { "layout": "grid6", "assign": ["rpm", "clt", "", "774:Knock_Evs_Cnt"], "settings": {} }
   ],
+  "units": { "temperature": "degF", "pressure": "psi" },
   "activePage": 0,
   "pixelShift": true,
   "refresh": 5,
@@ -402,6 +404,10 @@ Every value on the screen can be a number, an analog gauge or both.
   | `afr`, `afr_target` | 10–20 | `egt1` | 0–1000 °C |
   | `lambda`, `lambda_target` | 0.7–1.3 | `gear` | 0–6 |
   | `speed` | 0–200 km/h | | |
+
+  In another unit (see [Units](#units)) the ends become round numbers: 0–1200 kPa is 0–180 psi, not
+  174. An end that is a short number in that unit (`174.0`, `1.45` bar) stays as it is: it was
+  typed there.
 
   Other values use the plausible range of their channel, otherwise 0–100. A scale whose end
   is not above its start uses the default; when both ends are in the file, with a warning.
@@ -545,8 +551,9 @@ If the file is missing, the defaults apply.
 - **Defaults:** every channel in the order `rpm, clt, afr, batt, oil_temp, oil_press, iat,
   map, tps, speed, gear, ign_adv, afr_target, fuel_press, egt1, lambda`, and the pages
   `big1small4` and `grid6`.
-- **`values`:** the values that may be shown, in order of importance. `label`, `unit` and
-  `decimals` override the defaults. `gaugeMin` and `gaugeMax` set the scale of its gauges
+- **`values`:** the values that may be shown, in order of importance. `label` and `decimals`
+  override the defaults, and so does `showIn` (see [Units](#units)). `unit` is only a text behind the
+  number. `gaugeMin` and `gaugeMax` set the scale of its gauges
   (see [Analog gauges](#analog-gauges)). A channel that the active profile does not provide is
   allowed: it is skipped, or shows `--` when it is assigned explicitly.
 - **`assign`:**
@@ -662,6 +669,33 @@ If the file is missing, the defaults apply.
     the whole screen. They stay visible as a coloured background until they end, unless another alert
     colours that value already; an alert that comes back later takes the screen again.
 - **Pages:** at most 8; more are ignored with a warning.
+
+### Units
+
+Temperatures, pressures and the speed can be shown in another unit:
+
+| `units` (root, optional) | Names | For the channels |
+|---|---|---|
+| `temperature` | `degC`, `degF` | `clt`, `iat`, `oil_temp`, `egt1` |
+| `pressure` | `kPa`, `bar`, `psi` | `map`, `oil_press`, `fuel_press` |
+| `speed` | `km/h`, `mph` | `speed` |
+
+- **`showIn`** (per value, optional): the same names, for this value alone. Without it the value
+  follows `units`; without either it shows °C, kPa or km/h.
+- **Every number in this file stays in °C, kPa and km/h**, whatever is shown: `gaugeMin` and
+  `gaugeMax`, the `limit` of an alert and of its `if`, `barMin` and `barMax`, and `speed` of
+  `stillWhileDriving`. So are the readings the alerts look at. The web page converts what it shows
+  and what is typed.
+- **Decimals:** one in bar (the MAP two), otherwise none; `decimals` of the value wins.
+- **A value with a `unit` text is not converted**, not by `units` either: the profile may have done
+  that already. The web page offers the text only for values without a choice of units, and takes it
+  away when a unit is chosen.
+- An unknown name, or one for another kind of value, counts as no choice, with a warning.
+
+### Older firmware
+
+- `units` and `showIn` are optional. Firmware before them shows °C, kPa and km/h, with the same alerts,
+  and drops both when it saves the file itself.
 - **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight`, `startup`,
   `styles`, `style`, `gaugeMin`, `gaugeMax`, `needle`, `gaugeLook`, `look`, `background`
   and `stillWhileDriving` are optional and the schema stays 1.

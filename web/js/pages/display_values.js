@@ -4,6 +4,8 @@
 
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
+import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.js';
+import { shownNumber } from '../profile/units.js';
 import { field, focusOn, h, replace, switchRow } from '../ui.js';
 import {
   ALERT_SHOW_S, ALERT_STYLES, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT,
@@ -37,38 +39,43 @@ export function createValuesCard({ st, changed }) {
           class: 'ghost grow', style: { textAlign: 'left', padding: '0' }, 'aria-expanded': String(st.openValue === v.key),
           onclick: () => { st.openValue = st.openValue === v.key ? null : v.key; render(); },
         }, title, h('div', { class: 'sub' }, `${v.key}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`),
-        v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts, (key) => valueDisplay(key, d, st.cat).label)}`) : null),
+        v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts,
+          (key) => valueDisplay(key, d, st.cat).label, (limit, key = v.key) => shownNumber(shownUnit(key, d), limit))}`) : null),
         h('label', { class: 'switch' }, toggle));
       item.append(head);
       if (st.openValue === v.key) {
-        const base = valueDisplay(v.key, { values: [] }, st.cat);
+        const shownIn = shownUnit(v.key, d);
+        // Without what the fields below change: the defaults in the unit it is shown in.
+        const plain = { units: d.units, values: [{ key: v.key, unit: v.unit, showIn: v.showIn }] };
+        const base = valueDisplay(v.key, plain, st.cat);
         const label = h('input', { type: 'text', value: v.label || '', placeholder: base.label, maxLength: 24,
           oninput: () => { setValueOverride(d, i, 'label', label.value); title.firstChild.textContent = label.value || base.label; changed({ pages: false, editor: false }); } });
-        const unit = h('input', { type: 'text', value: v.unit || '', placeholder: base.unit || '(none)', maxLength: 12,
-          oninput: () => { setValueOverride(d, i, 'unit', unit.value); changed({ pages: false, editor: false }); } });
         const dec = h('input', { type: 'number', inputMode: 'numeric', min: 0, max: 6, step: 1, value: Number.isFinite(v.decimals) ? String(v.decimals) : '', placeholder: String(base.decimals),
           oninput: () => { setValueOverride(d, i, 'decimals', dec.value); changed({ pages: false, editor: false }); } });
-        const scale = gaugeScale(v.key, { values: [] }, st.cat);
+        const scale = gaugeScale(v.key, plain, st.cat);
+        const own = gaugeScale(v.key, { values: [] }, st.cat);
         const scaleNote = h('div', { class: 'small muted', style: { marginTop: '4px' } });
         const showScaleNote = () => {
-          const lo = Number.isFinite(v.gaugeMin) ? v.gaugeMin : scale.min;
-          const hi = Number.isFinite(v.gaugeMax) ? v.gaugeMax : scale.max;
-          scaleNote.textContent = lo < hi
+          const ok = endsOk();
+          scaleNote.textContent = ok
             ? 'For the gauges of this value. Empty: the usual range. Its alert limits colour the scale.'
             : 'The end must be above the start; until then the gauge uses the usual range.';
-          scaleNote.classList.toggle('warn-text', !(lo < hi));
+          scaleNote.classList.toggle('warn-text', !ok);
         };
-        const gaugeEnd = (fieldName, base) => h('input', {
-          type: 'text', inputMode: 'decimal', value: Number.isFinite(v[fieldName]) ? String(v[fieldName]) : '', placeholder: String(base),
+        const endsOk = () => (Number.isFinite(v.gaugeMin) ? v.gaugeMin : own.min) < (Number.isFinite(v.gaugeMax) ? v.gaugeMax : own.max);
+        // What the gauge does: an end that was typed in another unit has become a round number.
+        const now = endsOk() ? gaugeScale(v.key, d, st.cat) : { min: shownNumber(shownIn, v.gaugeMin), max: shownNumber(shownIn, v.gaugeMax) };
+        const gaugeEnd = (fieldName, value, base) => h('input', {
+          type: 'text', inputMode: 'decimal', value: Number.isFinite(v[fieldName]) ? String(value) : '', placeholder: String(base),
           oninput: (e) => { setValueOverride(d, i, fieldName, e.target.value); showScaleNote(); changed({ pages: false, editor: true }); },
         });
         showScaleNote();
         item.append(h('div', { class: 'edit stack' },
           field('Label', label, 'Empty: the name from the profile.'),
-          field('Unit', unit),
+          unitField(i),
           field('Decimals', dec),
           h('div', null, h('div', { class: 'grid2' },
-            field('Gauge from', gaugeEnd('gaugeMin', scale.min)), field('Gauge to', gaugeEnd('gaugeMax', scale.max))), scaleNote),
+            field('Gauge from', gaugeEnd('gaugeMin', now.min, scale.min)), field('Gauge to', gaugeEnd('gaugeMax', now.max, scale.max))), scaleNote),
           alertsEditor(i, disp.unit),
           h('div', { class: 'row' },
             h('button', { class: 'small', disabled: i === 0, onclick: () => { moveItem(d.values, i, -1); changed({ values: true }); } }, '↑ Earlier'),
@@ -115,6 +122,28 @@ export function createValuesCard({ st, changed }) {
       h('div', { style: { marginTop: '12px' } }, addSel));
   }
 
+  // The unit of value `i`: a list for a temperature, a pressure or the speed, which are converted;
+  // for anything else a text behind the number.
+  function unitField(i) {
+    const d = st.draft;
+    const v = d.values[i];
+    const kind = unitKind(v.key);
+    if (!kind) {
+      const text = h('input', {
+        type: 'text', value: v.unit || '', maxLength: 12,
+        placeholder: valueDisplay(v.key, { values: [] }, st.cat).unit || '(none)',
+        oninput: () => { setValueOverride(d, i, 'unit', text.value); changed({ pages: false, editor: false }); },
+      });
+      return field('Unit', text);
+    }
+    const sel = h('select', { onchange: () => { setUnitOf(d, i, sel.value); changed({ values: true }); } },
+      v.unit ? h('option', { value: '', selected: true, disabled: true }, `"${v.unit}", as you typed it`) : null,
+      h('option', { value: '', selected: !v.unit && !v.showIn }, `As the whole dashboard (${unitForAll(d, kind).text})`),
+      kind.units.map((u) => h('option', { value: u.id, selected: !v.unit && v.showIn === u.id }, u.text)));
+    return h('div', { 'data-keep': `unit-${v.key}` }, field('Unit', sel),
+      v.unit ? h('p', { class: 'small warn-text' }, `"${v.unit}" is only a text: the number is not converted. Choose a unit from the list to convert it, unless the profile does that already (a conversion you typed there).`) : null);
+  }
+
   // Alert rules of value `i`: above/below a limit, maybe only if another value is too and
   // only when it lasts, how it shows, which colour.
   function alertsEditor(i, unit) {
@@ -153,7 +182,7 @@ export function createValuesCard({ st, changed }) {
       return [
         h('div', { class: 'row' }, sel),
         h('div', { class: 'row' }, when,
-          numberField(a.if.limit, 'Limit of the condition', (text) => setAlertCondition(d, i, j, 'limit', text)),
+          numberField(shownNumber(shownUnit(key, d), a.if.limit), 'Limit of the condition', (text) => setAlertCondition(d, i, j, 'limit', text)),
           other.unit ? h('span', { class: 'muted' }, other.unit) : null),
         other.available ? null : h('p', { class: 'small warn-text' }, `There is no data for ${other.label} in this profile (a value you just added gets it after saving). Without it this alert never shows.`),
       ];
@@ -215,7 +244,7 @@ export function createValuesCard({ st, changed }) {
                 .map((b) => h('option', { value: String(b), selected: b === a.bit }, names[b] ? `${b}: ${names[b]}` : `Bit ${b}`)))
               : numberField(a.bit ?? 0, 'Bit number (0 to 31)', (text) => setAlert(d, i, j, 'bit', text), { min: 0, max: 31, step: 1 });
           }
-          const limit = a.when === 'bit' ? null : numberField(a.limit, 'Limit', (text) => setAlert(d, i, j, 'limit', text));
+          const limit = a.when === 'bit' ? null : numberField(shownNumber(shownUnit(v.key, d), a.limit), 'Limit', (text) => setAlert(d, i, j, 'limit', text));
           const style = h('select', { 'aria-label': 'How it shows', onchange: () => { setAlert(d, i, j, 'style', style.value); edited(); } },
             ALERT_STYLES.map((s) => h('option', { value: s.value, selected: s.value === a.style }, s.label)));
           const color = h('input', { type: 'color', value: (a.color || '#FF0000').toLowerCase(), 'aria-label': 'Alert colour',

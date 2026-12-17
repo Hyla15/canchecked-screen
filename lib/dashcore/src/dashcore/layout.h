@@ -8,6 +8,7 @@
 #include "gauge.h"
 #include "screen_config.h"
 #include "value_catalog.h"
+#include "value_table.h"
 #include "viewport.h"
 
 // Screen layouts. A layout only decides geometry: where each slot goes on a given screen.
@@ -128,10 +129,19 @@ struct ValueDisplay {
     uint8_t decimals = 0;
     std::string sample;  // widest text the widget must fit, e.g. "-188" or "88.8"
     GaugeScale scale;    // of its gauges
+    Conversion shown;    // from the value's own unit to `unit`
+
+    // A reading, and a number of display.json (the ends of a bar), as they show.
+    ValueReading reading(ValueReading r) const {
+        r.value = number(r.value);
+        return r;
+    }
+    float number(float own) const { return float(shown.apply(own)); }
 };
 
 // Label, unit, decimals and gauge scale for an assigned value: catalog defaults with the
-// screen config's overrides applied.
+// screen config's overrides applied. The unit: the one chosen for this value, or for the whole
+// dashboard. A text typed as its unit is only a text: nothing is converted then.
 ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
                         const ValueCatalog& catalog);
 

@@ -84,6 +84,42 @@ export function tidy(n) {
   return Number(Number(n).toPrecision(9));
 }
 
+// The units a person can choose for what they see, as display.json names them; the same list
+// as lib/dashcore/src/dashcore/shown_unit.cpp, tested with the same examples
+// (test/fixtures/shown_units.json). `scale` and `offset` go to the channel's own unit.
+export const SHOWN_UNITS = [
+  { id: 'degC', text: '°C', quantity: 'temperature', decimals: 0 },
+  { id: 'degF', text: '°F', quantity: 'temperature', decimals: 0 },
+  { id: 'kPa', text: 'kPa', quantity: 'pressure', decimals: 0 },
+  { id: 'bar', text: 'bar', quantity: 'pressure', decimals: 1 },
+  { id: 'psi', text: 'psi', quantity: 'pressure', decimals: 0 },
+  { id: 'km/h', text: 'km/h', quantity: 'vehicleSpeed', decimals: 0 },
+  { id: 'mph', text: 'mph', quantity: 'vehicleSpeed', decimals: 0 },
+].map((u) => {
+  const { scale, offset } = unitConversion(u.text, u.quantity);
+  return { ...u, scale, offset };
+});
+
+/**
+ * A number in the channel's own unit as a person sees it in `unit` (null: the same), without the
+ * small errors of the float the dashboard keeps: 230 °F is 110 °C, and has to come back as 230.
+ */
+export function shownNumber(unit, own) {
+  if (!unit || !Number.isFinite(own)) return own;
+  const v = Number(((own - unit.offset) / unit.scale).toPrecision(6));  // a float has seven digits
+  return Number(v.toFixed(4)) + 0;  // 0 °F is -17.78 °C: what is left of it is no number, nor "-0"
+}
+
+/** And back: what was typed in `unit`, in the channel's own unit. */
+export function ownNumber(unit, shown) {
+  return unit && Number.isFinite(shown) ? tidy(shown * unit.scale + unit.offset) : shown;
+}
+
+/** How many decimals a channel has in `unit`: for the MAP in bar one more. */
+export function shownDecimals(channelId, unit) {
+  return unit.decimals + (channelId === 'map' && unit.id === 'bar' ? 1 : 0);
+}
+
 /**
  * The `convert` object of a channel mapping (docs/profile-schema.md), or null when the value
  * needs no conversion.

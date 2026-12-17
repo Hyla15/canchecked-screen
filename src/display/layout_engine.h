@@ -65,9 +65,7 @@ private:
         size_t slot = 0;
         int screenValue = -1;     // index in display.json "values" (alert rules), -1: none
         uint16_t baseValue = 0;   // number colour without an alert
-        std::string label;
-        std::string unit;
-        std::string sample;
+        dash::ValueDisplay display;  // label, unit and how a reading becomes what it shows
     };
 
     void rebuild();

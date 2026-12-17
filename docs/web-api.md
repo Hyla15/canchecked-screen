@@ -85,7 +85,8 @@ airtime):
 - `can.err`, `can.fpm`: bus errors and frames received in the last `can.win` seconds (a
   minute, less just after the CAN start). The Live tab shows them as errors per frame attempt
   (errors / (frames + errors)), as the console's `stats` does.
-- `v`: one number per catalog slot (`/api/catalog` `values`, same order); `null` means
+- `v`: one number per catalog slot (`/api/catalog` `values`, same order), in the unit of the
+  catalog: °C, kPa and km/h, whatever unit the screen shows (display.json `units`). `null` means
   missing or stale: older than 500 ms, or than three and a half times the time between its
   messages when those come slowly (at most 3 s).
 - `gen` changes whenever the running configuration changes (screen saved, page switched,

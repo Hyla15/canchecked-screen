@@ -41,6 +41,20 @@ const canRow = (name) => {
   return dt.parentNode.children[dt.parentNode.children.indexOf(dt) + 1].textContent;
 };
 
+test('Live: the values in the chosen units', async () => {
+  const { config } = await (await fetch('/api/screen')).json();
+  const screen = { gen: 1, config: { ...config, units: { temperature: 'degF' } }, warnings: [] };
+  dash.answers['GET /api/screen'] = { json: screen };
+  await open(livePage, { catalog: { get: async () => CATALOG } });
+  live.say({ v: [2000, 85.26, null] });
+  assert.equal(tile(0).querySelector('.num').textContent, '2000');
+  assert.equal(tile(1).querySelector('.num').textContent, '185');
+  assert.equal(tile(1).querySelector('.unit').textContent, '°F');
+  assert.equal(tile(1).querySelector('.odd').textContent, 'Outside -40 to 302 °F: check the profile');
+  live.say({ v: [null, null, null] });
+  assert.equal(tile(1).querySelector('.num').textContent, '--');
+});
+
 test('Live: the values, and which one is missing or out of range', async () => {
   await open(livePage, { catalog: { get: async () => CATALOG } });
   assert.equal(byText(view, 'p', 'Test ECU').textContent, 'Test ECU');

@@ -1,8 +1,8 @@
 // Display: pages and their layouts, which value goes where, with a preview of the selected page.
 // The other parts of the screen settings each have a card of their own: the value list
-// (display_values.js), the shift lights (display_shift.js), the startup screen
-// (display_startup.js), the colours and page backgrounds (display_look.js) and the screen
-// (display_screen.js). Edits stay in a draft until Save; the brightness and rotation apply at
+// (display_values.js), the units (display_units.js), the shift lights (display_shift.js), the
+// startup screen (display_startup.js), the colours and page backgrounds (display_look.js) and the
+// screen (display_screen.js). Edits stay in a draft until Save; the brightness and rotation apply at
 // once. A page with the layout "Your own" is edited by dragging (pages/layout_editor.js), its
 // gauges' designs too.
 
@@ -15,6 +15,8 @@ import { screenPreview } from './screen_svg.js';
 import { DEFAULT_LOOK, storedLook } from '../model/gauge_design.js';
 import { STYLES, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
 import { normalizeShiftLight, shiftLightDots } from '../model/shift_light.js';
+import { shownUnit } from '../model/shown_unit.js';
+import { ownNumber, shownNumber } from '../profile/units.js';
 import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import {
   MAX_PAGES, addPage, canonical, clone, commonStyle, movePage, removePage, sameConfig, setAllStyles, setAuto,
@@ -24,6 +26,7 @@ import { createLookCard } from './display_look.js';
 import { createScreenCard } from './display_screen.js';
 import { createShiftCard } from './display_shift.js';
 import { createStartupCard } from './display_startup.js';
+import { createUnitsCard } from './display_units.js';
 import { createValuesCard } from './display_values.js';
 
 const DRAFT_KEY = 'display';
@@ -70,12 +73,13 @@ export async function mount(view, ctx) {
   const editorHost = h('section', { class: 'card' });
   const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, schedulePreview: () => schedulePreview() };
   const valuesCard = createValuesCard(shared);
+  const unitsCard = createUnitsCard(shared);
   const shiftCard = createShiftCard(shared);
   const startupCard = createStartupCard(shared);
   const lookCard = createLookCard(shared);
   const screenCard = createScreenCard(shared);
   replace(view, conflictHost, pagesHost, editorHost,
-    valuesCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el);
+    valuesCard.el, unitsCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el);
   const saveBar = createSaveBar();
 
   // ---- loading -----------------------------------------------------------------------
@@ -129,13 +133,14 @@ export async function mount(view, ctx) {
   // After every edit: keep the draft, update the save bar and redraw what changed, with the
   // control that was used where it was on the screen.
   function changed({
-    pages = true, editor = true, values = false, look = false, shift = false, startup = false,
+    pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false,
   } = {}) {
     saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected });
     keepPlace(() => {
       if (pages) renderPages();
       if (editor) renderEditor();
       if (values) valuesCard.render();
+      if (units) unitsCard.render();
       if (shift) shiftCard.render();
       if (startup) startupCard.render();
       // Pages added, moved or removed: the page backgrounds follow.
@@ -284,7 +289,7 @@ export async function mount(view, ctx) {
     const scale = gaugeScale(key, st.draft, st.cat);
     const v = st.draft.values.find((x) => x.key === key);
     return {
-      scale, zones: gaugeZones(v && v.alerts, scale), theme: themeOf(st.draft),
+      scale, zones: gaugeZones(v && v.alerts, scale, shownUnit(key, st.draft)), theme: themeOf(st.draft),
       look: own || st.draft.gaugeLook || DEFAULT_LOOK,
     };
   }
@@ -325,6 +330,7 @@ export async function mount(view, ctx) {
         toast,
         onChange: () => changed({ pages: true, editor: false }),
         describe: (key) => valueDisplay(key, st.draft, st.cat),
+        unitOf: (key) => shownUnit(key, st.draft),
         gauge: (key, own) => gaugeLook(key, own),
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,
@@ -380,6 +386,7 @@ export async function mount(view, ctx) {
     renderPages();
     renderEditor();
     valuesCard.render();
+    unitsCard.render();
     shiftCard.render();
     startupCard.render();
     lookCard.render();
@@ -530,18 +537,21 @@ export async function mount(view, ctx) {
           const gaugeNote = s.key === 'bigBar' && hasDial(slotStyle(page, 0)) ? 'Only when the main value shows a number, not a gauge.' : undefined;
           parts.push(switchRow(s.label, !!cur, (on) => { page.settings = { ...page.settings, [s.key]: on }; changed(); }, gaugeNote));
         } else {
+          // The bar is that of the main value: in its unit, when one was chosen.
+          const unit = s.key === 'barMin' || s.key === 'barMax' ? shownUnit(auto ? currentKeys[0] : (page.assign || [])[0], d) : null;
+          const whole = s.type === 'int' && !unit;
           const input = h('input', {
-            type: 'number', inputMode: s.type === 'int' ? 'numeric' : 'decimal', value: String(cur), min: s.min, max: s.max,
-            step: s.type === 'int' ? 1 : 0.1,
+            type: 'number', inputMode: whole ? 'numeric' : 'decimal', min: s.min, max: s.max, step: whole ? 1 : 0.1,
+            value: String(unit ? Number(shownNumber(unit, cur).toFixed(unit.decimals + 1)) : cur),
             onchange: () => {
               let v = Number(input.value);
-              if (!Number.isFinite(v)) v = s.default;
-              v = Math.max(s.min, Math.min(s.max, s.type === 'int' ? Math.round(v) : v));
+              if (!Number.isFinite(v)) v = shownNumber(unit, s.default);
+              v = ownNumber(unit, Math.max(s.min, Math.min(s.max, whole ? Math.round(v) : v)));
               page.settings = { ...page.settings, [s.key]: v };
               changed();
             },
           });
-          parts.push(field(`${s.label} (${s.min} to ${s.max})`, input));
+          parts.push(field(unit ? `${s.label} (${unit.text})` : `${s.label} (${s.min} to ${s.max})`, input));
         }
       }
     }

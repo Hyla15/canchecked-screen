@@ -4,6 +4,9 @@
 //
 // Angles are in degrees: 0 points right and they grow clockwise (the y axis points down).
 
+import { shownNumber } from '../profile/units.js';
+import { shownUnit } from './shown_unit.js';
+
 export const STYLES = [
   { value: 'number', label: 'Number' },
   { value: 'gauge', label: 'Gauge' },
@@ -25,18 +28,39 @@ export const GAUGE_DEFAULTS = {
 
 // The scale of a value: display.json's "gaugeMin"/"gaugeMax" over the dashboard's default
 // (catalog "gaugeMin"/"gaugeMax", else the table above, else 0-100). An override that
-// would end the scale at or below its start is ignored.
+// would end the scale at or below its start is ignored. In another unit its ends become round
+// numbers: 0-1200 kPa is 0-180 psi, not 174. An override that is a short number in that unit
+// stays as it is: someone typed it.
 export function gaugeScale(key, cfg, catalog) {
   const entry = catalog?.values?.find((v) => v.key === key);
   let def = { min: 0, max: 100 };
   if (entry && Number.isFinite(entry.gaugeMin) && Number.isFinite(entry.gaugeMax)) def = { min: entry.gaugeMin, max: entry.gaugeMax };
   else if (GAUGE_DEFAULTS[key]) def = { min: GAUGE_DEFAULTS[key][0], max: GAUGE_DEFAULTS[key][1] };
   const ov = cfg?.values?.find((v) => v.key === key) || {};
-  const s = {
+  let s = {
     min: Number.isFinite(ov.gaugeMin) ? ov.gaugeMin : def.min,
     max: Number.isFinite(ov.gaugeMax) ? ov.gaugeMax : def.max,
   };
-  return s.min < s.max ? s : def;
+  const valid = s.min < s.max;
+  if (!valid) s = def;
+  const unit = shownUnit(key, cfg);
+  if (!unit) return s;
+  const min = shownNumber(unit, s.min);
+  const max = shownNumber(unit, s.max);
+  const typed = (own, v) => valid && Number.isFinite(own) && decimalsOf(v) <= unit.decimals + 1;
+  const round = roundEnds(min, max);
+  return { min: typed(ov.gaugeMin, min) ? min : round.min, max: typed(ov.gaugeMax, max) ? max : round.max };
+}
+
+// Round ends around min..max (gauge.cpp roundEnds): whole steps of 1, 2 or 5 x 10^n, at most ten
+// of them. What lies outside the last whole step may be lost when it is at most a twentieth.
+function roundEnds(min, max) {
+  const range = max - min;
+  const least = range / 10;
+  const base = 10 ** Math.floor(Math.log10(least));
+  const step = [1, 2, 5, 10].map((m) => m * base).find((x) => x >= least * (1 - 1e-4));
+  const at = (n) => Number((n * step).toPrecision(9)) + 0;  // + 0: never -0
+  return { min: at(Math.floor((min + range / 20) / step)), max: at(Math.ceil((max - range / 20) / step)) };
 }
 
 const PAD = 2;
@@ -212,11 +236,11 @@ export function gaugeTickText(t, value) {
 }
 
 // Coloured stretches of the scale from a value's alert rules (fractions 0..1).
-export function gaugeZones(alerts, scale) {
+export function gaugeZones(alerts, scale, unit = null) {
   const zones = [];
   for (const a of alerts || []) {
     if (a.when === 'bit' || !Number.isFinite(Number(a.limit))) continue;
-    const f = gaugeFraction(Number(a.limit), scale);
+    const f = gaugeFraction(shownNumber(unit, Number(a.limit)), scale);
     const z = a.when === 'below' ? { from: 0, to: f } : { from: f, to: 1 };
     if (z.to > z.from) zones.push({ ...z, color: a.color || '#FF0000' });
   }

@@ -351,6 +351,18 @@ Decided without the user, the most careful choice each time:
   unnoticed. Only starts after the power was off count. The ignition off, a running engine or the knob
   stops it. A profile without an RPM cannot tell that the engine runs: there only the ignition stops it.
 
+## Units (asked 2026-12-16)
+
+- **Three choices for the whole dashboard:** temperature, pressure and speed. One value can differ,
+  because MAP in kPa next to an oil pressure in bar is common.
+- **Only what a person sees or types is converted.** Readings, alerts and everything saved stay in
+  °C, kPa and km/h, so another unit never changes when an alert goes off, and changing back gives
+  exactly what was there.
+- **A unit typed as a text in the past stays a text** and is never converted: the profile may have
+  done that already. The page says so next to that value.
+- **Gauges get round ends** in the new unit (0 to 180 psi for 0 to 1200 kPa), unless the end was typed
+  in that unit.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

@@ -395,6 +395,69 @@ test('a value gets its own label, unit, decimals and gauge range', async () => {
   assert.ok(!hasText(list(), 'span', 'Label'), 'closed again');
 });
 
+// Limits and gauge ends are typed in the unit a value is shown in; what is saved stays in °C,
+// kPa and km/h, so another unit changes no alert.
+test('units: for the whole dashboard, and for one value', async () => {
+  await open(['Values (', 'Units']);
+  const value = (key) => draft().values.find((v) => v.key === key);
+  const units = () => card('Units');
+  assert.equal(units().querySelector('summary').textContent, 'Units: °C, kPa, km/h');
+  byText(list(), 'button', /^CLTclt · °C/).click();
+  press(list(), '+ Add alert');
+  enter(control(list(), 'Limit'), '110');
+
+  enter(control(units(), 'Temperature'), 'degF');
+  assert.equal(units().querySelector('summary').textContent, 'Units: °F, kPa, km/h');
+  assert.ok(hasText(list(), 'div', 'clt · °F · 0 decimals'));
+  assert.ok(hasText(list(), 'div', 'Alerts: above 230'));
+  assert.equal(control(list(), 'Limit').value, '230');
+  assert.equal(control(list(), 'Gauge to').placeholder, '260');
+  enter(control(list(), 'Limit'), '239');
+  enter(control(list(), 'Gauge to'), '250');
+  assert.equal(value('clt').alerts[0].limit, 115);
+  assert.equal(value('clt').gaugeMax, 121.111111);
+  await until(() => hasText(view, 'text', '°F'), 'the preview in °F');
+
+  // One value that differs from the rest.
+  assert.deepEqual(control(list(), 'Unit').children.map((o) => o.textContent), ['As the whole dashboard (°F)', '°C', '°F']);
+  enter(control(list(), 'Unit'), 'degC');
+  assert.equal(control(list(), 'Limit').value, '115');
+  assert.equal(control(list(), 'Gauge to').value, '121.111111');
+  enter(control(list(), 'Unit'), '');
+  assert.equal(control(list(), 'Gauge to').value, '250');
+  const body = await save();
+  assert.deepEqual(body.units, { temperature: 'degF' });
+  assert.equal(body.values.find((v) => v.key === 'clt').showIn, undefined);
+  enter(control(units(), 'Temperature'), 'degC');
+  assert.equal(draft().units, undefined);
+});
+
+test('a unit that was typed before stays a text, and the page says so', async () => {
+  const values = original.values.map((v) => (v.key === 'oil_press' ? { ...v, unit: 'psi', alerts: [{ when: 'below', limit: 100, style: 'number', color: '#FF0000' }] } : v));
+  await changeElsewhere({ values, units: { pressure: 'bar' } });
+  await open(['Values (']);
+  byText(list(), 'button', /^Oil Poil_press · psi · 0 decimals/).click();
+  assert.ok(hasText(list(), 'p', /^"psi" is only a text: the number is not converted\./));
+  assert.equal(control(list(), 'Limit').value, '100');
+  enter(control(list(), 'Unit'), 'psi');
+  assert.ok(!hasText(list(), 'p', /is only a text/));
+  assert.deepEqual(draft().values.find((v) => v.key === 'oil_press').showIn, 'psi');
+  assert.equal(control(list(), 'Limit').value, '14.5038', 'what was 100 kPa');
+});
+
+test('the bar of the main value and the speed to stand still at, in the chosen unit', async () => {
+  const pages = [{ layout: 'big1small4', assign: ['oil_press', '', '', '', ''], settings: { bigBar: true, barMin: 0, barMax: 700 }, background: { type: 'gif', file: '1' } }];
+  await changeElsewhere({ pages, activePage: 0, units: { pressure: 'bar', speed: 'mph' }, stillWhileDriving: { enabled: true, speed: 97, rpm: 2500 } });
+  await bench.open(display);
+  await until(() => hasText(view, 'span', 'Bar end (bar)'), 'the settings');
+  assert.equal(control(view, 'Bar end (bar)').value, '7');
+  enter(control(view, 'Bar end (bar)'), '8.5');
+  assert.equal(draft().pages[0].settings.barMax, 850);
+  assert.equal(control(view, 'Speed (mph)').value, '60');
+  enter(control(view, 'Speed (mph)'), '50');
+  assert.equal(draft().stillWhileDriving.speed, 80);
+});
+
 test('the list of values: order, off, remove and add', async () => {
   await open(['Values (']);
   const keys = () => draft().values.map((v) => v.key);

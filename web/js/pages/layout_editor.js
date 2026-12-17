@@ -15,6 +15,7 @@ import { clockText } from '../model/clock.js';
 import { dotColor } from '../model/shift_light.js';
 import { STYLES, hasDial } from '../model/gauge.js';
 import { unofferedLabel } from '../model/screen.js';
+import { ownNumber, shownNumber } from '../profile/units.js';
 import { gaugeSvg } from './gauge_svg.js';
 import { screenShape } from './screen_svg.js';
 import {
@@ -50,7 +51,7 @@ const UNDO_MAX = 30;
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
 // every gauge without a look of its own, on every page.
 export function createLayoutEditor({
-  screen, toast, onChange, describe, values, clockStatus, shiftLights = () => null, gauge = () => null,
+  screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => null, gauge = () => null,
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
@@ -654,9 +655,10 @@ export function createLayoutEditor({
         parts.push(switchRow('Bar', it.bar, (on) => edit(() => { it.bar = on; }), 'A bar along the bottom that fills from start to end.'));
       }
       if (it.bar && style === 'number') {
-        parts.push(h('div', { class: 'grid2' },
-          numberInput('Bar start', it.barMin, (v) => edit(() => { it.barMin = v; }), 'any'),
-          numberInput('Bar end', it.barMax, (v) => edit(() => { it.barMax = v; }), 'any')));
+        const unit = unitOf(it.key);
+        const end = (label, k) => numberInput(unit ? `${label} (${unit.text})` : label, shownNumber(unit, it[k]),
+          (v) => edit(() => { it[k] = ownNumber(unit, v); }), 'any');
+        parts.push(h('div', { class: 'grid2' }, end('Bar start', 'barMin'), end('Bar end', 'barMax')));
       }
     }
     if (custom.mode === 'free') {

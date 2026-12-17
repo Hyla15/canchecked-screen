@@ -17,6 +17,8 @@ import {
 } from '../model/background.js';
 import { ask, field, h, replace, segmented, switchRow } from '../ui.js';
 import { DEFAULT_THEME, canonical, clone, themeOf } from '../model/screen.js';
+import { shownUnit } from '../model/shown_unit.js';
+import { ownNumber, shownNumber } from '../profile/units.js';
 
 const BG_GIF_MS = 20000;  // a background GIF runs at most this long before it loops
 const STILL = { enabled: false, speed: 10, rpm: 2500 };  // "Still while driving", as the firmware
@@ -218,18 +220,20 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
       h('div', { 'data-keep': 'bg-still' }, switchRow('Still while driving', still.enabled, (on) => setStill({ enabled: on }),
         'For every page: above this speed the background stops moving (above this RPM when there is no speed).'))];
     if (still.enabled) {
-      const num = (label, value, max, k) => {
+      const num = (label, value, max, k, unit = null) => {
+        const shown = String(Math.round(shownNumber(unit, value)));
         const input = h('input', {
-          type: 'number', inputMode: 'numeric', min: 0, max, step: 1, value: String(value),
+          type: 'number', inputMode: 'numeric', min: 0, max, step: 1, value: shown,
           onchange: () => {
-            const v = Math.round(Number(input.value));
+            const v = Math.round(ownNumber(unit, Number(input.value)));
             if (Number.isFinite(v)) setStill({ [k]: Math.max(0, Math.min(max, v)) });
-            else input.value = String(value);
+            else input.value = shown;
           },
         });
         return field(label, input);
       };
-      parts.push(h('div', { class: 'grid2' }, num('Speed (km/h)', still.speed, 300, 'speed'), num('RPM', still.rpm, 20000, 'rpm')));
+      const unit = shownUnit('speed', d);
+      parts.push(h('div', { class: 'grid2' }, num(`Speed (${unit ? unit.text : 'km/h'})`, still.speed, 300, 'speed', unit), num('RPM', still.rpm, 20000, 'rpm')));
     }
     return parts;
   }

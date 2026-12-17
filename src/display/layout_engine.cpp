@@ -66,24 +66,21 @@ bool LayoutEngine::begin(DisplayDriver& display) {
 void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, dash::WidgetKind kind, bool bar,
                            float barMin, float barMax, dash::WidgetStyle drawAs, const dash::GaugeLook* look) {
     const dash::ScreenConfig& screen = rt_->screen;
-    const dash::ValueDisplay d = dash::displayFor(a, screen, rt_->profile.catalog);
     auto item = std::make_unique<Item>();
+    item->display = dash::displayFor(a, screen, rt_->profile.catalog);
+    const dash::ValueDisplay& d = item->display;  // the widget keeps its texts
     item->slot = size_t(a.slot);
     item->screenValue = a.screenValue;
-    item->label = d.label;
-    item->unit = d.unit;
-    item->sample = d.sample;
     const ValueWidget::Style style = styleFor(kind, r, screen.theme);
     item->baseValue = style.valueColor;
-    item->widget.setup(display_, r, item->label.c_str(), item->unit.c_str(), d.decimals,
-                       item->sample.c_str(), style);
+    item->widget.setup(display_, r, d.label.c_str(), d.unit.c_str(), d.decimals, d.sample.c_str(), style);
     const bool big = kind == dash::WidgetKind::BigValue;
     item->smoother.setInterval(big ? 0 : dash::refreshIntervalMs(screen.refresh));
-    item->widget.setBar(bar, barMin, barMax);
+    item->widget.setBar(bar, d.number(barMin), d.number(barMax));
     if (dash::hasDial(drawAs)) {
         std::vector<dash::GaugeZone> zones;
         if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
-            zones = dash::gaugeZones(screen.values[size_t(a.screenValue)].alerts, d.scale);
+            zones = dash::gaugeZones(screen.values[size_t(a.screenValue)].alerts, d.scale, d.shown);
         }
         // Its own look, or the default look of display.json.
         const dash::GaugeLook& l = look != nullptr ? *look : screen.gaugeLook;
@@ -293,7 +290,7 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
         item->widget.setColors(dash::valueColors(a, dash::toRgb888(item->baseValue), behind, item->widget.onFace()),
                                seeThrough_);
         item->widget.setAlertText(a.active ? a.text : nullptr);
-        const dash::ValueReading raw = app::values.read(item->slot, nowMs, app::kStaleAfterMs);
+        const dash::ValueReading raw = item->display.reading(app::values.read(item->slot, nowMs, app::kStaleAfterMs));
         item->smoother.feed(raw, nowMs);
         // A gauge's needle follows the raw reading.
         item->widget.update(item->smoother.shown(), item->widget.gauge() ? &raw : nullptr);
@@ -356,7 +353,7 @@ void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) 
     c.fill = dash::toRgb565(colors.fill);
     c.color = dash::toRgb565(colors.number);
     if (a.bit < 0) {
-        stripSmoother_.feed(app::values.read(size_t(stripSlot_), nowMs, app::kStaleAfterMs), nowMs);
+        stripSmoother_.feed(stripDisplay_.reading(app::values.read(size_t(stripSlot_), nowMs, app::kStaleAfterMs)), nowMs);
         c.value = dash::valueText(stripSmoother_.shown(), stripDisplay_.decimals);
         c.unit = stripDisplay_.unit;
         c.sample = stripDisplay_.sample;

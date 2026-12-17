@@ -176,14 +176,14 @@ std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const Screen
 
 namespace {
 
-std::string makeSample(const CatalogEntry& e, uint8_t decimals) {
+std::string makeSample(const CatalogEntry& e, uint8_t decimals, const Conversion& shown) {
     int digits = 4;
     bool negative = false;
     if (e.hasRange) {
-        const float big = std::fmax(std::fabs(e.rangeMin), std::fabs(e.rangeMax));
+        const double big = std::fmax(std::fabs(shown.apply(e.rangeMin)), std::fabs(shown.apply(e.rangeMax)));
         digits = 1;
-        for (float limit = 10.0f; big >= limit && digits < 4; limit *= 10.0f) ++digits;
-        negative = e.rangeMin < 0;
+        for (double limit = 10; big >= limit && digits < 4; limit *= 10) ++digits;
+        negative = shown.apply(e.rangeMin) < 0;
     }
     std::string s = negative ? "-" : "";
     s.append(size_t(digits), '8');
@@ -192,6 +192,13 @@ std::string makeSample(const CatalogEntry& e, uint8_t decimals) {
         s.append(decimals, '8');
     }
     return s;
+}
+
+// The unit a person chose for a channel; nullptr: none.
+const ShownUnitInfo* chosenUnit(const CatalogEntry& e, const ScreenConfig& screen, const ScreenValue* v) {
+    if (e.source.kind != ValueSource::Kind::Channel || (v != nullptr && !v->unit.empty())) return nullptr;
+    const ShownUnit forAll = screen.units.of(channelInfo(e.source.channel).quantity);
+    return shownUnitInfo(v != nullptr && v->showIn != ShownUnit::Own ? v->showIn : forAll);
 }
 
 }  // namespace
@@ -204,15 +211,21 @@ ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
     d.label = e.label;
     d.unit = e.unit;
     d.decimals = e.decimals;
-    const ScreenValue* v = nullptr;
-    if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
-        v = &screen.values[size_t(a.screenValue)];
+    const bool listed = a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size();
+    const ScreenValue* v = listed ? &screen.values[size_t(a.screenValue)] : nullptr;
+    const ShownUnitInfo* chosen = chosenUnit(e, screen, v);
+    if (chosen != nullptr) {
+        d.unit = chosen->text;
+        d.decimals = shownDecimals(e.source.channel, *chosen);
+        d.shown = chosen->shown;
+    }
+    if (v != nullptr) {
         if (!v->label.empty()) d.label = v->label;
         if (!v->unit.empty()) d.unit = v->unit;
         if (v->decimals >= 0) d.decimals = uint8_t(v->decimals);
     }
-    d.sample = makeSample(e, d.decimals);
-    d.scale = gaugeScaleFor(e, v);
+    d.sample = makeSample(e, d.decimals, d.shown);
+    d.scale = gaugeScaleFor(e, v, chosen);
     return d;
 }
 
