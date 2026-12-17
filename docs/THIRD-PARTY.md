@@ -20,7 +20,7 @@ wpa_supplicant (BSD), cJSON (MIT) and the HTTP parser (MIT): see its own list,
 [Copyrights and Licenses](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/COPYRIGHT.html).
 
 The Arduino core is LGPL: whoever gets the firmware may put a changed version of that core in it. Everything
-needed for that is in this repository: the source, and how to build it ([README](README.md#build)).
+needed for that is in this repository: the source, and how to build it ([README](../README.md#build)).
 
 ## Fonts
 

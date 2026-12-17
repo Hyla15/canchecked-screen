@@ -789,7 +789,7 @@ the repository itself has no licence file, and without one nobody may use it.
     whether it may be shared. Ask the user. Without permission: write an own one from the
     documentation, as was done for the EMU and Haltech.
   - The EMU and Haltech files were written for this project from public descriptions: fine.
-- **Done 2026-12-17.** **Parts of others in the firmware:** a file `THIRD-PARTY.md` with their names and licences:
+- **Done 2026-12-17.** **Parts of others in the firmware:** a file `THIRD-PARTY.md` (in `docs/`) with their names and licences:
   LovyanGFX, ArduinoJson, the Arduino core for the ESP32 and ESP-IDF, and the fonts that are used.
   Look each one up in the version that is built in; do not write them from memory.
 - **Done 2026-12-17.** **In the README, next to the licence:** this is an extra display, not a replacement for the car's
@@ -836,20 +836,32 @@ the repository itself has no licence file, and without one nobody may use it.
 
 Each package can be done on its own, except where noted. All of them go on one branch.
 
-**Where it stands (2026-12-16):** steps 0 to 4 are built, pushed on the branch `improvement-plan`,
-and on the board. The user tried the alerts of step 4 there, and what they asked after that is in it
-(AL1). The next one is step 5. For whoever goes on, also on another computer:
+**Where it stands (2026-12-17):** steps 0 to 11 are built, pushed on the branch `improvement-plan`
+and on the board, and so are SC3 and ST2. Of step 13 everything is done that needs no choice. There is
+no pull request yet. What is left, all of it for the user or with the user:
 
-- **Step 5 may start as soon as the user says so**, also in another chat and in a few words ("do step
-  5"): nothing has to be settled first. The user may be away from the board then. Step 5 needs no
-  board: it is built and tested with the page tests and the mock server. The page is part of the
-  firmware, so it is on the board only after flashing: ask for that at the end, and do not flash
-  while the user is away. Then stop, and ask before step 6.
-- Check out `improvement-plan`; do not make a new branch. There is no pull request yet.
-- The board is on the home network, with the hotspot on its list too. It asks for the page's password
-  there, which only the user knows.
-- What the user decided while trying steps 1 and 2 is in [roadmap.md](roadmap.md): no strip over the
-  values, the keyboard, and what can be changed from another network.
+- **Step 12, the last check on the hotspot:** needs the hotspot and the page's password.
+- **LIC1:** which name goes in the licence, and where `ME1_4.dbc` comes from and whether it may be
+  shared (without permission: write an own one from the documentation). Then `LICENSE`, the line in
+  `package.json` and the sentence in the README go in together. Also a choice: keep FreeSans and
+  FreeSerif on the Sport and Vintage gauges, or use DejaVu there too (see LIC1).
+- **Only with a phone, the page's password or the car:** scan the Wi-Fi QR code with an iPhone and an
+  Android phone; SEC9 with real power cycles; type passwords and then search the crash report for
+  them (NEW4); what is behind the page's login on the home network ("Go back to …", the crash card on
+  the Update tab, replacing a picture while it is being read); the release workflow, which only runs
+  for a tag. And then the test in the car.
+- **After that, only when the user asks:** a pull request to `main`, a tag, and the knob (NEW2).
+
+The board at the end of 2026-12-17: the firmware of `1ce9254` (the commits after it change no
+firmware), the user's own settings and profiles, page 2. Twenty-five minutes with the simulator's
+`alerts` and a page change every 20 s: no crash, no CAN error, the least free memory the same at
+the end as at the start, the longest update 205 ms at a page change with a GIF. The dashboard has
+had its own Wi-Fi password since step 8: the screen shows it with a QR code only while the engine
+does not run, so stop the simulator (`stop` on its console) or type `wifi` on the dashboard's
+serial console. The simulator (COM5) sends `alerts`.
+
+For whoever goes on, also on another computer: check out `improvement-plan` and make no new branch;
+the rules below still hold (no pull request, merge, force-push or tag without asking).
 
 **When the user says "carry out the plan"**, without more:
 
@@ -931,7 +943,7 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
       works there too.
 
 13. **Licence:** LIC1. The last step. **Partly done 2026-12-17:** the file from the forum is gone and
-    `THIRD-PARTY.md` is there; the licence itself waits for the user (see the item).
+    [THIRD-PARTY.md](THIRD-PARTY.md) is there; the licence itself waits for the user (see the item).
 
 The plan is done after step 13. Then the user tests it in the car. **Only after that, and only when
 the user asks:** the knob (NEW2). Do not start on it, and do not add code for it in advance.

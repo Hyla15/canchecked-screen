@@ -231,4 +231,4 @@ docs/           the original assignment (spec), roadmap, hardware notes, file fo
 This is an extra display. It does not replace the car's own instruments and warning lights, and it
 comes without any warranty.
 
-The parts that others made, and their licences: [THIRD-PARTY.md](THIRD-PARTY.md).
+The parts that others made, and their licences: [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
