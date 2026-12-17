@@ -23,23 +23,67 @@ bool readFile(const char* path, std::string& out) {
 
 psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& size, std::string& why) {
     size = 0;
-    File f = LittleFS.open(path, "r");
-    if (!f || f.isDirectory()) {
+    PieceReader reader;
+    if (!reader.begin(path, maxBytes, why) || !reader.next(reader.size(), why)) return {};
+    size = reader.size();
+    return reader.take();
+}
+
+void PieceReader::stop() {
+    data_.reset();
+    file_ = File();
+}
+
+bool PieceReader::open() {
+    file_ = LittleFS.open(path_.c_str(), "r");
+    pieces_ = 0;
+    letGo_ = false;
+    return file_ && !file_.isDirectory();
+}
+
+bool PieceReader::begin(const std::string& path, size_t maxBytes, std::string& why) {
+    stop();
+    path_ = path;
+    got_ = 0;
+    if (!open()) {
         why = "has not been uploaded";
-        return {};
+        return false;
     }
-    const size_t len = f.size();
-    if (len == 0 || len > maxBytes) {
-        why = "has a bad size (" + std::to_string(len) + " bytes)";
-        return {};
+    size_ = file_.size();
+    if (size_ == 0 || size_ > maxBytes) {
+        why = "has a bad size (" + std::to_string(size_) + " bytes)";
+        stop();
+        return false;
     }
-    psram::Ptr<uint8_t> data = psram::alloc<uint8_t>(len);
-    if (!data || f.read(data.get(), len) != len) {
+    data_ = psram::alloc<uint8_t>(size_);
+    if (!data_) {
         why = "could not be read";
-        return {};
+        stop();
     }
-    size = len;
-    return data;
+    return active();
+}
+
+bool PieceReader::next(size_t bytes, std::string& why) {
+    // Opening it takes as long as a piece (16 ms, and 7 ms to go on where it was), so not every time.
+    constexpr uint8_t kPiecesOpen = 12;
+    if (!active()) return false;
+    if (letGo_) {  // a save that waits for the file gets its turn
+        letGo_ = false;
+        return true;
+    }
+    const size_t n = bytes < size_ - got_ ? bytes : size_ - got_;
+    const bool there = file_ || (open() && file_.size() == size_ && file_.seek(got_));
+    if (!there || file_.read(data_.get() + got_, n) != n) {
+        why = "could not be read";
+        stop();
+        return false;
+    }
+    got_ += n;
+    if (done() || ++pieces_ >= kPiecesOpen) {
+        file_ = File();
+        letGo_ = true;
+    }
+    return true;
 }
 
 namespace {

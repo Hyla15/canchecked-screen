@@ -12,6 +12,7 @@
 #include "dashcore/compositor.h"
 #include "dashcore/critters.h"
 #include "display_driver.h"
+#include "storage/fs_util.h"
 
 namespace backdrop {
 
@@ -57,6 +58,10 @@ public:
     // Bytes of PSRAM it holds now.
     size_t memoryBytes() const;
 
+    // Reads on in a large file that build() began with: until it is there the page shows its colour,
+    // and the numbers go on. Called every update. True when it is complete: build() again then.
+    bool loadMore();
+
     void paint(const dash::PixelBlock& dst) const override;
 
     // Advances the animation when it is due: `mood` the car's (nullptr: none), `still`: hold
@@ -74,6 +79,7 @@ private:
 
     bool gifFrames() const { return picture_.px != nullptr && anim_.frameCount > 1; }
     bool loadFile(uint8_t id, uint32_t files);
+    bool takeFile();
     bool placePicture(int16_t dx, int16_t dy);
     void dropPicture();
     bool drawFrame(std::vector<Rect>* changed);
@@ -98,6 +104,7 @@ private:
     // The picture or GIF: the file as it is stored, parsed (its palette in the colours that the
     // panel gets), and the frame that is shown.
     psram::Ptr<uint8_t> file_;
+    storage::PieceReader reader_;      // the file, while it is being read
     size_t fileBytes_ = 0;
     uint8_t fileId_ = 0;
     uint32_t fileVersion_ = 0;

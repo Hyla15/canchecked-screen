@@ -249,7 +249,7 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
 }
 
 void LayoutEngine::update(uint32_t nowMs) {
-    if (needsRebuild(nowMs)) rebuild();
+    if (needsRebuild(nowMs) || backdrop_.loadMore()) rebuild();
     if (!rt_) return;  // nothing loaded yet
 
     // Alerts react to the raw readings, not to the averaged ones.

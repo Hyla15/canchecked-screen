@@ -228,7 +228,7 @@ Chosen 2026-12-16: switch the power off and on five times, then leave it on.
 
 | ID | Wrong | Where | Fix |
 |---|---|---|---|
-| SEC4 | The release job has write access to the repository while it runs tests and tools from others, and installs the newest PlatformIO, whatever that is. | `.github/workflows/release.yml:14,24,49` | `persist-credentials: false` on the checkout; pin the PlatformIO version, also in `ci.yml`. |
+| SEC4 | **Done 2026-12-17** with step 10, with `firmware.elf` added to a release for NEW4. CI runs with the fixed version; the release job runs for the first time with the next tag. The release job has write access to the repository while it runs tests and tools from others, and installs the newest PlatformIO, whatever that is. | `.github/workflows/release.yml:14,24,49` | `persist-credentials: false` on the checkout; pin the PlatformIO version, also in `ci.yml`. |
 | SEC5 | **Done 2026-12-17** with step 7. A DBC comment made for it freezes the browser tab (*ran*: 2000 spaces take 1.8 s, and it grows with the cube). | `web/js/dbc/parser.js:443` | Match `(.*)$` and use `trim()`. Test with a long line. |
 | SEC6 | **Done 2026-12-17** with step 7. A damaged `.profile.json` imports without a message; Advanced then stays on "Loading the profile…" (*ran*). | `web/js/profile/mapping.js:38` | Drop channel entries without `msg` or `signal` in `normalizeMapping`. |
 | SEC7 | Nothing stops another site from showing the page inside its own. | `handleStatic` in `src/web` | One header: `Content-Security-Policy: frame-ancestors 'none'`. |
@@ -427,6 +427,10 @@ Decided 2026-12-16: the dashboard is meant for use in other countries too, so th
   measurements of pull request 12 in `docs/roadmap.md` do not say how long switching takes.
   **Measured 2026-12-16:** 1.0 s to a page with a GIF (1962 KB in PSRAM), 0.1 s to one with only an
   animal. So it has to load in pieces.
+  **Done 2026-12-17**, on the board, to the same page: the page is there after 0.15 to 0.19 s with its
+  colour, the numbers go on (30 updates a second), and the GIF follows after 2.7 s. Any change of
+  page takes 0.1 to 0.19 s. A file up to 192 KB is still read at once. Not tried: replacing the picture
+  while it is being read, as that needs the page's password.
 
 ## Firmware, storage and Wi-Fi
 
@@ -694,6 +698,15 @@ Small; goes well with FW1.
 <a id="new4"></a>
 ### NEW4 – Crash report as plain text (P2)
 
+**Done 2026-12-17.** On the board, with a test build that crashes in nine ways (a wrong address read
+and written, `assert`, `ESP_ERROR_CHECK`, a division by zero, an exception of C++, interrupts off, a
+jump to nowhere, an endless recursion) and `test hang display`: the report names the right task and
+reason, and the place is the right line. Also for a firmware in the other slot, as after an update
+that failed: its own version, not that of the one that runs. After each start the partition is blank
+but for ESP-IDF's empty header. The endless recursion leaves no copy of the memory behind: the report
+then says "unknown". Everything in those reports was read through; there is nothing private in them.
+The card on the Update tab: page tests, and looked at in a browser with the mock server (`--safe`).
+
 Asked for 2026-12-16: a report you can download from the dashboard, read without other files, and
 that cannot hold a password. Less detail is accepted for that.
 
@@ -886,7 +899,8 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
 8. **Wi-Fi password per dashboard:** the complete SEC2, with the QR code, and SEC9. **Built
    2026-12-17**, results with each item; FW2 went along.
 9. **Screen:** SC1, SC2. **Built 2026-12-17**, results with each item. On the board.
-10. **Before the long test in the car:** NEW4, SEC4, and fix SC4 (measured: 1.0 s).
+10. **Before the long test in the car:** NEW4, SEC4, and fix SC4 (measured: 1.0 s). **Built
+    2026-12-17**, results with each item. On the board.
 11. **Peak values:** NEW5. Clearing them goes with the middle button on the Live tab; the knob can do
     the same later.
 12. **Last check on the hotspot**, with the final firmware. Ask the user to turn on the hotspot and

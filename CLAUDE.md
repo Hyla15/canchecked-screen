@@ -81,6 +81,8 @@ This file adds what is easy to get wrong.
 - Small sprites (clock, status line) stay in internal RAM; large ones and the background in
   PSRAM. A sprite moved to PSRAM draws slower. Reading PSRAM (about 35 MB/s) is what takes
   longest: do not read or copy what did not change, or what is see-through (`SparseBlock`).
+- Reading a file takes 0.65 ms per KB, opening it 16 ms. The display task reads a large background
+  a piece per update (`storage::PieceReader`), never at once.
 - A full screen takes 18 ms to send at least; every strip costs 0.1 ms on top.
 - Judge a speed change only by an A/B measurement on the board: build the old commit in a
   temporary worktree, flash it, run the same measurement, flash the new one, run it again.
