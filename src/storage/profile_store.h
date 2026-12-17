@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "dashcore/profile.h"
+#include "dashcore/profile_index.h"
 #include "dashcore/value_catalog.h"
 
 // Profiles on LittleFS:
@@ -22,17 +23,11 @@
 // is finished at the next start; staged files without a journal are thrown away then.
 namespace profiles {
 
-struct IndexEntry {
-    std::string id;
-    std::string name;
-};
+using IndexEntry = dash::ProfileIndexEntry;
+using Index = dash::ProfileIndex;
 
-struct Index {
-    std::string active;
-    std::vector<IndexEntry> profiles;
-};
-
-// Writes the seed profiles if there is no index yet, migrates older formats and finishes or
+// Writes the seed profiles if there are none yet, makes an index that is gone or damaged again from
+// the profiles that are there, migrates older formats and finishes or
 // cleans up interrupted uploads. A seed the dashboard has never had is added to the list
 // once (/profiles/builtins.json records them, see dash::planSeeds); a profile with its id is
 // never overwritten, and the active profile stays. Returns false only when the file system

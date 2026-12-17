@@ -71,6 +71,11 @@ Profile ids use `a-z`, `0-9`, `_` and `-`, with at most 32 characters. The page 
 them from the name (`EMU Black` → `emu_black`, then `emu_black_2`, ...). The name in the
 index is a copy of the one in `profile.json`, for the list.
 
+When the file is missing or damaged at a start (no JSON, or a list without a single profile), the
+firmware makes it again from the folders in `/profiles`: every folder with at least one file of a
+profile counts, so nothing is cleared away as unknown. The active profile is the one the damaged text
+still names, if it is there; otherwise the default one. A list of newer firmware is left alone.
+
 ## Layer 1: source.dbc
 
 This is the original file, stored unchanged. Every other layer can be derived from it

@@ -604,7 +604,7 @@ Report for each step: done on the board or not, and what was seen.
 | ID | Wrong | Fix |
 |---|---|---|
 | WF1 (*measure*) | With a home network that is out of range, as in a car, the dashboard tries again every 2 minutes. Each try scans other channels and may interrupt the phone. | NET1 solves this: no tries while a phone is connected. |
-| ST2 | An unreadable `/profiles/index.json` makes the Profiles tab unusable, with no repair from the page. | Build the index again from the folders in `/profiles`. Unlikely; NEW1 covers most of it. |
+| ST2 | **Done 2026-12-17**, also for a list that is missing or has no profiles in it: with those every profile would have been cleared away as unknown at one of the next starts. Tried on the board: cut off, empty and gone. An unreadable `/profiles/index.json` makes the Profiles tab unusable, with no repair from the page. | Build the index again from the folders in `/profiles`. Unlikely; NEW1 covers most of it. |
 | FW2 | **Done 2026-12-17** with step 8. `buzzerPin` is stored and printed, and nothing uses it. The decision was: no buzzer. | Delete it (`src/config/device_config.*`). That frees GPIO16. |
 
 ## Web page
