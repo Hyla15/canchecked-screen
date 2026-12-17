@@ -851,7 +851,7 @@ licence. There is no pull request yet. What is left, all of it for the user or w
   for a tag. And then the test in the car.
 - **After that, only when the user asks:** a pull request to `main`, a tag, and the knob (NEW2).
 
-The board at the end of 2026-12-17: the firmware of `1ce9254` (the commits after it change no
+The board at the end of 2026-12-17: the firmware of `9f94a72` (the commits after it change no
 firmware), the user's own settings and profiles, page 2. Twenty-five minutes with the simulator's
 `alerts` and a page change every 20 s: no crash, no CAN error, the least free memory the same at
 the end as at the start, the longest update 205 ms at a page change with a GIF. The dashboard has
