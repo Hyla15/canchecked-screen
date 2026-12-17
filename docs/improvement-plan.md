@@ -353,6 +353,10 @@ own layout, and tells "off in the value list" from "not in the value list".
 <a id="sc1"></a>
 ### SC1 – A long number is cut off (P2)
 
+**Done 2026-12-17.** On the board, with 12500 and 13100 rpm from the simulator, as numbers and in
+gauges: every digit is there, and nothing is left of the longer number when it gets shorter. A
+number of more than 15 characters is written shorter (`1.23e+09`).
+
 - **Wrong:** the font size is chosen for a sample of the expected width. A value that turns out
   wider (a counter, or the wrong unit) loses its edges, so 12500 can read as 2500.
 - **Where:** `makeSample` in `layout.cpp:170`; `placeDigits` and `useValueFont` in
@@ -367,6 +371,14 @@ own layout, and tells "off in the value list" from "not in the value list".
 
 <a id="sc2"></a>
 ### SC2 – Choose the units, with real conversion (P2)
+
+**Done 2026-12-17.** The card "Units" on the Display tab, and a list per value. The same examples are
+tested in C++ and JavaScript (`test/fixtures/shown_units.json`). In a browser with the mock server:
+the fields, the preview and the Live tab change along, and 230 °F is saved as 110 °C. On the board,
+with the simulator: numbers, bars and gauges in °F, bar, psi and mph; an alert at 230 °F is off at
+109 °C and on at 111 °C; the strip on another page says "Oil P 29 psi"; no number is cut off. Also
+converted, not named below: the bar of the main value and the speed of "still while driving". Seen
+on the way, and not changed: the label under the smallest gauges is hard to read.
 
 Decided 2026-12-16: the dashboard is meant for use in other countries too, so the units can be set.
 
@@ -873,7 +885,7 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
    bytes; the rest is named in the notes. A damaged profile file says how much of it was left out.
 8. **Wi-Fi password per dashboard:** the complete SEC2, with the QR code, and SEC9. **Built
    2026-12-17**, results with each item; FW2 went along.
-9. **Screen:** SC1, SC2.
+9. **Screen:** SC1, SC2. **Built 2026-12-17**, results with each item. On the board.
 10. **Before the long test in the car:** NEW4, SEC4, and fix SC4 (measured: 1.0 s).
 11. **Peak values:** NEW5. Clearing them goes with the middle button on the Live tab; the knob can do
     the same later.
