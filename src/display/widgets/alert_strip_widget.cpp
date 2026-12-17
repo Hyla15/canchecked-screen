@@ -16,7 +16,7 @@ AlertStripWidget::Widths AlertStripWidget::measure(const Content& c, const std::
     w.text = int16_t(sprite_.textWidth(c.text.c_str()));
     w.value = int16_t(sprite_.textWidth(value.c_str()));
     w.gap = value.empty() ? 0 : int16_t(h * 0.35f);
-    w.unit = drawUnit(c.unit.c_str(), 0, 0, 0, /*measureOnly=*/true);
+    w.unit = drawUnit(sprite_, c.unit.c_str(), 0, 0, 0, /*measureOnly=*/true);
     w.unitGap = w.unit > 0 ? int16_t(h * 0.15f) : 0;
     return w;
 }
@@ -50,7 +50,7 @@ void AlertStripWidget::show(const Content& c) {
     s.drawString(c.text.c_str(), x, baseline);
     x = int16_t(x + w.text + w.gap);
     s.drawString(c.value.c_str(), x, baseline);
-    drawUnit(c.unit.c_str(), int16_t(x + w.value + w.unitGap), baseline, c.color, /*measureOnly=*/false);
+    drawUnit(sprite_, c.unit.c_str(), int16_t(x + w.value + w.unitGap), baseline, c.color, /*measureOnly=*/false);
     drawn(Rect{0, 0, area_.w, area_.h});
 }
 

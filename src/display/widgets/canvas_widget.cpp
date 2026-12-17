@@ -27,9 +27,8 @@ bool CanvasWidget::addTo(dash::Compositor& screen) {
     return true;
 }
 
-int16_t CanvasWidget::drawUnit(const char* unit, int16_t x, int16_t baseline, uint16_t color, bool measureOnly) {
+int16_t CanvasWidget::drawUnit(lgfx::LGFX_Sprite& s, const char* unit, int16_t x, int16_t baseline, uint16_t color, bool measureOnly) {
     if (unit[0] == '\0') return 0;
-    lgfx::LGFX_Sprite& s = sprite_;
     const char* rest = unit;
     int16_t width = 0;
     const int16_t fh = int16_t(s.fontHeight());

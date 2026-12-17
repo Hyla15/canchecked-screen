@@ -114,7 +114,7 @@ void ValueWidget::computeGaugeScale() {
     s.setTextSize(labelScale_);
     float labelW = float(s.textWidth(label_));
     if (gaugeStyle_ == dash::WidgetStyle::Gauge && unit_[0]) {
-        labelW += labelFontH * labelScale_ * 0.25f + float(drawOwnUnit(0, 0, 0, /*measureOnly=*/true));
+        labelW += labelFontH * labelScale_ * 0.25f + float(unitWidth());
     }
     const float room = float(geo_.label.w) * 0.96f;
     if (labelW > room) labelScale_ *= room / labelW;
@@ -122,7 +122,7 @@ void ValueWidget::computeGaugeScale() {
 
     // The digits (style Both): as large as the opening allows for the widest text.
     if (gaugeStyle_ == dash::WidgetStyle::Both) {
-        const float unitW = float(drawOwnUnit(0, 0, 0, /*measureOnly=*/true));
+        const float unitW = float(unitWidth());
         s.setFont(style_.valueFont);
         s.setTextSize(1.0f);
         const float fontH = float(s.fontHeight());
@@ -240,7 +240,7 @@ void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s) {
     s.setFont(style_.labelFont);
     s.setTextSize(labelScale_);
     const int16_t gap = withUnit ? int16_t(s.fontHeight() * 0.25f) : 0;
-    const int16_t unitW = withUnit ? drawOwnUnit(0, 0, 0, /*measureOnly=*/true) : 0;
+    const int16_t unitW = withUnit ? unitWidth() : 0;
     s.setFont(style_.labelFont);
     float scale = labelScale_;
     s.setTextSize(scale);
@@ -256,7 +256,7 @@ void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s) {
     s.setTextColor(alertText ? style_.valueColor : lookColor(LookRole::Label));
     s.setTextDatum(lgfx::textdatum_t::baseline_left);
     s.drawString(label, x0, baseline);
-    if (withUnit) drawOwnUnit(int16_t(x0 + tw + gap), baseline, lookColor(LookRole::Unit), /*measureOnly=*/false);
+    if (withUnit) drawOwnUnit(s, int16_t(x0 + tw + gap), baseline, lookColor(LookRole::Unit));
 }
 
 // One shape of dashcore's (widget coordinates).

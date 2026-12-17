@@ -136,7 +136,7 @@ void ValueWidget::computeFontScale() {
     const float sampleW = float(s.textWidth(sample_));
     s.setTextSize(labelScale_);
     s.setFont(style_.labelFont);
-    const float unitW = float(drawOwnUnit(0, 0, 0, /*measureOnly=*/true));
+    const float unitW = float(unitWidth());
     const float avail = float(area_.w) * 0.96f - unitW;
 
     float byHeight = fontH > 0 ? float(valueH) * 0.85f / fontH : 1.0f;
@@ -146,11 +146,17 @@ void ValueWidget::computeFontScale() {
 }
 
 // drawUnit() for its own unit, in the label font.
-int16_t ValueWidget::drawOwnUnit(int16_t x, int16_t baseline, uint16_t color, bool measureOnly) {
-    if (unit_[0] == '\0') return 0;
+int16_t ValueWidget::drawOwnUnit(lgfx::LGFX_Sprite& s, int16_t x, int16_t baseline, uint16_t color) {
+    s.setFont(style_.labelFont);
+    s.setTextSize(labelScale_);
+    return drawUnit(s, unit_, x, baseline, color, /*measureOnly=*/false);
+}
+
+// How wide that is. Leaves the sprite in the label font.
+int16_t ValueWidget::unitWidth() {
     sprite_.setFont(style_.labelFont);
     sprite_.setTextSize(labelScale_);
-    return drawUnit(unit_, x, baseline, color, measureOnly);
+    return drawUnit(sprite_, unit_, 0, 0, 0, /*measureOnly=*/true);
 }
 
 void ValueWidget::useValueFont() {
@@ -161,7 +167,7 @@ void ValueWidget::useValueFont() {
 // The size at which `text` with the unit fits in `room` pixels: valueScale_, or smaller for a
 // number wider than the sample. Cut off it would read as another number: 12500 as 2500.
 float ValueWidget::scaleFor(const char* text, int16_t room) {
-    const float forNumber = float(room - drawOwnUnit(0, 0, 0, /*measureOnly=*/true));
+    const float forNumber = float(room - unitWidth());
     digitsScale_ = valueScale_;
     useValueFont();
     const float w = float(sprite_.textWidth(text) + unitGap());
@@ -172,7 +178,7 @@ float ValueWidget::scaleFor(const char* text, int16_t room) {
 // Sets the size of the number (useValueFont()).
 Rect ValueWidget::placeDigits(const Rect& box) {
     digitsScale_ = scaleFor(shown_, box.w);
-    const int16_t unitW = drawOwnUnit(0, 0, 0, /*measureOnly=*/true);
+    const int16_t unitW = unitWidth();
     useValueFont();
     const int16_t w = int16_t(sprite_.textWidth(shown_) + unitGap() + unitW);
     return Rect{int16_t(box.x + (box.w - w) / 2), box.y, w, box.h};
@@ -190,7 +196,7 @@ void ValueWidget::drawDigits(const Rect& place, uint16_t valueColor, uint16_t un
     s.setTextColor(valueColor);
     s.setTextDatum(lgfx::textdatum_t::baseline_left);
     s.drawString(shown_, place.x, baseline);
-    drawOwnUnit(unitX, baseline, unitColor, /*measureOnly=*/false);
+    drawOwnUnit(s, unitX, baseline, unitColor);
 }
 
 // The part of the number to draw again now that it goes to `place`: all of it, or, when it
