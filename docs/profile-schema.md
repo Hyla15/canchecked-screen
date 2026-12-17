@@ -848,10 +848,8 @@ exactly. That covers DBC factors and offsets. Values in the value table are `flo
   out of date.
 - **`test/fixtures/ECUMaster_EMU_Black_CAN_stream.dbc`:** written for this project from the
   table in ECUMaster's EMU Black User Manual (document version 1.4, chapter "CAN Stream"):
-  the seed profile, the simulator and the mock server use it.
-  `test/fixtures/emu_black.dbc` comes from a user forum (no license given) and stays for the
-  mapping tests; it has frame 0x607 wrong (bytes 2 to 4 swapped, lambda target scaled by
-  1/128 instead of 1/100), which `test/js/emu_dbc.test.mjs` shows.
+  the seed profile, the simulator and the mock server use it. `test/js/emu_dbc.test.mjs` checks
+  every signal with frames filled in by hand.
 - **`test/fixtures/Haltech_Broadcast_V2.dbc`:** written from Haltech's published protocol
   description; not checked against an ECU.
 - **`test/fixtures/decode_vectors.json`:** shared test vectors with expected values worked

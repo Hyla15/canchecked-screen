@@ -215,9 +215,8 @@ in the list by themselves, the project writes its own EMU DBC, and all four safe
 Decided without the user, the most careful choice each time:
 
 - The EMU profile starts its bitrate detection at 1 Mbit/s, ECUMaster's default, not 500k.
-- The EMU DBC follows ECUMaster's manual where the forum file differs (frame 0x607). The
-  forum file stays as a test fixture only; whether it leaves the repository (it has no
-  license) is the user's choice.
+- The EMU DBC follows ECUMaster's manual where a file from a forum differs (frame 0x607). That
+  file had no licence; it was a test fixture until 2026-12-17 and has left the repository.
 - Only crashes and watchdogs count for safe mode, not a brownout (starting the engine), and
   the count starts again after five minutes without one: one minute would miss a setting that
   crashes the board a little later.

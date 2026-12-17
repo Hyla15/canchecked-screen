@@ -155,7 +155,7 @@ const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(root, ECU
 const carMap = autoMap(car).channels;  // which signal of the car carries which channel
 const carChannelOf = new Map(Object.entries(carMap).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
 
-const MOCK_FILES = new Set([...Object.values(ECUS).map((p) => p.split('/').pop()), 'emu_black.dbc']);
+const MOCK_FILES = new Set(Object.values(ECUS).map((p) => p.split('/').pop()));
 
 // Positions on the 466 x 466 round screen (approximate; the dashboard computes the real ones).
 const LAYOUTS = [

@@ -17,7 +17,7 @@ function load(file) {
   return toSignalsLayer(dbc);
 }
 const me14 = load('ME1_4.dbc');
-const emu = load('emu_black.dbc');
+const emu = load('ECUMaster_EMU_Black_CAN_stream.dbc');
 const haltech = load('Haltech_Broadcast_V2.dbc');
 
 const table = (result) => Object.fromEntries(Object.entries(result.channels).map(([ch, r]) => [ch, `${r.msg}:${r.signal}`]));
@@ -144,13 +144,28 @@ test('ME1_4: automatic mapping equals the hand-made ME442 table', () => {
   assert.equal(r.live, false);
 });
 
-test('ECUMaster EMU Black: mapping and unit conversion', () => {
-  const r = autoMap(emu);
+// The EMU Black as its DBC names things is in profile.test.mjs; these are the short names and the
+// units that others write for it.
+test('short names, and a pressure in bar', () => {
+  const sig = (name, start, unit, factor = 1, len = 8) => ({
+    name, start, len, order: 'intel', signed: false, type: 'int', factor, offset: 0, unit, min: null, max: null,
+  });
+  const r = autoMap({
+    schema: 1,
+    messages: [
+      { id: 0x602, ext: false, name: 'Liquids', dlc: 8, signals: [
+        sig('VSPD', 0, 'km/h', 1, 16), sig('OILT', 24, 'C'), sig('OILP', 32, 'Bar', 0.0625), sig('FUELP', 40, 'Bar', 0.0625),
+        sig('CLT', 48, 'C', 1, 16),
+      ] },
+      { id: 0x603, ext: false, name: 'Burning', dlc: 8, signals: [
+        sig('IGNANG', 0, 'deg', 0.5), sig('LAMBDA', 16, 'L', 0.0078125), sig('LAMCORR', 24, '%', 0.5), sig('EGT1', 32, 'C', 1, 16),
+      ] },
+      { id: 0x604, ext: false, name: 'Rest', dlc: 8, signals: [sig('GEAR', 0, ''), sig('ECUTEMP', 8, 'C'), sig('BATT', 16, 'V', 0.027, 16)] },
+    ],
+  });
   assert.deepEqual(table(r), {
-    rpm: '1536:RPM', tps: '1536:TPS', map: '1536:MAP', clt: '1538:CLT', iat: '1536:IAT',
-    lambda: '1539:LAMBDA', lambda_target: '1543:LAMBDA_TARGET', batt: '1540:BATT', ign_adv: '1539:IGNANG',
-    oil_press: '1538:OILP', oil_temp: '1538:OILT', fuel_press: '1538:FUELP', egt1: '1539:EGT1',
-    gear: '1540:GEAR', speed: '1538:VSPD',
+    clt: '1538:CLT', lambda: '1539:LAMBDA', batt: '1540:BATT', ign_adv: '1539:IGNANG', oil_press: '1538:OILP',
+    oil_temp: '1538:OILT', fuel_press: '1538:FUELP', egt1: '1539:EGT1', gear: '1540:GEAR', speed: '1538:VSPD',
   });
   assert.deepEqual(r.channels.oil_press.convert, { from: 'Bar', to: 'kPa', scale: 100, offset: 0 });
   assert.deepEqual(r.channels.fuel_press.convert, { from: 'Bar', to: 'kPa', scale: 100, offset: 0 });

@@ -782,20 +782,27 @@ the repository itself has no licence file, and without one nobody may use it.
   short "License" section in the README.
 - **Ask the user which name goes in it.** It is public: a real name or the GitHub name.
 - **Only for your own work.** The licence cannot give away what others made. Sort this out first:
-  - `test/fixtures/emu_black.dbc` comes from a forum, without a licence. Remove it. The tests that use
+  - **Done 2026-12-17:** `test/fixtures/emu_black.dbc` comes from a forum, without a licence. Remove it. The tests that use
     it (`automap`, `emu_dbc`, `sim_ecus`) get a small piece written for the test, or use
     `ECUMaster_EMU_Black_CAN_stream.dbc`. `tools/mock_server.mjs:137` names it too.
   - `ME1_4.dbc` (also in `profiles/me442`, so in every firmware): nothing says where it comes from or
     whether it may be shared. Ask the user. Without permission: write an own one from the
     documentation, as was done for the EMU and Haltech.
   - The EMU and Haltech files were written for this project from public descriptions: fine.
-- **Parts of others in the firmware:** a file `THIRD-PARTY.md` with their names and licences:
+- **Done 2026-12-17.** **Parts of others in the firmware:** a file `THIRD-PARTY.md` with their names and licences:
   LovyanGFX, ArduinoJson, the Arduino core for the ESP32 and ESP-IDF, and the fonts that are used.
   Look each one up in the version that is built in; do not write them from memory.
-- **In the README, next to the licence:** this is an extra display, not a replacement for the car's
+- **Done 2026-12-17.** **In the README, next to the licence:** this is an extra display, not a replacement for the car's
   own instruments and warnings.
 - **Know this:** removing a file does not remove it from the git history. What is published under MIT
   stays under MIT; a later version may get another licence, this one keeps it.
+- **Left for the user's answer (the name, and where `ME1_4.dbc` comes from):** `LICENSE`, the line in
+  `package.json` and the sentence about it in the README's "License" section. They go in together: the
+  licence should not cover a file that may not be given away.
+- **Found on the way:** the Sport and Vintage gauges use FreeSans and FreeSerif. The library gives those bitmaps out under
+  Adafruit's BSD licence, but GNU FreeFont, which they were made from, is GPL with an exception for documents
+  only. To be rid of the question: draw the gauges' numbers with DejaVu, as everything else does; that
+  changes how those designs look. The user's choice.
 - **Check:** `npm test` and `pio test -e native` pass without the removed file; GitHub shows "MIT
   license" on the repository's page.
 
@@ -923,13 +930,13 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
     - Turn the hotspot off: the board goes back to the home network by itself (NET2), and the page
       works there too.
 
-13. **Licence:** LIC1. The last step.
+13. **Licence:** LIC1. The last step. **Partly done 2026-12-17:** the file from the forum is gone and
+    `THIRD-PARTY.md` is there; the licence itself waits for the user (see the item).
 
 The plan is done after step 13. Then the user tests it in the car. **Only after that, and only when
 the user asks:** the knob (NEW2). Do not start on it, and do not add code for it in advance.
 
-SC3 and ST2 have no place of their own: do them with a package that touches the
-same file.
+SC3 and ST2 had no place of their own: done 2026-12-17, after step 11.
 
 Still open from the other documents, and only possible with the board, a phone or the car: the
 page on iOS and Android, power loss during an update and while saving a profile, alerts on the

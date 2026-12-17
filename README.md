@@ -225,3 +225,10 @@ test/           native C++ tests (support/: shared helpers), JS tests (test/js),
 docs/           the original assignment (spec), roadmap, hardware notes, file formats, web API,
                 the simulator's manual
 ```
+
+## License
+
+This is an extra display. It does not replace the car's own instruments and warning lights, and it
+comes without any warranty.
+
+The parts that others made, and their licences: [THIRD-PARTY.md](THIRD-PARTY.md).
