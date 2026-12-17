@@ -6,6 +6,7 @@
 #include <esp_wifi.h>
 
 #include "app/app_state.h"
+#include "app/crash_report.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "dashcore/bus_errors.h"
@@ -54,6 +55,7 @@ void printHelp() {
         "  wifi                         Wi-Fi status, with the access point password\n"
         "  wifi reset                   access point MX5-Dash with a new password, home network off\n"
         "  wifi scan                    list the networks the dashboard can see\n"
+        "  crash [clear]                the report of the last crash / delete it\n"
         "  reboot                       restart the dashboard\n"
         "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
         "  test hang <can|display>      test: that task stops; the watchdog restarts the board\n"
@@ -582,6 +584,17 @@ bool cmdWifi(char* what, char*) {
     return true;
 }
 
+bool cmdCrash(char* what, char*) {
+    if (what && is(what, "clear")) {
+        app::clearCrashReport();
+        Serial.println("Crash report deleted.");
+        return true;
+    }
+    const std::string text = app::crashReport().text;
+    Serial.print(text.empty() ? "No crash report.\n" : text.c_str());
+    return true;
+}
+
 bool cmdReboot(char*, char*) {
     rebootSoon();
     return true;
@@ -604,7 +617,7 @@ const struct {
     {"demo", cmdDemo},       {"layouts", cmdLayouts},  {"layout", cmdLayout}, {"page", cmdPage},
     {"nav", cmdNav},         {"shift", cmdShift},      {"bright", cmdBright}, {"panel", cmdPanel},
     {"rotate", cmdRotate},   {"offset", cmdOffset},    {"wifi", cmdWifi},     {"reboot", cmdReboot},
-    {"test", cmdTest},
+    {"crash", cmdCrash},     {"test", cmdTest},
 };
 
 void handle(char* line) {

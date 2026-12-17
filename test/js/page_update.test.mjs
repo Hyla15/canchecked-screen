@@ -3,6 +3,7 @@
 // here, so every state of an update is seen; the page's timers run 10 times faster.
 
 import assert from 'node:assert/strict';
+import { resolveObjectURL } from 'node:buffer';
 import { afterEach, beforeEach, test } from 'node:test';
 
 import { byText, hasText, press, until, wait } from './fake_browser.mjs';
@@ -44,9 +45,10 @@ afterEach(async () => {
 });
 
 const result = () => view.children[0];
-const online = () => view.children[1];
-const install = () => view.children[2];
-const device = () => view.children[4];
+const crash = () => view.children[1];
+const online = () => view.children[2];
+const install = () => view.children[3];
+const device = () => view.children[5];
 const title = (card) => card.querySelector('h2').textContent;
 
 // Opens the tab while the dashboard's online update is in `state`.
@@ -384,6 +386,49 @@ test('the device, and restarting it', async () => {
   press(device(), 'Restart dashboard');
   press(await bench.dialog(), 'Restart');
   await bench.toasted('An update is running.');
+});
+
+test('the report of a crash: to read, to save and to delete', async () => {
+  await bench.open(update);
+  assert.equal(crash().hidden, true);
+  assert.equal(dash.asked('GET /api/crash').length, 0, 'not asked for when there is none');
+
+  // It crashes while the page is open.
+  const text = 'MX5 Dash crash report\nTask: display\nReason: <b>unknown</b>\n';
+  let version = '0.8.0';
+  dash.answers['GET /api/crash'] = () => ({ json: { version, text: `${text}${version}` } });
+  Object.assign(info.device, { crashReport: true, uptimeS: 3 });
+  await until(() => !crash().hidden, 'the report');
+  assert.equal(crash().querySelector('pre').textContent, `${text}0.8.0`);
+  const shown = crash().querySelector('pre');
+  info.device.uptimeS = 8;
+  await wait(1100);
+  assert.equal(crash().querySelector('pre'), shown, 'not drawn again: a selected text stays selected');
+  assert.equal(dash.asked('GET /api/crash').length, 1);
+
+  const files = [];
+  document.addEventListener('click', (e) => { if (e.target.download) files.push(e.target); });
+  press(crash(), 'Download');
+  assert.equal(files[0].download, 'crash-0.8.0.txt');
+  assert.equal(await resolveObjectURL(files[0].href).text(), `${text}0.8.0`);
+
+  version = '0.9.0';
+  info.device.uptimeS = 2;
+  await until(() => crash().textContent.includes('0.9.0'), 'the newer report, after another crash');
+
+  dash.answers['DELETE /api/crash'] = { status: 500, json: { error: 'No.' } };
+  press(crash(), 'Delete');
+  press(await bench.dialog(), 'Delete');
+  await bench.toasted('Not deleted: No.');
+  assert.equal(crash().hidden, false);
+  dash.answers['DELETE /api/crash'] = () => { info.device.crashReport = false; return { json: { ok: true } }; };
+  press(crash(), 'Delete');
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  assert.equal(crash().hidden, false);
+  press(crash(), 'Delete');
+  press(await bench.dialog(), 'Delete');
+  await until(() => crash().hidden, 'the report to go');
 });
 
 test('no answer, and a page in the background', async () => {

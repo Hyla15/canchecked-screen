@@ -1,12 +1,14 @@
 // Update: a new version from GitHub when the dashboard has internet, a firmware file (.bin)
 // from the phone, or back to the previous firmware. All with two confirmations, progress and the result after the
-// restart. Also a backup of the settings (pages/backup_card.js) and device information.
+// restart. Also a backup of the settings (pages/backup_card.js), the report of the last crash
+// (pages/crash_card.js) and device information.
 
 import { api, repeat, upload, waitForDashboard } from '../api.js';
 import { checkFirmware, compareVersions } from '../model/firmware.js';
 import { parseMarkdown } from '../model/markdown.js';
 import { ask, fmtBytes, fmtDuration, h, kvRows, replace } from '../ui.js';
 import { createBackupCard } from './backup_card.js';
+import { createCrashCard } from './crash_card.js';
 
 // The release notes (Markdown) as elements; never as HTML.
 function spansView(spans) {
@@ -69,7 +71,8 @@ export async function mount(view, ctx) {
   const installHost = h('section', { class: 'card' });
   const deviceHost = h('details', { class: 'card' });
   const backup = createBackupCard({ ctx, onBusy: (busy) => setPhase(busy ? 'backup' : 'idle') });
-  replace(view, resultHost, onlineHost, installHost, backup.el, deviceHost);
+  const crash = createCrashCard({ ctx });
+  replace(view, resultHost, crash.el, onlineHost, installHost, backup.el, deviceHost);
 
   // No update or restart while a backup is made or put back, and no backup during an update.
   function setPhase(p) {
@@ -96,6 +99,7 @@ export async function mount(view, ctx) {
       renderOnline();
     }
     renderDevice();
+    await crash.update(info.device);
   }
 
   function stopFast() {

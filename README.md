@@ -49,7 +49,7 @@ the dashboard's own Wi-Fi) and choose a password; each device then logs in once.
 | **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete; a deleted built-in profile can be added again. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
 | **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
 | **Network** | Optional: up to three home networks and phone hotspots, for updates from the internet, and whether the page opens there too. Settings of the dashboard's own Wi-Fi. |
-| **Update** | With internet: the dashboard finds new releases on GitHub by itself and installs one after two confirmations. Without: install `firmware.bin` from the phone. Both are checked first; a new firmware that does not start properly (the screen, the CAN part or the web page) is rolled back by itself, and "Go back to ..." returns to the previous firmware by hand. **Backup:** the screen settings, brightness, rotation and all profiles as one file, and back again; without the Wi-Fi settings, pictures and GIFs. |
+| **Update** | With internet: the dashboard finds new releases on GitHub by itself and installs one after two confirmations. Without: install `firmware.bin` from the phone. Both are checked first; a new firmware that does not start properly (the screen, the CAN part or the web page) is rolled back by itself, and "Go back to ..." returns to the previous firmware by hand. **Backup:** the screen settings, brightness, rotation and all profiles as one file, and back again; without the Wi-Fi settings, pictures and GIFs. After a crash: a [report](#crash-report) to download. |
 
 An alert colours the number, its background or the whole screen, or lets the screen flash. One of a
 value that is not on the page shows in a strip at the bottom of the screen, with the value. Each
@@ -148,6 +148,7 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `bright 0-255` | display brightness |
 | `rotate 0\|90\|180\|270` | turn the picture clockwise (reboots); 90 = USB-C at the bottom |
 | `panel auto\|co5300\|sh8601`, `offset <x> <y>\|auto` | display controller and RAM offset (reboots; auto = detect) |
+| `crash [clear]` | the [report](#crash-report) of the last crash / delete it |
 | `config`, `reboot` | show configuration, restart |
 | `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
 | `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
@@ -167,6 +168,18 @@ starts with its built-in profile and the standard screen, writes neither your sc
 nor your profiles (the console's `layout` and `shift` refuse) and skips the automatic update
 check. The status line shows "SAFE" and the web page a banner. Your
 settings are all kept: save a change on the web page, or restart, to leave safe mode.
+
+<a id="crash-report"></a>
+**Crash report.** The first start after a crash makes a short text of it: the firmware, the task, the
+reason and the places in the program. It is on the Update tab, or type `crash`. There are no
+passwords, network names or settings in it; the copy of the memory it comes from is erased. To turn
+the places into files and lines, take `firmware.elf` of the release that crashed (or
+`.pio/build/dash/firmware.elf` of your own build) and, from the PlatformIO package
+`toolchain-xtensa-esp-elf`:
+
+```
+xtensa-esp32s3-elf-addr2line -pfiaC -e firmware.elf 0x4205894a 0x42058909
+```
 
 Device settings are in `/config/device.json`, the screen setup in `/config/display.json`,
 Wi-Fi in `/config/wifi.json` and profiles in `/profiles/` on LittleFS. They all survive

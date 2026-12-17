@@ -209,8 +209,8 @@ export function pickFile(accept) {
 }
 
 // Gives the user `text` (JSON) as a download with this `name`.
-export function saveFile(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+export function saveFile(name, text, type = 'application/json') {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = h('a', { href: url, download: name, style: { display: 'none' } });
   document.body.append(a);
   a.click();

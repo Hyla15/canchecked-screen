@@ -98,15 +98,16 @@ dash::FirmwareChecker dashboardChecker() {
                                  fwinfo::kApp, fwinfo::kHardware);
 }
 
-// The version of the dashboard firmware in `part`, or "" when there is none that can run: an
-// empty slot, an update that broke off, other firmware, or one that did not start before.
-std::string versionIn(const esp_partition_t* part) {
-    if (part == nullptr) return "";
+// Whether the bootloader gave up on the firmware in `part`.
+bool didNotStart(const esp_partition_t* part) {
     esp_ota_img_states_t state;
-    if (esp_ota_get_state_partition(part, &state) == ESP_OK &&
-        (state == ESP_OTA_IMG_INVALID || state == ESP_OTA_IMG_ABORTED)) {
-        return "";
-    }
+    return esp_ota_get_state_partition(part, &state) == ESP_OK &&
+           (state == ESP_OTA_IMG_INVALID || state == ESP_OTA_IMG_ABORTED);
+}
+
+// The version of the dashboard firmware in `part`, or "" when there is none that is whole: an
+// empty slot, an update that broke off, or other firmware.
+std::string versionIn(const esp_partition_t* part) {
     const esp_partition_pos_t pos = {part->address, part->size};
     esp_image_metadata_t meta = {};
     if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) != ESP_OK) return "";
@@ -128,7 +129,8 @@ std::string previousVersion() {
         Lock l;
         if (otherRead) return otherVersion;
     }
-    const std::string version = versionIn(esp_ota_get_next_update_partition(nullptr));
+    const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+    const std::string version = other == nullptr || didNotStart(other) ? "" : versionIn(other);
     setOther(version);
     return version;
 }
@@ -212,6 +214,23 @@ void confirmIfPending(uint32_t nowMs, uint32_t webStartedMs) {
         writeLast("installed", p.version, p.from, "");
         removePending();
     }
+}
+
+std::string versionOf(const std::string& fingerprint) {
+    if (fingerprint.size() < 8) return "";
+    const auto isOf = [&](const esp_app_desc_t& desc) {
+        std::string hex;
+        for (const uint8_t b : desc.app_elf_sha256) {
+            hex += "0123456789abcdef"[b >> 4];
+            hex += "0123456789abcdef"[b & 15];
+        }
+        return hex.compare(0, fingerprint.size(), fingerprint) == 0;
+    };
+    if (isOf(*esp_app_get_description())) return fwinfo::version();
+    const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+    esp_app_desc_t desc;
+    if (other == nullptr || esp_ota_get_partition_description(other, &desc) != ESP_OK || !isOf(desc)) return "";
+    return versionIn(other);
 }
 
 bool uploading() { return busy.load(); }

@@ -41,6 +41,10 @@ esp_err_t handleUpload(httpd_req_t* req);
 // POST /api/update/previous {"version":"0.8.0"}: back to the firmware in the other slot.
 esp_err_t handlePrevious(httpd_req_t* req);
 
+// The version of the firmware on this dashboard whose fingerprint (SHA-256 of its ELF file) starts
+// with `fingerprint`, also when it did not start properly; "" when it is in neither slot.
+std::string versionOf(const std::string& fingerprint);
+
 // State for GET /api/update.
 void describe(JsonObject out);
 

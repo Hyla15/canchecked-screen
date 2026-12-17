@@ -8,6 +8,7 @@
 #include <esp_system.h>
 
 #include "app/app_state.h"
+#include "app/crash_report.h"
 #include "app/firmware_info.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
@@ -75,6 +76,7 @@ esp_err_t getInfo(httpd_req_t* req) {
     dev["crashesInARow"] = app::crashesInARow();
     dev["safeMode"] = app::safeMode();
     if (app::safeMode()) dev["safeReason"] = app::safeModeReason();
+    dev["crashReport"] = !app::crashReport().text.empty();
     dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     dev["heapMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     dev["psramFree"] = ESP.getFreePsram();
@@ -230,6 +232,21 @@ esp_err_t deleteUpdateLast(httpd_req_t* req) {
     return sendOk(req);
 }
 
+// The report of the last crash as text. The copy of the memory it comes from is gone by now.
+esp_err_t getCrash(httpd_req_t* req) {
+    const app::CrashReport r = app::crashReport();
+    if (r.text.empty()) return sendError(req, "404 Not Found", "There is no crash report.");
+    JsonDocument doc;
+    doc["version"] = r.version;
+    doc["text"] = r.text;
+    return sendJson(req, doc);
+}
+
+esp_err_t deleteCrash(httpd_req_t* req) {
+    app::clearCrashReport();
+    return sendOk(req);
+}
+
 esp_err_t postDemo(httpd_req_t* req) {
     JsonDocument body;
     if (!readJson(req, body)) return ESP_OK;
@@ -291,6 +308,8 @@ void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/update/last", HTTP_DELETE, deleteUpdateLast);
     route(s, "/api/update/check", HTTP_POST, postUpdateCheck);
     route(s, "/api/update/install", HTTP_POST, postUpdateInstall);
+    route(s, "/api/crash", HTTP_GET, getCrash);
+    route(s, "/api/crash", HTTP_DELETE, deleteCrash);
     route(s, "/api/demo", HTTP_POST, postDemo);
     route(s, "/api/restart", HTTP_POST, postRestart);
     route(s, "/api/time", HTTP_GET, getTime);

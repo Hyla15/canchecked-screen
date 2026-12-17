@@ -18,6 +18,7 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 /config/wifi.json              Wi-Fi: the dashboard's access point, optional home networks
 /config/update.json            an installed update waiting to prove itself (firmware only)
 /config/update_last.json       result of the last update, shown on the Update tab
+/config/crash.json             the report of the last crash: version and text (firmware only)
 /profiles/index.json           list of profiles and the active one
 /profiles/builtins.json        the built-in profiles this dashboard was given (see below)
 /profiles/<id>/profile.json    meta data and CAN settings

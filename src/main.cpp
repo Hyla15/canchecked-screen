@@ -9,6 +9,7 @@
 #include <esp_partition.h>
 
 #include "app/app_state.h"
+#include "app/crash_report.h"
 #include "app/firmware_info.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
@@ -98,6 +99,7 @@ void setup() {
     input::init();
     printBootReport(cfg, fsOk);
     app::beginSafeMode();
+    app::beginCrashReport();
     app::beginShortStarts();
     wallclock::begin(cfg);
     loadProfile(fsOk);

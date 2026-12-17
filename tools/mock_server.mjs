@@ -9,7 +9,7 @@
 // sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
 // is active, so a profile that does not fit shows it. --silent accepts the WebSocket but
 // never sends on it, as a dashboard whose live messages do not arrive. --safe starts in safe
-// mode (after crashes in a row), until a save or a restart. --elsewhere answers as to a device on
+// mode (after crashes in a row, with the report of the last one), until a save or a restart. --elsewhere answers as to a device on
 // another network than the dashboard's own Wi-Fi: the page is closed there until it is opened with
 // a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
 // dependencies.
@@ -135,6 +135,22 @@ const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
 const SILENT = args.includes('--silent');
 let elsewhere = args.includes('--elsewhere');  // not web::onOwnWifi()
 let safeMode = args.includes('--safe');  // as app::safeMode(): a save or a restart leaves it
+// As dash::crashReportText writes it.
+const MOCK_CRASH = {
+  version: '0.4.0-dev',
+  text: `MX5 Dash crash report
+Firmware that crashed:  0.4.0-dev
+Firmware that runs now: 0.4.0-dev
+Restarted by: a crash
+Crashes in a row: 3
+Task: display
+Reason: read from an address that does not exist (LoadProhibited)
+Places in the program, the last one first:
+  0x4203a1c4
+  0x4203b022
+  0x4037f655
+`,
+};
 const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(root, ECUS[ECU])))));
 const carMap = autoMap(car).channels;  // which signal of the car carries which channel
 const carChannelOf = new Map(Object.entries(carMap).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
@@ -166,6 +182,7 @@ const screenInfo = () => ({ w: 466, h: 466, round: true });
 
 const state = {
   gen: 1, pg: 1, demo: true, rx: 0, started: Date.now(), downUntil: 0,
+  crash: safeMode ? MOCK_CRASH : null,
   // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
   device: { brightness: 200, rotation: 0, width: 466, height: 466, round: true, panel: 'co5300' },
@@ -859,7 +876,7 @@ const routes = {
     device: {
       chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
       psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL, crashesInARow: safeMode ? 3 : 0, safeMode,
-      ...(safeMode ? { safeReason: '3 crashes in a row (the last: a crash)' } : {}),
+      ...(safeMode ? { safeReason: '3 crashes in a row (the last: a crash)' } : {}), crashReport: !!state.crash,
     },
     demo: state.demo, live: state.liveKey, wifi: wifiStatus(),
   }),
@@ -944,6 +961,8 @@ const routes = {
     return { ok: true };
   },
   'GET /api/wifi/scan': () => ({ running: state.scan.running, ageS: Math.floor((Date.now() - state.scan.at) / 1000), networks: state.scan.networks }),
+  'GET /api/crash': () => state.crash || [404, { ok: false, error: 'There is no crash report.' }],
+  'DELETE /api/crash': () => { state.crash = null; return { ok: true }; },
   'GET /api/update': () => updateState(),
   'DELETE /api/update/last': () => { state.update.last = null; return { ok: true }; },
   'POST /api/update/check': () => {

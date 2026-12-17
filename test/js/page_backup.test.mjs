@@ -186,7 +186,7 @@ test('a damaged profile is left out, unless it is the one in use', async () => {
 
 test('no update while a backup is put back, and the other way round', async () => {
   await bench.open(update);
-  const [, online, install, backup, device] = bench.view.children;
+  const [, , online, install, backup, device] = bench.view.children;
   const { text } = await saveBackup();
   let go;
   dash.answers['POST /api/profiles/active'] = () => new Promise((resolve) => { go = () => resolve({ json: { ok: true } }); });

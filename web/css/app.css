@@ -209,7 +209,8 @@ button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
 .md ul, .md ol { margin: 6px 0; padding-left: 20px; }
 .md li + li { margin-top: 2px; }
 .md strong { color: var(--text); }
-.md pre { margin: 6px 0; padding: 8px; border-radius: 8px; background: var(--bg); white-space: pre-wrap; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.85em; }
+.md pre, pre.report { margin: 6px 0; padding: 8px; border-radius: 8px; background: var(--bg); white-space: pre-wrap; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.85em; }
+pre.report { overflow-wrap: anywhere; }
 .md hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
 
 /* CAN sniffer */

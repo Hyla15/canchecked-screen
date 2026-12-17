@@ -338,6 +338,16 @@ Decided without the user, the most careful choice each time:
 - **Back to the previous firmware** by hand, on the Update tab. With the same two questions as an
   install, and the warning that an older version also lacks the newer locks on the page.
 
+## Crash report (asked 2026-12-16)
+
+- **A short text, without anything private**, so it can be sent to anyone. The chip's own copy of the
+  memory can hold a password: it is erased at the first start after the crash, and nothing gives it.
+- **Only what the firmware recognises** gets in: names of its own tasks, reasons that start as the
+  code writes them, and addresses in the program. A damaged copy can hold other data in their place.
+- **What that costs:** no values of variables and no other tasks. A dashboard that hangs is harder to
+  explain than one that crashes.
+- **In safe mode the report is in memory only**, as no file is written then.
+
 ## The dashboard's Wi-Fi password (2026-12-17)
 
 - **Every dashboard makes its own** at the first start: 10 letters and digits that cannot be taken for
