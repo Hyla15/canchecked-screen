@@ -1,6 +1,7 @@
 {
   "name": "canchecked-screen",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Browser code and tools for the CAN dashboard. No runtime dependencies.",
   "engines": {

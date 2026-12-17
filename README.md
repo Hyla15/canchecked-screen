@@ -228,6 +228,9 @@ docs/           the original assignment (spec), roadmap, hardware notes, file fo
 
 ## License
 
+MIT, see [LICENSE](LICENSE): use it, change it, share it and sell it as you like, as long as the notice
+stays with it. The parts that others made keep their own licences.
+
 This is an extra display. It does not replace the car's own instruments and warning lights, and it
 comes without any warranty.
 

@@ -384,6 +384,16 @@ Decided without the user, the most careful choice each time:
   starts the peaks again. So nobody loses them by silencing an alert.
 - **Not saved:** it is about this drive.
 
+## Licence (asked 2026-12-16, decided 2026-12-17)
+
+- **MIT, in the name of Hyla15** (the GitHub name), for the code of this project.
+- **`ME1_4.dbc` stays:** Motorsport Electronics offers it for anyone to download. It is theirs and
+  named as such in [THIRD-PARTY.md](THIRD-PARTY.md), not covered by the MIT licence.
+- **The FreeSans and FreeSerif bitmaps stay** on the Sport and Vintage gauges, as LovyanGFX gives them
+  out (Adafruit's BSD licence).
+- **The DBC from a forum is gone** from the repository (it had no licence); it stays in the git
+  history.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

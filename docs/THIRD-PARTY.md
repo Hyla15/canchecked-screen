@@ -36,6 +36,9 @@ The firmware uses two families, as bitmaps that come with LovyanGFX.
 - The commands that start the panel (`src/display/display_driver.cpp`, `src/hwtest/display_test.cpp`) follow
   the example of the maker of the board,
   [ESP32-S3-Touch-AMOLED-1.43](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.43) (Waveshare, Apache 2.0).
+- `ME1_4.dbc` (`test/fixtures/`, and as `source.dbc` in the built-in ME442 profile) is the file of
+  Motorsport Electronics, which anyone can download from its website. It
+  is theirs: the MIT licence of this project does not cover it.
 - The EMU Black and Haltech DBC files were written for this project from the descriptions those makers publish. They
   are not official files of ECUMaster or Haltech.
 

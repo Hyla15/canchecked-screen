@@ -780,14 +780,16 @@ the repository itself has no licence file, and without one nobody may use it.
 
 - **Add:** `LICENSE` with the standard MIT text, unchanged; `"license": "MIT"` in `package.json`; a
   short "License" section in the README.
-- **Ask the user which name goes in it.** It is public: a real name or the GitHub name.
+- **Ask the user which name goes in it.** It is public: a real name or the GitHub name. **Answered
+  2026-12-17:** Hyla15, the GitHub name.
 - **Only for your own work.** The licence cannot give away what others made. Sort this out first:
   - **Done 2026-12-17:** `test/fixtures/emu_black.dbc` comes from a forum, without a licence. Remove it. The tests that use
     it (`automap`, `emu_dbc`, `sim_ecus`) get a small piece written for the test, or use
     `ECUMaster_EMU_Black_CAN_stream.dbc`. `tools/mock_server.mjs:137` names it too.
   - `ME1_4.dbc` (also in `profiles/me442`, so in every firmware): nothing says where it comes from or
     whether it may be shared. Ask the user. Without permission: write an own one from the
-    documentation, as was done for the EMU and Haltech.
+    documentation, as was done for the EMU and Haltech. **Answered 2026-12-17:** anyone can download it
+    from the website of Motorsport Electronics; it stays, named as theirs in `docs/THIRD-PARTY.md`.
   - The EMU and Haltech files were written for this project from public descriptions: fine.
 - **Done 2026-12-17.** **Parts of others in the firmware:** a file `THIRD-PARTY.md` (in `docs/`) with their names and licences:
   LovyanGFX, ArduinoJson, the Arduino core for the ESP32 and ESP-IDF, and the fonts that are used.
@@ -796,15 +798,15 @@ the repository itself has no licence file, and without one nobody may use it.
   own instruments and warnings.
 - **Know this:** removing a file does not remove it from the git history. What is published under MIT
   stays under MIT; a later version may get another licence, this one keeps it.
-- **Left for the user's answer (the name, and where `ME1_4.dbc` comes from):** `LICENSE`, the line in
-  `package.json` and the sentence about it in the README's "License" section. They go in together: the
-  licence should not cover a file that may not be given away.
+- **Done 2026-12-17, after the user's answers:** `LICENSE` (the standard text, "Copyright (c) 2026
+  Hyla15"), the line in `package.json` and the sentence about it in the README's "License" section.
 - **Found on the way:** the Sport and Vintage gauges use FreeSans and FreeSerif. The library gives those bitmaps out under
   Adafruit's BSD licence, but GNU FreeFont, which they were made from, is GPL with an exception for documents
   only. To be rid of the question: draw the gauges' numbers with DejaVu, as everything else does; that
-  changes how those designs look. The user's choice.
-- **Check:** `npm test` and `pio test -e native` pass without the removed file; GitHub shows "MIT
-  license" on the repository's page.
+  changes how those designs look. **The user's choice, 2026-12-17:** they stay as they are.
+- **Check:** `npm test` and `pio test -e native` pass without the removed file (done); GitHub shows
+  "MIT license" on the repository's page. GitHub reads that from `main`: look once this branch is
+  merged.
 
 ### Deliberately not
 
@@ -837,14 +839,11 @@ the repository itself has no licence file, and without one nobody may use it.
 Each package can be done on its own, except where noted. All of them go on one branch.
 
 **Where it stands (2026-12-17):** steps 0 to 11 are built, pushed on the branch `improvement-plan`
-and on the board, and so are SC3 and ST2. Of step 13 everything is done that needs no choice. There is
-no pull request yet. What is left, all of it for the user or with the user:
+and on the board, and so are SC3 and ST2. Step 13 is done too, with the user's answers about the
+licence. There is no pull request yet. What is left, all of it for the user or with the user:
 
 - **Step 12, the last check on the hotspot:** needs the hotspot and the page's password.
-- **LIC1:** which name goes in the licence, and where `ME1_4.dbc` comes from and whether it may be
-  shared (without permission: write an own one from the documentation). Then `LICENSE`, the line in
-  `package.json` and the sentence in the README go in together. Also a choice: keep FreeSans and
-  FreeSerif on the Sport and Vintage gauges, or use DejaVu there too (see LIC1).
+- **LIC1:** only the look at GitHub's repository page once the branch is merged ("MIT license").
 - **Only with a phone, the page's password or the car:** scan the Wi-Fi QR code with an iPhone and an
   Android phone; SEC9 with real power cycles; type passwords and then search the crash report for
   them (NEW4); what is behind the page's login on the home network ("Go back to …", the crash card on
@@ -942,8 +941,8 @@ the rules below still hold (no pull request, merge, force-push or tag without as
     - Turn the hotspot off: the board goes back to the home network by itself (NET2), and the page
       works there too.
 
-13. **Licence:** LIC1. The last step. **Partly done 2026-12-17:** the file from the forum is gone and
-    [THIRD-PARTY.md](THIRD-PARTY.md) is there; the licence itself waits for the user (see the item).
+13. **Licence:** LIC1. The last step. **Done 2026-12-17**, with the user's answers (see the item). After
+    the merge: GitHub shows "MIT license" on the repository's page.
 
 The plan is done after step 13. Then the user tests it in the car. **Only after that, and only when
 the user asks:** the knob (NEW2). Do not start on it, and do not add code for it in advance.
