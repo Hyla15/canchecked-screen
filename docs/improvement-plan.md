@@ -421,6 +421,7 @@ Decided 2026-12-16: the dashboard is meant for use in other countries too, so th
 - **SC3:** an animal interrupted during a joke never jokes again (*ran*). `nextJoke` stays at
   infinity: `lib/dashcore/src/dashcore/critters.cpp:669,880` and the JavaScript twin. Set a new
   time when the joke is broken off. Change both and write the trace again.
+  **Done 2026-12-17**, in both, with two longer walks in the trace: one joke broken off, and the next.
 - **SC4 (*measure*):** loading a 2 MB GIF happens in the display task
   (`Backdrop::loadFile`, `src/display/backdrop.cpp:92`). Switching to such a page may freeze the
   numbers for a moment. Measure the gap with `stats`. Above 200 ms: load in pieces. The

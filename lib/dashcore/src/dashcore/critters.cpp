@@ -454,6 +454,7 @@ struct Critter::State {
             if (p.kind == Kind::Dot) p.gone = true;
         }
         removeGone();
+        if (std::isinf(nextJoke)) event(ev(EvName::Joke));  // it was in a joke: another one later
         if (from == Want::Doze && w == Want::Normal) {
             if (animal == Animal::Monkey) {
                 push(holdSwing({"hang"}, 1, 14, 8));
