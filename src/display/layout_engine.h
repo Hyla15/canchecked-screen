@@ -8,6 +8,7 @@
 #include "dashcore/alerts.h"
 #include "dashcore/compositor.h"
 #include "dashcore/layout.h"
+#include "dashcore/peaks.h"
 #include "dashcore/shift_light.h"
 #include "dashcore/value_smoother.h"
 #include "backdrop.h"
@@ -57,6 +58,8 @@ public:
     void invalidate() { built_ = false; }
     // Knob click: takes the active alerts off the whole screen. Returns how many.
     size_t acknowledgeAlerts() { return alerts_.acknowledge(); }
+    // And without any: the highest and lowest values start again. Returns how many.
+    size_t clearPeaks() { return peaks_.clear(); }
 
 private:
     struct Item {
@@ -76,6 +79,7 @@ private:
     void addShiftLights(int16_t dx, int16_t dy);
     bool needsRebuild(uint32_t nowMs);
     dash::Behind showAlertColor(uint32_t nowMs, bool& animationWaits);
+    void updatePeaks(uint32_t nowMs);
     void updateValues(uint32_t nowMs, const dash::Behind& behind);
     void updateStatus(uint32_t nowMs, const dash::Behind& behind);
     void updateClock(const dash::Behind& behind);
@@ -107,6 +111,8 @@ private:
     dash::ShiftLight shiftLight_;
     int rpmSlot_ = -1;             // catalog slot of the RPM channel, -1: no shift lights
     dash::AlertEvaluator alerts_;
+    dash::PeakKeeper peaks_;
+    bool demo_ = false;            // the peaks are of made-up values
     std::vector<Rect> changed_;    // by the background's animation
     int speedSlot_ = -1;           // catalog slots the animal reacts to, -1: none
     int moodRpmSlot_ = -1;

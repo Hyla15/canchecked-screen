@@ -23,6 +23,9 @@
 // (or the filled band, or the lit blocks), the label, and for "both" the digits in the dial.
 // The static part of the dial is kept in a second sprite, so a needle that moves redraws only
 // the few pixels around it. A widget too small for its design's dial draws the number instead.
+//
+// With setPeak() it also shows the highest or the lowest the value has been: a small number
+// behind the label ("CLT max 104"), or a mark on the scale of a gauge.
 class ValueWidget : public CanvasWidget {
 public:
     struct Style {
@@ -49,6 +52,9 @@ public:
     // of the scale with a colour. Call before addTo().
     void setGauge(dash::WidgetStyle style, const dash::GaugeScale& scale, const std::vector<dash::GaugeZone>& zones,
                   const dash::GaugeLook& look, const dash::LookColors& colors);
+    // Shows a peak as well: `word` is what it is called ("max", "min"; must outlive the widget).
+    // Call before addTo().
+    void setPeak(const char* word) { peakWord_ = word; }
     // True when it draws a dial: it then wants a reading every frame for the needle.
     bool gauge() const { return gauge_; }
     // Whether the digits and the label lie on the dial's own face, and not on the background.
@@ -63,8 +69,8 @@ public:
 
     // Redraws when the formatted text, its freshness, the bar length or the needle's position
     // changed. A gauge's needle follows `needle` when given (the raw reading, while the digits
-    // show the averaged one).
-    void update(const dash::ValueReading& reading, const dash::ValueReading* needle = nullptr);
+    // show the averaged one). `peak`: for setPeak().
+    void update(const dash::ValueReading& reading, const dash::ValueReading* needle, const dash::ValueReading& peak);
 
 private:
     void spriteReady() override;
@@ -73,20 +79,26 @@ private:
     bool spriteInPsram() const override { return size_t(area_.w) * area_.h * 2 > 4 * 1024; }
     void computeFontScale();
     void computeGaugeScale();
-    bool take(const dash::ValueReading& reading, const dash::ValueReading* needle);
+    bool take(const dash::ValueReading& reading, const dash::ValueReading* needle, const dash::ValueReading& peak);
     // What drawGauge() draws again (places in the widget).
     struct GaugeChange {
         std::vector<Rect> parts;  // where the dial has to come back, under the needle and the digits
         Rect needle;              // the needle (or band) is drawn in here; empty: it stays
         bool digits = false;
+        bool mark = false;        // of the peak
     };
     void drawNumber();
+    void drawLabelRow(int16_t height);
+    void drawPeak();
     void drawGauge();
     void drawDial(lgfx::LGFX_Sprite& s);
     void drawDesignDial(lgfx::LGFX_Sprite& s);
     void drawLabel(lgfx::LGFX_Sprite& s);
     void drawGaugeDigits();
     void drawNeedle();
+    void drawMark();
+    std::vector<dash::GaugeShape> markShapes(int16_t position) const;
+    Rect markBox(int16_t position) const;
     float scaleFor(const char* text, int16_t room);
     void useValueFont();
     int16_t unitGap();
@@ -99,6 +111,8 @@ private:
     uint16_t readable(uint16_t color) const;
     bool setAlertBehind(uint32_t color);
     void needleParts(int16_t position, std::vector<Rect>& parts) const;
+    int16_t scalePosition(const dash::ValueReading& reading) const;
+    Rect withBandStart(const Rect& r) const;
     Rect bandBox(int16_t from, int16_t to) const;
     GaugeChange gaugeChange(bool everything) const;
     float needleFraction(int16_t position) const;
@@ -125,6 +139,11 @@ private:
     char alertText_[24] = {};
     uint32_t alertBehind_ = dash::kNoColor;  // dash::ValueColors
     Rect digits_;                 // where the number is in the sprite (Number only)
+    const char* peakWord_ = "";   // setPeak()
+    Rect peakBox_;                // behind the label (Number only); empty: an alert's text is there
+    float peakScale_ = 1.0f;      // of its font
+    char shownPeak_[dash::kMaxValueText + 1] = {};
+    char drawnPeak_[dash::kMaxValueText + 1] = {};
     bool bar_ = false;
     float barMin_ = 0;
     float barMax_ = 1;
@@ -148,6 +167,8 @@ private:
     int16_t needleSteps_ = 1;     // needle positions along the scale, about one per pixel at the tip
     int16_t shownNeedle_ = -1;    // position take() took; -1: parked at the start (no fresh value)
     int16_t drawnNeedle_ = -1;    // position in the sprite
+    int16_t shownMark_ = -1;      // the peak's, in the same steps; -1: none yet
+    int16_t drawnMark_ = -1;
     lgfx::LGFX_Sprite dial_;      // the static part, to restore under the needle
     bool dialOk_ = false;         // dial_ holds the static part as it is now
 };

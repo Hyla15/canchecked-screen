@@ -432,6 +432,29 @@ test('units: for the whole dashboard, and for one value', async () => {
   assert.equal(draft().units, undefined);
 });
 
+test('the highest or lowest value: behind the label of a number, a mark on a gauge', async () => {
+  await changeElsewhere({ pages: [{ layout: 'grid6', assign: ['clt', 'oil_press', '', '', '', ''], settings: {}, styles: ['number', 'both'] }], activePage: 0 });
+  await bench.open(display);
+  card('Values (').open = true;
+  await until(() => hasText(view, 'text', 'CLT'), 'the preview');
+  const lines = () => view.querySelector('.page-preview .gauge').querySelectorAll('polygon').length;
+  const before = lines();
+  byText(list(), 'button', /^CLTclt · /).click();
+  assert.deepEqual(control(list(), 'Also show').children.map((o) => o.textContent),
+    ['Nothing', 'The highest since the start', 'The lowest while the engine runs']);
+  enter(control(list(), 'Also show'), 'max');
+  await until(() => hasText(view, 'text', 'CLT max'), 'the number with its peak');
+  byText(list(), 'button', /^Oil Poil_press · /).click();
+  enter(control(list(), 'Also show'), 'min');
+  await until(() => lines() > before, 'the mark on the dial');
+  const body = await save();
+  assert.equal(body.values.find((v) => v.key === 'clt').peak, 'max');
+  assert.equal(body.values.find((v) => v.key === 'oil_press').peak, 'min');
+  assert.equal(control(list(), 'Also show').value, 'min');
+  enter(control(list(), 'Also show'), '');
+  assert.equal('peak' in draft().values.find((v) => v.key === 'oil_press'), false);
+});
+
 test('a unit that was typed before stays a text, and the page says so', async () => {
   const values = original.values.map((v) => (v.key === 'oil_press' ? { ...v, unit: 'psi', alerts: [{ when: 'below', limit: 100, style: 'number', color: '#FF0000' }] } : v));
   await changeElsewhere({ values, units: { pressure: 'bar' } });

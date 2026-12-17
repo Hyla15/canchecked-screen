@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  REFRESH_MS, addPage, addValue, addableValues, canonical, clampRefresh, movePage, parseKey, refreshText,
+  REFRESH_MS, addPage, addValue, addableValues, canonical, clampRefresh, labelWithPeak, movePage, parseKey, refreshText,
   removePage, removeValue, sameConfig, setAuto, setSlot, setValueEnabled, setValueOverride, signalKey,
   slotLabel, switchLayout, unofferedLabel, valueDisplay,
 } from '../../web/js/model/screen.js';
@@ -73,6 +73,12 @@ test('values: add, switch off, overrides', () => {
   setValueOverride(cfg, 0, 'label', '');
   setValueOverride(cfg, 0, 'decimals', '');
   assert.deepEqual(cfg.values[0], { key: 'rpm' });
+  setValueOverride(cfg, 0, 'peak', 'max');
+  assert.deepEqual(cfg.values[0], { key: 'rpm', peak: 'max' });
+  assert.equal(labelWithPeak({ label: 'RPM', peak: 'max' }), 'RPM max');
+  setValueOverride(cfg, 0, 'peak', '');
+  assert.deepEqual(cfg.values[0], { key: 'rpm' });
+  assert.equal(labelWithPeak({ label: 'RPM', peak: '' }), 'RPM');
   assert.ok(removeValue(cfg, 3));
   assert.equal(cfg.values.length, 3);
 });
@@ -100,7 +106,7 @@ test('value keys and display', () => {
     channels: [{ id: 'clt', label: 'CLT', unit: '°C', decimals: 0, mapped: true }, { id: 'egt1', label: 'EGT', unit: '°C', decimals: 0, mapped: false }],
   };
   const cfg = { values: [{ key: 'clt', label: 'Water', unit: '' }] };
-  assert.deepEqual(valueDisplay('clt', cfg, catalog), { label: 'Water', unit: '', decimals: 0, available: true, off: false });
+  assert.deepEqual(valueDisplay('clt', cfg, catalog), { label: 'Water', unit: '', decimals: 0, available: true, off: false, peak: '' });
   assert.equal(unofferedLabel(valueDisplay('egt1', cfg, catalog)), 'EGT (not in the value list)');
   assert.equal(unofferedLabel(valueDisplay('clt', { values: [{ key: 'clt', enabled: false }] }, catalog)), 'CLT (off in the value list)');
   assert.equal(valueDisplay('egt1', cfg, catalog).available, false);

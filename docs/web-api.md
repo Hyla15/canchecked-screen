@@ -131,7 +131,7 @@ the Live tab keeps running meanwhile.
 | `GET /api/critters/<animal>` | The sprites of a background animal (`raccoon`, `cat`, `monkey`), built into the firmware ("DBA1", 48 × 48 frames, black is see-through). The previews draw the animals with them. |
 | `GET /api/layouts` | `screen` and every layout: `id`, `name`, `description`, `fits`, `slots` (`name`, `kind`, `preferred`), `settings` (`key`, `label`, `type`, `default`, `min`, `max`), `preview` rects with all slots used. |
 | `POST /api/page` | `{"index": 1}`: show that page. Saved after 2 s without further changes. |
-| `POST /api/nav` | `{"action": "left\|right\|up\|down\|click"}`: same as the knob. |
+| `POST /api/nav` | `{"action": "left\|right\|up\|down\|click"}`: same as the knob. A click takes an alert off the whole screen, or else starts the highest and lowest values again. |
 | `GET /api/device` | `brightness`, `rotation` (quarter turns), `width`, `height`, `round`, `panel`. |
 | `PUT /api/device` | `{"brightness": 0-255}` (applied at once, saved after 2 s quiet) and/or `{"rotation": 0-3}`. |
 

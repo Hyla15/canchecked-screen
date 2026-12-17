@@ -593,4 +593,33 @@ void valueShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c
     }
 }
 
+void peakShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c, float fraction,
+                uint32_t background, std::vector<GaugeShape>& out) {
+    out.clear();
+    const float r = g.r;
+    const float a = gaugeAngle(g, std::max(0.0f, std::min(1.0f, fraction)));
+    const uint32_t behind = c[LookRole::Face] != kNoColor ? c[LookRole::Face] : background;
+    float from, to, w0, w1;
+    uint32_t color;
+    if (designHasBand(n.design)) {
+        bandRadii(g, n, from, to);
+        to -= r * 0.04f;
+        w0 = w1 = std::max(1.5f, r * 0.016f);
+        color = c[LookRole::Digits];
+    } else {
+        const bool classic = n.design == GaugeDesign::Classic, sport = n.design == GaugeDesign::Sport;
+        from = classic ? r : r - rimWidth(r, sport) - r * (sport ? 0.02f : 0.05f);
+        to = from - r * 0.2f;
+        w0 = std::max(2.5f, r * 0.045f);
+        w1 = 0.5f;
+        color = c[classic ? LookRole::Needle : LookRole::Tip];
+    }
+    const float edge = std::max(1.0f, r * 0.012f);
+    float x0, y0, x1, y1;
+    gaugePoint(g, a, from, x0, y0);
+    gaugePoint(g, a, to, x1, y1);
+    out.push_back(line(x0, y0, x1, y1, w0 + edge, w1 + edge, behind));
+    out.push_back(line(x0, y0, x1, y1, w0, w1, color));
+}
+
 }  // namespace dash

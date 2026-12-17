@@ -9,7 +9,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ARC_IDS, DESIGN_IDS, gaugeGeometry } from '../web/js/model/gauge.js';
-import { dialShapes, lookColors, normalizeLook, valueShapes } from '../web/js/model/gauge_design.js';
+import { dialShapes, lookColors, normalizeLook, peakShapes, valueShapes } from '../web/js/model/gauge_design.js';
 import { isMain, root } from './cli.mjs';
 
 export const THEME = {
@@ -87,6 +87,7 @@ export function shapeCases() {
           value: valueShapes(g, look, c, ZONES, 0.37, { background: THEME.background }).map(shapeOut),
           alert: valueShapes(g, look, c, ZONES, 0.93, { alert: '#FFD000', background: THEME.background }).map(shapeOut),
           stale: valueShapes(g, look, c, ZONES, null, { background: THEME.background }).map(shapeOut),
+          peak: peakShapes(g, look, c, 0.7, { background: THEME.background }).map(shapeOut),
         });
       }
     }

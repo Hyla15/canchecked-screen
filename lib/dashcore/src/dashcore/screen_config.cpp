@@ -451,6 +451,9 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             }
             int d = o["decimals"] | -1;
             v.decimals = int8_t(d < -1 ? -1 : (d > 6 ? 6 : d));
+            if (!o["peak"].isNull() && !enumFromName(o["peak"].as<const char*>(), peakName, 1, size_t(PeakKind::Min) + 1, v.peak)) {
+                warnings.push_back("display.json: the peak of " + v.key + " must be \"max\" or \"min\"");
+            }
             readGaugeEnd(o["gaugeMin"], v.hasGaugeMin, v.gaugeMin);
             readGaugeEnd(o["gaugeMax"], v.hasGaugeMax, v.gaugeMax);
             if (v.hasGaugeMin && v.hasGaugeMax && !(v.gaugeMin < v.gaugeMax)) {
@@ -608,6 +611,15 @@ const char* alertStyleName(AlertStyle s) {
     return "number";
 }
 
+const char* peakName(PeakKind p) {
+    switch (p) {
+        case PeakKind::Max: return "max";
+        case PeakKind::Min: return "min";
+        case PeakKind::None: break;
+    }
+    return "";
+}
+
 const char* alertWhenName(AlertWhen w) {
     switch (w) {
         case AlertWhen::Above: return "above";
@@ -633,6 +645,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         if (!v.unit.empty()) o["unit"] = v.unit;
         if (v.showIn != ShownUnit::Own) o["showIn"] = shownUnitName(v.showIn);
         if (v.decimals >= 0) o["decimals"] = v.decimals;
+        if (v.peak != PeakKind::None) o["peak"] = peakName(v.peak);
         if (v.hasGaugeMin) o["gaugeMin"] = v.gaugeMin;
         if (v.hasGaugeMax) o["gaugeMax"] = v.gaugeMax;
         if (!v.alerts.empty()) {

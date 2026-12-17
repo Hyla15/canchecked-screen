@@ -45,8 +45,11 @@ void handleNav(dash::NavAction a, DisplayDriver& display, LayoutEngine& screen) 
         case dash::NavAction::Up: changeBrightness(display, kBrightnessStep); break;
         case dash::NavAction::Down: changeBrightness(display, -kBrightnessStep); break;
         case dash::NavAction::Click: {
-            const size_t n = screen.acknowledgeAlerts();
-            if (n) app::logf("[display] flashing stopped (%u alert%s)", unsigned(n), n == 1 ? "" : "s");
+            if (const size_t n = screen.acknowledgeAlerts()) {
+                app::logf("[display] flashing stopped (%u alert%s)", unsigned(n), n == 1 ? "" : "s");
+            } else if (const size_t peaks = screen.clearPeaks()) {
+                app::logf("[display] highest and lowest values start again (%u)", unsigned(peaks));
+            }
             break;
         }
     }

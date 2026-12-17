@@ -16,8 +16,11 @@
 #include <dashcore/shown_unit.h>
 
 #include "../support/repo_file.h"
+#include "../support/screen.h"
 
 using namespace dash;
+using testsupport::channelEntry;
+using testsupport::Screen;
 
 void setUp() {}
 void tearDown() {}
@@ -35,37 +38,6 @@ const ShownUnitInfo& unitOf(JsonObjectConst o) {
     TEST_ASSERT_TRUE_MESSAGE(shownUnitFromName(o["unit"], u), o["unit"]);
     return *shownUnitInfo(u);
 }
-
-CatalogEntry channelEntry(const char* id) {
-    CatalogEntry e;
-    Channel ch = Channel::Rpm;
-    TEST_ASSERT_TRUE_MESSAGE(channelFromId(id, ch), id);
-    e.source = ValueSource::ofChannel(ch);
-    e.available = true;
-    describeChannel(e, ch);
-    return e;
-}
-
-// A dashboard with these values in its profile and display.json.
-struct Screen {
-    ScreenConfig cfg;
-    ValueCatalog catalog;
-    std::vector<std::string> warnings;
-
-    Screen(const std::string& json, const std::vector<const char*>& channels) {
-        std::string err;
-        TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(json.data(), json.size(), cfg, warnings, err), err.c_str());
-        for (const char* id : channels) catalog.mutableEntries().push_back(channelEntry(id));
-    }
-    ValueDisplay display(const char* key) const {
-        AssignedValue a;
-        a.slot = catalog.findKey(key);
-        for (size_t i = 0; i < cfg.values.size(); ++i) {
-            if (cfg.values[i].key == key) a.screenValue = int(i);
-        }
-        return displayFor(a, cfg, catalog);
-    }
-};
 
 ValueReading fresh(float value) {
     ValueReading r;

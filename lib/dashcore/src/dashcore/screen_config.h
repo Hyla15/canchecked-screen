@@ -77,6 +77,11 @@ constexpr size_t kMaxAlertText = 20;  // bytes (UTF-8)
 constexpr uint32_t kMaxAlertForMs = 60000;
 constexpr uint32_t kMaxAlertShowMs = 600000;  // also for keepMs
 
+// What else a value shows: the highest or the lowest it has been (dash::PeakKeeper). A number has
+// it behind its label, a gauge as a mark on its scale.
+enum class PeakKind : uint8_t { None, Max, Min };
+const char* peakName(PeakKind p);  // as in display.json, and on the screen: "max", "min"
+
 // One value the user wants available on screen, with optional display overrides.
 struct ScreenValue {
     std::string key;    // ValueSource key: "rpm", "768:RPM", "x419360254:Name"
@@ -85,6 +90,7 @@ struct ScreenValue {
     std::string unit;   // a text of the user's own, shown instead of the unit; empty: none
     ShownUnit showIn = ShownUnit::Own;  // Own: as the whole dashboard (ScreenConfig::units)
     int8_t decimals = -1;  // -1: default
+    PeakKind peak = PeakKind::None;
     std::vector<AlertRule> alerts;
     // Scale of the value's gauges (JSON "gaugeMin", "gaugeMax"), in the channel's own unit;
     // unset: the default for the channel (dash::defaultGaugeScale), or its plausible range.

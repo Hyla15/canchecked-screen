@@ -89,4 +89,10 @@ void valueShapes(const GaugeGeometry& g, const GaugeLook& look, const LookColors
                  const std::vector<GaugeZone>& zones, bool fresh, float fraction, const ValueShapeColors& vc,
                  std::vector<GaugeShape>& out);
 
+// The mark of the highest or the lowest value at `fraction` (0..1): a wedge that points inwards
+// from the edge of the scale, or on a Ring or Segments a line across the band. With an edge in the
+// colour behind it, so it shows on a zone and on the filled part too.
+void peakShapes(const GaugeGeometry& g, const GaugeLook& look, const LookColors& c, float fraction,
+                uint32_t background, std::vector<GaugeShape>& out);
+
 }  // namespace dash

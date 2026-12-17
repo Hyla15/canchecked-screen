@@ -77,6 +77,7 @@ void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, dash::Wi
     const bool big = kind == dash::WidgetKind::BigValue;
     item->smoother.setInterval(big ? 0 : dash::refreshIntervalMs(screen.refresh));
     item->widget.setBar(bar, d.number(barMin), d.number(barMax));
+    if (a.screenValue >= 0) item->widget.setPeak(dash::peakName(screen.values[size_t(a.screenValue)].peak));
     if (dash::hasDial(drawAs)) {
         std::vector<dash::GaugeZone> zones;
         if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
@@ -187,6 +188,7 @@ void LayoutEngine::rebuild() {
     // Alerts cover every value with rules, also those on other pages: a flash shows on
     // whatever page is up.
     alerts_.configure(screen.values, rt_->profile.catalog);
+    peaks_.configure(screen.values, rt_->profile.catalog, rt_->profileGeneration);
 
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
@@ -254,6 +256,7 @@ void LayoutEngine::update(uint32_t nowMs) {
 
     // Alerts react to the raw readings, not to the averaged ones.
     alerts_.update(app::values, nowMs, app::kStaleAfterMs);
+    updatePeaks(nowMs);
     bool animationWaits = false;
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
     updateValues(nowMs, behind);
@@ -282,6 +285,18 @@ dash::Behind LayoutEngine::showAlertColor(uint32_t nowMs, bool& animationWaits) 
     return behind;
 }
 
+// The highest and lowest values, also of values that are not on the page. Those of the demo do not
+// stay behind when it ends.
+void LayoutEngine::updatePeaks(uint32_t nowMs) {
+    const bool demo = app::requests.demo.load();
+    if (demo != demo_) {
+        demo_ = demo;
+        peaks_.clear();
+        return;  // the CAN task blanks the demo's values by the next update
+    }
+    peaks_.update(app::values, nowMs, app::kStaleAfterMs);
+}
+
 // The values, over `behind`.
 void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
     for (auto& item : items_) {
@@ -293,7 +308,9 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
         const dash::ValueReading raw = item->display.reading(app::values.read(item->slot, nowMs, app::kStaleAfterMs));
         item->smoother.feed(raw, nowMs);
         // A gauge's needle follows the raw reading.
-        item->widget.update(item->smoother.shown(), item->widget.gauge() ? &raw : nullptr);
+        const dash::ValueReading peak =
+            item->screenValue >= 0 ? item->display.reading(peaks_.peak(size_t(item->screenValue))) : dash::ValueReading{};
+        item->widget.update(item->smoother.shown(), item->widget.gauge() ? &raw : nullptr, peak);
     }
 }
 

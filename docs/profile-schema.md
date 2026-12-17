@@ -303,7 +303,7 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "schema": 1,
   "values": [
     { "key": "rpm" },
-    { "key": "clt", "label": "Water", "gaugeMin": 40, "gaugeMax": 130 },
+    { "key": "clt", "label": "Water", "peak": "max", "gaugeMin": 40, "gaugeMax": 130 },
     { "key": "map", "showIn": "kPa" },
     { "key": "774:Knock_Evs_Cnt", "label": "Knock", "enabled": false, "decimals": 0 }
   ],
@@ -555,7 +555,9 @@ If the file is missing, the defaults apply.
 - **`values`:** the values that may be shown, in order of importance. `label` and `decimals`
   override the defaults, and so does `showIn` (see [Units](#units)). `unit` is only a text behind the
   number. `gaugeMin` and `gaugeMax` set the scale of its gauges
-  (see [Analog gauges](#analog-gauges)). A channel that the active profile does not provide is
+  (see [Analog gauges](#analog-gauges)). `peak` (optional, `"max"` or `"min"`) also shows the highest
+  or the lowest the value has been (see [Highest and lowest value](#highest-and-lowest-value)). A
+  channel that the active profile does not provide is
   allowed: it is skipped, or shows `--` when it is assigned explicitly.
 - **`assign`:**
   - `"auto"`: each layout slot first gets its preferred channel. The remaining slots are
@@ -693,8 +695,27 @@ Temperatures, pressures and the speed can be shown in another unit:
   away when a unit is chosen.
 - An unknown name, or one for another kind of value, counts as no choice, with a warning.
 
+### Highest and lowest value
+
+`peak` of a value in `values`: `"max"` shows the highest it has been since the dashboard started,
+`"min"` the lowest. Without it, or with anything else (a warning), only the value itself shows.
+
+- **Where:** a number has it behind its label ("CLT max 104"), in the same unit and decimals; while
+  an alert's text is there it waits. A gauge has a mark at that place of its scale, also when it has
+  digits; a value off the scale is marked at the end.
+- **What counts:** what is in the value table at each update of the screen (30 times a second), like
+  the alerts, also for values on another page. A value off in `values` does not count.
+- **The lowest value counts only while the engine runs:** from 5 s after the RPM has come to 500, until
+  it drops below that. Otherwise the lowest oil pressure is always 0. In a profile without an RPM it
+  always counts.
+- **It starts again** after a restart, with another profile, when the demo starts or ends, and at a
+  click on the knob (or the middle button on the Live tab) while no alert has the whole screen.
+  Nothing of it is saved.
+
 ### Older firmware
 
+- `peak` is optional. Firmware before it shows the value alone, and drops it when it saves the file
+  itself.
 - `units` and `showIn` are optional. Firmware before them shows °C, kPa and km/h, with the same alerts,
   and drops both when it saves the file itself.
 - **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight`, `startup`,

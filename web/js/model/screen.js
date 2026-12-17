@@ -181,6 +181,13 @@ export function setValueEnabled(cfg, index, on) {
   else v.enabled = false;
 }
 
+// What else a value can show (display.json "peak"): the highest or lowest since the start.
+export const PEAKS = [
+  { value: '', label: 'Nothing' },
+  { value: 'max', label: 'The highest since the start' },
+  { value: 'min', label: 'The lowest while the engine runs' },
+];
+
 // Sets a value override; empty text or -1 decimals removes it (the default applies). The ends of
 // the gauge are typed in the unit the value is shown in.
 export function setValueOverride(cfg, index, field, value) {
@@ -251,8 +258,12 @@ export function valueDisplay(key, cfg, catalog) {
     decimals: Number.isFinite(ov.decimals) ? ov.decimals : decimals,
     available: entry ? entry.available : (channel ? !!channel.mapped : false),
     off: ov.enabled === false,
+    peak: ov.peak || '',
   };
 }
+
+// The label above a number in a preview; the screen has the peak's number behind it.
+export const labelWithPeak = ({ label, peak }) => (peak ? `${label} ${peak}` : label);
 
 // The name of a value (from valueDisplay) that a page has and the choices of that page do not.
 export function unofferedLabel({ label, off }) {

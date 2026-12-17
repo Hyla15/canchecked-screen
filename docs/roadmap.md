@@ -373,6 +373,18 @@ Decided without the user, the most careful choice each time:
 - **Gauges get round ends** in the new unit (0 to 180 psi for 0 to 1200 kPa), unless the end was typed
   in that unit.
 
+## Highest and lowest value (2026-12-17)
+
+- **Chosen per value:** the highest or the lowest, not both: there is room for one, and for each value
+  one of them is the one to know (the highest temperature, the lowest oil pressure).
+- **A small number behind the label, a mark on a gauge.** Under a small gauge another number could
+  not be read.
+- **The lowest only counts while the engine runs**, and not in its first 5 s. Otherwise it is the
+  oil pressure before the start, and the voltage while the starter motor turns.
+- **One button for two things:** a click takes an alert off the whole screen; only without one it
+  starts the peaks again. So nobody loses them by silencing an alert.
+- **Not saved:** it is about this drive.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

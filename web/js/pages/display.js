@@ -19,7 +19,7 @@ import { shownUnit } from '../model/shown_unit.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
 import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import {
-  MAX_PAGES, addPage, canonical, clone, commonStyle, movePage, removePage, sameConfig, setAllStyles, setAuto,
+  MAX_PAGES, addPage, canonical, clone, commonStyle, labelWithPeak, movePage, removePage, sameConfig, setAllStyles, setAuto,
   setSlot, setSlotStyle, slotLabel, slotStyle, switchLayout, themeOf, unofferedLabel, valueDisplay,
 } from '../model/screen.js';
 import { createLookCard } from './display_look.js';
@@ -618,7 +618,7 @@ export async function mount(view, ctx) {
       if (dial) {
         kids.push(dial);
       } else if (s.key) {
-        kids.push(svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 - (s.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, s.label));
+        kids.push(svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 - (s.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, labelWithPeak({ label: s.label, peak: valueDisplay(s.key, st.draft, st.cat).peak })));
         if (s.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: r.y + r.h / 2 + size * 0.75, style: `font-size:${size * 0.75}px` }, s.unit));
       }
     }
@@ -632,7 +632,7 @@ export async function mount(view, ctx) {
   function gaugeFor(s, r) {
     const look = gaugeLook(s.key);
     const disp = valueDisplay(s.key, st.draft, st.cat);
-    return gaugeSvg(r, { style: s.style, ...look, label: s.label, unit: s.unit, decimals: disp.decimals });
+    return gaugeSvg(r, { style: s.style, ...look, label: s.label, unit: s.unit, decimals: disp.decimals, peak: disp.peak });
   }
 
   function layoutSvg(l) {

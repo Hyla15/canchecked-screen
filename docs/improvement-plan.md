@@ -758,6 +758,17 @@ Do this before the long test in the car; that is when you need it.
 Per value the peak since the start, as a small number or a mark on the gauge, cleared with a click.
 Handy on track. After AL1 and AL2, because it uses the same room on the screen.
 
+**Done 2026-12-17.** Chosen per value on the Display tab ("Also show": the highest, or the lowest while
+the engine runs). A number has it behind its label, a gauge has a mark on its scale: under a small
+gauge another number cannot be read. On the board, with a test build: both kinds, the five designs, a
+page drawn piece by piece against the same page drawn at once (no pixel differs), and a click that
+first takes a flashing alert away and only then starts the peaks again. The screen keeps its 30
+updates a second; a click on a gauge as large as the screen costs one update of 65 to 100 ms. The
+settings and the preview: page tests, and looked at in a browser with the mock server.
+
+**Found with it, and solved:** a gauge without digits did not show its unit, and its label stood aside
+for it. Seen on the board before and after.
+
 <a id="lic1"></a>
 ### LIC1 – MIT licence (last step)
 
@@ -902,7 +913,7 @@ and on the board. The user tried the alerts of step 4 there, and what they asked
 10. **Before the long test in the car:** NEW4, SEC4, and fix SC4 (measured: 1.0 s). **Built
     2026-12-17**, results with each item. On the board.
 11. **Peak values:** NEW5. Clearing them goes with the middle button on the Live tab; the knob can do
-    the same later.
+    the same later. **Built 2026-12-17**, results with the item. On the board.
 12. **Last check on the hotspot**, with the final firmware. Ask the user to turn on the hotspot and
     wait for the answer.
     - The board joins by itself and shows the right address.

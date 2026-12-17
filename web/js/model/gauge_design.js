@@ -433,5 +433,37 @@ export function valueShapes(g, look, c, zones, fraction, { alert = null, stale =
 }
 
 // The default look of the Display tab when display.json has none.
+// The mark of the highest or the lowest value at `fraction` (0..1): a wedge that points inwards
+// from the edge of the scale, or on a Ring or Segments a line across the band. With an edge in
+// the colour behind it, so it shows on a zone and on the filled part too.
+export function peakShapes(g, look, c, fraction, { background = '#000000' } = {}) {
+  const n = normalizeLook(look);
+  const { r } = g;
+  const a = gaugeAngle(g, Math.max(0, Math.min(1, fraction)));
+  let from = r;
+  let to;
+  let w0;
+  let w1;
+  let color;
+  if (hasBand(n.design)) {
+    from = r - 1;
+    to = from - BAND_K[n.band] * r - r * 0.04;
+    w0 = w1 = Math.max(1.5, r * 0.016);
+    color = c.digits;
+  } else {
+    const sport = n.design === 'sport';
+    if (n.design !== 'classic') from = r - rimWidth(r, sport) - r * (sport ? 0.02 : 0.05);
+    to = from - r * 0.2;
+    w0 = Math.max(2.5, r * 0.045);
+    w1 = 0.5;
+    color = n.design === 'classic' ? c.needle : c.tip;
+  }
+  const edge = Math.max(1, r * 0.012);
+  const p0 = gaugePoint(g, a, from);
+  const p1 = gaugePoint(g, a, to);
+  const line = (more, col) => ({ k: 'line', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, t0: w0 + more, t1: w1 + more, color: col });
+  return [line(edge, c.face || background), line(0, color)];
+}
+
 export const DEFAULT_LOOK = { design: 'classic' };
 export { DESIGN_IDS };

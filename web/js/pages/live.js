@@ -17,7 +17,7 @@ const RETRY_MS = 3000;  // between tries to get the value list
 const NAV = [
   { a: 'up', label: '▲', title: 'Up: brighter' },
   { a: 'left', label: '◀', title: 'Left: previous page' },
-  { a: 'click', label: '●', title: 'Click: take an alert off the whole screen' },
+  { a: 'click', label: '●', title: 'Click: take an alert off the whole screen; without one, the highest and lowest values start again' },
   { a: 'right', label: '▶', title: 'Right: next page' },
   { a: 'down', label: '▼', title: 'Down: dimmer' },
 ];

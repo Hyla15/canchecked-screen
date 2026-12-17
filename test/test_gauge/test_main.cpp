@@ -525,6 +525,8 @@ void test_shapes_match_the_web() {
         expectShapes(c["alert"], shapes, where + " alert");
         valueShapes(g, look, colors, zones, false, 0, vc, shapes);
         expectShapes(c["stale"], shapes, where + " stale");
+        peakShapes(g, look, colors, 0.7f, vc.background, shapes);
+        expectShapes(c["peak"], shapes, where + " peak");
         ++n;
     }
     TEST_ASSERT_EQUAL(20, n);

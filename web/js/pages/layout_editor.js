@@ -14,7 +14,7 @@ import { DESIGNS, normalizeLook, sameLook } from '../model/gauge_design.js';
 import { clockText } from '../model/clock.js';
 import { dotColor } from '../model/shift_light.js';
 import { STYLES, hasDial } from '../model/gauge.js';
-import { unofferedLabel } from '../model/screen.js';
+import { labelWithPeak, unofferedLabel } from '../model/screen.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
 import { gaugeSvg } from './gauge_svg.js';
 import { screenShape } from './screen_svg.js';
@@ -385,13 +385,13 @@ export function createLayoutEditor({
     } else {
       const d = describe(it.key);
       const look = hasDial(it.style) ? gauge(it.key, it.look) : null;
-      const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals }) : null;
+      const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals, peak: d.peak }) : null;
       kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available && !d.off ? '' : ' missing'}${dial ? ' dial' : ''} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
       if (dial) return svg('g', { 'data-item': i, class: 'item' }, kids, dial);
       const size = textSize(r, big);
       const barH = it.bar ? Math.max(6, r.h * 0.1) : 0;
       const cy = r.y + (r.h - barH) / 2;
-      kids.push(svg('text', { x: r.x + r.w / 2, y: cy - (d.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, d.label));
+      kids.push(svg('text', { x: r.x + r.w / 2, y: cy - (d.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, labelWithPeak(d)));
       if (d.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: cy + size * 0.75, style: `font-size:${size * 0.75}px` }, d.unit));
       if (barH) kids.push(svg('rect', { class: 'bar', x: r.x + r.w * 0.06, y: r.y + r.h - barH - 2, width: r.w * 0.88, height: barH }));
     }

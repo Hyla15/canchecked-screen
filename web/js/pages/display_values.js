@@ -8,7 +8,7 @@ import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.
 import { shownNumber } from '../profile/units.js';
 import { field, focusOn, h, replace, switchRow } from '../ui.js';
 import {
-  ALERT_SHOW_S, ALERT_STYLES, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT,
+  ALERT_SHOW_S, ALERT_STYLES, PEAKS, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT,
   addAlert, addValue, addableValues,
   alertSummary, bitNames, conditionValues, findSignalDef, moveItem, removeAlert, removeValue, setAlert,
   setAlertCondition, setValueEnabled, setValueOverride, tooWideForBits, valueDisplay,
@@ -52,6 +52,8 @@ export function createValuesCard({ st, changed }) {
           oninput: () => { setValueOverride(d, i, 'label', label.value); title.firstChild.textContent = label.value || base.label; changed({ pages: false, editor: false }); } });
         const dec = h('input', { type: 'number', inputMode: 'numeric', min: 0, max: 6, step: 1, value: Number.isFinite(v.decimals) ? String(v.decimals) : '', placeholder: String(base.decimals),
           oninput: () => { setValueOverride(d, i, 'decimals', dec.value); changed({ pages: false, editor: false }); } });
+        const peak = h('select', { onchange: () => { setValueOverride(d, i, 'peak', peak.value); changed(); } },
+          PEAKS.map((p) => h('option', { value: p.value, selected: p.value === (v.peak || '') }, p.label)));
         const scale = gaugeScale(v.key, plain, st.cat);
         const own = gaugeScale(v.key, { values: [] }, st.cat);
         const scaleNote = h('div', { class: 'small muted', style: { marginTop: '4px' } });
@@ -74,6 +76,7 @@ export function createValuesCard({ st, changed }) {
           field('Label', label, 'Empty: the name from the profile.'),
           unitField(i),
           field('Decimals', dec),
+          field('Also show', peak, 'A number has it behind its label, a gauge as a mark on its scale. A click on the knob (or the middle button on the Live tab) starts it again.'),
           h('div', null, h('div', { class: 'grid2' },
             field('Gauge from', gaugeEnd('gaugeMin', now.min, scale.min)), field('Gauge to', gaugeEnd('gaugeMax', now.max, scale.max))), scaleNote),
           alertsEditor(i, disp.unit),
