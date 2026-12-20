@@ -15,7 +15,8 @@ import { h } from '../ui.js';
 const sheets = new Map();  // animal -> promise of { frames: [canvas], boxes }
 let carPreview = null;     // carMood() to try in the previews, or null
 // A background file as the previews use it: { width, height, frameMs, count, frame(i) -> canvas }.
-const files = new Map();   // "<id>@<version>" -> promise of all of it
+const files = new Map();   // "<id>@<version>" -> { promise of all of it, users, stop }, while it comes
+const wholes = new Map();  // "<id>@<version>" -> all of it, once it is there
 const firsts = new Map();  // "<id>@<version>" -> promise of its first frame only (count 1)
 const pendingFirsts = new Set();
 
@@ -37,7 +38,7 @@ export function frameCanvas(px, w, h, transparentBlack = false) {
 }
 
 // Up to 2 MB, which takes a while on a weak Wi-Fi.
-const fetchBytes = (url) => download(url, { timeout: 120000 });
+const fetchBytes = (url, signal = null) => download(url, { timeout: 120000, signal });
 
 export function loadCritterSheet(animal) {
   return cached(sheets, animal, () => fetchBytes(`/api/critters/${animal}`).then((bytes) => {
@@ -78,11 +79,12 @@ function cached(map, key, load) {
 }
 
 // The first frame of a background file, for the small previews and to show at once: the dashboard
-// sends only that (?first=1), a fraction of a GIF. `version` changes when a file is uploaded
-// again, so the previews fetch the new one.
+// sends only that (?first=1), a fraction of a GIF. Never the whole file while that is still on its
+// way: behind its megabytes the small previews stayed black. `version` changes when a file is
+// uploaded again, so the previews fetch the new one.
 export function loadFirstFrame(id, version = 0) {
   const key = `${id}@${version}`;
-  if (files.has(key)) return files.get(key);
+  if (wholes.has(key)) return Promise.resolve(wholes.get(key));
   return cached(firsts, key, () => {
     const p = fetchBytes(`/api/background/${id}?first=1`).then(pictureOf);
     pendingFirsts.add(p);
@@ -101,18 +103,49 @@ export function holdWholeFiles(promise) {
 
 // All of a background file, for a preview that moves. The dashboard sends one file at a time, so
 // it is asked for once the first frames have come (and the list they wait for, holdWholeFiles):
-// the small previews do not wait for megabytes.
-export function loadBackgroundFile(id, version = 0) {
-  return cached(files, `${id}@${version}`, () => new Promise((r) => setTimeout(r, 0))
-    .then(() => wholeFilesAfter)
-    .then(() => Promise.allSettled([...pendingFirsts]))
-    .then(() => fetchBytes(`/api/background/${id}`))
-    .then(pictureOf));
+// the small previews do not wait for megabytes. `signal`: the caller no longer needs it. Once no
+// caller does, a file that is still coming is stopped, so the dashboard is free for the next one;
+// without a signal it is always needed.
+export function loadBackgroundFile(id, version = 0, signal = null) {
+  const key = `${id}@${version}`;
+  if (wholes.has(key)) return Promise.resolve(wholes.get(key));
+  let f = files.get(key);
+  if (!f) {
+    const stop = new AbortController();
+    f = { users: 0, stop };
+    f.promise = new Promise((r) => setTimeout(r, 0))
+      .then(() => wholeFilesAfter)
+      .then(() => Promise.allSettled([...pendingFirsts]))
+      .then(() => {
+        if (stop.signal.aborted) throw new Error('No longer needed.');
+        return fetchBytes(`/api/background/${id}`, stop.signal);
+      })
+      .then(pictureOf)
+      .then((p) => {
+        if (files.get(key) === f) wholes.set(key, p);
+        return p;
+      })
+      .finally(() => {
+        if (files.get(key) === f) files.delete(key);
+      });
+    files.set(key, f);
+  }
+  if (!signal) {
+    f.users = Infinity;
+  } else if (!signal.aborted) {
+    f.users++;
+    signal.addEventListener('abort', () => {
+      if (--f.users > 0 || files.get(key) !== f) return;
+      files.delete(key);
+      f.stop.abort();
+    }, { once: true });
+  }
+  return f.promise;
 }
 
 // For a page that changed its picture: forget the old one.
 export function forgetBackgroundFile(id) {
-  for (const map of [files, firsts]) {
+  for (const map of [files, wholes, firsts]) {
     for (const key of [...map.keys()]) if (key.startsWith(`${id}@`)) map.delete(key);
   }
 }
@@ -137,6 +170,8 @@ export function createBackgroundView() {
   let timer = 0;
   let started = 0;
   let loading = '';
+  let whole = null;     // stops the whole file that is coming for this view
+  let watch = 0;
 
   function key(s) {
     const b = normalizeBackground(s.background);
@@ -176,6 +211,7 @@ export function createBackgroundView() {
     }
     const fileKey = usesFile(b) ? `${b.file}@${spec.version || 0}` : '';
     if (fileKey !== loading) {
+      stopWhole();
       loading = fileKey;
       picture = null;
       if (fileKey) {
@@ -188,11 +224,29 @@ export function createBackgroundView() {
           run();
         };
         loadFirstFrame(b.file, spec.version || 0).then(show).catch(() => {});
-        loadBackgroundFile(b.file, spec.version || 0).then(show).catch(() => {});
+        const stop = new AbortController();
+        whole = stop;
+        loadBackgroundFile(b.file, spec.version || 0, stop.signal).then(show).catch(() => {}).finally(() => {
+          if (whole === stop) stopWhole();
+        });
+        // A preview taken off the page (another page chosen, another tab) needs it no longer.
+        watch = setInterval(() => {
+          if (!canvas.isConnected) {
+            stopWhole();
+            loading = '';
+          }
+        }, 500);
       }
     }
     draw();
     run();
+  }
+
+  function stopWhole() {
+    clearInterval(watch);
+    watch = 0;
+    if (whole) whole.abort();
+    whole = null;
   }
 
   function animated() {

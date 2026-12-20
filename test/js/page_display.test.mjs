@@ -970,6 +970,38 @@ test('pictures and GIFs are lists to look at; the small previews get the first f
 });
 const files1 = () => [...look().querySelectorAll('.bg-pick')].find((b) => b.textContent.trim() === 'GIF 1');
 
+test('another page: the small previews at once, and a whole GIF no longer needed is stopped', async () => {
+  const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
+  const put = (id, bytes) => fetch(`/api/background/${id}`, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'application/octet-stream' } });
+  // Places 3 and 4: the previews keep what other tests loaded in 1 and 2.
+  await put('3', anim([0xF800, 0x07E0]));
+  await put('4', anim([0x001F, 0xFFFF]));
+  const { background: _, ...plain } = original.pages[0];
+  const gifPage = (file) => ({ ...plain, background: { type: 'gif', file } });
+  await changeElsewhere({ pages: [plain, gifPage('3'), gifPage('4')] });
+  // A whole file takes seconds on the dashboard: here until `release`.
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  dash.answers['GET /api/background/3'] = (r) => (r.path.includes('?') ? undefined : gate.then(() => undefined));
+  try {
+    await open(['Background and colours']);
+    const tilesDrawn = () => [...look().querySelectorAll('canvas.bg-thumb')].every((c) => drawn(c) > 0);
+    const pageButton = (n) => byText(look().querySelector('[data-keep="bg-page"]'), 'button', `Page ${n}`);
+    pageButton(2).click();
+    await until(() => dash.requests.some((r) => r.path === '/api/background/3'), 'the whole GIF of page 2');
+    await until(() => look().querySelectorAll('canvas.bg-thumb').length >= 2 && tilesDrawn(), 'the small previews while it comes');
+
+    pageButton(3).click();
+    await until(() => look().querySelectorAll('canvas.bg-thumb').length >= 2 && tilesDrawn(), 'the small previews of page 3');
+    const whole3 = dash.requests.find((r) => r.path === '/api/background/3');
+    assert.equal(whole3.signal.aborted, true, 'page 2 is not shown any more');
+    await until(() => dash.requests.some((r) => r.path === '/api/background/4'), 'the whole GIF of page 3');
+  } finally {
+    release();
+    delete dash.answers['GET /api/background/3'];
+  }
+});
+
 test('no free place for another picture; a list that cannot be read', async () => {
   const of = (file) => ({ ...original.pages[0], background: { type: 'picture', file } });
   await changeElsewhere({ pages: [original.pages[0], of('1'), of('2'), of('3'), of('4')] });

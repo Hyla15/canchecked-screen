@@ -448,6 +448,11 @@ Decided without the user, the most careful choice each time:
   with the kind of the file chosen; each list shows only its own kind. On the board, the GIF list of
   three files: shown after 0.11 to 0.27 s (17 to 37 KB each) instead of 1.5 to 6.9 s (0.8 to 1.7 MB
   each); the large preview shows its first frame at once and moves once its whole file is there.
+  Found by the user the next day: after choosing another page, the small previews stayed black for
+  seconds, because they took the whole file once one was asked for. Now they never wait for one,
+  and a whole file is stopped when no preview shows its page any more, so the dashboard is free for
+  the next. On the board: the small previews 25 ms after another page; whole files that were no
+  longer needed stopped after about 20 ms.
 
 ## Later
 
