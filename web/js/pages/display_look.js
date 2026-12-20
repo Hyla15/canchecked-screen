@@ -8,7 +8,7 @@ import { screenOf } from '../model/startup_upload.js';
 import { createPictureUpload, kb } from './picture_upload.js';
 import { screenPreview } from './screen_svg.js';
 import {
-  createBackgroundView, forgetBackgroundFile, loadBackgroundFile, previewCar,
+  createBackgroundView, forgetBackgroundFile, holdWholeFiles, loadFirstFrame, previewCar,
 } from './background_view.js';
 import { carMood } from '../model/critters.js';
 import {
@@ -35,6 +35,9 @@ const THEME_FIELDS = [
   ['background', 'Background'], ['value', 'Numbers'], ['label', 'Labels'], ['unit', 'Units'], ['bar', 'Bars'],
 ];
 
+// A stored background file is a GIF when it has more than one frame, else a picture.
+const kindOf = (f) => (f.frames > 1 ? 'gif' : 'picture');
+
 export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
   const el = h('details', { class: 'card' });
 
@@ -43,6 +46,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
   let bgFiles = null;           // GET /api/background, or a promise of it
   const bgPick = createPictureUpload(() => keepPlace(render));  // a picture or GIF for a page background
   let bgView = null;            // the background preview in "Background and colours"
+  let bgKind = null;            // 'picture' or 'gif': that list is looked at, the page unchanged
 
   // What a background view shows for page `index`, the animal finding room between `occupied`.
   function backgroundSpec(index, occupied) {
@@ -79,6 +83,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
         bgFiles = { max: BACKGROUND_FILES.length, files: [], error: true };
         keepPlace(render);
       });
+      holdWholeFiles(bgFiles);
     }
     return bgFiles;
   }
@@ -136,6 +141,16 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
     bgView.set(backgroundSpec(st.bgPage, (other && other.occupied) || []));
   }
 
+  // What "Background" shows for a page with background `b`: 'theme', or the list of pictures or
+  // GIFs, of its own file's kind unless the other list is looked at. Picture and GIF are lists to
+  // choose from: looking at one changes nothing, choosing in it does.
+  function shownKind(b) {
+    if (bgKind) return bgKind;
+    if (b.type === 'theme') return 'theme';
+    const f = bgFiles && !bgFiles.then && bgFiles.files.find((x) => x.id === b.file);
+    return f ? kindOf(f) : b.type;
+  }
+
   // Everything about the background of one page: colour, picture or GIF, and the animal.
   function backgroundParts(index) {
     const d = st.draft;
@@ -147,7 +162,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
     if (d.pages.length > 1) {
       parts.push(h('div', { 'data-keep': 'bg-page' }, field('Page', segmented(
         d.pages.map((_, j) => ({ value: j, label: `Page ${j + 1}` })), index,
-        (j) => { st.bgPage = j; bgPick.clear(); keepPlace(render); }, { wrap: true }))));
+        (j) => { st.bgPage = j; bgKind = null; bgPick.clear(); keepPlace(render); }, { wrap: true }))));
     }
     parts.push(h('div', { class: 'bg-preview' },
       h('div', { class: 'page-preview screen-stack' }, bgView.el, screenPreview(screenInfo()))));
@@ -159,12 +174,17 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
         h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 7000 }) }, 'High RPM'),
         h('button', { type: 'button', class: 'small', onclick: () => tryMood({ rpm: 7000, flash: true }) }, 'Shift lights')));
     }
-    parts.push(h('div', { 'data-keep': 'bg-type' }, field('Background', segmented(BACKGROUND_TYPES, b.type,
-      (type) => { bgPick.clear(); setBackground(index, { type }); }, { wrap: true }))));
-    if (b.type === 'theme') {
+    const kind = shownKind(b);
+    parts.push(h('div', { 'data-keep': 'bg-type' }, field('Background', segmented(BACKGROUND_TYPES, kind, (type) => {
+      bgPick.clear();
+      bgKind = type === 'theme' ? null : type;
+      if (type === 'theme' && b.type !== 'theme') setBackground(index, { type });
+      else keepPlace(render);
+    }, { wrap: true }))));
+    if (kind === 'theme') {
       parts.push(h('p', { class: 'small muted' }, 'The page shows the background colour above.'));
     } else {
-      parts.push(...fileParts(index, b));
+      parts.push(...fileParts(index, b, kind === 'gif'));
     }
     const sizeLabel = h('span', null, `Size: ${ANIMAL_SIZES[b.animalSize - 1]}`);
     const size = h('input', {
@@ -246,9 +266,9 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
     moodTimer = setTimeout(() => previewCar(null), 6000);
   }
 
-  // The picture or GIF of page `i`: what is on the dashboard, upload a new one, darken.
-  function fileParts(i, b) {
-    const gif = b.type === 'gif';
+  // The pictures (`gif` false) or GIFs for page `i`, whose background is `b`: what is on the
+  // dashboard, upload a new one, darken.
+  function fileParts(i, b, gif) {
     const parts = [];
     const files = bgFiles && !bgFiles.then ? bgFiles : null;
     if (!files) loadBgFiles();
@@ -264,7 +284,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
     if (u) {
       parts.push(...bgPick.view(screen, () => uploadBackground(i)));
     } else {
-      const list = files ? files.files.filter((f) => (gif ? f.frames > 1 : f.frames === 1) || f.id === b.file) : [];
+      const list = files ? files.files.filter((f) => kindOf(f) === (gif ? 'gif' : 'picture')) : [];
       const used = filesInUse(-1);
       if (files && files.error) parts.push(h('p', { class: 'small warn-text' }, 'The pictures on the dashboard could not be listed.'));
       if (list.length) {
@@ -295,15 +315,19 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
 
   function bgFileTile(i, f, on, inUse) {
     const pic = h('canvas', { class: 'bg-thumb', width: 64, height: 64, 'aria-hidden': 'true' });
-    loadBackgroundFile(f.id, bgVersions.get(f.id) || 0).then((p) => {
+    loadFirstFrame(f.id, bgVersions.get(f.id) || 0).then((p) => {
       const c = pic.getContext('2d');
       c.imageSmoothingEnabled = false;
       const k = Math.min(64 / p.width, 64 / p.height);
-      c.drawImage(p.frames[0], (64 - p.width * k) / 2, (64 - p.height * k) / 2, p.width * k, p.height * k);
+      c.drawImage(p.frame(0), (64 - p.width * k) / 2, (64 - p.height * k) / 2, p.width * k, p.height * k);
     }).catch(() => {});
+    const pick = () => {
+      bgKind = null;
+      setBackground(i, { type: kindOf(f), file: f.id });
+    };
     return h('div', { class: `bg-file${on ? ' on' : ''}` },
-      h('button', { type: 'button', class: 'bg-pick', 'aria-pressed': String(on), onclick: () => setBackground(i, { file: f.id }) },
-        pic, h('span', { class: 'small' }, f.frames > 1 ? `GIF ${f.id}` : `Picture ${f.id}`)),
+      h('button', { type: 'button', class: 'bg-pick', 'aria-pressed': String(on), onclick: pick },
+        pic, h('span', { class: 'small' }, kindOf(f) === 'gif' ? `GIF ${f.id}` : `Picture ${f.id}`)),
       !on && !inUse ? h('button', { type: 'button', class: 'ghost small', onclick: () => removeBackground(f.id) }, 'Remove') : null);
   }
 
@@ -324,6 +348,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
 
   async function uploadBackground(index) {
     await loadBgFiles();
+    const type = bgPick.state.gif ? 'gif' : 'picture';
     const id = uploadTarget(bgPick.state.page);
     if (!id) {
       bgPick.fail(`All ${BACKGROUND_FILES.length} places for pictures are used by other pages. Give a page another background first, or let pages share a picture.`);
@@ -333,7 +358,8 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
     forgetBackgroundFile(id);
     bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
     await loadBgFiles(true);
-    setBackground(index, { file: id });
+    bgKind = null;
+    setBackground(index, { type, file: id });
     toast('Uploaded. Save to show it on the screen.', 'ok');
   }
 

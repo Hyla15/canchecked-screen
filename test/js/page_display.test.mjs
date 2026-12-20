@@ -10,6 +10,7 @@ import { makeGif } from './gif_maker.mjs';
 import { pageBench, startDashboard } from './mock_dashboard.mjs';
 import * as display from '../../web/js/pages/display.js';
 import { builtSummary } from '../../web/js/pages/picture_upload.js';
+import { decodeAnimation, encodeAnimation } from '../../web/js/model/boot_anim.js';
 
 let dash;
 let bench;
@@ -920,6 +921,54 @@ test('a GIF or picture as background: upload, darken, share and remove', async (
   press(await bench.dialog(), 'Remove');
   await until(() => !picture());
 });
+
+test('pictures and GIFs are lists to look at; the small previews get the first frame only', async () => {
+  const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
+  const put = (id, bytes) => fetch(`/api/background/${id}`, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'application/octet-stream' } });
+  await put('1', anim([0xF800, 0x07E0, 0x001F]));  // a GIF
+  await put('2', anim([0xFFFF]));                  // a picture
+  // Saved as a GIF before Picture and GIF were lists: it opens with the pictures, where its file is.
+  await changeElsewhere({ pages: [{ ...original.pages[0], background: { type: 'gif', file: '2' } }, ...original.pages.slice(1)] });
+  await open(['Background and colours']);
+  const tiles = () => [...look().querySelectorAll('.bg-file')].map((f) => {
+    const pick = f.querySelector('.bg-pick');
+    return [pick.textContent.trim(), pick.getAttribute('aria-pressed')];
+  });
+  await until(() => tiles().length === 1, 'the pictures');
+  assert.deepEqual(tiles(), [['Picture 2', 'true']]);
+  assert.equal(byText(look(), 'button', 'Picture').getAttribute('aria-pressed'), 'true');
+
+  press(look(), 'GIF');
+  await until(() => hasText(look(), 'button', 'Choose a GIF'));
+  assert.deepEqual(tiles(), [['GIF 1', 'false']], 'only the GIFs, and none is chosen');
+  press(look(), 'Picture');
+  press(look(), 'GIF');
+  assert.equal(savebar().hidden, true, 'looking at a list changes nothing');
+
+  // The small previews: the first frame only. The whole file of the page (to move) after the list
+  // and the first frames of the small previews that are there.
+  await until(() => dash.asked('GET /api/background/2').some((r) => !r.path.includes('?')), 'the whole file of the page');
+  const paths = dash.requests.map((r) => r.path).filter((p) => p.startsWith('/api/background'));
+  assert.ok(paths.includes('/api/background/1?first=1') && paths.includes('/api/background/2?first=1'), paths.join(' '));
+  assert.ok(!paths.includes('/api/background/1'), 'no whole GIF for a small preview');
+  const whole = paths.indexOf('/api/background/2');
+  assert.ok(whole > paths.indexOf('/api/background') && whole > paths.indexOf('/api/background/2?first=1'), paths.join(' '));
+  const first = await (await fetch('/api/background/1?first=1')).arrayBuffer();
+  assert.equal(decodeAnimation(new Uint8Array(first)).frameCount, 1);
+
+  // Choosing in a list changes the page, with the kind of what was chosen.
+  files1().click();
+  assert.deepEqual(background(), { type: 'gif', file: '1' });
+  assert.equal(savebar().hidden, false);
+  press(look(), 'Colour');
+  assert.equal(background(), undefined);
+  press(look(), 'Picture');
+  assert.equal(background(), undefined, 'still the colour');
+  assert.equal(byText(look(), 'button', 'Picture').getAttribute('aria-pressed'), 'true');
+  press(look(), 'Colour');
+  assert.equal(background(), undefined);
+});
+const files1 = () => [...look().querySelectorAll('.bg-pick')].find((b) => b.textContent.trim() === 'GIF 1');
 
 test('no free place for another picture; a list that cannot be read', async () => {
   const of = (file) => ({ ...original.pages[0], background: { type: 'picture', file } });

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ArduinoJson.h>
+#include <FS.h>
 #include <esp_http_server.h>
 
 #include <string>
@@ -32,6 +33,9 @@ std::string uriTail(httpd_req_t* req, const char* prefix);
 
 // Sends a file of LittleFS as it is, in pieces. Without the file: 404 with `missing`.
 esp_err_t sendFile(httpd_req_t* req, const char* path, const char* type, const std::string& missing);
+// Sends `before`, then bytes [from, to) of `f`, in pieces.
+esp_err_t sendFilePart(httpd_req_t* req, fs::File& f, size_t from, size_t to, const char* type,
+                       const std::vector<uint8_t>& before = {});
 // Sends bytes built into the firmware (an animal's sprites, a startup animation).
 esp_err_t sendBytes(httpd_req_t* req, const uint8_t* data, size_t size);
 

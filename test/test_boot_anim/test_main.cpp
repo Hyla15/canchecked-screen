@@ -330,6 +330,46 @@ void test_the_next_frame_while_the_file_is_read() {
     TEST_ASSERT_EQUAL(0, nextBootAnimFrame(0, 1, 0, 0));
 }
 
+// GET /api/background/<id>?first=1 for the web page's small previews: a file of the first frame,
+// as test/js/boot_anim.test.mjs checks firstFrameFile() in JS.
+void test_a_file_of_the_first_frame() {
+    for (const std::vector<uint8_t>& file : {kTiny, readRepoBytes("assets/boot/cat.anim")}) {
+        BootAnim a;
+        std::string err;
+        TEST_ASSERT_TRUE(parseBootAnim(file.data(), file.size(), a, err));
+        size_t from = 0, to = 0;
+        std::vector<uint8_t> first = bootAnimFirstFrameHead(a, from, to);
+        TEST_ASSERT_EQUAL(bootAnimFrameEnd(a, 0), to);
+        first.insert(first.end(), file.begin() + long(from), file.begin() + long(to));
+        BootAnim b;
+        TEST_ASSERT_TRUE_MESSAGE(parseBootAnim(first.data(), first.size(), b, err), err.c_str());
+        TEST_ASSERT_EQUAL(1, b.frameCount);
+        TEST_ASSERT_EQUAL(a.width, b.width);
+        TEST_ASSERT_EQUAL(a.height, b.height);
+        TEST_ASSERT_EQUAL(a.frameMs, b.frameMs);
+        TEST_ASSERT_EQUAL(a.paletteCount, b.paletteCount);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(a.palette, b.palette, a.paletteCount);
+        bool ok = false;
+        const std::vector<uint16_t> want = pixels(a, 0);
+        const std::vector<uint16_t> got = pixels(b, 0, &ok);
+        TEST_ASSERT_TRUE(ok);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(want.data(), got.data(), want.size());
+    }
+    // kTiny: 16 bytes of header, 3 colours, then a table of 2: the frame at 30, 4 bytes long.
+    BootAnim a;
+    std::string err;
+    TEST_ASSERT_TRUE(parseBootAnim(kTiny.data(), kTiny.size(), a, err));
+    size_t from = 0, to = 0;
+    const std::vector<uint8_t> head = bootAnimFirstFrameHead(a, from, to);
+    TEST_ASSERT_EQUAL(30, head.size());
+    TEST_ASSERT_EQUAL(34, from);
+    TEST_ASSERT_EQUAL(38, to);
+    const std::vector<uint8_t> want = {0x44, 0x42, 0x41, 0x31, 0x03, 0x00, 0x02, 0x00, 0x01, 0x00, 0x32, 0x00, 0x03, 0x00, 0x00,
+                                       0x00, 0x00, 0xf8, 0xe0, 0x07, 0x1f, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00};
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(want.data(), head.data(), want.size());
+    TEST_ASSERT_TRUE(bootAnimFirstFrameHead(BootAnim{}, from, to).empty());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_reads_the_web_encoder_file);
@@ -338,6 +378,7 @@ int main(int, char**) {
     RUN_TEST(test_unpacks_turned_and_tells_what_changed);
     RUN_TEST(test_a_file_that_is_still_being_read);
     RUN_TEST(test_the_next_frame_while_the_file_is_read);
+    RUN_TEST(test_a_file_of_the_first_frame);
     RUN_TEST(test_display_json);
     return UNITY_END();
 }

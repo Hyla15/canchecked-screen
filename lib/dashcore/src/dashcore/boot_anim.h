@@ -78,6 +78,12 @@ size_t bootAnimFrameEnd(const BootAnim& anim, uint16_t index);
 // `ready` have been read: it waits at the last of those, and goes round once all are there.
 uint16_t nextBootAnimFrame(uint16_t frame, uint32_t steps, uint16_t count, uint16_t ready);
 
+// A file of the first frame only, for the web page's small previews (GET /api/background/<id>
+// ?first=1): returns its head (the header with one frame, the palette, a table of two entries);
+// the bytes [from, to) of the file of `anim` follow it as they are. Only the head of that file
+// has to be there. web/js/model/boot_anim.js firstFrameFile() is the same.
+std::vector<uint8_t> bootAnimFirstFrameHead(const BootAnim& anim, size_t& from, size_t& to);
+
 // One horizontal run of one colour within a row of the animation.
 using BootAnimRun = void (*)(uint16_t x, uint16_t y, uint16_t len, uint16_t rgb565, void* ctx);
 

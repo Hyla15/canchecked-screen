@@ -82,6 +82,27 @@ export function encodeAnimation({ width, height, frameMs, frames }, maxBytes = I
   return out;
 }
 
+// A file of the first frame only, as the dashboard answers GET /api/background/<id>?first=1
+// (dashcore/boot_anim.h bootAnimFirstFrameHead): the header with one frame, the palette, a table
+// of two entries, and the first frame's bytes as they are. For the mock server.
+export function firstFrameFile(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  decodeAnimation(data);  // throws on a broken file
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const tableAt = HEADER_BYTES + view.getUint16(12, true) * 2;
+  const from = view.getUint32(tableAt, true);
+  const to = view.getUint32(tableAt + 4, true);
+  const at = tableAt + 8;
+  const out = new Uint8Array(at + (to - from));
+  out.set(data.subarray(0, tableAt));
+  const v = new DataView(out.buffer);
+  v.setUint16(8, 1, true);
+  v.setUint32(tableAt, at, true);
+  v.setUint32(tableAt + 4, out.length, true);
+  out.set(data.subarray(from, to), at);
+  return out;
+}
+
 // Checks a file as the firmware does. Returns { width, height, frameCount, frameMs, palette,
 // frame(i) } where frame(i) gives a Uint16Array of RGB565 pixels; throws on a broken file.
 export function decodeAnimation(bytes) {

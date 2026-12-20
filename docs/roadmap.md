@@ -438,6 +438,16 @@ Decided without the user, the most careful choice each time:
   asks 2.1 MB a second, more than is read, so it waited 3 to 4 times while it was read. A read that
   goes wrong halfway (`test readfail`, new): the GIF stands still on its frame, the numbers go on, and
   the next time the page is shown its file is read again.
+- **The previews on the Display tab** (asked the same evening): the small pictures under "Background
+  and colours" took long, Picture and GIF were mixed up, and switching between them asked to save.
+  Each small preview fetched its whole file (up to 1.7 MB, one file after the other from the
+  dashboard) and turned every frame into a picture. Now `GET /api/background/<id>?first=1` sends
+  only the first frame, as a file of one frame; the page asks for whole files (for the preview that
+  moves) only after the small ones, and turns a frame into a picture when it is first drawn.
+  Picture and GIF are lists to look at: looking changes nothing, choosing in one changes the page,
+  with the kind of the file chosen; each list shows only its own kind. On the board, the GIF list of
+  three files: shown after 0.11 to 0.27 s (17 to 37 KB each) instead of 1.5 to 6.9 s (0.8 to 1.7 MB
+  each); the large preview shows its first frame at once and moves once its whole file is there.
 
 ## Later
 

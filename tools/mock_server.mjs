@@ -25,7 +25,7 @@ import { GAUGE_DEFAULTS, normalizeStyle } from '../web/js/model/gauge.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { valueDisplay } from '../web/js/model/screen.js';
 import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
-import { decodeAnimation } from '../web/js/model/boot_anim.js';
+import { decodeAnimation, firstFrameFile } from '../web/js/model/boot_anim.js';
 import { BACKGROUND_FILES } from '../web/js/model/background.js';
 import { ANIMAL_IDS as CRITTERS } from '../web/js/model/critter_frames.js';
 import { ANIMALS, normalizeStartup } from '../web/js/model/startup.js';
@@ -809,8 +809,14 @@ const routes = {
     }),
   }),
   ...Object.fromEntries(BACKGROUND_FILES.flatMap((id) => [
-    [`GET /api/background/${id}`, () => (state.backgrounds.has(id)
-      ? { raw: state.backgrounds.get(id), type: 'application/octet-stream' }
+    // ?first=1: only its first frame, as a file of one frame (the small previews).
+    [`GET /api/background/${id}`, (req, url) => (state.backgrounds.has(id)
+      ? {
+        raw: url.searchParams.get('first') === '1'
+          ? Buffer.from(firstFrameFile(new Uint8Array(state.backgrounds.get(id))))
+          : state.backgrounds.get(id),
+        type: 'application/octet-stream',
+      }
       : [404, { ok: false, error: 'No picture has been uploaded here.' }])],
     [`PUT /api/background/${id}`, async (req) => {
       const answer = await receiveAnimation(req, 'picture', (data) => state.backgrounds.set(id, data));

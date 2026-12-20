@@ -93,14 +93,25 @@ std::string uriTail(httpd_req_t* req, const char* prefix) {
 esp_err_t sendFile(httpd_req_t* req, const char* path, const char* type, const std::string& missing) {
     File f = LittleFS.open(path, "r");
     if (!f || f.isDirectory()) return sendError(req, "404 Not Found", missing);
+    return sendFilePart(req, f, 0, f.size(), type);
+}
+
+esp_err_t sendFilePart(httpd_req_t* req, fs::File& f, size_t from, size_t to, const char* type,
+                       const std::vector<uint8_t>& before) {
     std::unique_ptr<char[]> buf(new (std::nothrow) char[kSendChunk]);
     if (!buf) return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
+    if (to < from || to > f.size() || !f.seek(from)) return sendError(req, "500 Internal Server Error", "The file is broken.");
     httpd_resp_set_type(req, type);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    for (;;) {
-        const size_t n = f.read(reinterpret_cast<uint8_t*>(buf.get()), kSendChunk);
-        if (n == 0) break;
+    if (!before.empty() &&
+        httpd_resp_send_chunk(req, reinterpret_cast<const char*>(before.data()), ssize_t(before.size())) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    for (size_t left = to - from; left > 0;) {
+        const size_t n = f.read(reinterpret_cast<uint8_t*>(buf.get()), left < kSendChunk ? left : kSendChunk);
+        if (n == 0) return ESP_FAIL;  // the chunks so far went out: nothing else to tell
         if (httpd_resp_send_chunk(req, buf.get(), n) != ESP_OK) return ESP_FAIL;
+        left -= n;
         liveDuringRequest();
     }
     return httpd_resp_send_chunk(req, nullptr, 0);

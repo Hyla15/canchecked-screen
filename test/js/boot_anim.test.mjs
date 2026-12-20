@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
-import { decodeAnimation, encodeAnimation, rgb565, rgbFrom565 } from '../../web/js/model/boot_anim.js';
+import { decodeAnimation, encodeAnimation, firstFrameFile, rgb565, rgbFrom565 } from '../../web/js/model/boot_anim.js';
 import {
   ANIMALS, ANIMATIONS, SECONDS_DEFAULT, SECONDS_MAX, SECONDS_MIN, normalizeStartup,
 } from '../../web/js/model/startup.js';
@@ -38,6 +38,26 @@ test('the tiny file the firmware test reads (test/test_boot_anim)', () => {
   assert.deepEqual([a.width, a.height, a.frameCount, a.frameMs], [3, 2, 2, 50]);
   assert.deepEqual(Array.from(a.frame(0)), [RED, RED, RED, RED, GREEN, GREEN]);
   assert.deepEqual(Array.from(a.frame(1)), [BLUE, BLUE, BLUE, BLUE, BLUE, RED]);
+});
+
+// As the firmware's GET /api/background/<id>?first=1 (test/test_boot_anim checks the same bytes).
+test('a file of the first frame only', async () => {
+  const tiny = encodeAnimation({
+    width: 3, height: 2, frameMs: 50,
+    frames: [[RED, RED, RED, RED, GREEN, GREEN], [BLUE, BLUE, BLUE, BLUE, BLUE, RED]],
+  });
+  assert.deepEqual(Array.from(firstFrameFile(tiny)), [
+    0x44, 0x42, 0x41, 0x31, 0x03, 0x00, 0x02, 0x00, 0x01, 0x00, 0x32, 0x00, 0x03, 0x00, 0x00, 0x00,
+    0x00, 0xf8, 0xe0, 0x07, 0x1f, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00,
+    0x04, 0x00, 0x02, 0x01,
+  ]);
+  const cat = await readFile(new URL('../../assets/boot/cat.anim', import.meta.url));
+  const a = decodeAnimation(cat);
+  const b = decodeAnimation(firstFrameFile(cat));
+  assert.deepEqual([b.width, b.height, b.frameCount, b.frameMs], [a.width, a.height, 1, a.frameMs]);
+  assert.deepEqual(b.palette, a.palette);
+  assert.deepEqual(Array.from(b.frame(0)), Array.from(a.frame(0)));
+  assert.throws(() => firstFrameFile(new Uint8Array([1, 2, 3])));
 });
 
 test('encoding stops as soon as the file is too large', () => {

@@ -82,6 +82,23 @@ size_t bootAnimFrameEnd(const BootAnim& anim, uint16_t index) {
     return u32(anim.data + tableAt(anim) + (size_t(index) + 1) * 4);
 }
 
+std::vector<uint8_t> bootAnimFirstFrameHead(const BootAnim& anim, size_t& from, size_t& to) {
+    from = to = 0;
+    if (!anim.data || anim.frameCount == 0) return {};
+    const size_t table = tableAt(anim);
+    from = u32(anim.data + table);
+    to = u32(anim.data + table + 4);
+    std::vector<uint8_t> head(anim.data, anim.data + table + 2 * 4);  // header, palette, and room for the table
+    head[8] = 1;  // frames
+    head[9] = 0;
+    const uint32_t at = uint32_t(head.size()), end = uint32_t(at + (to - from));
+    for (int i = 0; i < 4; ++i) {
+        head[table + i] = uint8_t(at >> (8 * i));
+        head[table + 4 + i] = uint8_t(end >> (8 * i));
+    }
+    return head;
+}
+
 uint16_t nextBootAnimFrame(uint16_t frame, uint32_t steps, uint16_t count, uint16_t ready) {
     if (count == 0) return 0;
     if (ready >= count) return uint16_t((uint32_t(frame) + steps % count) % count);
