@@ -1,5 +1,5 @@
 // Background API: the pictures and GIFs behind the pages (display.json page "background",
-// type "picture" or "gif", "file": "1" .. "4") and the sprites of the animals that walk over
+// type "picture" or "gif", "file": "1" .. "32") and the sprites of the animals that walk over
 // them, for the previews of the web page.
 //
 //   GET    /api/background         the stored files: id, size, width, height, frames, frameMs
@@ -29,15 +29,25 @@
 namespace web {
 namespace {
 
-// The id at the end of the URI ("/api/background/2?x" -> 2). Not 1..kBackgroundFiles: an error
+// The id of a place ("12"), or 0 when it is none: digits only, no leading zero, 1..kBackgroundFiles.
+uint8_t placeId(const std::string& text) {
+    if (text.empty() || text.size() > 2 || text[0] == '0') return 0;
+    unsigned id = 0;
+    for (char c : text) {
+        if (c < '0' || c > '9') return 0;
+        id = id * 10 + unsigned(c - '0');
+    }
+    return id <= dash::kBackgroundFiles ? uint8_t(id) : 0;
+}
+
+// The id at the end of the URI ("/api/background/12?x" -> 12). Not 1..kBackgroundFiles: an error
 // response has been sent.
 bool readId(httpd_req_t* req, uint8_t& id) {
-    const std::string rest = uriTail(req, "/api/background/");
-    if (rest.size() != 1 || rest[0] < '1' || rest[0] > char('0' + dash::kBackgroundFiles)) {
-        sendError(req, "404 Not Found", "No such background (1 to 4).");
+    id = placeId(uriTail(req, "/api/background/"));
+    if (id == 0) {
+        sendError(req, "404 Not Found", "No such background (1 to " + std::to_string(dash::kBackgroundFiles) + ").");
         return false;
     }
-    id = uint8_t(rest[0] - '0');
     return true;
 }
 
@@ -47,7 +57,18 @@ esp_err_t getBackgroundList(httpd_req_t* req) {
     doc["maxBytes"] = dash::kMaxUploadedAnimBytes;
     doc["free"] = storage::freeBytes();
     JsonArray files = doc["files"].to<JsonArray>();
-    for (uint8_t id = 1; id <= dash::kBackgroundFiles; ++id) {
+    // The files that are there, from the folder: opening every place to find them would take 16 ms
+    // each.
+    std::vector<uint8_t> ids;
+    const std::string prefix = std::string(backdrop::kDir) + "/";
+    for (const std::string& path : storage::listDir(backdrop::kDir)) {
+        if (path.size() <= prefix.size() + 5 || path.compare(0, prefix.size(), prefix) != 0) continue;
+        if (path.compare(path.size() - 5, 5, ".anim") != 0) continue;
+        const uint8_t id = placeId(path.substr(prefix.size(), path.size() - prefix.size() - 5));
+        if (id != 0 && backdrop::filePath(id) == path) ids.push_back(id);
+    }
+    std::sort(ids.begin(), ids.end());
+    for (const uint8_t id : ids) {
         const std::string path = backdrop::filePath(id);
         File f = LittleFS.open(path.c_str(), "r");
         if (!f || f.isDirectory()) continue;

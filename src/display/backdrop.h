@@ -16,7 +16,8 @@
 
 namespace backdrop {
 
-// The uploaded pictures and GIFs (display.json page "background" "file": "1" .. "4").
+// The uploaded pictures and GIFs (display.json page "background" "file": "1" .. "32",
+// dash::kBackgroundFiles).
 constexpr const char* kDir = "/bg";
 std::string filePath(uint8_t id);
 

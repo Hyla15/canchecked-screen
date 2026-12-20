@@ -86,7 +86,7 @@ export function readBackup(text) {
   };
 }
 
-/** The page backgrounds (ids "1" to "4") that `screen` shows, without doubles. */
+/** The page backgrounds (ids "1" to "32") that `screen` shows, without doubles. */
 export function backgroundFiles(screen) {
   const used = screen.pages.map((p) => p && p.background).filter((b) => b && b.file && ['picture', 'gif'].includes(b.type));
   return [...new Set(used.map((b) => String(b.file)))];

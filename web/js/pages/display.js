@@ -71,7 +71,7 @@ export async function mount(view, ctx) {
   const conflictHost = h('div');
   const pagesHost = h('section', { class: 'card' });
   const editorHost = h('section', { class: 'card' });
-  const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, schedulePreview: () => schedulePreview() };
+  const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, saveBase, schedulePreview: () => schedulePreview() };
   const valuesCard = createValuesCard(shared);
   const unitsCard = createUnitsCard(shared);
   const shiftCard = createShiftCard(shared);
@@ -230,6 +230,23 @@ export async function mount(view, ctx) {
     if (asDraft) {
       st.draft = clone(screen.config);
       clearDraft(DRAFT_KEY);
+    }
+  }
+
+  // Saves `config`, the saved settings with one change, without the draft's own changes, and
+  // takes it as what is saved; the draft stays. For what cannot wait for Save: the pages of a
+  // picture that was removed from the dashboard. Throws when it is not saved.
+  async function saveBase(config) {
+    lock(true);
+    try {
+      await api('PUT', '/api/screen', JSON.stringify(config));
+      try {
+        await takeSaved(false);
+      } catch (e) {
+        st.base = config;  // how the dashboard wrote it comes with the next look (followServer)
+      }
+    } finally {
+      lock(false);
     }
   }
 

@@ -18,7 +18,10 @@ enum class Animal : uint8_t { None, Raccoon, Cat, Monkey };
 const char* animalName(Animal a);  // "" for None
 bool animalFromName(const char* name, Animal& out);
 
-constexpr uint8_t kBackgroundFiles = 4;          // ids "1" .. "4", each kMaxUploadedAnimBytes at most
+// Places for pictures and GIFs: ids "1" .. "32", each kMaxUploadedAnimBytes at most. More than the
+// pages can show, to keep some to choose from; the room on LittleFS is what limits them (an upload
+// must leave storage::kSpareBytes free). Firmware before 2026-12-21 had 4 and drops a higher id.
+constexpr uint8_t kBackgroundFiles = 32;
 constexpr uint8_t kMaxDarken = 90;               // percent
 constexpr uint8_t kCritterSizes = 5;             // animal sizes 1 .. 5 (critters.h critterScale)
 constexpr uint8_t kCritterDefaultSize = 3;
