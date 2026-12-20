@@ -874,10 +874,14 @@ licence, and step 12 on 2026-12-20, with SEC9 on the real power and the QR code 
 Android phone. There is no pull request yet. What is left, all of it for the user or with the user:
 
 - **LIC1:** only the look at GitHub's repository page once the branch is merged ("MIT license").
-- **Only with a phone, the page's password or the car:** behind the page's login on the home
-  network, replacing a picture while it is being read (SC4); the release workflow, which only runs
-  for a tag. And then the test in the car. The crash report (NEW4), "Go back to …" and its progress
-  card were done on 2026-12-20.
+- **Only with a tag or the car:** the release workflow, which only runs for a tag, and the test in
+  the car. What needed the board, a phone or the page's password was done on 2026-12-20: the crash
+  report (NEW4), "Go back to …" with one progress card for every update, replacing a picture while
+  one is read (SC4: it restarted the board, fixed), power loss during uploads, updates and a profile
+  save, and an unplugged CAN wire.
+
+The board at the end of 2026-12-20: the firmware of `a963fc9`, the user's own settings and profiles,
+the simulator on the bench.
 - **After that, only when the user asks:** a pull request to `main`, a tag, and the knob (NEW2).
 
 The board at the end of 2026-12-17: the firmware of `9f94a72` (the commits after it change no
@@ -1009,7 +1013,13 @@ real screen, an unplugged CAN wire, and the real message rates of the ME442.
   happened.
 - While new firmware was being tried out: the board went back to the one before by itself ("did not
   start; back on …"), and the Update tab said so in red.
-Not tried yet: while saving a profile.
+- While a profile was saved from a DBC of 35 KB: the start removed the half profile ("upload or
+  delete that did not finish"), the other profiles were all there and the active one unchanged. The
+  page then said that a file of it had not arrived, and to try again: the dashboard does not finish
+  a profile whose files did not all arrive.
+
+**An unplugged CAN wire, 2026-12-20**, with the simulator (ME442, `drive`): see `docs/simulator.md`,
+"Bench results". Both boards were back by themselves within 2 s, and the screen showed `--` meanwhile.
 
 ## What this is based on
 

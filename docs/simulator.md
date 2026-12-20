@@ -292,6 +292,16 @@ more): added, with a test that uses its own small DBC fragment. The rusEFI DBC g
   errors after its CAN start.
 - **Dashboard off the bus** (`listen on` in its console): the simulator goes error passive
   without bus-off and is back as soon as the dashboard acknowledges again.
+- **CAN wires pulled out** (2026-12-20, both at the dashboard for 20 s, ME442 `drive` at 410
+  frames/s): the simulator went error passive (TEC 171) without bus-off, every frame without an
+  ACK; the dashboard received nothing, its controller stayed active, and its screen showed `--`.
+  Both were back within 2 s of the wires going in again, by themselves. Pulling and plugging made
+  the dashboard count 605 errors (contacts that bounce), none after that.
+- **Power loss** (2026-12-20, the dashboard's USB cable pulled): halfway through a `.bin` upload
+  it started the firmware it had; while new firmware was tried out it went back to the one before
+  by itself; while a picture was saved the old one stayed; while a profile was saved the start
+  removed the half profile ("upload or delete that did not finish") and the others were all there,
+  with the active one unchanged. See the improvement plan for the details.
 - **Updates under traffic** (Haltech at 1M, 1400 frames/s): a `.bin` upload (17 s over
   Wi-Fi) and the online update from GitHub (v0.7.0, 29 s download) both installed and
   started fine, with 0 errors at the simulator. Meanwhile the dashboard received only half
