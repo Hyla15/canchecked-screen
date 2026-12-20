@@ -998,6 +998,19 @@ Still open from the other documents, and only possible with the board, a phone o
 page on iOS and Android, power loss during an update and while saving a profile, alerts on the
 real screen, an unplugged CAN wire, and the real message rates of the ME442.
 
+**Power loss, 2026-12-20**, on the board: the user pulled its USB cable and put it back.
+- While a large GIF was being saved (the page at "Uploading… 100 %"): the page's background
+  stayed the old one, and the start removed the temporary file of the save (0 bytes: LittleFS does
+  not count what was never closed). The page waited for an answer for its ten minutes, until it was
+  reloaded. So an upload now gives up 3 minutes after it was sent, with a message to look whether
+  the change is there. The second time Chrome found the connection dead after about 45 s and sent
+  the picture again by itself, and it was saved; the page said "Uploaded".
+- Halfway through sending a firmware file: the board started the firmware it had, as if nothing
+  happened.
+- While new firmware was being tried out: the board went back to the one before by itself ("did not
+  start; back on …"), and the Update tab said so in red.
+Not tried yet: while saving a profile.
+
 ## What this is based on
 
 - `main` at c5c8aa1, the merge of pull request 12. Every file and line number in this plan was

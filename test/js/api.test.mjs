@@ -112,6 +112,45 @@ test('an upload says what it is, and gives up after ten minutes', async () => {
   }
 });
 
+test('an upload that is sent waits for an answer for a while, not for ten minutes', async () => {
+  let xhr;
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    constructor() { xhr = this; }
+    open() {}
+    setRequestHeader() {}
+    abort() { this.aborted = true; }
+    send() { setTimeout(() => this.upload.onload(), 0); }  // all sent, and then nothing
+  };
+  try {
+    await assert.rejects(upload('/api/background/1', new Uint8Array(1), null, { method: 'PUT', answerMs: 5 }), {
+      message: 'The dashboard got the file but did not answer; it may have restarted. Look whether the change is there, and try again if it is not.',
+      status: 0,
+    });
+    assert.ok(xhr.aborted);
+
+    // An answer in time: no waiting left behind.
+    globalThis.XMLHttpRequest = class {
+      upload = {};
+      constructor() { xhr = this; }
+      open() {}
+      setRequestHeader() {}
+      abort() { this.aborted = true; }
+      send() {
+        this.upload.onload();
+        this.status = 200;
+        this.responseText = '{"ok":true}';
+        setTimeout(() => this.onload(), 0);
+      }
+    };
+    assert.deepEqual(await upload('/api/update', new Uint8Array(1), null, { answerMs: 20 }), { ok: true });
+    await new Promise((r) => { setTimeout(r, 40); });
+    assert.ok(!xhr.aborted);
+  } finally {
+    delete globalThis.XMLHttpRequest;
+  }
+});
+
 // The dashboard refuses a change without application/json or application/octet-stream
 // (dashcore/request_guard): every change the page sends must carry one.
 test('changes carry application/json, also without a body', () => {
