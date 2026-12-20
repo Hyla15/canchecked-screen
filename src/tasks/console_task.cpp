@@ -59,7 +59,8 @@ void printHelp() {
         "  reboot                       restart the dashboard\n"
         "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
         "  test hang <can|display>      test: that task stops; the watchdog restarts the board\n"
-        "  test crash                   test: crash now (3 in a row: safe mode)");
+        "  test crash                   test: crash now (3 in a row: safe mode)\n"
+        "  test readfail                test: the next piece of a page background that is read fails");
 }
 
 const char* errorStateName(CanDriver::ErrorState s) {
@@ -290,8 +291,11 @@ void runTest(const char* what, const char* arg) {
         canFailStarts(uint32_t(n));
         app::requests.canRestart.store(true);
         Serial.printf("The next %ld CAN starts fail; CAN starts again now.\n", n);
+    } else if (is(what, "readfail")) {
+        app::requests.failPieceRead.store(true);
+        Serial.println("The next piece of a page background that is read fails, as when its file is gone.");
     } else {
-        Serial.println("Use: test canfail <n>, test hang can|display, test crash");
+        Serial.println("Use: test canfail <n>, test hang can|display, test crash, test readfail");
     }
 }
 

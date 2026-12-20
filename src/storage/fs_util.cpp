@@ -74,6 +74,11 @@ bool PieceReader::next(size_t bytes, std::string& why) {
         letGo_ = false;
         return true;
     }
+    if (app::requests.failPieceRead.exchange(false)) {  // the console's `test readfail`
+        why = "could not be read (test readfail)";
+        stop();
+        return false;
+    }
     const size_t n = bytes < size_ - got_ ? bytes : size_ - got_;
     const bool there = file_ || (open() && file_.size() == size_ && file_.seek(got_));
     if (!there || file_.read(data_.get() + got_, n) != n) {

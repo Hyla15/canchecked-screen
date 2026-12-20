@@ -430,8 +430,14 @@ Decided without the user, the most careful choice each time:
   During the 2.3 s of page 2 its GIF played 20 frames a second and waited once, for one update.
   Page 1 has more updates of over 33 ms also when nothing is read (a third, up to 40 ms: its GIF and
   the cat), and those now begin with the page. Built again twice while its GIF was read, and left
-  halfway: both went on as they should. Not on the board: a file up to 192 KB (none on it), a first
-  frame of more than 192 KB, and a read that goes wrong halfway.
+  halfway: both went on as they should.
+- **The other cases, on the board** with test files on a fourth page (put back afterwards): a picture
+  of 4 KB is read at once and comes with the page, as before. A GIF of 4 frames of noise at full
+  sharpness (about 420 KB a frame, 1690 KB) shows the page's colour first; after 0.45 s its first
+  frame is in, the page is built once more, and it plays; all of it is read after 1.5 s. Such a GIF
+  asks 2.1 MB a second, more than is read, so it waited 3 to 4 times while it was read. A read that
+  goes wrong halfway (`test readfail`, new): the GIF stands still on its frame, the numbers go on, and
+  the next time the page is shown its file is read again.
 
 ## Later
 

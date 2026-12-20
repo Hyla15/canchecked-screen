@@ -72,6 +72,7 @@ struct Requests {
     std::atomic<int8_t> rotation{-1};     // >=0: quarter turns to use now, then reset to -1
     std::atomic<uint32_t> restartAtMs{0}; // !=0: restart at this millis() (requestRestart)
     std::atomic<uint32_t> backgrounds{0}; // counts changes to the background files (reload them)
+    std::atomic<bool> failPieceRead{false};  // test (`test readfail`): the next piece read fails
 };
 
 extern dash::ValueTable values;
