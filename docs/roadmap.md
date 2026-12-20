@@ -289,6 +289,10 @@ Decided without the user, the most careful choice each time:
 - **Another network needs a password of its own:** off by default, turned on from the dashboard's
   own Wi-Fi, asked once per device. A dashboard that was used over the home network before this
   update is closed there until that is done.
+- **A device stays logged in** until the page gets a new password (kept so on 2026-12-20, after a
+  browser opened `http://mx5dash.local/` without asking while the address asked). A browser keeps the
+  key per address, so the name and the address each ask once. Not added: a button to log out, a
+  choice not to be remembered, and logging every device out without a new password.
 - **Choosing the network also works from another network** (asked 2026-12-16, after trying it: at
   first all network settings needed the dashboard's own Wi-Fi). Changing the dashboard's own Wi-Fi
   from there takes the page's password once more; who may open the page stays with the own Wi-Fi.

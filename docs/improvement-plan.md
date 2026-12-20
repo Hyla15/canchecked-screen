@@ -838,11 +838,11 @@ the repository itself has no licence file, and without one nobody may use it.
 
 Each package can be done on its own, except where noted. All of them go on one branch.
 
-**Where it stands (2026-12-17):** steps 0 to 11 are built, pushed on the branch `improvement-plan`
+**Where it stands (2026-12-20):** steps 0 to 11 are built, pushed on the branch `improvement-plan`
 and on the board, and so are SC3 and ST2. Step 13 is done too, with the user's answers about the
-licence. There is no pull request yet. What is left, all of it for the user or with the user:
+licence, and step 12 on 2026-12-20. There is no pull request yet. What is left, all of it for the
+user or with the user:
 
-- **Step 12, the last check on the hotspot:** needs the hotspot and the page's password.
 - **LIC1:** only the look at GitHub's repository page once the branch is merged ("MIT license").
 - **Only with a phone, the page's password or the car:** scan the Wi-Fi QR code with an iPhone and an
   Android phone; SEC9 with real power cycles; type passwords and then search the crash report for
@@ -940,6 +940,22 @@ the rules below still hold (no pull request, merge, force-push or tag without as
       an update.
     - Turn the hotspot off: the board goes back to the home network by itself (NET2), and the page
       works there too.
+
+    **Done 2026-12-20**, on the board with the firmware of `9f94a72` (the commits after it change no
+    firmware), the hotspot of an iPhone at 2.4 GHz and the home network both on the list:
+    - After a restart the board saw the hotspot as the strongest network and was on it 8.7 s after
+      the start, and the page opened on the phone at the address the console showed.
+    - On the iPhone, in a private tab (so no login from before counted): the login and no values; after
+      logging in live values (demo on), the refresh speed saved and put back, and the update check
+      reached GitHub over the hotspot.
+    - The hotspot off: 11 s after the board noticed it was gone, it was on the home network again. There,
+      without a key, all 26 API routes tried (reading and changing) answer `401`, under the address and
+      under `mx5dash.local`, and `/ws` sends nothing, also with a wrong key. With the login the page
+      worked, and a backup was saved from it.
+    - Seen before the test, and not a fault: a browser on the home network opened the page at
+      `http://mx5dash.local/` without asking, and asked at the address. A browser keeps the key per
+      address, and this one had logged in at that name before; a browser that never did gets the login
+      there too. The user chose to keep it so (roadmap.md, "Locks on the web page").
 
 13. **Licence:** LIC1. The last step. **Done 2026-12-17**, with the user's answers (see the item). After
     the merge: GitHub shows "MIT license" on the repository's page.
