@@ -11,6 +11,7 @@ import { pageBench, startDashboard } from './mock_dashboard.mjs';
 import * as display from '../../web/js/pages/display.js';
 import { builtSummary } from '../../web/js/pages/picture_upload.js';
 import { decodeAnimation, encodeAnimation } from '../../web/js/model/boot_anim.js';
+import { forgetBackgroundFile } from '../../web/js/pages/background_view.js';
 
 let dash;
 let bench;
@@ -898,7 +899,7 @@ test('a GIF or picture as background: upload, darken, share and remove', async (
   await open(['Background and colours']);
   const files = () => look().querySelectorAll('.bg-file');
   press(look(), 'GIF');
-  await until(() => hasText(look(), 'p', /0 of 4 places on the dashboard are used/));
+  await until(() => hasText(look(), 'p', /There are 0 pictures and GIFs on the dashboard, [\d.]+ (KB|MB) free\./));
   choose(look(), gif([1, 2]));
   await converted(look());
   press(look(), UPLOAD);
@@ -944,7 +945,43 @@ test('a GIF or picture as background: upload, darken, share and remove', async (
   await until(() => !picture());
 });
 
+test('a GIF that pages use can be removed too: those pages get their colour, saved at once', async () => {
+  const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
+  await fetch('/api/background/3', { method: 'PUT', body: anim([0xF800, 0x07E0]), headers: { 'Content-Type': 'application/octet-stream' } });
+  const { background: _, ...plain } = original.pages[0];
+  await changeElsewhere({
+    pages: [{ ...plain, background: { type: 'gif', file: '3', animal: 'cat' } }, plain, { ...plain, background: { type: 'gif', file: '3' } }],
+  });
+  await open(['Background and colours']);
+  const tile = () => [...look().querySelectorAll('.bg-file')].find((f) => f.textContent.startsWith('GIF 3'));
+  await until(() => tile(), 'the GIF');
+  press(tile(), 'Remove');
+  let dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'p', 'Pages 1 and 3 show it. Those pages get the background colour instead. It is deleted from the dashboard.'), dialog.textContent);
+  press(dialog, 'Cancel');
+  await until(() => !document.body.querySelector('.overlay'), 'the question to close');
+  assert.equal(dash.asked('DELETE /api/background/3').length, 0);
+  assert.equal(savebar().hidden, true);
+
+  // Another change that is not saved yet stays in the draft, and is not saved with it.
+  press(card('Pages'), '+ Add page');
+  assert.equal(draft().pages.length, 4);
+  press(tile(), 'Remove');
+  dialog = await bench.dialog();
+  press(dialog, 'Remove');
+  await until(() => !tile(), 'the GIF to go');
+  assert.equal(dash.asked('DELETE /api/background/3').length, 1);
+  const pages = saved().pages;
+  assert.equal(pages.length, 3, 'only the pages that showed it');
+  assert.deepEqual([pages[0].background, pages[2].background], [{ animal: 'cat' }, undefined], 'the animal stays');
+  assert.deepEqual([background(0), background(2), draft().pages.length], [{ animal: 'cat' }, undefined, 4]);
+  assert.equal(byText(look(), 'button', 'GIF').getAttribute('aria-pressed'), 'true', 'the list that was looked at stays');
+  assert.equal(savebar().hidden, false, 'the new page is still to be saved');
+  assert.ok(!hasText(view, 'p', /changed somewhere else/) && !hasText(view, 'div', /changed somewhere else/), 'no question about a change elsewhere');
+});
+
 test('pictures and GIFs are lists to look at; the small previews get the first frame only', async () => {
+  for (const id of ['1', '2']) forgetBackgroundFile(id);  // what other tests had the previews load
   const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
   const put = (id, bytes) => fetch(`/api/background/${id}`, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'application/octet-stream' } });
   await put('1', anim([0xF800, 0x07E0, 0x001F]));  // a GIF
@@ -993,9 +1030,9 @@ test('pictures and GIFs are lists to look at; the small previews get the first f
 const files1 = () => [...look().querySelectorAll('.bg-pick')].find((b) => b.textContent.trim() === 'GIF 1');
 
 test('another page: the small previews at once, and a whole GIF no longer needed is stopped', async () => {
+  for (const id of ['3', '4']) forgetBackgroundFile(id);  // what other tests had the previews load
   const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
   const put = (id, bytes) => fetch(`/api/background/${id}`, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'application/octet-stream' } });
-  // Places 3 and 4: the previews keep what other tests loaded in 1 and 2.
   await put('3', anim([0xF800, 0x07E0]));
   await put('4', anim([0x001F, 0xFFFF]));
   const { background: _, ...plain } = original.pages[0];
@@ -1024,17 +1061,21 @@ test('another page: the small previews at once, and a whole GIF no longer needed
   }
 });
 
-test('no free place for another picture; a list that cannot be read', async () => {
+test('an upload goes to a place no page uses, also with more than four; a list that cannot be read', async () => {
   const of = (file) => ({ ...original.pages[0], background: { type: 'picture', file } });
-  await changeElsewhere({ pages: [original.pages[0], of('1'), of('2'), of('3'), of('4')] });
+  await changeElsewhere({ pages: [original.pages[0], of('1'), of('2'), of('3'), of('4'), of('6')] });
   dash.answers['GET /api/background'] = { status: 500 };
   await open(['Background and colours']);
   press(look(), 'Picture');
   await until(() => hasText(look(), 'p', 'The pictures on the dashboard could not be listed.'));
+  delete dash.answers['GET /api/background'];
   choose(look(), photo(100, 100));
   await converted(look());
   press(look(), UPLOAD);
-  await until(() => hasText(look(), 'p', /^All 4 places for pictures are used by other pages\./));
+  await bench.toasted('Uploaded. Save to show it on the screen.');
+  assert.equal(dash.asked('PUT /api/background/5').length, 1);
+  assert.deepEqual(background(0), { type: 'picture', file: '5' });
+  await fetch('/api/background/5', { method: 'DELETE' });
 });
 
 // ---- screen ------------------------------------------------------------------------------------------

@@ -145,7 +145,7 @@ not yet tested there.
   every gauge without one of its own, also on the fixed layouts. Alert zones keep the alert
   colours.
 - **Page backgrounds** (Display tab, "Background and colours"): the theme colour, a picture
-  or a GIF from the phone (converted in the browser, kept on the dashboard, up to 4 files
+  or a GIF from the phone (converted in the browser, kept on the dashboard, up to 32 files
   of 2 MB, darken 0–90 %), and optionally a raccoon, cat or monkey in five sizes that lives
   between the values: jokes every 20–60 s, dozes when idling, holds on at high RPM, startled
   by the shift lights. "Try it" plays them in the preview. "Still while driving" stops the
@@ -467,6 +467,17 @@ Decided without the user, the most careful choice each time:
   task, which has the higher priority. On the board with the simulator on the bus (ME442, 250
   kbit/s, 9 IDs), switching GIF pages: 0 frames dropped, 0 bus errors, the CAN task's longest pause
   26 ms. The check of the active profile against the bus: 16 channels, all on the bus, all plausible.
+- **Removing a picture or GIF** (asked 2026-12-21): Remove was only offered for a file that no page
+  used, in the draft or as saved, and the page did not say so; with every file on a page nothing
+  could be removed. Now every file has it. Pages that show it get their colour at once, also in the
+  saved settings (only that change: other unsaved changes stay in the draft), so the dashboard
+  never names a file that is gone and its place is free for the next upload. Removing waits up to
+  a second when the screen is reading the file, as a save does.
+- **32 places instead of 4** (asked 2026-12-21): the four places came from the first design (four
+  files of 2 MB); the room on LittleFS already limits uploads (each must leave 64 KB). 32 is more
+  than the 8 pages can show, to keep some to choose from. A new upload goes to an empty place, so
+  the one it replaces on its page stays in the list until it is removed. The list of files is read
+  from the folder, not by opening every place.
 
 ## Later
 

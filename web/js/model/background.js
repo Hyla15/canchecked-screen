@@ -14,7 +14,9 @@ export const BACKGROUND_TYPES = [
 export const ANIMAL_SIZES = ['Tiny', 'Small', 'Medium', 'Large', 'Huge'];  // animalSize 1 .. 5
 export const ANIMALS = [{ value: '', label: 'None' }, ...STARTUP_ANIMALS];  // the animals of the startup screen
 export const MAX_DARKEN = 90;        // percent
-export const BACKGROUND_FILES = ['1', '2', '3', '4'];
+// The places for pictures and GIFs on the dashboard, "1" .. "32" (dash::kBackgroundFiles): the room
+// on the dashboard is what limits them.
+export const BACKGROUND_FILES = Array.from({ length: 32 }, (_, i) => String(i + 1));
 export const DEFAULT_COLOR = '#000000';
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;

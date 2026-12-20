@@ -180,7 +180,13 @@ bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
 }
 
 bool removeFile(const char* path) {
-    return !LittleFS.exists(path) || LittleFS.remove(path);
+    // As a rename: refused while another task has it open, as the display task has the background
+    // it reads in pieces; it lets go after a few of them.
+    for (int attempt = 0; attempt < kRenameAttempts; ++attempt) {
+        if (attempt > 0) delay(kRenameWaitMs);
+        if (!LittleFS.exists(path) || LittleFS.remove(path)) return true;
+    }
+    return false;
 }
 
 void removeTemporaryFiles(const char* dir) {

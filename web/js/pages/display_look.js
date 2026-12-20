@@ -50,7 +50,7 @@ const THEME_FIELDS = [
 // A stored background file is a GIF when it has more than one frame, else a picture.
 const kindOf = (f) => (f.frames > 1 ? 'gif' : 'picture');
 
-export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
+export function createLookCard({ st, changed, keepPlace, toast, screenInfo, saveBase }) {
   const el = h('details', { class: 'card' });
 
   const backdrops = new Map();  // page index -> its background in the previews
@@ -113,15 +113,17 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
     return used;
   }
 
-  // Where an upload for page `index` goes: its own file when no other page uses it, else a free
-  // place (an empty one first), else null.
+  // Where an upload for page `index` goes: an empty place, so what is on the dashboard stays to
+  // choose from; with none, the page's own file when no other page uses it, else one no page uses;
+  // else null.
   function uploadTarget(index) {
     const used = filesInUse(index);
+    const there = new Set(((bgFiles && bgFiles.files) || []).map((f) => f.id));
+    const empty = BACKGROUND_FILES.find((id) => !used.has(id) && !there.has(id));
+    if (empty) return empty;
     const mine = normalizeBackground(st.draft.pages[index].background).file;
     if (mine && !used.has(mine)) return mine;
-    const there = new Set(((bgFiles && bgFiles.files) || []).map((f) => f.id));
-    return BACKGROUND_FILES.find((id) => !used.has(id) && !there.has(id))
-      || BACKGROUND_FILES.find((id) => !used.has(id)) || null;
+    return BACKGROUND_FILES.find((id) => !used.has(id)) || null;
   }
 
   // Changes the background of page `index`. `live`: while a slider moves (the previews follow,
@@ -302,15 +304,14 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
       parts.push(...bgPick.view(screen, () => uploadBackground(i)));
     } else {
       const list = files ? files.files.filter((f) => kindOf(f) === (gif ? 'gif' : 'picture')) : [];
-      const used = filesInUse(-1);
       if (files && files.error) parts.push(h('p', { class: 'small warn-text' }, 'The pictures on the dashboard could not be listed.'));
       if (list.length) {
-        parts.push(h('div', { class: 'bg-files', 'data-keep': 'bg-files' }, list.map((f) => bgFileTile(i, f, f.id === b.file, used.has(f.id)))));
+        parts.push(h('div', { class: 'bg-files', 'data-keep': 'bg-files' }, list.map((f) => bgFileTile(i, f, f.id === b.file))));
       }
       parts.push(h('div', { class: 'row', 'data-keep': 'bg-choose' },
         h('button', { type: 'button', onclick: () => pickInput.click() }, gif ? 'Choose a GIF' : 'Choose a picture'), pickInput),
       h('p', { class: 'small muted' }, files
-        ? `${gif ? 'An animated GIF from your phone loops on the screen at its own speed, at most 30 frames a second. Behind a large gauge it may skip frames.' : 'A photo or logo from your phone.'} It is made to fit here, then uploaded; ${files.files.length} of ${files.max} places on the dashboard are used${files.free !== undefined ? `, ${kb(files.free)} free` : ''}. Pages can share one.`
+        ? `${gif ? 'An animated GIF from your phone loops on the screen at its own speed, at most 30 frames a second. Behind a large gauge it may skip frames.' : 'A photo or logo from your phone.'} It is made to fit here, then uploaded. ${files.files.length === 1 ? 'There is 1 picture or GIF' : `There are ${files.files.length} pictures and GIFs`} on the dashboard${files.free !== undefined ? `, ${kb(files.free)} free` : ''}. Pages can share one.`
         : 'Looking on the dashboard…'));
     }
     if (usesFile(b) || u) {
@@ -330,7 +331,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
     return parts;
   }
 
-  function bgFileTile(i, f, on, inUse) {
+  function bgFileTile(i, f, on) {
     const pic = h('canvas', { class: 'bg-thumb', width: 64, height: 64, 'aria-hidden': 'true' });
     loadFirstFrame(f.id, bgVersions.get(f.id) || 0).then((p) => {
       const c = pic.getContext('2d');
@@ -345,22 +346,67 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
     return h('div', { class: `bg-file${on ? ' on' : ''}` },
       h('button', { type: 'button', class: 'bg-pick', 'aria-pressed': String(on), onclick: pick },
         pic, h('span', { class: 'small' }, kindOf(f) === 'gif' ? `GIF ${f.id}` : `Picture ${f.id}`)),
-      !on && !inUse ? h('button', { type: 'button', class: 'ghost small', onclick: () => removeBackground(f.id) }, 'Remove') : null);
+      h('button', { type: 'button', class: 'ghost small', onclick: () => removeBackground(f) }, 'Remove'));
   }
 
-  async function removeBackground(id) {
-    const yes = await ask({ title: 'Remove this picture?', body: 'No page uses it. It is deleted from the dashboard.', ok: 'Remove', danger: true });
+  // Deletes stored file `f` from the dashboard. Pages that show it get their colour at once, in
+  // the saved settings too: the dashboard never points at a file that is gone, and its place is
+  // free for the next upload. Other unsaved changes stay in the draft.
+  async function removeBackground(f) {
+    const d = st.draft;
+    const pages = d.pages.map((p, j) => j).filter((j) => {
+      const b = normalizeBackground(d.pages[j].background);
+      return usesFile(b) && b.file === f.id;
+    });
+    const n = pages.length;
+    const names = n === 1 ? `Page ${pages[0] + 1}`
+      : `Pages ${pages.slice(0, -1).map((j) => j + 1).join(', ')} and ${pages[n - 1] + 1}`;
+    const yes = await ask({
+      title: `Remove ${kindOf(f) === 'gif' ? 'GIF' : 'Picture'} ${f.id}?`,
+      body: n === 0 ? 'No page uses it. It is deleted from the dashboard.'
+        : `${names} ${n === 1 ? 'shows' : 'show'} it. ${n === 1 ? 'That page gets' : 'Those pages get'} the background colour instead. It is deleted from the dashboard.`,
+      ok: 'Remove',
+      danger: true,
+    });
     if (!yes) return;
     try {
-      await api('DELETE', `/api/background/${id}`);
+      await api('DELETE', `/api/background/${f.id}`);
     } catch (e) {
       toast(e.message, 'bad');
       return;
     }
-    forgetBackgroundFile(id);
-    bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
-    await loadBgFiles(true);
+    // The list that was looked at stays, also when the page shown here lost its file.
+    const kind = shownKind(normalizeBackground(d.pages[st.bgPage] && d.pages[st.bgPage].background));
+    if (kind !== 'theme') bgKind = kind;
+    const base = clone(st.base);
+    if (dropFile(base, f.id)) {
+      try {
+        await saveBase(base);
+      } catch (e) {
+        toast(`It is removed, but the pages that showed it still point at it: save to give them their colour. ${e.message}`, 'bad', 8000);
+      }
+    }
+    dropFile(d, f.id);
+    forgetBackgroundFile(f.id);
+    bgVersions.set(f.id, (bgVersions.get(f.id) || 0) + 1);
+    await loadBgFiles(true);  // first: drawn with the old list, its small preview would ask for it
+    changed({ pages: false, editor: false, look: true });  // also when only what is saved changed
+    for (const j of pages) showBackground(j);
     showBackground(st.bgPage);
+  }
+
+  // The pages of `cfg` that show file `id` get their colour, an animal stays. True when one did.
+  function dropFile(cfg, id) {
+    let any = false;
+    for (const p of (cfg && cfg.pages) || []) {
+      const b = normalizeBackground(p.background);
+      if (!usesFile(b) || b.file !== id) continue;
+      const stored = storedBackground({ ...b, type: 'theme', file: '' });
+      if (stored) p.background = stored;
+      else delete p.background;
+      any = true;
+    }
+    return any;
   }
 
   async function uploadBackground(index) {

@@ -502,9 +502,10 @@ tried.
 
 - **`type`:** `theme` (default: the theme's `background` colour; "Colour" on the web
   page), `picture` or `gif` (`file`). Unknown: `theme`, with a warning.
-- **`file`:** `"1"` to `"4"` (a number is read too): the picture or GIF uploaded with
+- **`file`:** `"1"` to `"32"` (a number is read too): the picture or GIF uploaded with
   `PUT /api/background/<id>` (see [web-api.md](web-api.md)) and kept in
   `/bg/<id>.anim`. Pages may share a file. Without the file the page shows its colour.
+  Firmware before 2026-12-21 had 4 places and shows a page with a higher one in its colour.
 - **`darken`** (0–90 %, default 0): darkens the whole background, colour included.
 - **`animal`:** `raccoon`, `cat` or `monkey`: the pixel art of the startup screen as small
   figures that live on the page; none by default. Unknown: none, with a warning.

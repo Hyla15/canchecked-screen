@@ -60,8 +60,10 @@ test('only what differs from the default is stored', () => {
   assert.deepEqual(storedBackground({ animal: 'raccoon', animalSize: 42 }), { animal: 'raccoon', animalSize: 5 });
   // What this page does not know falls back, as the firmware does (also the "color" type of
   // an early test version of this branch).
-  assert.deepEqual(normalizeBackground({ type: 'hologram', file: '9', animal: 'dragon', animalSize: 'big' }),
+  assert.deepEqual(normalizeBackground({ type: 'hologram', file: '33', animal: 'dragon', animalSize: 'big' }),
     { type: 'theme', file: '', darken: 0, animal: '', animalSize: DEFAULT_SIZE });
+  assert.equal(normalizeBackground({ type: 'gif', file: 32 }).file, '32');
+  assert.equal(normalizeBackground({ type: 'gif', file: '07' }).file, '');
   assert.equal(storedBackground({ type: 'color', color: '#102030' }), undefined);
 });
 
