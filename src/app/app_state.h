@@ -60,6 +60,7 @@ struct Status {
     std::atomic<uint32_t> bgBytes{0};       // PSRAM of the page background (0: a plain colour)
     std::atomic<uint32_t> gifFrames{0};     // frames of its GIF shown
     std::atomic<uint32_t> gifSkipped{0};    // and left out, to keep the GIF's pace
+    std::atomic<uint32_t> gifWaits{0};      // times it waited for a frame that was not read yet
     std::atomic<uint32_t> animalSteps{0};   // moves of its animal
 };
 

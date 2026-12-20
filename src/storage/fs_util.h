@@ -30,6 +30,9 @@ public:
     bool active() const { return data_ != nullptr; }
     bool done() const { return active() && got_ == size_; }
     size_t size() const { return size_; }
+    // What has been read so far: the first got() bytes of data(). take() leaves data() where it was.
+    const uint8_t* data() const { return data_.get(); }
+    size_t got() const { return got_; }
     psram::Ptr<uint8_t> take() { return std::move(data_); }
     void stop();
 

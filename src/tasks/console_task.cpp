@@ -121,9 +121,11 @@ void printStats() {
                   (unsigned long)app::status.canBeat.maxGapMs(), (unsigned long)app::status.displayBeat.maxGapMs());
     const uint32_t bg = app::status.bgBytes.load();
     if (bg > 0) {
-        Serial.printf("Backdrop: %lu KB PSRAM, %lu GIF frames shown and %lu skipped, %lu animal steps\n",
+        Serial.printf("Backdrop: %lu KB PSRAM, %lu GIF frames shown and %lu skipped, %lu waits for the file, "
+                      "%lu animal steps\n",
                       (unsigned long)(bg / 1024), (unsigned long)app::status.gifFrames.load(),
-                      (unsigned long)app::status.gifSkipped.load(), (unsigned long)app::status.animalSteps.load());
+                      (unsigned long)app::status.gifSkipped.load(), (unsigned long)app::status.gifWaits.load(),
+                      (unsigned long)app::status.animalSteps.load());
     } else {
         Serial.println("Backdrop: a plain colour");
     }

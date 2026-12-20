@@ -77,6 +77,18 @@ bool parseBootAnim(const uint8_t* data, size_t size, BootAnim& out, std::string&
     return true;
 }
 
+size_t bootAnimFrameEnd(const BootAnim& anim, uint16_t index) {
+    if (!anim.data || index >= anim.frameCount) return 0;
+    return u32(anim.data + tableAt(anim) + (size_t(index) + 1) * 4);
+}
+
+uint16_t nextBootAnimFrame(uint16_t frame, uint32_t steps, uint16_t count, uint16_t ready) {
+    if (count == 0) return 0;
+    if (ready >= count) return uint16_t((uint32_t(frame) + steps % count) % count);
+    if (ready == 0) return frame;
+    return uint16_t(std::min<uint32_t>(uint32_t(frame) + std::min<uint32_t>(steps, count), ready - 1u));
+}
+
 namespace {
 
 // The runs of a frame, one after the other.

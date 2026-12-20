@@ -81,8 +81,9 @@ This file adds what is easy to get wrong.
 - Small sprites (clock, status line) stay in internal RAM; large ones and the background in
   PSRAM. A sprite moved to PSRAM draws slower. Reading PSRAM (about 35 MB/s) is what takes
   longest: do not read or copy what did not change, or what is see-through (`SparseBlock`).
-- Reading a file takes 0.65 ms per KB, opening it 16 ms. The display task reads a large background
-  a piece per update (`storage::PieceReader`), never at once.
+- Reading a file takes 0.65 ms per KB, opening it 16 ms. The display task reads of a large
+  background only its first frame at once, and the rest after each update in the time that is left
+  of it (`storage::PieceReader`, `Backdrop::loadMore`); its frames play as they come in.
 - Writing takes about 7.5 ms per KB (a GIF of 1.6 MB in 12 s), and LittleFS lets no other task in
   while a call writes: `storage::writeFileAtomic` writes in pieces of 4 KB, so the display task waits
   for one piece (at most 0.9 s was measured during an upload). Never write a large file in one call.

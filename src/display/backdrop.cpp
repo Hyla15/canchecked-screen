@@ -15,12 +15,15 @@ namespace {
 constexpr float kDeg = 3.14159265f / 180.0f;
 constexpr size_t kSpritePixels = size_t(dash::kCritterSprite) * dash::kCritterSprite;
 
-// Reading takes about 0.65 ms per KB (measured): this much at a time fits in an update, next to what
-// has to be drawn.
-constexpr size_t kPieceBytes = 24 * 1024;
-// A file up to this size is read at once: a moment without new numbers (0.1 s) is better then than
-// a page that changes its looks twice.
+// A file up to this size is read at once, and of a larger one what its first frame needs, when that
+// is no more: a moment without new numbers (0.1 s) is better then than a page that changes its looks
+// twice.
 constexpr size_t kAtOnceBytes = 192 * 1024;
+// The rest is read after each update, in the time that is left of it. Reading takes about 0.65 ms
+// per KB (measured). A little at least, so that it goes on also when drawing takes all the time.
+constexpr uint32_t kReadUsPerKb = 650;
+constexpr size_t kLeastPieceBytes = 8 * 1024;
+constexpr size_t kMostPieceBytes = 48 * 1024;
 
 }  // namespace
 
@@ -91,54 +94,80 @@ void Backdrop::dropPicture() {
     file_.reset();
     fileBytes_ = 0;
     fileId_ = 0;
+    anim_ = dash::BootAnim{};
+    framesIn_ = 0;
     framePixels_.reset();
     framePixelCount_ = 0;
     picture_ = dash::EnlargedPicture{};
 }
 
-// The file of `id` into file_, unless it is there already. False when it is not there (yet): a large
-// one is read by loadMore(), and one that is no good is logged.
+// Begins to read the file of `id`, unless it is there or being read already. True when it is
+// (being) read; false when it is no good (logged).
 bool Backdrop::loadFile(uint8_t id, uint32_t files) {
-    if (fileId_ == id && fileVersion_ == files && (file_ || reader_.active())) return file_ != nullptr;
+    if (fileId_ == id && fileVersion_ == files && (file_ || reader_.active())) return true;
     dropPicture();
     fileId_ = id;
     fileVersion_ = files;
     frame_ = 0;
+    readFromMs_ = millis();
     std::string why;
-    if (!reader_.begin(backdrop::filePath(id), dash::kMaxUploadedAnimBytes, why) ||
-        (reader_.size() <= kAtOnceBytes && !reader_.next(reader_.size(), why))) {
+    if (!reader_.begin(backdrop::filePath(id), dash::kMaxUploadedAnimBytes, why) || !readStart(why)) {
         app::logf("[display] background %u %s", unsigned(id), why.c_str());
+        reader_.stop();
+        anim_ = dash::BootAnim{};
         return false;
     }
-    return takeFile();
-}
-
-// The file that reader_ has read into file_; false while there is more to read.
-bool Backdrop::takeFile() {
-    if (!reader_.done()) return false;
-    fileBytes_ = reader_.size();
-    file_ = reader_.take();
     return true;
 }
 
-bool Backdrop::loadMore() {
-    if (!reader_.active()) return false;
-    std::string why;
-    if (!reader_.next(kPieceBytes, why)) {
-        app::logf("[display] background %u %s", unsigned(fileId_), why.c_str());
+// Reads at once the head of the file that reader_ began with, and what its first frame needs (all
+// of a small file), up to kAtOnceBytes; parses it into anim_. False with `why`.
+bool Backdrop::readStart(std::string& why) {
+    const size_t size = reader_.size();
+    if (!reader_.next(size <= kAtOnceBytes ? size : dash::kBootAnimMaxHeadBytes, why)) return false;
+    if (!dash::parseBootAnim(reader_.data(), size, anim_, why)) {
+        why = "is unusable: " + why;
         return false;
     }
-    return takeFile();
+    const size_t first = dash::bootAnimFrameEnd(anim_, 0);
+    if (first > reader_.got() && first <= kAtOnceBytes && !reader_.next(first - reader_.got(), why)) return false;
+    readOn();
+    return true;
 }
 
-// The picture in file_ on the middle of the screen, as large as whole pixels allow, moved by
-// (dx, dy). False (logged) when it cannot be shown.
-bool Backdrop::placePicture(int16_t dx, int16_t dy) {
-    std::string err;
-    if (!dash::parseBootAnim(file_.get(), fileBytes_, anim_, err)) {
-        app::logf("[display] background %u is unusable: %s", unsigned(fileId_), err.c_str());
+// After a read: the frames that are in now, and the file into file_ once all of it is (its data
+// stay where they are, so anim_ goes on with them).
+void Backdrop::readOn() {
+    const size_t got = reader_.got();
+    while (framesIn_ < anim_.frameCount && dash::bootAnimFrameEnd(anim_, framesIn_) <= got) ++framesIn_;
+    if (!reader_.done()) return;
+    fileBytes_ = reader_.size();
+    file_ = reader_.take();
+    if (fileBytes_ > kAtOnceBytes) {
+        app::logf("[display] background %u read: %u KB in %lu ms", unsigned(fileId_), unsigned(fileBytes_ / 1024),
+                  (unsigned long)(millis() - readFromMs_));
+    }
+}
+
+bool Backdrop::loadMore(uint32_t untilUs) {
+    if (!reader_.active()) return false;
+    const int32_t leftUs = int32_t(untilUs - micros());
+    const size_t fits = leftUs > 0 ? size_t(leftUs) * 1024 / kReadUsPerKb : 0;
+    std::string why;
+    if (!reader_.next(std::clamp(fits, kLeastPieceBytes, kMostPieceBytes), why)) {
+        app::logf("[display] background %u %s", unsigned(fileId_), why.c_str());
+        anim_.data = nullptr;  // its data are gone: what is shown stays, still
         return false;
     }
+    const bool none = framesIn_ == 0;
+    readOn();
+    return none && framesIn_ > 0;
+}
+
+// The picture on the middle of the screen, as large as whole pixels allow, moved by (dx, dy), with
+// the frame that was shown (or the first). Its first frame has to be in. False (logged) when it
+// cannot be shown.
+bool Backdrop::placePicture(int16_t dx, int16_t dy) {
     if (anim_.width > screen_.width() || anim_.height > screen_.height()) {
         app::logf("[display] background %u is larger than the screen", unsigned(fileId_));
         return false;
@@ -153,7 +182,9 @@ bool Backdrop::placePicture(int16_t dx, int16_t dy) {
         app::logf("[display] no memory for background %u", unsigned(fileId_));
         return false;
     }
-    for (uint16_t& c : anim_.palette) c = dash::panelColor(darkened(c));  // once, not for every pixel
+    for (size_t i = 0; i < dash::kBootAnimMaxPalette; ++i) {  // once, not for every pixel
+        palette_[i] = dash::panelColor(darkened(anim_.palette[i]));
+    }
 
     const int16_t scale = int16_t(std::min(screen_.width() / anim_.width, screen_.height() / anim_.height));
     const int16_t w = int16_t(anim_.width * scale), h = int16_t(anim_.height * scale);
@@ -161,14 +192,14 @@ bool Backdrop::placePicture(int16_t dx, int16_t dy) {
     top_ = int16_t((screen_.height() - h) / 2 + dy);
     const Rect area = toPanel(Rect{left_, top_, w, h});
     picture_.px = framePixels_.get();
-    picture_.palette = anim_.palette;
+    picture_.palette = palette_;
     picture_.w = int16_t(area.w / scale);
     picture_.h = int16_t(area.h / scale);
     picture_.x = area.x;
     picture_.y = area.y;
     picture_.scale = scale;
 
-    frame_ = uint16_t(frame_ % anim_.frameCount);
+    if (frame_ >= framesIn_) frame_ = 0;
     if (!drawFrame(nullptr)) app::logf("[display] background %u: frame %u is broken", unsigned(fileId_), unsigned(frame_));
     gifClock_.start(millis(), anim_.frameMs);
     return true;
@@ -333,13 +364,14 @@ void Backdrop::build(DisplayDriver& display, const dash::PageBackground& b, uint
     darkenMul_ = b.usesFile() ? uint16_t(256 - (std::min<int>(b.darken, dash::kMaxDarken) * 256 + 50) / 100) : 256;
     color_ = darkened(theme);
 
-    const bool loaded = b.usesFile() && loadFile(b.file, files);
-    const bool loading = b.usesFile() && reader_.active();
-    if (!loading && !(loaded && placePicture(dx, dy))) dropPicture();
+    // Until the first frame of a file is in, the page has its colour.
+    const bool file = b.usesFile() && loadFile(b.file, files);
+    if (!file || (framesIn_ > 0 && !placePicture(dx, dy))) dropPicture();
     if (b.animal == dash::Animal::None || !placeAnimal(b.animal, b.animalSize, occupied)) dropAnimal();
     const bool animal = animal_ != dash::Animal::None;
+    const char* reading = !reader_.active() ? "" : picture_.px != nullptr ? ", plays while it is read" : ", being read";
     app::logf("[display] background: %s%s%s, %u KB PSRAM%s", dash::backgroundTypeName(b.type), animal ? " with the " : "",
-              dash::animalName(animal_), unsigned(memoryBytes() / 1024), loading ? ", being read" : "");
+              dash::animalName(animal_), unsigned(memoryBytes() / 1024), reading);
 }
 
 void Backdrop::paint(const dash::PixelBlock& dst) const {
@@ -361,11 +393,18 @@ void Backdrop::step(uint32_t nowMs, uint32_t periodMs, const dash::CarMood* mood
     }
     const uint16_t early = uint16_t(periodMs / 2);
     if (gifFrames()) {
-        if (const uint32_t frames = gifClock_.advance(nowMs, early)) {
-            frame_ = uint16_t((frame_ + frames) % anim_.frameCount);
-            drawFrame(&changed);
-            app::status.gifFrames.fetch_add(1, std::memory_order_relaxed);
-            app::status.gifSkipped.fetch_add(frames - 1, std::memory_order_relaxed);
+        if (const uint32_t steps = gifClock_.advance(nowMs, early)) {
+            // While the file is read it waits at the last frame that is in; those it waits for
+            // are not left out.
+            const uint16_t next = dash::nextBootAnimFrame(frame_, steps, anim_.frameCount, framesIn_);
+            const uint32_t moved = framesIn_ >= anim_.frameCount ? steps : next > frame_ ? uint32_t(next - frame_) : 0;
+            if (moved < steps) app::status.gifWaits.fetch_add(1, std::memory_order_relaxed);
+            if (moved > 0) {
+                frame_ = next;
+                drawFrame(&changed);
+                app::status.gifFrames.fetch_add(1, std::memory_order_relaxed);
+                app::status.gifSkipped.fetch_add(moved - 1, std::memory_order_relaxed);
+            }
         }
     }
     if (critter_.active() && animalClock_.advance(nowMs, early) > 0) {

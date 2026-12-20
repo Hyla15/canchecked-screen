@@ -403,6 +403,36 @@ Decided without the user, the most careful choice each time:
 - **The DBC from a forum is gone** from the repository (it had no licence); it stays in the git
   history.
 
+## A GIF with its page (asked 2026-12-20)
+
+- **Asked:** after a change of page its GIF came only when the whole file was read (up to 2 s), with
+  the page's colour until then. Faster and smooth, at 30 updates a second or more; a smaller GIF
+  was not wanted.
+- **The first frame at once:** a frame of the file format uses its own bytes only. The page reads
+  the head of the file and its first frame when it is built (as a file up to 192 KB already was
+  read whole), so the GIF comes with the page.
+- **Frames play as they come in.** One that is not read yet is waited for at the last one that is;
+  `stats` counts those waits.
+- **The rest is read after each update, in the time left of it** (8 to 48 KB), instead of 24 KB
+  before drawing: an update that draws much reads less.
+- **Not done:** keeping the GIF of the page before in PSRAM (up to 2 MB more, and the change back is
+  as fast now).
+- **Measured on the board,** v0.9.0 against this, the same switches 8 times each way between page 1
+  (a GIF of 774 KB and the cat) and page 2 (a GIF of 1321 KB, 20 frames/s):
+
+  | | v0.9.0 | now |
+  |---|---|---|
+  | Page 1: the page, its GIF | 0.10 s, 1.23 s | 0.15 s, 0.15 s |
+  | Page 2: the page, its GIF | 0.10 s, 2.06 s | 0.10 s, 0.10 s |
+  | Updates a second during the test | 30.3 | 30.3 |
+  | The whole file read, page 1 / page 2 | 1.1 s / 2.0 s | 0.8 s / 2.3 s, while it plays |
+
+  During the 2.3 s of page 2 its GIF played 20 frames a second and waited once, for one update.
+  Page 1 has more updates of over 33 ms also when nothing is read (a third, up to 40 ms: its GIF and
+  the cat), and those now begin with the page. Built again twice while its GIF was read, and left
+  halfway: both went on as they should. Not on the board: a file up to 192 KB (none on it), a first
+  frame of more than 192 KB, and a read that goes wrong halfway.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

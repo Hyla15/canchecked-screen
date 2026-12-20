@@ -457,6 +457,8 @@ Decided 2026-12-16: the dashboard is meant for use in other countries too, so th
   The longest pause of the display task was 0.9 s during those uploads, and 0.23 s for a minute of the
   same changes without an upload. LittleFS looks through the whole storage for free blocks now and
   then, in one call; that is the likely cause, not measured on its own.
+  **Later (asked 2026-12-20):** the GIF now comes with its page, see "A GIF with its page" in
+  [roadmap.md](roadmap.md).
 
 ## Firmware, storage and Wi-Fi
 

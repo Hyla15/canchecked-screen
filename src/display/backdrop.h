@@ -36,6 +36,9 @@ const uint8_t* critterData(dash::Animal a, size_t& size);
 //
 // The animation (GIF frames, the animal's steps) advances in step(), which reports the areas
 // that changed.
+//
+// A large picture or GIF is shown with the page all the same: build() reads its first frame at
+// once, and loadMore() the rest, after each update. Its frames play as they come in.
 class Backdrop : public dash::PixelSource {
 public:
     Backdrop();
@@ -58,9 +61,11 @@ public:
     // Bytes of PSRAM it holds now.
     size_t memoryBytes() const;
 
-    // Reads on in a large file that build() began with: until it is there the page shows its colour,
-    // and the numbers go on. Called every update. True when it is complete: build() again then.
-    bool loadMore();
+    // Reads on in a large file that build() began with, until about `untilUs` (micros()), and a
+    // little at least. Called after every update, in the time that is left of it, so that the
+    // numbers go on. True when the page has to be built again: its first frame is in now (one
+    // that was too large to read at once; until then the page shows its colour).
+    bool loadMore(uint32_t untilUs);
 
     void paint(const dash::PixelBlock& dst) const override;
 
@@ -77,9 +82,11 @@ private:
         dash::PixelMap map;
     };
 
-    bool gifFrames() const { return picture_.px != nullptr && anim_.frameCount > 1; }
+    // anim_.data is nullptr when its file could not be read on: what is shown then stays.
+    bool gifFrames() const { return picture_.px != nullptr && anim_.data != nullptr && anim_.frameCount > 1; }
     bool loadFile(uint8_t id, uint32_t files);
-    bool takeFile();
+    bool readStart(std::string& why);
+    void readOn();
     bool placePicture(int16_t dx, int16_t dy);
     void dropPicture();
     bool drawFrame(std::vector<Rect>* changed);
@@ -101,14 +108,17 @@ private:
     uint16_t color_ = 0;
     uint16_t darkenMul_ = 256;         // 256: as it is
 
-    // The picture or GIF: the file as it is stored, parsed (its palette in the colours that the
-    // panel gets), and the frame that is shown.
+    // The picture or GIF: the file as it is stored, parsed (with the data of reader_ while it is
+    // being read), its palette in the colours that the panel gets, and the frame that is shown.
     psram::Ptr<uint8_t> file_;
     storage::PieceReader reader_;      // the file, while it is being read
     size_t fileBytes_ = 0;
     uint8_t fileId_ = 0;
     uint32_t fileVersion_ = 0;
+    uint32_t readFromMs_ = 0;          // when reading began
     dash::BootAnim anim_;
+    uint16_t framesIn_ = 0;            // of anim_, read completely: they can be shown
+    uint16_t palette_[dash::kBootAnimMaxPalette] = {};
     psram::Ptr<uint8_t> framePixels_;  // indices in the palette
     size_t framePixelCount_ = 0;
     dash::EnlargedPicture picture_;    // framePixels_ on the panel; px nullptr: no picture

@@ -286,12 +286,58 @@ void test_unpacks_turned_and_tells_what_changed() {
     TEST_ASSERT_FALSE(unpackBootAnimFrame(a, a.frameCount, 0, &none, nullptr));  // no such frame
 }
 
+// A large background is shown while it is read (src/display/backdrop.cpp): the head is enough to
+// parse it, and a frame can be unpacked once its own bytes are there.
+void test_a_file_that_is_still_being_read() {
+    std::vector<uint8_t> part(kTiny.size(), 0xEE);  // what has not been read yet
+    const size_t head = 34;                          // header, 3 colours, the table of 2 frames
+    std::copy_n(kTiny.begin(), head, part.begin());
+    BootAnim a;
+    std::string err;
+    TEST_ASSERT_TRUE(parseBootAnim(part.data(), part.size(), a, err));
+    TEST_ASSERT_EQUAL(38, bootAnimFrameEnd(a, 0));
+    TEST_ASSERT_EQUAL(42, bootAnimFrameEnd(a, 1));
+    TEST_ASSERT_EQUAL(kTiny.size(), bootAnimFrameEnd(a, 1));  // the last one ends with the file
+    TEST_ASSERT_EQUAL(0, bootAnimFrameEnd(a, 2));             // no such frame
+
+    std::copy_n(kTiny.begin(), bootAnimFrameEnd(a, 0), part.begin());  // the first frame is in
+    bool ok = false;
+    const std::vector<uint16_t> first = pixels(a, 0, &ok);
+    TEST_ASSERT_TRUE(ok);
+    const std::vector<uint16_t> want = {kRed, kRed, kRed, kRed, kGreen, kGreen};
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(want.data(), first.data(), want.size());
+    pixels(a, 1, &ok);  // the second is not
+    TEST_ASSERT_FALSE(ok);
+    BootAnim none;
+    TEST_ASSERT_EQUAL(0, bootAnimFrameEnd(none, 0));
+}
+
+void test_the_next_frame_while_the_file_is_read() {
+    // All 5 are there: on, and round.
+    TEST_ASSERT_EQUAL(1, nextBootAnimFrame(0, 1, 5, 5));
+    TEST_ASSERT_EQUAL(0, nextBootAnimFrame(4, 1, 5, 5));
+    TEST_ASSERT_EQUAL(0, nextBootAnimFrame(3, 7, 5, 5));
+    TEST_ASSERT_EQUAL(0, nextBootAnimFrame(0, 0xFFFFFFFFu, 5, 5));  // 2^32 - 1 is 5 x 858993459
+    TEST_ASSERT_EQUAL(2, nextBootAnimFrame(2, 0xFFFFFFFFu, 5, 5));
+    TEST_ASSERT_EQUAL(3, nextBootAnimFrame(2, 6, 5, 5));
+    // Only the first 3: it waits at the last of those, and never goes round.
+    TEST_ASSERT_EQUAL(1, nextBootAnimFrame(0, 1, 5, 3));
+    TEST_ASSERT_EQUAL(2, nextBootAnimFrame(1, 4, 5, 3));
+    TEST_ASSERT_EQUAL(2, nextBootAnimFrame(2, 1, 5, 3));
+    TEST_ASSERT_EQUAL(2, nextBootAnimFrame(2, 0xFFFFFFFFu, 5, 3));
+    TEST_ASSERT_EQUAL(0, nextBootAnimFrame(0, 1, 5, 1));  // only the first: it stands still
+    TEST_ASSERT_EQUAL(0, nextBootAnimFrame(0, 1, 5, 0));
+    TEST_ASSERT_EQUAL(0, nextBootAnimFrame(0, 1, 0, 0));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_reads_the_web_encoder_file);
     RUN_TEST(test_refuses_broken_files);
     RUN_TEST(test_the_animals);
     RUN_TEST(test_unpacks_turned_and_tells_what_changed);
+    RUN_TEST(test_a_file_that_is_still_being_read);
+    RUN_TEST(test_the_next_frame_while_the_file_is_read);
     RUN_TEST(test_display_json);
     return UNITY_END();
 }
