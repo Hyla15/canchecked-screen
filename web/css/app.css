@@ -187,7 +187,11 @@ button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
 .item .title { font-weight: 600; }
 .item .sub { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
 .item.off .title { color: var(--dim); }
-.item > .row { flex-wrap: nowrap; }
+/* The first row of an item, its name with the buttons beside it, stays one line; a row of actions
+   below it (Profiles) goes on to a next line on a phone instead of squeezing its buttons. */
+.item > .row:first-child { flex-wrap: nowrap; }
+.item > .edit.row { gap: 8px; }
+.item > .edit.row > button { flex: 1 1 auto; }
 .item > .row > button.grow { font-weight: 400; min-height: 44px; color: var(--text); }
 .item .edit { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; background: var(--surface-2); color: var(--muted); margin-left: 6px; vertical-align: middle; }
