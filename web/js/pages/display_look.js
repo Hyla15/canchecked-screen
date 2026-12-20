@@ -21,7 +21,19 @@ import { shownUnit } from '../model/shown_unit.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
 
 const BG_GIF_MS = 20000;  // a background GIF runs at most this long before it loops
-const STILL = { enabled: false, speed: 10, rpm: 2500 };  // "Still while driving", as the firmware
+// "Still while driving", as the firmware has it without a setting: on. Turned off it is saved as
+// such, so it stays off.
+const STILL = { enabled: true, speed: 10, rpm: 2500 };
+// Asked before it is turned off: whoever does so takes the responsibility.
+const STILL_OFF = {
+  title: 'Let the background move while driving?',
+  body: 'With this off, the background and the animal keep moving while you drive, which can draw your '
+    + 'eyes from the road. You turn it off entirely at your own risk and responsibility: the makers of '
+    + 'this dashboard accept no liability for anything that happens because of it. Keep your eyes on '
+    + 'the road and follow the law where you drive.',
+  ok: 'I accept',
+  cancel: 'Keep it on',
+};
 // What the animals do when asked ("Try it"), per animal.
 const TRIES = {
   raccoon: [['bin', 'Rubbish bin'], ['steal', 'Steal']],
@@ -236,9 +248,14 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo }) {
       else d.stillWhileDriving = v;
       changed({ pages: false, editor: false, look: true });
     };
-    const parts = [h('h3', null, 'While driving'),
-      h('div', { 'data-keep': 'bg-still' }, switchRow('Still while driving', still.enabled, (on) => setStill({ enabled: on }),
-        'For every page: above this speed the background stops moving (above this RPM when there is no speed).'))];
+    const row = switchRow('Still while driving', still.enabled, async (on) => {
+      if (!on && !(await ask(STILL_OFF))) {
+        row.querySelector('input').checked = true;
+        return;
+      }
+      setStill({ enabled: on });
+    }, 'For every page: above this speed the background stops moving (above this RPM when there is no speed). On unless you turn it off.');
+    const parts = [h('h3', null, 'While driving'), h('div', { 'data-keep': 'bg-still' }, row)];
     if (still.enabled) {
       const num = (label, value, max, k, unit = null) => {
         const shown = String(Math.round(shownNumber(unit, value)));

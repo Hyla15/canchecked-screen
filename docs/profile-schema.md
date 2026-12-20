@@ -545,10 +545,12 @@ tried.
     `flash` flashes the whole screen in the alert colour; the animation pauses and the
     background comes back after the flash.
   - Without the PSRAM for the frame the page shows its colour (logged).
-- **`stillWhileDriving`** (root, for every page): `enabled` (default `false`), `speed`
+- **`stillWhileDriving`** (root, for every page): `enabled` (default `true`), `speed`
   (0–300 km/h, default 10) and `rpm` (0–20000, default 2500). When enabled, the background
   stands still while the `speed` channel reads above `speed`, or, without a fresh speed
-  reading, while the RPM is above `rpm`.
+  reading, while the RPM is above `rpm`. Written only when it differs from the defaults, so a
+  dashboard where it was turned off keeps `"enabled": false`. The Display tab asks before it is
+  turned off: whoever does so takes the responsibility.
 - AMOLED screens burn in: a still, bright picture leaves a shadow after many hours. Darken
   it and keep `pixelShift` on.
 
@@ -728,7 +730,8 @@ Temperatures, pressures and the speed can be shown in another unit:
   and `stillWhileDriving` are optional and the schema stays 1.
   Firmware before the gauge designs draws every gauge as Classic and every page on the
   theme colour, and drops `gaugeLook`, `look`, `background` and `stillWhileDriving` when it
-  saves the file itself.
+  saves the file itself. Firmware before 2026-12-21 had `stillWhileDriving` off when the file
+  does not have it; since then it is on.
   Firmware before the analog gauges shows every value as a number and drops the gauge
   fields when it saves the file itself.
   Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file;

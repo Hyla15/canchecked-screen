@@ -38,9 +38,11 @@ struct PageBackground {
 };
 
 // The background stops moving while driving (display.json "stillWhileDriving"): above
-// `speed` km/h, or above `rpm` when the profile has no road speed.
+// `speed` km/h, or above `rpm` when the profile has no road speed. On unless it was turned off:
+// a file without "stillWhileDriving" has it on, and one turned off is stored as such (firmware
+// before 2026-12-21 had it off by default).
 struct StillWhileDriving {
-    bool enabled = false;
+    bool enabled = true;
     uint16_t speed = 10;
     uint16_t rpm = 2500;
 

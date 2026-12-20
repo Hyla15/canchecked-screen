@@ -454,6 +454,20 @@ Decided without the user, the most careful choice each time:
   the next. On the board: the small previews 25 ms after another page; whole files that were no
   longer needed stopped after about 20 ms.
 
+## Still while driving, and CAN before the car test (2026-12-21)
+
+- **Still while driving on by default** (asked 2026-12-21): a background or animal that moves while
+  driving can draw the eyes from the road. It is on unless it was turned off; turned off, it is
+  stored as such, so it stays off, also after an update. Before it goes off the Display tab asks,
+  saying that whoever turns it off does so at their own risk and responsibility ("I accept" or
+  "Keep it on"). A dashboard that never had the setting has it on after this update. On the board
+  with `demo on` (speed 20 km/h or more): 11 GIF frames in 8 s instead of about 240.
+- **CAN before the car test** (2026-12-21): since v0.9.0 nothing of the CAN driver, the decoder,
+  the profiles or the check against the bus changed; the GIF reading shares no lock with the CAN
+  task, which has the higher priority. On the board with the simulator on the bus (ME442, 250
+  kbit/s, 9 IDs), switching GIF pages: 0 frames dropped, 0 bus errors, the CAN task's longest pause
+  26 ms. The check of the active profile against the bus: 16 channels, all on the bus, all plausible.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

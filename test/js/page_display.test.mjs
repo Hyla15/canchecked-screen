@@ -854,13 +854,36 @@ test('an animal walks over the page, in a size, and does what is asked', async (
   assert.equal(background(0), undefined);
 });
 
-test('still while driving is asked when something moves', async () => {
+test('still while driving: on unless turned off, which is asked first, and then stays off', async () => {
   await open(['Background and colours']);
   assert.ok(!hasText(look(), 'h3', 'While driving'));
   press(look(), 'Monkey');
   const still = () => draft().stillWhileDriving;
-  control(look(), 'Still while driving').click();
-  assert.deepEqual(still(), { enabled: true, speed: 10, rpm: 2500 });
+  const toggle = () => control(look(), 'Still while driving');
+  assert.equal(toggle().checked, true, 'on by default');
+  assert.equal(still(), undefined, 'as the firmware has it without a setting');
+
+  // Turning it off asks first: whoever does it takes the responsibility.
+  toggle().click();
+  let dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'p', /entirely at your own risk and responsibility/));
+  press(dialog, 'Keep it on');
+  await until(() => !document.body.querySelector('.overlay'), 'the question to close');
+  assert.equal(toggle().checked, true);
+  assert.equal(still(), undefined);
+  toggle().click();
+  dialog = await bench.dialog();
+  press(dialog, 'I accept');
+  await until(() => still(), 'it to be off');
+  assert.deepEqual(still(), { enabled: false, speed: 10, rpm: 2500 }, 'saved as off, so it stays off');
+  assert.equal(toggle().checked, false);
+  assert.ok(!hasText(look(), 'span', 'RPM'), 'no limits while it is off');
+  assert.deepEqual((await save()).stillWhileDriving, { enabled: false, speed: 10, rpm: 2500 });
+
+  // Back on: no question, and nothing to store.
+  toggle().click();
+  assert.equal(document.body.querySelector('.overlay'), null);
+  assert.equal(still(), undefined);
   enter(control(look(), 'Speed (km/h)'), '400');
   enter(control(look(), 'RPM'), '3000.4');
   assert.deepEqual(still(), { enabled: true, speed: 300, rpm: 3000 });
@@ -868,7 +891,6 @@ test('still while driving is asked when something moves', async () => {
   assert.equal(control(look(), 'RPM').value, '3000');
   enter(control(look(), 'RPM'), '2500');
   enter(control(look(), 'Speed (km/h)'), '10');
-  control(look(), 'Still while driving').click();
   assert.equal(still(), undefined, 'as the firmware has it by default');
 });
 

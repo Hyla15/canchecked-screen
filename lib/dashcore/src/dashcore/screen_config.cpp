@@ -571,7 +571,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
 
     JsonObjectConst still = root["stillWhileDriving"];
     if (!still.isNull()) {
-        cfg.stillWhileDriving.enabled = jsonFlag(still["enabled"], false);
+        cfg.stillWhileDriving.enabled = jsonFlag(still["enabled"], StillWhileDriving{}.enabled);
         const double speed = jsonNumber(still["speed"], cfg.stillWhileDriving.speed);
         const double rpm = jsonNumber(still["rpm"], cfg.stillWhileDriving.rpm);
         cfg.stillWhileDriving.speed = uint16_t(clampRound(speed, 0, kStillSpeedMax));
