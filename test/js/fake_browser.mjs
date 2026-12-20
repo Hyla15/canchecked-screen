@@ -149,6 +149,18 @@ const PROPS = {
 
 const kebab = (name) => name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
+// An element's style: its properties as plain fields, and custom properties (--name) through
+// setProperty, as a browser has them. The methods are not enumerable: a test compares the fields.
+function fakeStyle() {
+  const style = {};
+  Object.defineProperties(style, {
+    setProperty: { value(name, value) { style[name] = String(value); } },
+    getPropertyValue: { value(name) { return style[name] ?? ''; } },
+    removeProperty: { value(name) { delete style[name]; } },
+  });
+  return style;
+}
+
 export class FakeElement extends FakeNode {
   #attributes = new Map();
 
@@ -157,7 +169,7 @@ export class FakeElement extends FakeNode {
     this.tagName = namespace ? tag : tag.toUpperCase();
     this.localName = tag;
     this.namespaceURI = namespace;
-    this.style = {};
+    this.style = fakeStyle();
     this.id = '';
     this.title = '';
     this.role = null;

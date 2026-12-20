@@ -17,6 +17,10 @@
   --tap: 48px;
   --tabbar: 64px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* The room under the page: the largest safe area seen (ui.js keepRoomForSafeArea), so the page
+     does not get shorter when Safari's toolbar comes back, which made it bounce at its end. */
+  --safe-bottom-most: 0px;
+  --room-bottom: max(var(--safe-bottom), var(--safe-bottom-most));
   color-scheme: dark;
 }
 
@@ -32,7 +36,8 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
-body { padding-bottom: calc(var(--tabbar) + var(--safe-bottom) + 16px); }
+body { padding-bottom: calc(var(--tabbar) + var(--room-bottom) + 16px); }
+.safe-probe { position: fixed; left: 0; bottom: 0; width: 0; height: var(--safe-bottom); visibility: hidden; pointer-events: none; }
 
 h2 { font-size: 1.15rem; margin: 0 0 12px; }
 h3 { font-size: 1rem; margin: 16px 0 8px; color: var(--muted); font-weight: 600; }
@@ -328,7 +333,7 @@ pre.report { overflow-wrap: anywhere; }
   display: flex; align-items: center; gap: 10px;
 }
 .savebar .grow { font-size: 0.9rem; color: var(--muted); }
-body.has-savebar { padding-bottom: calc(var(--tabbar) + var(--safe-bottom) + 90px); }
+body.has-savebar { padding-bottom: calc(var(--tabbar) + var(--room-bottom) + 90px); }
 
 /* Tab bar */
 .tabbar {
