@@ -145,7 +145,8 @@ saved no Wi-Fi settings: the board still had the default and made its own. The s
 over USB and its QR code decoded (version 3, 6 pixels per dot, 4 dots of white around it). The
 simulator's ESP32 acted as a phone: refused with the old default and with a wrong password, connected in
 1.3 s with the one from the code, and the page came back on the screen. The same after `wifi reset`.
-**Open, for the user:** scan the code with an iPhone and an Android phone.
+**Done 2026-12-20:** after SEC9 (below) an iPhone and an Android phone scanned the code and joined the
+dashboard's Wi-Fi with it.
 
 - **Wrong:** every dashboard starts with `MX5-Dash` / `mx5dashboard`, printed in the README.
   There is no other login. Anyone within Wi-Fi range while the ignition is on can change
@@ -171,8 +172,12 @@ simulator's ESP32 acted as a phone: refused with the old default and with a wron
 
 **Built 2026-12-17** (step 8). Native tests for all cases under Check. On the board, with a test build
 that counted a reset over USB as the power coming back: after five short starts the countdown, at its
-end a new password, and an engine that starts stops it. **Open, for the user:** the same with the real
-power, in the car or by unplugging the USB cable.
+end a new password, and an engine that starts stops it. **Done 2026-12-20 with the real power**: the
+user pulled the USB cable five times, each time after the startup animation and within 10 s, and left
+it in the sixth time. The screen counted down from 30 and showed a new password with its QR code. Read
+over USB afterwards, without showing the password: it differs from the one before, a phone was on the
+dashboard's Wi-Fi with it, the home network was joined as before with both networks on the list, the
+three profiles were all there, and there was no crash report.
 
 Chosen 2026-12-16: switch the power off and on five times, then leave it on.
 
@@ -840,15 +845,14 @@ Each package can be done on its own, except where noted. All of them go on one b
 
 **Where it stands (2026-12-20):** steps 0 to 11 are built, pushed on the branch `improvement-plan`
 and on the board, and so are SC3 and ST2. Step 13 is done too, with the user's answers about the
-licence, and step 12 on 2026-12-20. There is no pull request yet. What is left, all of it for the
-user or with the user:
+licence, and step 12 on 2026-12-20, with SEC9 on the real power and the QR code on an iPhone and an
+Android phone. There is no pull request yet. What is left, all of it for the user or with the user:
 
 - **LIC1:** only the look at GitHub's repository page once the branch is merged ("MIT license").
-- **Only with a phone, the page's password or the car:** scan the Wi-Fi QR code with an iPhone and an
-  Android phone; SEC9 with real power cycles; type passwords and then search the crash report for
-  them (NEW4); what is behind the page's login on the home network ("Go back to …", the crash card on
-  the Update tab, replacing a picture while it is being read); the release workflow, which only runs
-  for a tag. And then the test in the car.
+- **Only with a phone, the page's password or the car:** type passwords and then search the crash
+  report for them (NEW4); what is behind the page's login on the home network ("Go back to …", the
+  crash card on the Update tab, replacing a picture while it is being read); the release workflow,
+  which only runs for a tag. And then the test in the car.
 - **After that, only when the user asks:** a pull request to `main`, a tag, and the knob (NEW2).
 
 The board at the end of 2026-12-17: the firmware of `9f94a72` (the commits after it change no
