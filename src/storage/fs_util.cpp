@@ -2,6 +2,9 @@
 
 #include <LittleFS.h>
 
+#include <algorithm>
+
+#include "app/app_state.h"
 #include "app/lock.h"
 
 namespace storage {
@@ -92,6 +95,47 @@ namespace {
 constexpr int kRenameAttempts = 50;
 constexpr uint32_t kRenameWaitMs = 20;
 
+// LittleFS is closed to every other task while one writes. A large file is written a piece at a
+// time, with another task's turn after each piece: a task that reads waits for one piece at most.
+// Written at once, a GIF of 1.3 MB kept the display task waiting for longer than the watchdog's
+// 10 s, as it was reading a page's background in pieces (2026-12-20).
+constexpr size_t kWritePieceBytes = 4096;
+
+// One save per file at a time, as two saves of the same file share its temporary one. A save of
+// another file does not wait: the page that is shown is saved while a GIF is.
+class FileTurn {
+public:
+    explicit FileTurn(const char* path) : path_(path) {
+        for (;;) {
+            {
+                const app::Lock lock(mutex());
+                if (std::find(busy().begin(), busy().end(), path_) == busy().end()) {
+                    busy().push_back(path_);
+                    return;
+                }
+            }
+            delay(5);
+        }
+    }
+    ~FileTurn() {
+        const app::Lock lock(mutex());
+        busy().erase(std::find(busy().begin(), busy().end(), path_));
+    }
+    FileTurn(const FileTurn&) = delete;
+    FileTurn& operator=(const FileTurn&) = delete;
+
+private:
+    static SemaphoreHandle_t mutex() {
+        static const SemaphoreHandle_t m = xSemaphoreCreateMutex();
+        return m;
+    }
+    static std::vector<std::string>& busy() {
+        static std::vector<std::string> paths;  // being saved
+        return paths;
+    }
+    std::string path_;
+};
+
 // The size of a file as it is stored, or -1 when there is none.
 int32_t storedSize(const char* path) {
     if (!LittleFS.exists(path)) return -1;
@@ -102,13 +146,17 @@ int32_t storedSize(const char* path) {
 }  // namespace
 
 bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
-    // One at a time: two tasks that save the same file share its temporary one.
-    static const SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
-    const app::Lock lock(mutex);
+    const FileTurn turn(path);
     std::string tmp = std::string(path) + ".tmp";
     File f = LittleFS.open(tmp.c_str(), "w");
     if (!f) return false;
-    size_t written = f.write(data, len);
+    size_t written = 0;
+    while (written < len) {
+        const size_t n = std::min(kWritePieceBytes, len - written);
+        if (f.write(data + written, n) != n) break;
+        written += n;
+        if (written < len) delay(1);  // another task's turn at the storage
+    }
     f.close();
     // A full storage can show only at close(), which does not tell: look at what is there.
     if (written != len || storedSize(tmp.c_str()) != int32_t(len)) {
@@ -128,6 +176,19 @@ bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
 
 bool removeFile(const char* path) {
     return !LittleFS.exists(path) || LittleFS.remove(path);
+}
+
+void removeTemporaryFiles(const char* dir) {
+    for (const std::string& path : listDir(dir)) {
+        if (path.size() < 4 || path.compare(path.size() - 4, 4, ".tmp") != 0) continue;
+        File f = LittleFS.open(path.c_str(), "r");
+        const size_t size = f ? f.size() : 0;
+        f.close();
+        if (LittleFS.remove(path.c_str())) {
+            app::logf("[storage] removed %s (%u bytes), left by a save that a restart broke off", path.c_str(),
+                      unsigned(size));
+        }
+    }
 }
 
 std::vector<std::string> listDir(const char* path) {

@@ -51,7 +51,8 @@ psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& siz
 // Writes atomically: to "<path>.tmp" first, then renames over the old file, so a power
 // loss never leaves a half-written file behind. False when it could not be saved (a full
 // storage, or the old file was being read for longer than a second): the old file is still
-// there then. Any task; one file is written at a time.
+// there then. Any task; one save per file at a time, and a large file in pieces, so that other
+// tasks get their turn at the storage meanwhile.
 bool writeFileAtomic(const char* path, const uint8_t* data, size_t len);
 inline bool writeFileAtomic(const char* path, const std::string& s) {
     return writeFileAtomic(path, reinterpret_cast<const uint8_t*>(s.data()), s.size());
@@ -59,6 +60,10 @@ inline bool writeFileAtomic(const char* path, const std::string& s) {
 
 // Deletes a file. True if it is gone (also when it did not exist).
 bool removeFile(const char* path);
+
+// Deletes the "<path>.tmp" files of writeFileAtomic in `dir` (not in its subdirectories): what is
+// left of a save that a restart or a power loss broke off. Only while nothing is being saved.
+void removeTemporaryFiles(const char* dir);
 
 // Creates a directory and its parents.
 bool makeDirs(const char* path);

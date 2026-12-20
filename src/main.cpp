@@ -17,9 +17,11 @@
 #include "clock/wallclock.h"
 #include "config/device_config.h"
 #include "dashcore/ms_time.h"
+#include "display/backdrop.h"
 #include "input/nav_input.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
+#include "storage/fs_util.h"
 #include "storage/profile_store.h"
 #include "tasks/tasks.h"
 #include "tasks/watchdog.h"
@@ -96,6 +98,10 @@ void setup() {
     DeviceConfig cfg;
     config::load(cfg);
     app::init(cfg);
+    // Where uploads of up to 2 MB land; the profiles clean up after themselves. Nothing saves yet.
+    if (fsOk) {
+        for (const char* dir : {"/config", backdrop::kDir}) storage::removeTemporaryFiles(dir);
+    }
     input::init();
     printBootReport(cfg, fsOk);
     app::beginSafeMode();

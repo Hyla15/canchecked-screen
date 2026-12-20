@@ -437,6 +437,20 @@ Decided 2026-12-16: the dashboard is meant for use in other countries too, so th
   colour, the numbers go on (30 updates a second), and the GIF follows after 2.7 s. Any change of
   page takes 0.1 to 0.19 s. A file up to 192 KB is still read at once. Not tried: replacing the picture
   while it is being read, as that needs the page's password.
+  **Tried 2026-12-20**, by the user behind the page's login on the home network, while the console
+  switched between a page with a GIF of 1.3 MB (3 s) and one without (1 s), so the GIF was being read
+  most of the time. The page never writes over a picture that a page uses, saved or not: an upload goes
+  to a free place, so the file that is being read is never the one replaced. But **the board restarted**:
+  `writeFileAtomic` wrote the upload in one call, LittleFS is closed to every other task while one
+  writes, and the display task, reading its GIF, waited for longer than the watchdog's 10 s (crash
+  report: "display (CPU 1)"). A page change waited as long ("Busy"): saving the page that is shown
+  waited for the same write. Fixed: a large file is written in pieces of 4 KB with another task's turn
+  after each, one save per file instead of one for all, and the start removes what such a broken-off
+  save leaves behind in `/config` and `/bg`. Then, the same test: a GIF of 1.6 MB saved in 12.1 s and
+  one of 1.3 MB in 9.9 s, no restart, the pages went on changing (one "Busy" of a second each time).
+  The longest pause of the display task was 0.9 s during those uploads, and 0.23 s for a minute of the
+  same changes without an upload. LittleFS looks through the whole storage for free blocks now and
+  then, in one call; that is the likely cause, not measured on its own.
 
 ## Firmware, storage and Wi-Fi
 
@@ -701,7 +715,9 @@ button there was not: that needs the page's password.
 other firmware and back again, each time kept 12 s after the restart. The second time a
 blue message was hidden behind the toast "The dashboard runs …", which led to one progress card for
 a file, a release and this button (`pages/firmware_progress.js`; page tests and the mock server in a
-browser, not yet on the board).
+browser). On the board the same day, by the user: a file installed, back, and back again, the card
+through every step to "Done" each time, and nothing over the result. Each firmware was kept 12 s
+after the restart.
 
 The old firmware is still in the other half of the memory, but nothing lets you choose it. A
 button on the Update tab, with the version number, that checks the image and restarts into it.
@@ -859,9 +875,9 @@ Android phone. There is no pull request yet. What is left, all of it for the use
 
 - **LIC1:** only the look at GitHub's repository page once the branch is merged ("MIT license").
 - **Only with a phone, the page's password or the car:** behind the page's login on the home
-  network, replacing a picture while it is being read (SC4), and the new progress card of the Update
-  tab (NEW3, above); the release workflow, which only runs for a tag. And then the test in the car.
-  The crash report (NEW4) and "Go back to …" were done on 2026-12-20.
+  network, replacing a picture while it is being read (SC4); the release workflow, which only runs
+  for a tag. And then the test in the car. The crash report (NEW4), "Go back to …" and its progress
+  card were done on 2026-12-20.
 - **After that, only when the user asks:** a pull request to `main`, a tag, and the knob (NEW2).
 
 The board at the end of 2026-12-17: the firmware of `9f94a72` (the commits after it change no

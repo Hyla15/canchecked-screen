@@ -32,12 +32,13 @@ bool storeAnimation(httpd_req_t* req, const char* path, const char* what, const 
     }
     const std::string dir(path, std::string(path).rfind('/'));
     if (!dir.empty()) storage::makeDirs(dir.c_str());
+    const uint32_t startMs = millis();
     if (!storage::writeFileAtomic(path, buf.get(), len)) {
         sendError(req, "500 Internal Server Error", std::string("The ") + what + " could not be saved.");
         return false;
     }
-    app::logf("[web] %s stored: %ux%u, %u frames, %u bytes", logName, unsigned(anim.width), unsigned(anim.height),
-              unsigned(anim.frameCount), unsigned(len));
+    app::logf("[web] %s stored: %ux%u, %u frames, %u bytes in %u ms", logName, unsigned(anim.width),
+              unsigned(anim.height), unsigned(anim.frameCount), unsigned(len), unsigned(millis() - startMs));
     answer["ok"] = true;
     answer["size"] = len;
     answer["width"] = anim.width;

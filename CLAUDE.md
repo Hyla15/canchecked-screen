@@ -83,6 +83,9 @@ This file adds what is easy to get wrong.
   longest: do not read or copy what did not change, or what is see-through (`SparseBlock`).
 - Reading a file takes 0.65 ms per KB, opening it 16 ms. The display task reads a large background
   a piece per update (`storage::PieceReader`), never at once.
+- Writing takes about 7.5 ms per KB (a GIF of 1.6 MB in 12 s), and LittleFS lets no other task in
+  while a call writes: `storage::writeFileAtomic` writes in pieces of 4 KB, so the display task waits
+  for one piece (at most 0.9 s was measured during an upload). Never write a large file in one call.
 - A full screen takes 18 ms to send at least; every strip costs 0.1 ms on top.
 - Judge a speed change only by an A/B measurement on the board: build the old commit in a
   temporary worktree, flash it, run the same measurement, flash the new one, run it again.
