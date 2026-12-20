@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 
 import { startDashboard } from './mock_dashboard.mjs';
-import { ApiError, api, download, repeat, requestInit, upload, waitForDashboard } from '../../web/js/api.js';
+import { ApiError, api, download, repeat, requestInit, upload } from '../../web/js/api.js';
 
 let dash = null;
 afterEach(() => {
@@ -110,18 +110,6 @@ test('an upload says what it is, and gives up after ten minutes', async () => {
   } finally {
     delete globalThis.XMLHttpRequest;
   }
-});
-
-test('waitForDashboard asks until it answers, and stops hoping after its tries', async () => {
-  dash = await startDashboard({ server: false });
-  dash.answers['GET /api/update'] = () => (dash.requests.length < 3 ? { status: 503 } : { json: { version: '2' } });
-  assert.deepEqual(await waitForDashboard({ delay: 1 }), { version: '2' });
-  assert.equal(dash.requests.length, 3);
-  dash.offline = true;
-  await assert.rejects(waitForDashboard({ path: '/api/info', tries: 2, delay: 1 }), {
-    message: 'The dashboard did not come back. Reconnect to its Wi-Fi and reload this page.', status: 0,
-  });
-  assert.equal(dash.requests.length, 5);
 });
 
 // The dashboard refuses a change without application/json or application/octet-stream

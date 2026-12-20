@@ -697,6 +697,12 @@ first. Until then, AL2 does the most against needless flashing.
 the version in the other slot was checked on the board (0.9 s, once after each start). Pressing the
 button there was not: that needs the page's password.
 
+**On the board 2026-12-20**, by the user, behind the page's login on the home network: back to the
+other firmware and back again, each time kept 12 s after the restart. The second time a
+blue message was hidden behind the toast "The dashboard runs …", which led to one progress card for
+a file, a release and this button (`pages/firmware_progress.js`; page tests and the mock server in a
+browser, not yet on the board).
+
 The old firmware is still in the other half of the memory, but nothing lets you choose it. A
 button on the Update tab, with the version number, that checks the image and restarts into it.
 Small; goes well with FW1.
@@ -712,6 +718,9 @@ that failed: its own version, not that of the one that runs. After each start th
 but for ESP-IDF's empty header. The endless recursion leaves no copy of the memory behind: the report
 then says "unknown". Everything in those reports was read through; there is nothing private in them.
 The card on the Update tab: page tests, and looked at in a browser with the mock server (`--safe`).
+On 2026-12-20 on the board, behind the page's login on the home network: `test crash`, the dashboard
+started again 5 s later, and the user downloaded the report on the Update tab and read it through:
+no password in it, nothing private. Delete removed it.
 
 Asked for 2026-12-16: a report you can download from the dashboard, read without other files, and
 that cannot hold a password. Less detail is accepted for that.
@@ -849,10 +858,10 @@ licence, and step 12 on 2026-12-20, with SEC9 on the real power and the QR code 
 Android phone. There is no pull request yet. What is left, all of it for the user or with the user:
 
 - **LIC1:** only the look at GitHub's repository page once the branch is merged ("MIT license").
-- **Only with a phone, the page's password or the car:** type passwords and then search the crash
-  report for them (NEW4); what is behind the page's login on the home network ("Go back to …", the
-  crash card on the Update tab, replacing a picture while it is being read); the release workflow,
-  which only runs for a tag. And then the test in the car.
+- **Only with a phone, the page's password or the car:** behind the page's login on the home
+  network, replacing a picture while it is being read (SC4), and the new progress card of the Update
+  tab (NEW3, above); the release workflow, which only runs for a tag. And then the test in the car.
+  The crash report (NEW4) and "Go back to …" were done on 2026-12-20.
 - **After that, only when the user asks:** a pull request to `main`, a tag, and the knob (NEW2).
 
 The board at the end of 2026-12-17: the firmware of `9f94a72` (the commits after it change no

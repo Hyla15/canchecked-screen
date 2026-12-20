@@ -181,7 +181,7 @@ const rect = ([x, y, w, h]) => ({ x, y, w, h });
 const screenInfo = () => ({ w: 466, h: 466, round: true });
 
 const state = {
-  gen: 1, pg: 1, demo: true, rx: 0, started: Date.now(), downUntil: 0,
+  gen: 1, pg: 1, demo: true, rx: 0, started: Date.now(), bootAt: Date.now(), downUntil: 0,
   crash: safeMode ? MOCK_CRASH : null,
   // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
@@ -205,7 +205,7 @@ const state = {
   liveKey: randomBytes(16).toString('hex'),
   wrongLogins: 0, wrongLoginAt: 0,
   scan: { running: false, at: 0, networks: [] },
-  update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null },
+  update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null, running: 'app0' },
   // Online update: a release "on GitHub", reachable once the mock has internet (Network tab:
   // home network "Home"). Set MOCK_RELEASE=none to see "no release yet".
   online: { state: 'idle', checkedAt: 0, until: 0, received: 0, message: '', manual: false },
@@ -407,7 +407,7 @@ function live() {
   const now = Date.now();
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
-    up: Math.floor((now - state.started) / 1000),
+    up: Math.floor((now - state.bootAt) / 1000),
     can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win: Math.min(60, Math.floor((now - state.started) / 1000)) },
     demo: state.demo, v: liveValues(now), ...(safeMode ? { safe: true } : {}),
     ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
@@ -475,9 +475,7 @@ function onlineState() {
     o.received = Math.min(MOCK_RELEASE.size, Math.round(active / 6000 * MOCK_RELEASE.size));
     if (o.received >= MOCK_RELEASE.size && t > 7000 + pause) {
       o.state = 'installed';
-      const from = state.update.version;
-      state.update = { ...state.update, from, version: MOCK_RELEASE.version, pendingUntil: now + 3000 + 9000, last: null };
-      state.downUntil = now + 3000 + 5000;
+      restartInto(MOCK_RELEASE.version, 3000);
       setTimeout(() => { state.online = { state: 'upToDate', checkedAt: Date.now(), until: 0, received: 0, message: '', manual: false }; }, 3000);
     }
   }
@@ -494,12 +492,20 @@ function onlineState() {
   return out;
 }
 
-// The firmware `version` is ready: it restarts, and is on trial.
-function restartInto(version) {
+// The dashboard restarts in `inMs` and answers again `downMs` after that: its uptime starts again.
+function restartIn(inMs, downMs) {
+  state.downUntil = Date.now() + inMs + downMs;
+  state.bootAt = Date.now() + inMs;
+}
+
+// The firmware `version` is ready: it restarts in `inMs` from the other slot, and is on trial
+// for 9 s once it answers.
+function restartInto(version, inMs = 2000) {
   const from = state.update.version;
-  state.update = { ...state.update, from, version, pendingUntil: Date.now() + 9000, last: null };
-  state.downUntil = Date.now() + 2000 + 5000;
-  return { ok: true, version, from, restartInMs: 2000 };
+  const running = state.update.running === 'app0' ? 'app1' : 'app0';
+  state.update = { ...state.update, from, version, running, pendingUntil: Date.now() + inMs + 5000 + 9000, last: null };
+  restartIn(inMs, 5000);
+  return { ok: true, version, from, restartInMs: inMs };
 }
 
 function updateState() {
@@ -510,7 +516,7 @@ function updateState() {
   }
   return {
     version: u.version, built: u.built, app: 'canchecked-screen', hw: 'esp32s3-16mb', chipId: 9,
-    running: u.from ? 'app1' : 'app0', next: u.from ? 'app0' : 'app1', maxBytes: 3 * 1024 * 1024,
+    running: u.running, next: u.running === 'app0' ? 'app1' : 'app0', maxBytes: 3 * 1024 * 1024,
     ...(u.from && !u.pendingUntil ? { previous: { version: u.from } } : {}),
     pendingVerify: !!u.pendingUntil, uploading: false, received: 0, total: 0, ...(u.last ? { last: u.last } : {}),
     online: onlineState(),
@@ -874,7 +880,7 @@ const routes = {
   'GET /api/info': () => ({
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
     device: {
-      chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
+      chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.bootAt) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
       psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL, crashesInARow: safeMode ? 3 : 0, safeMode,
       ...(safeMode ? { safeReason: '3 crashes in a row (the last: a crash)' } : {}), crashReport: !!state.crash,
     },
@@ -991,7 +997,7 @@ const routes = {
     return restartInto(version);
   },
   'POST /api/demo': async (req) => { state.demo = !!(await json(req)).on; return { ok: true }; },
-  'POST /api/restart': () => { state.downUntil = Date.now() + 1000 + 4000; safeMode = false; return { ok: true }; },
+  'POST /api/restart': () => { restartIn(1000, 4000); safeMode = false; return { ok: true }; },
   'GET /api/time': () => timeStatus(),
   'POST /api/time': async (req) => {
     const b = await json(req);

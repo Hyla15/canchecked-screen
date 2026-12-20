@@ -71,6 +71,10 @@ the power during and after an update (see [simulator.md](simulator.md), bench te
     ignition on and don't disconnect power");
   - it downloads (SHA-256 checked when GitHub lists one) and installs with a progress bar;
   - a failed update falls back to the previous version.
+  - Since 2026-12-20 one card shows the progress of every way to change the firmware: a file, a
+    release, and the other firmware that is still on the dashboard ("Go back to …", or "Switch to …"
+    when that one is newer). One bar from the start, through the restart and the trial, until it is
+    clear what came of it; the card says that itself, so no message lies over the result.
   - A GitHub Actions workflow publishes `firmware.bin` for every version tag. The
     repository must be public for dashboards to download it.
 

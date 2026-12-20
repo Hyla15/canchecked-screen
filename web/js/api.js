@@ -148,16 +148,3 @@ export function repeat(fn, ms, { now = false } = {}) {
     clearTimeout(timer);
   };
 }
-
-// Waits until the dashboard answers again (after a restart).
-export async function waitForDashboard({ path = '/api/update', tries = 60, delay = 2000 } = {}) {
-  for (let i = 0; i < tries; i++) {
-    await new Promise((r) => setTimeout(r, delay));
-    try {
-      return await api('GET', path, undefined, { timeout: 3000 });
-    } catch (e) {
-      // still restarting
-    }
-  }
-  throw new ApiError('The dashboard did not come back. Reconnect to its Wi-Fi and reload this page.', 0);
-}
