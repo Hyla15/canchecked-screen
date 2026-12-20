@@ -367,6 +367,7 @@ Decided without the user, the most careful choice each time:
   and then left on. A countdown of 30 s, and a new password; never the old one, so it cannot be copied
   unnoticed. Only starts after the power was off count. The ignition off, a running engine or the knob
   stops it. A profile without an RPM cannot tell that the engine runs: there only the ignition stops it.
+  Since 2026-12-20 that sixth start leaves the startup animation out, so the countdown comes at once.
 
 ## Units (asked 2026-12-16)
 

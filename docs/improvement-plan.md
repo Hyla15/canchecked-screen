@@ -178,6 +178,12 @@ it in the sixth time. The screen counted down from 30 and showed a new password 
 over USB afterwards, without showing the password: it differs from the one before, a phone was on the
 dashboard's Wi-Fi with it, the home network was joined as before with both networks on the list, the
 three profiles were all there, and there was no crash report.
+Asked for afterwards: the startup animation played first at that sixth start, and only then the
+countdown. Now that start leaves it out (`bootscreen::play`), and the countdown comes at once. On the
+board the same day, twice by the user with the USB cable: the log said "no startup animation" at the
+sixth start, the user saw only a flash of about 0.1 s before the countdown (kept so, at the user's
+wish), and pulling the cable at about 15 left the password as it was (compared by its SHA-256, never
+shown). The next start played the animation again.
 
 Chosen 2026-12-16: switch the power off and on five times, then leave it on.
 

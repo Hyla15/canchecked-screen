@@ -35,7 +35,7 @@ Nothing needs internet: the page is built into the firmware.
 
 **Forgot the password?** Switch the ignition on, wait for the screen, and switch it off again: five
 times, each time on for less than 10 seconds. The sixth time leave it on. The screen counts down from
-30 and then shows a new password; switching the ignition off, or starting the engine, keeps the old
+30 at once, without the startup animation, and then shows a new password; switching the ignition off, or starting the engine, keeps the old
 one. Only the password changes.
 
 From your home network or a phone's hotspot the page is closed, because anybody on that network

@@ -8,6 +8,7 @@
 #include <string>
 
 #include "app/app_state.h"
+#include "app/short_starts.h"
 #include "dashcore/ms_time.h"
 #include "generated/boot_anims.h"
 #include "input/nav_input.h"
@@ -89,6 +90,10 @@ void play(DisplayDriver& display, const dash::StartupConfig& cfg) {
     if (cfg.animation == dash::StartupAnimation::Off || !display.ready()) return;
     if (!resetAllowsAnimation()) {
         app::logf("[display] no startup animation after a %s", resetName(esp_reset_reason()));
+        return;
+    }
+    if (app::offersNewPassword()) {
+        app::logf("[display] no startup animation: the screen offers a new Wi-Fi password");
         return;
     }
     size_t size = 0;
