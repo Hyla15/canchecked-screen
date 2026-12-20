@@ -94,10 +94,12 @@ export function animationView(anim, label, screen) {
 export function createPictureUpload(render) {
   let u = null;
   let opts = null;
+  let uploadButton = null;  // of the last view()
   const set = (next) => {
     u = next;
     render();
   };
+  const uploadText = () => (u.progress !== undefined ? `Uploading… ${Math.round(u.progress * 100)} %` : 'Upload to the dashboard');
   // Makes the animation (a long GIF takes a moment: the card shows "Converting…" first).
   const convert = (from) => {
     set({ ...from, built: null, error: null, busy: true });
@@ -138,10 +140,10 @@ export function createPictureUpload(render) {
       set({ ...from, busy: true, progress: 0 });
       try {
         await upload(url, new Blob([from.built.bytes]), (p) => {
-          if (u && u.busy) {
-            u.progress = p;
-            render();
-          }
+          if (!u || !u.busy) return;
+          u.progress = p;
+          // Only its text: drawing the card again decodes the whole animation, every time.
+          if (uploadButton) uploadButton.textContent = uploadText();
         }, { method: 'PUT' });
       } catch (e) {
         set({ ...from, busy: false, error: e.message });
@@ -156,14 +158,13 @@ export function createPictureUpload(render) {
         : u.built ? h('p', { class: 'small muted' }, `${builtSummary(u.built, screen)} · ${kb(u.built.bytes.length)} of ${kb(MAX_UPLOAD_BYTES)}`)
           : h('p', { class: 'small muted' }, 'Converting…');
       const picked = u;
+      uploadButton = h('button', { type: 'button', class: 'primary', disabled: !u.built || u.busy, onclick: onUpload }, uploadText());
       return [
         h('div', { class: 'small' }, `New: ${u.name}`),
         u.built ? animationView(decodeAnimation(u.built.bytes), `${u.name}, as the dashboard will show it`, screen) : null,
         segmented(FITS, u.fit, (fit) => { if (!picked.busy && fit !== picked.fit) convert({ ...picked, fit }); }, { wrap: true }),
         info,
-        h('div', { class: 'row' },
-          h('button', { type: 'button', class: 'primary', disabled: !u.built || u.busy, onclick: onUpload },
-            u.progress !== undefined ? `Uploading… ${Math.round(u.progress * 100)} %` : 'Upload to the dashboard'),
+        h('div', { class: 'row' }, uploadButton,
           h('button', { type: 'button', class: 'ghost', disabled: u.busy, onclick: () => set(null) }, 'Cancel')),
       ];
     },

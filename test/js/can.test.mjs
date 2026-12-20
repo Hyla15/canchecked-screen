@@ -65,6 +65,13 @@ test('names the active bits of EPS_Ev_Msk', () => {
   assert.equal(row.text, 'none');
 });
 
+test('a float that is not a number stays in the list, without a value', () => {
+  const m = { signals: [{ name: 'F', start: 0, len: 32, order: 'intel', signed: false, type: 'float32', factor: 1, offset: 0, unit: 'bar' }] };
+  const rows = decodeFrame(m, hexToBytes('00 00 C0 7F'), 4);
+  assert.deepEqual(rows, [{ name: 'F', value: null, unit: 'bar', text: '' }]);
+  assert.equal(numText(rows[0].value), '--');
+});
+
 test('skips signals that do not fit, and multiplexed signals of another mux value', () => {
   const m = {
     signals: [

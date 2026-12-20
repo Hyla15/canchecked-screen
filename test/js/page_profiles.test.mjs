@@ -274,7 +274,7 @@ BO_ 100 Extra: 8 ECU
   assert.ok(hasText(result(), 'li', 'CLT ← CLT (Extra, 0x064)'));
   assert.ok(hasText(result(), 'summary', 'Skipped (1)'));
   assert.ok(hasText(result(), 'li', 'TPS: TPS (Extra): a single bit'));
-  assert.ok(hasText(result(), 'summary', /^Notes on the DBC \(1\)$/));
+  assert.ok(hasText(result(), 'summary', /^Notes on the file \(1\)$/));
 });
 
 test('a new version of the DBC keeps the mapping, and says what changed', async () => {
@@ -541,6 +541,28 @@ test('Advanced: map all channels again', async () => {
   assert.deepEqual([iat.signal, iat.auto], ['IAT', true]);
 });
 
+test('Advanced: a corrected unit keeps its conversion when the channel is mapped again', async () => {
+  await busAlive();
+  await openAdvanced();
+  const key = byText(adv(), 'option', /^CLT \[deg C\]/).value;
+  enter(control(adv(), 'Correct a signal'), key);
+  enter(control(adv().querySelectorAll('.item').filter((i) => i.querySelector('.title').textContent.startsWith('CLT')).at(-1), 'Unit'), 'deg F');
+  const clt = () => draft().mapping.channels.clt;
+  const fahrenheit = clt().convert;
+  assert.equal(fahrenheit.from, 'deg F');
+
+  enter(control(row('CLT'), 'Signal'), '');
+  assert.equal(clt(), null);
+  enter(control(row('CLT'), 'Signal'), key);
+  assert.deepEqual([clt().auto, clt().convert], [false, fahrenheit], 'the signal chosen again');
+  press(row('CLT'), 'Choose automatically');
+  assert.deepEqual([clt().auto, clt().convert], [true, fahrenheit], 'chosen automatically');
+  press(adv(), 'Map all channels again');
+  press(await bench.dialog(), 'Map again');
+  await until(() => bench.toasts.some(([t]) => t.includes('Save to use it.')));
+  assert.deepEqual([clt().auto, clt().convert], [true, fahrenheit], 'all channels mapped again');
+});
+
 test('Advanced: edits survive a reload, and are asked about before they go', async () => {
   await openAdvanced();
   press(adv(), '250');
@@ -575,6 +597,32 @@ test('Advanced: edits survive a reload, and are asked about before they go', asy
   const kept = JSON.parse(sessionStorage.getItem('draft.profile-advanced'));
   sessionStorage.setItem('draft.profile-advanced', JSON.stringify({ ...kept, base: 'something else' }));
   await openAdvanced();
+  assert.equal(profiles.isDirty(), false);
+  assert.equal(draft(), undefined);
+});
+
+test('Advanced: a new profile asks about unsaved changes first, and saving takes no edits', async () => {
+  await openAdvanced();
+  press(adv(), '250');
+  for (const way of ['Upload a DBC file', 'Start without a DBC']) {
+    press(card('Add a profile'), way);
+    const q = await bench.dialog();
+    assert.ok(q.textContent.includes('Discard your changes in Advanced?'), way);
+    press(q, 'Cancel');
+    await wait(5);
+    assert.equal(profiles.isDirty(), true);
+  }
+  let inert;
+  dash.answers['POST /api/profiles/commit'] = () => { inert = adv().inert; return null; };
+  await save();
+  assert.equal(inert, true);
+  assert.equal(adv().inert, false);
+
+  press(adv(), '500');
+  press(card('Add a profile'), 'Start without a DBC');
+  press(await bench.dialog(), 'Discard');
+  press(await until(() => document.body.querySelectorAll('.overlay').find((o) => hasText(o, 'button', 'Make the profile'))), 'Make the profile');
+  await until(() => result(), 'the result');
   assert.equal(profiles.isDirty(), false);
   assert.equal(draft(), undefined);
 });

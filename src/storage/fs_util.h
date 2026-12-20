@@ -3,6 +3,7 @@
 #include <FS.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/psram.h"
@@ -13,12 +14,45 @@ namespace storage {
 // Reads a whole (small) file. Returns false if it does not exist or cannot be read.
 bool readFile(const char* path, std::string& out);
 
-// Reads a whole file of 1 to `maxBytes` bytes into PSRAM (a picture, an animation). Empty when
-// it cannot: `why` then says so ("has not been uploaded", "has a bad size (N bytes)", ...).
+// Reads a file of 1 to `maxBytes` bytes into PSRAM a piece at a time, for a task that has other
+// things to do in between. It lets go of the file now and then, as a file that is open cannot be
+// replaced (writeFileAtomic waits a second at most); whoever uses this has to notice when that
+// happened, and begin again.
+class PieceReader {
+public:
+    // False when it cannot be read: `why` then says so ("has not been uploaded", "has a bad size
+    // (N bytes)", ...).
+    bool begin(const std::string& path, size_t maxBytes, std::string& why);
+    // The next `bytes` of it, or what is left; now and then nothing. False when that went wrong;
+    // nothing is kept then.
+    bool next(size_t bytes, std::string& why);
+
+    bool active() const { return data_ != nullptr; }
+    bool done() const { return active() && got_ == size_; }
+    size_t size() const { return size_; }
+    psram::Ptr<uint8_t> take() { return std::move(data_); }
+    void stop();
+
+private:
+    bool open();
+
+    std::string path_;
+    fs::File file_;
+    uint8_t pieces_ = 0;    // read since it was opened
+    bool letGo_ = false;    // the next time nothing is read
+    psram::Ptr<uint8_t> data_;
+    size_t size_ = 0;
+    size_t got_ = 0;
+};
+
+// The whole file at once. Empty when it cannot be read, with `why` as above.
 psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& size, std::string& why);
 
 // Writes atomically: to "<path>.tmp" first, then renames over the old file, so a power
-// loss never leaves a half-written file behind.
+// loss never leaves a half-written file behind. False when it could not be saved (a full
+// storage, or the old file was being read for longer than a second): the old file is still
+// there then. Any task; one save per file at a time, and a large file in pieces, so that other
+// tasks get their turn at the storage meanwhile.
 bool writeFileAtomic(const char* path, const uint8_t* data, size_t len);
 inline bool writeFileAtomic(const char* path, const std::string& s) {
     return writeFileAtomic(path, reinterpret_cast<const uint8_t*>(s.data()), s.size());
@@ -26,6 +60,10 @@ inline bool writeFileAtomic(const char* path, const std::string& s) {
 
 // Deletes a file. True if it is gone (also when it did not exist).
 bool removeFile(const char* path);
+
+// Deletes the "<path>.tmp" files of writeFileAtomic in `dir` (not in its subdirectories): what is
+// left of a save that a restart or a power loss broke off. Only while nothing is being saved.
+void removeTemporaryFiles(const char* dir);
 
 // Creates a directory and its parents.
 bool makeDirs(const char* path);

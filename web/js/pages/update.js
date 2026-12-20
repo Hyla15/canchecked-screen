@@ -1,11 +1,15 @@
-// Update: a new version from GitHub when the dashboard has internet, or a firmware file
-// (.bin) from the phone. Both with two confirmations, progress and the result after the
-// restart. Also device information.
+// Update: a new version from GitHub when the dashboard has internet, a firmware file (.bin)
+// from the phone, or back to the previous firmware. All with two confirmations, progress and the result after the
+// restart. Also a backup of the settings (pages/backup_card.js), the report of the last crash
+// (pages/crash_card.js) and device information.
 
-import { api, repeat, upload, waitForDashboard } from '../api.js';
+import { api, repeat, upload } from '../api.js';
 import { checkFirmware, compareVersions } from '../model/firmware.js';
 import { parseMarkdown } from '../model/markdown.js';
 import { ask, fmtBytes, fmtDuration, h, kvRows, replace } from '../ui.js';
+import { createBackupCard } from './backup_card.js';
+import { createCrashCard } from './crash_card.js';
+import { NOT_BACK, createFirmwareProgress } from './firmware_progress.js';
 
 // The release notes (Markdown) as elements; never as HTML.
 function spansView(spans) {
@@ -29,15 +33,7 @@ function notesView(text) {
   }));
 }
 
-// What is said during every installation, from the internet or from a file.
-const POWER_NOTE = "Keep the ignition on and don't disconnect power. Keep this page open.";
-
-// What a card shows while the dashboard restarts with the new firmware; `what` is installed.
-function restartingView(what) {
-  return [h('h2', null, 'Restarting'),
-    h('p', { class: 'muted' }, `${what} is installed. The dashboard restarts and tries it out. This page reconnects by itself.`),
-    h('p', { class: 'small muted' }, 'If your phone moved to another Wi-Fi, connect it to the dashboard Wi-Fi again.')];
-}
+const DOWNLOAD_NOTE = 'The dashboard keeps working while it downloads. On a weak Wi-Fi it continues where the connection dropped; if it cannot finish, nothing changes.';
 
 // device.reset of /api/info: why the dashboard last started.
 const RESET_NAMES = {
@@ -54,26 +50,44 @@ export async function mount(view, ctx) {
   const { toast } = ctx;
   let state = null;
   let info = null;
+  let infoAt = 0;      // when `info` came (Date.now())
   let chosen = null;   // { file, check }
-  let phase = 'idle';  // idle | uploading | downloading | restarting
-  let progress = 0;
+  let phase = 'idle';  // idle | uploading | downloading | restarting | backup
+  let card = null;     // the progress of an update (pages/firmware_progress.js)
+  let mark = null;     // what the dashboard was when it began: see begin()
+  let sent = 0;        // how much of a release the dashboard has downloaded, 0..1
+  let gone = false;    // the page was left
   let timer = null;
   let fast = null;     // stops the polling while the dashboard checks or downloads
   let target = null;   // version being installed
+  let notesOpen = false;  // "What is new", kept when the card is drawn again
+  let lost = null;     // the card that says the dashboard did not come back, until it answers
 
   const resultHost = h('div');
   const onlineHost = h('section', { class: 'card' });
   const installHost = h('section', { class: 'card' });
   const deviceHost = h('details', { class: 'card' });
-  replace(view, resultHost, onlineHost, installHost, deviceHost);
+  const backup = createBackupCard({ ctx, onBusy: (busy) => setPhase(busy ? 'backup' : 'idle') });
+  const crash = createCrashCard({ ctx });
+  replace(view, resultHost, crash.el, onlineHost, installHost, backup.el, deviceHost);
+
+  // No update or restart while a backup is made or put back, and no backup during an update.
+  function setPhase(p) {
+    phase = p;
+    onlineHost.inert = installHost.inert = deviceHost.inert = p === 'backup';
+    backup.el.inert = p !== 'idle' && p !== 'backup';
+  }
 
   async function refresh() {
     try {
       [state, info] = await Promise.all([api('GET', '/api/update'), api('GET', '/api/info')]);
+      infoAt = Date.now();
     } catch (e) {
-      if (phase === 'idle') replace(installHost, h('h2', null, 'Firmware'), h('p', { class: 'muted' }, e.message));
+      // A card that says what to do about it keeps saying that.
+      if (phase === 'idle' && lost !== installHost) replace(installHost, h('h2', null, 'Firmware'), h('p', { class: 'muted' }, e.message));
       return;
     }
+    lost = null;
     renderResult();
     const o = state.online || {};
     if (phase === 'idle' && (o.state === 'downloading' || o.state === 'installed') && o.latest) {
@@ -83,6 +97,7 @@ export async function mount(view, ctx) {
       renderOnline();
     }
     renderDevice();
+    await crash.update(info.device);
   }
 
   function stopFast() {
@@ -133,7 +148,9 @@ export async function mount(view, ctx) {
         h('strong', null, `Version ${L.version} is available`), L.name ? ` · ${L.name}` : '',
         h('div', { class: 'small' }, `You have ${state.version}. Download ${fmtBytes(L.size)}.`)));
       if (L.notes) {
-        parts.push(h('details', { class: 'notes' }, h('summary', null, 'What is new'), notesView(L.notes)));
+        const notes = h('details', { class: 'notes', open: notesOpen, ontoggle: () => { notesOpen = notes.open; } },
+          h('summary', null, 'What is new'), notesView(L.notes));
+        parts.push(notes);
       }
       parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
       if (!o.internet) parts.push(h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'The dashboard lost its internet connection. Connect it again on the Network tab to install.'));
@@ -167,10 +184,12 @@ export async function mount(view, ctx) {
   // Shows the progress of the download on the dashboard until it restarts. Every 2 s: on a
   // weak Wi-Fi the download needs the airtime more than this page needs news.
   function followDownload(version) {
-    phase = 'downloading';
+    setPhase('downloading');
     target = version;
-    progress = 0;
-    renderOnlineProgress('Starting the download…');
+    sent = 0;
+    begin(onlineHost, 'online', `Installing ${version}`, DOWNLOAD_NOTE);
+    card.show(0, 'Starting the download…');
+    installHost.hidden = true;  // one update at a time
     stopFast();
     fast = repeat(pollDownload, 2000, { now: true });
   }
@@ -181,24 +200,25 @@ export async function mount(view, ctx) {
       s = await api('GET', '/api/update');
     } catch (e) {
       // No answer: it restarted (or the Wi-Fi hiccuped). Wait for it either way.
-      if (progress >= 1) afterInstall();
+      if (sent >= 1) afterInstall();
       return;
     }
     const o = s.online || {};
     if (o.state === 'downloading') {
-      progress = o.total ? o.received / o.total : 0;
-      const done = `${Math.round(progress * 100)}% (${fmtBytes(o.received)} of ${fmtBytes(o.total)})`;
+      sent = o.total ? o.received / o.total : 0;
+      const done = `${Math.round(sent * 100)}% (${fmtBytes(o.received)} of ${fmtBytes(o.total)})`;
       if (o.retrying) {
-        renderOnlineProgress(`The connection to GitHub dropped at ${done}. Trying again; the download continues where it stopped.`);
+        card.show(sent, `The connection to GitHub dropped at ${done}. Trying again; the download continues where it stopped.`);
       } else {
-        renderOnlineProgress(progress < 1 ? `Downloading… ${done}` : 'Checking and installing…');
+        card.show(sent, sent < 1 ? `Downloading… ${done}` : 'Checking and installing…');
       }
-    } else if (o.state === 'installed') {
-      progress = 1;
+    } else if (o.state === 'installed' || s.version === target) {  // it may have restarted already
+      sent = 1;
       afterInstall();
     } else {
       stopFast();
-      phase = 'idle';
+      setPhase('idle');
+      card = null;
       target = null;
       installHost.hidden = false;
       toast(`Not installed: ${o.message || 'the download stopped.'}`, 'bad', 10000);
@@ -208,48 +228,62 @@ export async function mount(view, ctx) {
     }
   }
 
-  function renderOnlineProgress(text) {
-    const bar = h('div', { style: { width: `${Math.round(progress * 100)}%` } });
-    replace(onlineHost, h('h2', null, `Installing ${target}`),
-      h('div', { class: 'progress', role: 'progressbar' }, bar), h('p', { class: 'muted' }, text),
-      h('p', { class: 'small' }, POWER_NOTE),
-      h('p', { class: 'small muted' }, 'The dashboard keeps working while it downloads. On a weak Wi-Fi it continues where the connection dropped; if it cannot finish, nothing changes.'));
-    installHost.hidden = true;  // one update at a time
-  }
-
   async function afterInstall() {
     stopFast();
-    phase = 'restarting';
-    replace(onlineHost, restartingView(`Version ${target}`));
-    await reconnect(target, 3000, onlineHost, 'Updates from the internet');
+    card.show(1, 'Checking and installing…');
+    await restarts(onlineHost, 'Updates from the internet', target, 0);
   }
 
-  // After an installation: waits until the dashboard is back (asking from `firstMs` on: it has
-  // to restart first) and says so when `version` runs. If it stays away, `host` says that,
-  // under `title`.
-  async function reconnect(version, firstMs, host, title) {
-    let after;
-    try {
-      await new Promise((r) => setTimeout(r, firstMs));
-      after = await waitForDashboard({ path: '/api/update' });
-    } catch (e) {
-      replace(host, h('h2', null, title), h('div', { class: 'banner banner-warn', style: { margin: 0 } }, e.message));
-      return;
-    } finally {
-      phase = 'idle';
-      target = null;
-      installHost.hidden = false;
+  // ---- the same for every way ---------------------------------------------------------------
+
+  // The progress card in `host`, from now on until the dashboard runs the new firmware. It is
+  // started from the slot that is next, and the uptime of the last look tells a restart. What came
+  // of an update before goes: the card says what comes of this one.
+  function begin(host, way, title, note) {
+    if (card) card.stop();
+    card = createFirmwareProgress({ way, title, note });
+    mark = { slot: state.next, before: { uptimeS: info.device.uptimeS, at: infoAt } };
+    replace(host, card.el);
+    replace(resultHost);
+  }
+
+  // The dashboard restarts into `version`, looked at from `firstMs` on: the card follows it until
+  // it runs, and says what came of it. If it stays away, `host` says so under `title` until it
+  // answers after all.
+  async function restarts(host, title, version, firstMs) {
+    setPhase('restarting');
+    const end = await card.follow({ ...mark, firstMs });
+    if (end.result === 'stopped' || gone) return;
+    if (end.result === 'lost') {
+      lost = host;
+      replace(host, h('h2', null, title), h('div', { class: 'banner banner-warn', style: { margin: 0 } }, NOT_BACK));
+    } else if (end.result === 'done') {
+      card.end('ok', `Done: the dashboard runs ${end.update.version}.`);
+    } else {
+      const last = end.update.last;
+      card.end('bad', `${version} did not start properly, so the dashboard went back to ${end.update.version}.`,
+        last && last.result === 'rolledBack' && last.message ? last.message : '');
     }
-    if (after.version === version) toast(`The dashboard runs ${after.version} now.`, 'ok', 6000);
-    await refresh();
+    if (end.result !== 'lost') {
+      await new Promise((r) => { setTimeout(r, 4000); });  // time to read it
+      if (gone) return;
+    }
+    card = null;
+    setPhase('idle');
+    target = null;
+    installHost.hidden = false;
+    if (end.result !== 'lost') await refresh();
   }
 
   function renderResult() {
     const parts = [];
     const last = state.last;
     if (last && last.result === 'installed') {
+      const cmp = compareVersions(last.version, last.from);
+      const what = cmp > 0 ? `Updated from ${last.from} to ${last.version}.`
+        : (cmp < 0 ? `Went back from ${last.from} to ${last.version}.` : `Installed ${last.version} again.`);
       parts.push(h('div', { class: 'banner banner-ok', style: { margin: '0 0 14px' } },
-        `Updated from ${last.from} to ${last.version}. It runs normally.`,
+        `${what} It runs normally.`,
         h('div', { class: 'row' }, h('button', { class: 'small', onclick: dismiss }, 'OK'))));
     } else if (last && last.result === 'rolledBack') {
       parts.push(h('div', { class: 'banner banner-bad', style: { margin: '0 0 14px' } },
@@ -288,10 +322,10 @@ export async function mount(view, ctx) {
   }
 
   // The two confirmations before any install: the version, then the power warning.
-  async function confirmInstall(v, how) {
+  async function confirmInstall(v, how, title = `Install firmware ${v}?`) {
     const cmp = compareVersions(v, state.version);
     const first = await ask({
-      title: `Install firmware ${v}?`,
+      title,
       body: h('div', null,
         h('p', { class: 'muted' }, `The dashboard now runs ${state.version}. ${cmp < 0 ? 'This version is OLDER. ' : (cmp === 0 ? 'This is the same version. ' : '')}${how}`),
         h('p', { class: 'muted' }, 'The current firmware is kept: if the new one does not start properly, the dashboard goes back to it by itself. Your settings stay.')),
@@ -311,49 +345,47 @@ export async function mount(view, ctx) {
     const v = chosen.check.id.version;
     if (!(await confirmInstall(v, 'It installs the file and restarts.'))) return;
 
-    phase = 'uploading';
-    progress = 0;
-    renderInstall();
+    setPhase('uploading');
+    begin(installHost, 'file', `Installing ${v}`);
+    const sending = (p) => card.show(p, p < 1 ? `Sending… ${Math.round(p * 100)}%` : 'Checking and installing…');
+    sending(0);
     let res;
     try {
-      res = await upload('/api/update', chosen.file, (p) => { progress = p; renderProgress(); });
+      res = await upload('/api/update', chosen.file, sending);
     } catch (e) {
-      phase = 'idle';
+      card = null;
+      setPhase('idle');
       toast(`Not installed: ${e.message}`, 'bad', 8000);
       renderInstall();
       return;
     }
-    phase = 'restarting';
     chosen = null;
-    renderInstall();
     const { version, restartInMs } = res || {};
-    await reconnect(version, restartInMs || 2000, installHost, 'Firmware');
+    await restarts(installHost, 'Firmware', version || v, restartInMs || 2000);
   }
 
-  let bar = null;
-  let barText = null;
-  function renderProgress() {
-    if (!bar) return;
-    bar.style.width = `${Math.round(progress * 100)}%`;
-    barText.textContent = progress < 1 ? `Sending… ${Math.round(progress * 100)}%` : 'Checking and installing…';
+  // The other firmware is still on the dashboard: the one from before the last update, or the
+  // newer one after going back.
+  async function goBack() {
+    const { version } = state.previous;
+    const newer = compareVersions(version, state.version) > 0;
+    const how = newer
+      ? 'It restarts into this newer firmware, which is still on the dashboard.'
+      : 'It restarts into the firmware from before the last update, which is still on the dashboard. What is newer than that version is gone until you update again, also what protects this page, and it may not know all your settings.';
+    if (!(await confirmInstall(version, how, `${newer ? 'Switch' : 'Go back'} to firmware ${version}?`))) return;
+    let res;
+    try {
+      res = await api('POST', '/api/update/previous', { version });
+    } catch (e) {
+      toast(`Not changed: ${e.message}`, 'bad', 8000);
+      refresh();
+      return;
+    }
+    begin(installHost, 'back', `${newer ? 'Switching' : 'Going back'} to ${version}`);
+    await restarts(installHost, 'Firmware', version, (res && res.restartInMs) || 2000);
   }
 
   function renderInstall() {
-    bar = null;
-    if (phase === 'uploading') {
-      bar = h('div');
-      barText = h('p', { class: 'muted' });
-      replace(installHost, h('h2', null, 'Installing'),
-        h('div', { class: 'progress', role: 'progressbar' }, bar), barText,
-        h('p', { class: 'small' }, POWER_NOTE));
-      renderProgress();
-      return;
-    }
-    if (phase === 'restarting' && target) return;  // the online card shows it
-    if (phase === 'restarting') {
-      replace(installHost, restartingView('The firmware'));
-      return;
-    }
     const input = h('input', { type: 'file', accept: '.bin,application/octet-stream', class: 'hidden', onchange: () => choose(input.files[0]) });
     const parts = [
       h('h2', null, 'Install a file'),
@@ -377,6 +409,13 @@ export async function mount(view, ctx) {
         parts.push(h('div', { class: 'row end', style: { marginTop: '12px' } },
           h('button', { class: 'primary', onclick: install }, 'Install')));
       }
+    }
+    if (state && state.previous) {
+      const v = state.previous.version;
+      const newer = compareVersions(v, state.version) > 0;
+      parts.push(h('div', { class: 'row between', style: { marginTop: '12px' } },
+        h('span', { class: 'small muted' }, `The ${newer ? 'newer' : 'previous'} firmware, ${v}, is still on the dashboard.`),
+        h('button', { class: 'small', onclick: goBack }, `${newer ? 'Switch' : 'Go back'} to ${v}`)));
     }
     replace(installHost, h('div', { class: 'stack' }, parts));
   }
@@ -414,5 +453,10 @@ export async function mount(view, ctx) {
 
   await refresh();
   timer = repeat(() => (phase === 'idle' && document.visibilityState === 'visible' ? refresh() : null), 5000);
-  return () => { timer(); stopFast(); };
+  return () => {
+    gone = true;
+    timer();
+    stopFast();
+    if (card) card.stop();
+  };
 }

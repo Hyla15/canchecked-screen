@@ -1,6 +1,6 @@
-// Unit tests for the request guard of the web API (dashcore/request_guard.h): another
-// website must not be able to change settings or install firmware through the phone's
-// browser, while the page itself (by IP address or by name) keeps working.
+// Unit tests for the request guard of the web API (dashcore/request_guard.h): another website
+// must not be able to read or change anything through the phone's browser, and another network
+// than the dashboard's own only gets in with the key, while the page itself keeps working.
 
 #include <unity.h>
 
@@ -30,55 +30,211 @@ void test_content_types_a_form_can_send_fail() {
     TEST_ASSERT_FALSE(isApiContentType("text/plain; x=application/json"));
 }
 
-void test_addresses_pass() {
+void test_own_names_pass() {
     TEST_ASSERT_TRUE(isOwnHost("192.168.4.1", "mx5dash"));
     TEST_ASSERT_TRUE(isOwnHost("192.168.4.1:80", "mx5dash"));
-    TEST_ASSERT_TRUE(isOwnHost("10.0.0.37", "mx5dash"));
-    TEST_ASSERT_TRUE(isOwnHost("[fe80::1]:80", "mx5dash"));
-    TEST_ASSERT_TRUE(isOwnHost("", "mx5dash"));  // HTTP/1.0 without Host
-}
-
-void test_own_names_pass() {
+    TEST_ASSERT_TRUE(isOwnHost("192.168.4.1.", "mx5dash"));  // trailing dot: still the address
     TEST_ASSERT_TRUE(isOwnHost("mx5dash", "mx5dash"));
     TEST_ASSERT_TRUE(isOwnHost("mx5dash.local", "mx5dash"));
     TEST_ASSERT_TRUE(isOwnHost("MX5Dash.Local.", "mx5dash"));
-    TEST_ASSERT_TRUE(isOwnHost("mx5dash.fritz.box:80", "mx5dash"));
-    TEST_ASSERT_TRUE(isOwnHost("mx5dash.lan", "mx5dash"));
+    TEST_ASSERT_TRUE(isOwnHost(" \tmx5dash.local:80 \t", "mx5dash"));
+    TEST_ASSERT_TRUE(isOwnHost("", "mx5dash"));  // HTTP/1.0 without Host
 }
 
 void test_other_names_fail() {
-    // DNS rebinding: another site's name pointed at the dashboard.
-    TEST_ASSERT_FALSE(isOwnHost("evil.example", "mx5dash"));
-    TEST_ASSERT_FALSE(isOwnHost("evil.example:80", "mx5dash"));
-    TEST_ASSERT_FALSE(isOwnHost("mx5dashx.local", "mx5dash"));
-    TEST_ASSERT_FALSE(isOwnHost("x-mx5dash.local", "mx5dash"));
-    TEST_ASSERT_FALSE(isOwnHost("mx5dash.", "other"));
+    // DNS rebinding: another site's name pointed at the dashboard. Anybody can register a name
+    // that starts with the dashboard's.
+    for (const char* host : {"evil.example", "evil.example:80", "mx5dash.evil.com", "mx5dash.local.evil.com", "mx5dash.lan",
+                             "mx5dash.fritz.box", "mx5dashx.local", "x-mx5dash.local", "other.local", ":80", ".", ".local",
+                             "10.0.0.37", "192.168.4.2", "192.168.4", "192.168.4.1.evil.example", "0192.168.4.1", "[fe80::1]",
+                             "[fe80::1]:80", "[::ffff:192.168.4.1]"}) {
+        TEST_ASSERT_FALSE_MESSAGE(isOwnHost(host, "mx5dash"), host);
+    }
     TEST_ASSERT_FALSE(isOwnHost("anything", ""));
-    TEST_ASSERT_FALSE(isOwnHost(":80", "mx5dash"));
+    TEST_ASSERT_FALSE(isOwnHost(".local", ""));
 }
 
-void test_almost_addresses_are_names() {
-    TEST_ASSERT_FALSE(isOwnHost("192.168.4", "mx5dash"));
-    TEST_ASSERT_FALSE(isOwnHost("192.168.4.1.evil.example", "mx5dash"));
-    TEST_ASSERT_FALSE(isOwnHost("192.168.4.256", "mx5dash"));
-    TEST_ASSERT_TRUE(isOwnHost("1.2.3.4.", "mx5dash"));  // trailing dot: still the address
-    TEST_ASSERT_FALSE(isOwnHost("0001.2.3.4", "mx5dash"));
-}
-
-void test_spaces_around_the_host() {
-    TEST_ASSERT_TRUE(isOwnHost(" \tmx5dash.local \t", "mx5dash"));
+void test_spaces_around_the_content_type() {
     TEST_ASSERT_TRUE(isApiContentType("\tapplication/json\t; charset=utf-8"));
-    TEST_ASSERT_FALSE(isOwnHost("[fe80::1", "mx5dash"));  // not closed
+}
+
+constexpr uint32_t ip(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return a << 24 | b << 16 | c << 8 | d; }
+
+void test_own_wifi_needs_both_ends() {
+    TEST_ASSERT_TRUE(onOwnWifi(ip(192, 168, 4, 1), ip(192, 168, 4, 2)));
+    TEST_ASSERT_TRUE(onOwnWifi(ip(192, 168, 4, 1), ip(192, 168, 4, 200)));
+    // 192.168.4.1 reached from the home network; a phone there; no IPv4 at all.
+    TEST_ASSERT_FALSE(onOwnWifi(ip(192, 168, 4, 1), ip(192, 168, 1, 20)));
+    TEST_ASSERT_FALSE(onOwnWifi(ip(192, 168, 1, 57), ip(192, 168, 1, 20)));
+    TEST_ASSERT_FALSE(onOwnWifi(ip(192, 168, 1, 57), ip(192, 168, 4, 2)));
+    TEST_ASSERT_FALSE(onOwnWifi(0, 0));
+    TEST_ASSERT_FALSE(onOwnWifi(ip(192, 168, 4, 1), 0));
+}
+
+void test_networks_that_share_the_own_addresses() {
+    TEST_ASSERT_TRUE(overlapsOwnWifi(ip(192, 168, 4, 30), ip(255, 255, 255, 0)));
+    TEST_ASSERT_TRUE(overlapsOwnWifi(ip(192, 168, 4, 200), ip(255, 255, 255, 128)));
+    TEST_ASSERT_TRUE(overlapsOwnWifi(ip(192, 168, 0, 30), ip(255, 255, 0, 0)));  // holds 192.168.4.x
+    TEST_ASSERT_TRUE(overlapsOwnWifi(ip(192, 168, 7, 30), ip(255, 255, 252, 0)));
+    TEST_ASSERT_FALSE(overlapsOwnWifi(ip(192, 168, 1, 57), ip(255, 255, 255, 0)));
+    TEST_ASSERT_FALSE(overlapsOwnWifi(ip(192, 168, 3, 57), ip(255, 255, 252, 0)));
+    TEST_ASSERT_FALSE(overlapsOwnWifi(ip(172, 20, 10, 2), ip(255, 255, 255, 240)));
+    TEST_ASSERT_FALSE(overlapsOwnWifi(0, 0));
+}
+
+void test_secrets_are_compared_whole() {
+    TEST_ASSERT_TRUE(sameSecret("abcd", "abcd"));
+    TEST_ASSERT_FALSE(sameSecret("abcx", "abcd"));
+    TEST_ASSERT_FALSE(sameSecret("xbcd", "abcd"));
+    TEST_ASSERT_FALSE(sameSecret("abc", "abcd"));
+    TEST_ASSERT_FALSE(sameSecret("abcde", "abcd"));
+    TEST_ASSERT_FALSE(sameSecret("", "abcd"));
+    TEST_ASSERT_FALSE(sameSecret("", ""));  // no secret yet: nothing fits
+}
+
+WifiConfig wifi(bool open) {
+    WifiConfig cfg;
+    cfg.apPassword = "my own password";
+    cfg.page = {open, "salt", "hash", 10, "the key"};
+    return cfg;
+}
+
+ApiRequest get(const char* route, bool ownWifi) {
+    ApiRequest r;
+    r.ownWifi = ownWifi;
+    r.route = route;
+    r.host = ownWifi ? "192.168.4.1" : "mx5dash.fritz.box";
+    return r;
+}
+
+ApiRequest put(const char* route, bool ownWifi) {
+    ApiRequest r = get(route, ownWifi);
+    r.change = true;
+    r.contentType = "application/json";
+    return r;
+}
+
+ApiRequest withKey(ApiRequest r, const char* key) {
+    r.key = key;
+    return r;
+}
+
+#define VERDICT(expected, ...) TEST_ASSERT_EQUAL(int(Verdict::expected), int(checkRequest(__VA_ARGS__)))
+
+void test_own_wifi_needs_no_key() {
+    for (const bool open : {false, true}) {
+        const WifiConfig cfg = wifi(open);
+        VERDICT(Allow, get("/api/info", true), cfg);
+        VERDICT(Allow, put("/api/screen", true), cfg);
+        VERDICT(Allow, put("/api/wifi", true), cfg);
+        VERDICT(Allow, put("/api/update", true), cfg);
+        VERDICT(Allow, withKey(get("/api/info", true), "wrong"), cfg);
+    }
+}
+
+void test_own_wifi_refuses_other_websites() {
+    const WifiConfig cfg = wifi(true);
+    ApiRequest rebound = get("/api/info", true);
+    rebound.host = "mx5dash.evil.com";
+    VERDICT(WrongHost, rebound, cfg);  // also to read
+    VERDICT(WrongHost, withKey(rebound, "the key"), cfg);
+    ApiRequest form = put("/api/screen", true);
+    form.contentType = "text/plain";
+    VERDICT(WrongType, form, cfg);
+    form.contentType = "";
+    VERDICT(WrongType, form, cfg);
+}
+
+void test_another_network_is_closed_until_opened() {
+    const WifiConfig cfg = wifi(false);
+    VERDICT(Closed, get("/api/info", false), cfg);
+    VERDICT(Closed, withKey(get("/api/info", false), "the key"), cfg);
+    VERDICT(Closed, put("/api/login", false), cfg);
+    VERDICT(Closed, put("/api/wifi", false), cfg);
+}
+
+void test_another_network_needs_the_key() {
+    const WifiConfig cfg = wifi(true);
+    VERDICT(NeedsLogin, get("/api/info", false), cfg);  // also to read
+    VERDICT(NeedsLogin, put("/api/screen", false), cfg);
+    VERDICT(NeedsLogin, withKey(get("/api/info", false), "the kex"), cfg);
+    VERDICT(Allow, withKey(get("/api/info", false), "the key"), cfg);
+    VERDICT(Allow, withKey(put("/api/screen", false), "the key"), cfg);
+    VERDICT(Allow, put("/api/login", false), cfg);
+    VERDICT(NeedsLogin, get("/api/login", false), cfg);
+    VERDICT(NeedsLogin, put("/api/login/x", false), cfg);
+    ApiRequest form = put("/api/login", false);
+    form.contentType = "text/plain";
+    VERDICT(WrongType, form, cfg);
+    WifiConfig noKey = cfg;
+    noKey.page.key.clear();
+    VERDICT(NeedsLogin, get("/api/info", false), noKey);
+}
+
+ElsewhereNeeds needs(const std::string& json) { return wifiChangeNeeds(json.data(), json.size()); }
+
+void test_the_locks_need_more_on_another_network() {
+    const auto nothing = ElsewhereNeeds::Nothing, password = ElsewhereNeeds::PagePassword, own = ElsewhereNeeds::OwnWifi;
+    TEST_ASSERT_TRUE(needs(R"({"sta":{"enabled":true,"networks":[{"ssid":"Phone","password":"12345678"}]}})") == nothing);
+    TEST_ASSERT_TRUE(needs(R"({"ap":{"password":"12345678"}})") == password);
+    TEST_ASSERT_TRUE(needs(R"({"ap":{},"sta":{"enabled":false}})") == password);
+    TEST_ASSERT_TRUE(needs(R"({"hostname":"other"})") == password);
+    TEST_ASSERT_TRUE(needs(R"({"page":{"open":false}})") == own);
+    TEST_ASSERT_TRUE(needs(R"({"pagePassword":"right","ap":{"password":"12345678"},"page":{}})") == own);
+    for (const char* none : {"", "[]", "{", "5", R"({"page":null,"ap":null})"}) TEST_ASSERT_TRUE(needs(none) == nothing);
+}
+
+void test_the_wifi_settings_on_another_network() {
+    const WifiConfig cfg = wifi(true);
+    VERDICT(Allow, withKey(put("/api/wifi", false), "the key"), cfg);
+    VERDICT(NeedsLogin, put("/api/wifi", false), cfg);
+    VERDICT(Allow, withKey(get("/api/wifi", false), "the key"), cfg);
+    VERDICT(Allow, withKey(put("/api/wifi/scan", false), "the key"), cfg);
+}
+
+void test_five_wrong_passwords_pause_for_a_minute() {
+    for (const uint32_t start : {0u, 5000u, 0xFFFFFF00u}) {  // also across the wrap of millis()
+        LoginLimit limit;
+        for (uint32_t i = 0; i < LoginLimit::kTries; ++i) {
+            TEST_ASSERT_EQUAL_UINT32(0, limit.waitMs(start + i));
+            limit.wrong(start + i);
+        }
+        const uint32_t last = start + LoginLimit::kTries - 1;
+        TEST_ASSERT_EQUAL_UINT32(60000, limit.waitMs(last));
+        TEST_ASSERT_EQUAL_UINT32(1, limit.waitMs(last + 59999));
+        TEST_ASSERT_EQUAL_UINT32(0, limit.waitMs(last + 60000));
+        limit.wrong(last + 60001);  // five new tries
+        TEST_ASSERT_EQUAL_UINT32(0, limit.waitMs(last + 60002));
+    }
+}
+
+void test_a_right_password_starts_the_count_again() {
+    LoginLimit limit;
+    for (int i = 0; i < 4; ++i) limit.wrong(10);
+    limit.right();
+    for (int i = 0; i < 4; ++i) limit.wrong(20);
+    TEST_ASSERT_EQUAL_UINT32(0, limit.waitMs(21));
+    limit.wrong(22);
+    TEST_ASSERT_TRUE(limit.waitMs(23) > 0);
 }
 
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_content_types_of_the_page_pass);
     RUN_TEST(test_content_types_a_form_can_send_fail);
-    RUN_TEST(test_addresses_pass);
+    RUN_TEST(test_spaces_around_the_content_type);
     RUN_TEST(test_own_names_pass);
     RUN_TEST(test_other_names_fail);
-    RUN_TEST(test_almost_addresses_are_names);
-    RUN_TEST(test_spaces_around_the_host);
+    RUN_TEST(test_own_wifi_needs_both_ends);
+    RUN_TEST(test_networks_that_share_the_own_addresses);
+    RUN_TEST(test_secrets_are_compared_whole);
+    RUN_TEST(test_own_wifi_needs_no_key);
+    RUN_TEST(test_own_wifi_refuses_other_websites);
+    RUN_TEST(test_another_network_is_closed_until_opened);
+    RUN_TEST(test_another_network_needs_the_key);
+    RUN_TEST(test_the_locks_need_more_on_another_network);
+    RUN_TEST(test_the_wifi_settings_on_another_network);
+    RUN_TEST(test_five_wrong_passwords_pause_for_a_minute);
+    RUN_TEST(test_a_right_password_starts_the_count_again);
     return UNITY_END();
 }

@@ -37,6 +37,10 @@ protected:
     // `part` of the widget was drawn again: call it after the drawing, as the compositor looks
     // what there is now.
     void drawn(const Rect& part) { screen_->changedLayer(layer_, dash::offsetRect(part, area_.x, area_.y)); }
+    // Draws (or only measures) a unit in `s`, in its font and size, from `x` with its baseline at
+    // `baseline`. A leading degree sign is a small ring, as the fonts do not have it. Returns its
+    // width in pixels.
+    static int16_t drawUnit(lgfx::LGFX_Sprite& s, const char* unit, int16_t x, int16_t baseline, uint16_t color, bool measureOnly);
     // A line of text (clock, status) stays in internal RAM, which is faster to draw into.
     virtual bool spriteInPsram() const { return false; }
 

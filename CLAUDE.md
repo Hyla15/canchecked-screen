@@ -19,20 +19,25 @@ This file adds what is easy to get wrong.
 - The web page without hardware: `node tools/mock_server.mjs` (`.claude/launch.json`:
   web-mock on 8466). The mock fixes the web build id when it starts, so after changing web
   files it reports "new software" until it is restarted. Like the firmware, it refuses
-  changes without `Content-Type: application/json` or `application/octet-stream` (415).
+  changes without `Content-Type: application/json` or `application/octet-stream` (415), and
+  with `--elsewhere` (web-mock-elsewhere on 8470) it answers as to a device that is not on the
+  dashboard's own Wi-Fi: closed, then a login.
 - `tools/embed_assets.py` only runs inside PlatformIO (it calls `Import("env")`).
 
 ## Where things go
 
 - `lib/dashcore`: everything that can run on the host, with native tests in `test/`. `src/`
   is what needs the ESP32. Native tests read repository files with `test/support/repo_file.h`.
+  Every value stays in its channel's own unit (°C, kPa, km/h), also in display.json; only
+  `ValueDisplay` (`layout.h`) and the web page convert, for what a person sees or types.
   Its building blocks: `text_util.h` (enum names, colours, cutting UTF-8), `json_doc.h`
   (opening one of the dashboard's JSON files), `json_scan.h` (reading JSON as a stream),
   `line_reader.h` (a line typed on the serial console), `viewport.h` (rectangles, turning them
   with the screen), `pixels.h` (blocks of pixels as the panel takes them), `anim_clock.h` (the
-  pace of an animation), `fast_code.h` (include it last in a file with loops per pixel).
+  pace of an animation), `wifi_join.h` (which network to join, and when), `fast_code.h` (include it last in a file with loops per pixel).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
-  gauge designs and the animals; also the encoder (the simulator in C++, the mock server in
+  gauge designs, the animals and the units a person can choose (`shown_unit.h`,
+  `profile/units.js`; examples in `test/fixtures/shown_units.json`); also the encoder (the simulator in C++, the mock server in
   JS). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
   `node tools/critter_trace.mjs`) and run both test suites.
 - The bench simulator (`env:sim`, `src/sim/`, docs/simulator.md) is a second, classic ESP32.
@@ -46,7 +51,9 @@ This file adds what is easy to get wrong.
   the animals are meant to change. `src/generated/` is made at build time, not in git.
 - Web page: plain ES modules, no build step, no packages.
   - `web/js/ui.js` has the building blocks: `h`, `svg`, `field`, `switchRow`, `segmented`,
-    `modal` / `ask` / `askText`, `createSaveBar`, `kvRows`, `rowButton`, `toast`, `debounce`.
+    `modal` / `ask` / `askText`, `focusOn` (never `el.focus()` on a field: it opens a phone's
+    keyboard; do not draw a form again while nothing changed, for the same reason),
+    `createSaveBar`, `kvRows`, `rowButton`, `toast`, `debounce`.
   - A tab is `mount(view, ctx)` in `web/js/pages/`. A large tab is split into card modules,
     `createXCard({ st, changed, ... })` returning `{ el, render }` (see `pages/display.js`).
   - How a CAN ID is written, read and looked up: `dbc/can_id.js`.
@@ -74,6 +81,11 @@ This file adds what is easy to get wrong.
 - Small sprites (clock, status line) stay in internal RAM; large ones and the background in
   PSRAM. A sprite moved to PSRAM draws slower. Reading PSRAM (about 35 MB/s) is what takes
   longest: do not read or copy what did not change, or what is see-through (`SparseBlock`).
+- Reading a file takes 0.65 ms per KB, opening it 16 ms. The display task reads a large background
+  a piece per update (`storage::PieceReader`), never at once.
+- Writing takes about 7.5 ms per KB (a GIF of 1.6 MB in 12 s), and LittleFS lets no other task in
+  while a call writes: `storage::writeFileAtomic` writes in pieces of 4 KB, so the display task waits
+  for one piece (at most 0.9 s was measured during an upload). Never write a large file in one call.
 - A full screen takes 18 ms to send at least; every strip costs 0.1 ms on top.
 - Judge a speed change only by an A/B measurement on the board: build the old commit in a
   temporary worktree, flash it, run the same measurement, flash the new one, run it again.

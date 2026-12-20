@@ -8,10 +8,13 @@
 #include <esp_system.h>
 
 #include "app/app_state.h"
+#include "app/crash_report.h"
 #include "app/firmware_info.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
+#include "dashcore/request_guard.h"
 #include "http.h"
+#include "net/page_password.h"
 #include "net/wifi_manager.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
@@ -28,7 +31,6 @@ void putWifiStatus(JsonObject o) {
     ap["ip"] = s.apIp;
     ap["clients"] = s.apClients;
     ap["offInS"] = s.apOffInS;
-    ap["defaultPassword"] = s.apDefaultPassword;
     JsonObject sta = o["sta"].to<JsonObject>();
     sta["enabled"] = s.staEnabled;
     sta["state"] = net::staStateName(s.sta);
@@ -37,6 +39,7 @@ void putWifiStatus(JsonObject o) {
     sta["rssi"] = s.staRssi;
     sta["problem"] = s.staProblem;
     sta["retryInS"] = s.staRetryInS;
+    sta["waitsForPhones"] = s.staWaitsForPhones;
     o["channel"] = s.channel;
     o["hostname"] = s.hostname;
 }
@@ -73,12 +76,14 @@ esp_err_t getInfo(httpd_req_t* req) {
     dev["crashesInARow"] = app::crashesInARow();
     dev["safeMode"] = app::safeMode();
     if (app::safeMode()) dev["safeReason"] = app::safeModeReason();
+    dev["crashReport"] = !app::crashReport().text.empty();
     dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     dev["heapMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     dev["psramFree"] = ESP.getFreePsram();
     dev["fsUsed"] = LittleFS.usedBytes();
     dev["fsTotal"] = LittleFS.totalBytes();
     doc["demo"] = app::requests.demo.load();
+    doc["live"] = liveKey();
     putWifiStatus(doc["wifi"].to<JsonObject>());
     return sendJson(req, doc);
 }
@@ -91,21 +96,85 @@ esp_err_t getWifi(httpd_req_t* req) {
     ap["ssid"] = c.apSsid;
     ap["mode"] = dash::apModeName(c.apMode);
     ap["minutes"] = c.apMinutes;
-    ap["defaultPassword"] = c.apPassword == dash::kDefaultApPassword;
     JsonObject sta = set["sta"].to<JsonObject>();
     sta["enabled"] = c.staEnabled;
-    sta["ssid"] = c.staSsid;
-    sta["hasPassword"] = !c.staPassword.empty();
+    JsonArray networks = sta["networks"].to<JsonArray>();
+    for (const dash::WifiNetwork& n : c.networks) {
+        JsonObject o = networks.add<JsonObject>();
+        o["ssid"] = n.ssid;
+        o["hasPassword"] = !n.password.empty();
+    }
+    JsonObject page = set["page"].to<JsonObject>();
+    page["open"] = c.page.open;
+    page["hasPassword"] = c.page.hasPassword();
     set["hostname"] = c.hostname;
+    doc["ownWifi"] = onOwnWifi(req);  // elsewhere not all of these can be changed
     putWifiStatus(doc["status"].to<JsonObject>());
     return sendJson(req, doc);
 }
 
+// True when `password` is the one for the page. False: the answer has been sent. Wrong ones count
+// for the login and for the settings together.
+bool isPagePassword(httpd_req_t* req, const std::string& password) {
+    static dash::LoginLimit limit;  // server task only
+    const uint32_t wait = limit.waitMs(millis());
+    if (wait > 0) {
+        sendError(req, "429 Too Many Requests",
+                  "Too many wrong passwords. Try again in " + std::to_string((wait + 999) / 1000) + " s.");
+        return false;
+    }
+    if (!net::isPagePassword(password, net::config().page)) {
+        limit.wrong(millis());
+        app::logf("[web] wrong password for the page");
+        sendError(req, "403 Forbidden", "That is not the password.");
+        return false;
+    }
+    limit.right();
+    return true;
+}
+
+// On another network than the dashboard's own, some changes need more than the key: see
+// dash::wifiChangeNeeds.
 esp_err_t putWifi(httpd_req_t* req) {
     std::string body;
     if (!readBody(req, body, 2048)) return ESP_OK;
+    if (!onOwnWifi(req)) {
+        switch (dash::wifiChangeNeeds(body.data(), body.size())) {
+            case dash::ElsewhereNeeds::Nothing: break;
+            case dash::ElsewhereNeeds::OwnWifi:
+                return sendError(req, "403 Forbidden",
+                                 "Who may open this page can only be changed on the dashboard's own Wi-Fi.");
+            case dash::ElsewhereNeeds::PagePassword: {
+                JsonDocument doc;
+                deserializeJson(doc, body);
+                if (!isPagePassword(req, doc["pagePassword"] | "")) return ESP_OK;
+            }
+        }
+    }
     std::string err;
     if (!net::change(body.data(), body.size(), err)) return sendError(req, "400 Bad Request", err);
+    return sendOk(req);
+}
+
+// POST /api/login {"password":"..."}: the key for a device on another network than the
+// dashboard's own. On the own Wi-Fi nobody needs one, and nothing is checked or counted.
+esp_err_t postLogin(httpd_req_t* req) {
+    if (onOwnWifi(req)) return sendOk(req);
+    JsonDocument body;
+    if (!readJson(req, body, 512)) return ESP_OK;
+    if (!isPagePassword(req, body["password"] | "")) return ESP_OK;
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["key"] = net::config().page.key;
+    return sendJson(req, doc);
+}
+
+// POST /api/wifi/join {"ssid":"..."}: to this network of the list now.
+esp_err_t postJoin(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body, 512)) return ESP_OK;
+    std::string err;
+    if (!net::join(body["ssid"] | "", err)) return sendError(req, "404 Not Found", err);
     return sendOk(req);
 }
 
@@ -163,6 +232,21 @@ esp_err_t deleteUpdateLast(httpd_req_t* req) {
     return sendOk(req);
 }
 
+// The report of the last crash as text. The copy of the memory it comes from is gone by now.
+esp_err_t getCrash(httpd_req_t* req) {
+    const app::CrashReport r = app::crashReport();
+    if (r.text.empty()) return sendError(req, "404 Not Found", "There is no crash report.");
+    JsonDocument doc;
+    doc["version"] = r.version;
+    doc["text"] = r.text;
+    return sendJson(req, doc);
+}
+
+esp_err_t deleteCrash(httpd_req_t* req) {
+    app::clearCrashReport();
+    return sendOk(req);
+}
+
 esp_err_t postDemo(httpd_req_t* req) {
     JsonDocument body;
     if (!readJson(req, body)) return ESP_OK;
@@ -214,14 +298,18 @@ esp_err_t postRestart(httpd_req_t* req) {
 
 void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/info", HTTP_GET, getInfo);
+    route(s, "/api/login", HTTP_POST, postLogin);
     route(s, "/api/wifi", HTTP_GET, getWifi);
     route(s, "/api/wifi", HTTP_PUT, putWifi);
+    route(s, "/api/wifi/join", HTTP_POST, postJoin);
     route(s, "/api/wifi/scan", HTTP_POST, postScan);
     route(s, "/api/wifi/scan", HTTP_GET, getScan);
     route(s, "/api/update", HTTP_GET, getUpdate);
     route(s, "/api/update/last", HTTP_DELETE, deleteUpdateLast);
     route(s, "/api/update/check", HTTP_POST, postUpdateCheck);
     route(s, "/api/update/install", HTTP_POST, postUpdateInstall);
+    route(s, "/api/crash", HTTP_GET, getCrash);
+    route(s, "/api/crash", HTTP_DELETE, deleteCrash);
     route(s, "/api/demo", HTTP_POST, postDemo);
     route(s, "/api/restart", HTTP_POST, postRestart);
     route(s, "/api/time", HTTP_GET, getTime);

@@ -40,18 +40,19 @@ ValueWidget::Style styleFor(dash::WidgetKind kind, const Rect& r, const dash::Th
     return s;
 }
 
-// The reading of `slot` (-1: none) into `value`, when it is fresh.
-bool readFresh(int slot, uint32_t nowMs, float& value) {
-    if (slot < 0) return false;
-    const dash::ValueReading r = app::values.read(size_t(slot), nowMs, app::kStaleAfterMs);
-    value = r.value;
-    return r.state == dash::ValueState::Fresh;
+// The colours (0xRRGGBB) that texts, alerts and the strip are drawn in.
+std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen) {
+    const dash::Theme& t = screen.theme;
+    std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
+    for (const dash::ScreenValue& v : screen.values) {
+        for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
+    }
+    return out;
 }
 
-// `color`, or something that can be read on `behind` when they are the same.
-uint16_t readable(uint16_t color, uint16_t behind, uint16_t otherwise) {
-    if (color != behind) return color;
-    return otherwise != behind ? otherwise : uint16_t(~behind);
+// `color` of a text that has no alert itself, as it can be read on `behind`.
+uint16_t readable(uint16_t color, const dash::Behind& behind) {
+    return dash::toRgb565(dash::valueColors(dash::AlertState{}, dash::toRgb888(color), behind).number);
 }
 
 }  // namespace
@@ -65,24 +66,22 @@ bool LayoutEngine::begin(DisplayDriver& display) {
 void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, dash::WidgetKind kind, bool bar,
                            float barMin, float barMax, dash::WidgetStyle drawAs, const dash::GaugeLook* look) {
     const dash::ScreenConfig& screen = rt_->screen;
-    const dash::ValueDisplay d = dash::displayFor(a, screen, rt_->profile.catalog);
     auto item = std::make_unique<Item>();
+    item->display = dash::displayFor(a, screen, rt_->profile.catalog);
+    const dash::ValueDisplay& d = item->display;  // the widget keeps its texts
     item->slot = size_t(a.slot);
     item->screenValue = a.screenValue;
-    item->label = d.label;
-    item->unit = d.unit;
-    item->sample = d.sample;
     const ValueWidget::Style style = styleFor(kind, r, screen.theme);
     item->baseValue = style.valueColor;
-    item->widget.setup(display_, r, item->label.c_str(), item->unit.c_str(), d.decimals,
-                       item->sample.c_str(), style);
+    item->widget.setup(display_, r, d.label.c_str(), d.unit.c_str(), d.decimals, d.sample.c_str(), style);
     const bool big = kind == dash::WidgetKind::BigValue;
     item->smoother.setInterval(big ? 0 : dash::refreshIntervalMs(screen.refresh));
-    item->widget.setBar(bar, barMin, barMax);
+    item->widget.setBar(bar, d.number(barMin), d.number(barMax));
+    if (a.screenValue >= 0) item->widget.setPeak(dash::peakName(screen.values[size_t(a.screenValue)].peak));
     if (dash::hasDial(drawAs)) {
         std::vector<dash::GaugeZone> zones;
         if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
-            zones = dash::gaugeZones(screen.values[size_t(a.screenValue)].alerts, d.scale);
+            zones = dash::gaugeZones(screen.values[size_t(a.screenValue)].alerts, d.scale, d.shown);
         }
         // Its own look, or the default look of display.json.
         const dash::GaugeLook& l = look != nullptr ? *look : screen.gaugeLook;
@@ -99,7 +98,7 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
     const std::vector<Rect> placed = dash::arrangeCustom(custom, display_->viewport(), 2);
     const std::vector<dash::AssignedValue> assigned = dash::assignCustom(custom, rt_->screen, rt_->profile.catalog);
 
-    // A value the profile cannot decode is left out.
+    // A value that is off, or that the profile does not know, is left out.
     for (size_t i = 0; i < placed.size(); ++i) {
         const dash::CustomItem& it = custom.items[i];
         if (placed[i].empty()) continue;
@@ -188,11 +187,8 @@ void LayoutEngine::rebuild() {
 
     // Alerts cover every value with rules, also those on other pages: a flash shows on
     // whatever page is up.
-    alerts_.configure(screen.values);
-    alertSlots_.assign(screen.values.size(), -1);
-    for (size_t i = 0; i < screen.values.size(); ++i) {
-        if (alerts_.hasRules(i)) alertSlots_[i] = rt_->profile.catalog.findKey(screen.values[i].key);
-    }
+    alerts_.configure(screen.values, rt_->profile.catalog);
+    peaks_.configure(screen.values, rt_->profile.catalog, rt_->profileGeneration);
 
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
@@ -204,12 +200,22 @@ void LayoutEngine::rebuild() {
     } else {
         name = "no layout for this screen";  // only the background
     }
+    std::vector<size_t> onPage;
+    for (const auto& item : items_) {
+        if (item->screenValue >= 0) onPage.push_back(size_t(item->screenValue));
+    }
+    alerts_.setPage(onPage);
+    strip_.setup(display_);  // over the values
+    stripValue_ = -1;
+    widgets_.push_back(&strip_);
 
-    // From the bottom up. The text's soft edges fade into the see-through colour: one bit off
-    // the background's, so that nothing is drawn in it by accident.
+    // From the bottom up. The text's soft edges fade into the see-through colour: close to the
+    // background's, but not a colour that something is drawn in, which would not show then.
     backdrop_.build(*display_, page.background, dash::toRgb565(screen.theme.background), dx, dy, occupied_, backgrounds_);
     app::status.bgBytes.store(uint32_t(backdrop_.memoryBytes()));
-    seeThrough_ = uint16_t(backdrop_.averageColor() ^ 1);
+    page_ = dash::Behind{};
+    page_.color = dash::toRgb888(backdrop_.averageColor());
+    seeThrough_ = dash::unusedNear(backdrop_.averageColor(), usedColors(screen));
     compositor_.begin(*display_, display_->panelShape(), display_->rotation(), backdrop_, seeThrough_);
     bool memoryOk = true;
     for (CanvasWidget* w : widgets_) {
@@ -245,56 +251,66 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
 }
 
 void LayoutEngine::update(uint32_t nowMs) {
-    if (needsRebuild(nowMs)) rebuild();
+    if (needsRebuild(nowMs) || backdrop_.loadMore()) rebuild();
     if (!rt_) return;  // nothing loaded yet
 
     // Alerts react to the raw readings, not to the averaged ones.
-    for (size_t i = 0; i < alertSlots_.size(); ++i) {
-        if (alertSlots_[i] < 0) continue;
-        alerts_.update(i, app::values.read(size_t(alertSlots_[i]), nowMs, app::kStaleAfterMs), nowMs);
-    }
-    // A flash fills the whole screen with its colour; between flashes (and after) the page's
-    // background comes back.
-    uint32_t flashRgb = 0;
-    const bool flashAlert = alerts_.flash(flashRgb);
-    const bool flashing = flashAlert && dash::flashOn(nowMs);
-    const uint16_t behind = flashing ? dash::toRgb565(flashRgb) : backdrop_.color();
-    if (flashing) {
-        compositor_.showColor(behind);
-    } else {
-        compositor_.showBackground();
-    }
-
-    updateValues(nowMs, behind, flashing);
-    updateStatus(nowMs);
+    alerts_.update(app::values, nowMs, app::kStaleAfterMs);
+    updatePeaks(nowMs);
+    bool animationWaits = false;
+    const dash::Behind behind = showAlertColor(nowMs, animationWaits);
+    updateValues(nowMs, behind);
+    updateStatus(nowMs, behind);
     updateClock(behind);
+    updateAlertStrip(nowMs, behind);
     updateShiftLights(nowMs);
-    updateBackground(nowMs, flashAlert);
+    updateBackground(nowMs, animationWaits);
     compositor_.flush();
 }
 
-// The values, over the colour `behind`.
-void LayoutEngine::updateValues(uint32_t nowMs, uint16_t behind, bool flashing) {
+// Puts the colour of an alert over the whole screen in the place of the page's background: one
+// that stays, and over that one that flashes. Returns what lies behind the values then.
+dash::Behind LayoutEngine::showAlertColor(uint32_t nowMs, bool& animationWaits) {
+    uint32_t rgb = 0;
+    dash::Behind behind = page_;
+    if (alerts_.wholeScreen(rgb)) behind = dash::coveredBy(rgb);
+    const bool flash = alerts_.flash(rgb);
+    if (flash && dash::flashOn(nowMs)) behind = dash::coveredBy(rgb);
+    if (behind.covered) {
+        compositor_.showColor(dash::toRgb565(behind.color));
+    } else {
+        compositor_.showBackground();
+    }
+    animationWaits = flash || behind.covered;
+    return behind;
+}
+
+// The highest and lowest values, also of values that are not on the page. Those of the demo do not
+// stay behind when it ends.
+void LayoutEngine::updatePeaks(uint32_t nowMs) {
+    const bool demo = app::requests.demo.load();
+    if (demo != demo_) {
+        demo_ = demo;
+        peaks_.clear();
+        return;  // the CAN task blanks the demo's values by the next update
+    }
+    peaks_.update(app::values, nowMs, app::kStaleAfterMs);
+}
+
+// The values, over `behind`.
+void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
     for (auto& item : items_) {
         const dash::AlertState a =
             item->screenValue >= 0 ? alerts_.state(size_t(item->screenValue)) : dash::AlertState{};
-        uint16_t value = item->baseValue;
-        uint16_t fill = seeThrough_;
-        uint16_t visible = behind;
-        if (a.active) {
-            const uint16_t c = dash::toRgb565(a.color);
-            if (a.style == dash::AlertStyle::Background) {
-                fill = visible = c;
-            } else if (a.style == dash::AlertStyle::Number || !flashing) {
-                value = c;  // a flashing value also shows its number in colour between flashes
-            }
-        }
-        item->widget.setColors(readable(value, visible, item->baseValue), fill);
+        item->widget.setColors(dash::valueColors(a, dash::toRgb888(item->baseValue), behind, item->widget.onFace()),
+                               seeThrough_);
         item->widget.setAlertText(a.active ? a.text : nullptr);
-        const dash::ValueReading raw = app::values.read(item->slot, nowMs, app::kStaleAfterMs);
+        const dash::ValueReading raw = item->display.reading(app::values.read(item->slot, nowMs, app::kStaleAfterMs));
         item->smoother.feed(raw, nowMs);
         // A gauge's needle follows the raw reading.
-        item->widget.update(item->smoother.shown(), item->widget.gauge() ? &raw : nullptr);
+        const dash::ValueReading peak =
+            item->screenValue >= 0 ? item->display.reading(peaks_.peak(size_t(item->screenValue))) : dash::ValueReading{};
+        item->widget.update(item->smoother.shown(), item->widget.gauge() ? &raw : nullptr, peak);
     }
 }
 
@@ -305,12 +321,12 @@ void LayoutEngine::updateShiftLights(uint32_t nowMs) {
 }
 
 // The background's animation: the GIF's next frame, the animal's next step.
-void LayoutEngine::updateBackground(uint32_t nowMs, bool flash) {
+void LayoutEngine::updateBackground(uint32_t nowMs, bool waits) {
     if (!backdrop_.animated()) return;
     float rpm = 0, speed = 0;
-    const bool haveRpm = readFresh(moodRpmSlot_, nowMs, rpm);
-    const bool haveSpeed = readFresh(speedSlot_, nowMs, speed);
-    const bool still = flash || dash::backgroundStill(rt_->screen.stillWhileDriving, haveSpeed, speed, haveRpm, rpm);
+    const bool haveRpm = app::readFresh(moodRpmSlot_, nowMs, rpm);
+    const bool haveSpeed = app::readFresh(speedSlot_, nowMs, speed);
+    const bool still = waits || dash::backgroundStill(rt_->screen.stillWhileDriving, haveSpeed, speed, haveRpm, rpm);
     const dash::CarMood mood = dash::carMood(haveRpm, rpm, haveSpeed, speed, rpmSlot_ >= 0 && shiftLight_.flashing());
     const bool car = moodRpmSlot_ >= 0 || speedSlot_ >= 0;
     changed_.clear();
@@ -318,7 +334,7 @@ void LayoutEngine::updateBackground(uint32_t nowMs, bool flash) {
     for (const Rect& r : changed_) compositor_.changed(r);
 }
 
-void LayoutEngine::updateClock(uint16_t behind) {
+void LayoutEngine::updateClock(const dash::Behind& behind) {
     if (!clock_.active()) return;
     char text[16];
     struct tm t;
@@ -327,10 +343,44 @@ void LayoutEngine::updateClock(uint16_t behind) {
     } else {
         dash::clockUnknown(clockSeconds_, text, sizeof text);
     }
-    clock_.update(text, readable(clockColor_, behind, clockColor_));
+    clock_.update(text, readable(clockColor_, behind));
 }
 
-void LayoutEngine::updateStatus(uint32_t nowMs) {
+void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) {
+    const int index = alerts_.offPage();
+    if (index < 0) {
+        strip_.hide();
+        stripValue_ = -1;
+        return;
+    }
+    if (index != stripValue_) {
+        const dash::ScreenConfig& screen = rt_->screen;
+        stripValue_ = index;
+        stripSlot_ = rt_->profile.catalog.findKey(screen.values[size_t(index)].key);
+        dash::AssignedValue a;
+        a.slot = stripSlot_;
+        a.screenValue = index;
+        stripDisplay_ = dash::displayFor(a, screen, rt_->profile.catalog);
+        stripSmoother_.setInterval(dash::refreshIntervalMs(screen.refresh));
+    }
+    const dash::AlertState a = alerts_.state(size_t(index));
+    AlertStripWidget::Content c;
+    c.text = a.text != nullptr ? a.text : stripDisplay_.label;
+    const dash::ValueColors colors = dash::stripColors(a.color, behind);
+    c.fill = dash::toRgb565(colors.fill);
+    c.color = dash::toRgb565(colors.number);
+    if (a.bit < 0) {
+        stripSmoother_.feed(stripDisplay_.reading(app::values.read(size_t(stripSlot_), nowMs, app::kStaleAfterMs)), nowMs);
+        c.value = dash::valueText(stripSmoother_.shown(), stripDisplay_.decimals);
+        c.unit = stripDisplay_.unit;
+        c.sample = stripDisplay_.sample;
+    } else if (a.text == nullptr) {
+        c.value = "bit " + std::to_string(a.bit);
+    }
+    strip_.show(c);
+}
+
+void LayoutEngine::updateStatus(uint32_t nowMs, const dash::Behind& behind) {
     char text[32];
     uint16_t dot = kRed;
     const auto state = app::CanState(app::status.canState.load());
@@ -377,5 +427,5 @@ void LayoutEngine::updateStatus(uint32_t nowMs) {
         snprintf(safe, sizeof safe, "SAFE %s", text);
         strlcpy(text, safe, sizeof text);
     }
-    status_.update(text, dot, statusText_);
+    status_.update(text, dot, readable(statusText_, behind));
 }

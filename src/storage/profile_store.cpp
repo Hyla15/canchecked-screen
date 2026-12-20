@@ -15,7 +15,6 @@
 namespace profiles {
 namespace {
 
-constexpr int kIndexSchema = 1;
 constexpr const char* kRoot = "/profiles";
 constexpr const char* kIndexPath = "/profiles/index.json";
 constexpr const char* kBuiltinsPath = "/profiles/builtins.json";  // dash::parseSeedRecord
@@ -70,42 +69,7 @@ const seed::File* seedFile(const seed::Profile& p, const char* name) {
     return nullptr;
 }
 
-std::string serializeIndex(const Index& idx) {
-    JsonDocument doc;
-    doc["schema"] = kIndexSchema;
-    doc["active"] = idx.active;
-    JsonArray list = doc["profiles"].to<JsonArray>();
-    for (const IndexEntry& e : idx.profiles) {
-        JsonObject o = list.add<JsonObject>();
-        o["id"] = e.id;
-        o["name"] = e.name;
-    }
-    std::string out;
-    serializeJsonPretty(doc, out);
-    out.push_back('\n');
-    return out;
-}
-
-bool writeIndex(const Index& idx) { return storage::writeFileAtomic(kIndexPath, serializeIndex(idx)); }
-
-bool parseIndex(const std::string& text, Index& out, int& schema, std::string& err) {
-    JsonDocument doc;
-    DeserializationError e = deserializeJson(doc, text);
-    if (e) {
-        err = std::string("The profile list cannot be read (index.json: ") + e.c_str() + ").";
-        return false;
-    }
-    schema = doc["schema"] | kIndexSchema;
-    out = Index{};
-    out.active = doc["active"] | "";
-    for (JsonObjectConst o : doc["profiles"].as<JsonArrayConst>()) {
-        IndexEntry entry;
-        entry.id = o["id"] | "";
-        entry.name = o["name"] | "";
-        if (validId(entry.id)) out.profiles.push_back(entry);
-    }
-    return true;
-}
+bool writeIndex(const Index& idx) { return storage::writeFileAtomic(kIndexPath, dash::serializeProfileIndex(idx)); }
 
 bool writeSeed(const seed::Profile& p, std::string& err) {
     const std::string dir = dirOf(p.id);
@@ -417,10 +381,61 @@ void addNewSeeds(Index& idx, std::string& log) {
     if (!writeOffered(offered)) log += "; cannot write builtins.json";
 }
 
+// The list again from what is in /profiles, for one that is gone or damaged (`text`: what is left of
+// it). Without this the Profiles tab has nothing to show, and recover() would see every profile as
+// one that does not belong there. False when there are none.
+bool rebuildIndex(const std::string& text, Index& idx) {
+    idx = Index{};
+    for (const std::string& dir : storage::listDir(kRoot)) {
+        const std::string id = baseName(dir);
+        if (!validId(id)) continue;
+        // Of an upload that did not finish there are only staged files.
+        bool stored = false;
+        for (const std::string& file : storage::listDir(dir.c_str())) {
+            stored = stored || dash::isProfileFileName(baseName(file));
+        }
+        if (!stored) continue;
+        // A seed that was being written when the power went.
+        const seed::Profile* p = findSeed(id);
+        bool whole = true;
+        for (size_t i = 0; p != nullptr && i < p->fileCount; ++i) whole = whole && exists(filePath(id, p->files[i].name));
+        std::string err;
+        if (!whole) writeSeed(*p, err);  // when that fails the Profiles tab says what is missing
+
+        dash::ProfileMeta meta;
+        std::string json;
+        const bool named = storage::readFile(filePath(id, "profile.json").c_str(), json) &&
+                           dash::parseProfileMeta(json.data(), json.size(), meta, err) && !meta.name.empty();
+        idx.profiles.push_back({id, named ? meta.name : id});
+    }
+    if (idx.profiles.empty()) return false;
+    idx.active = dash::activeBeforeDamage(text, idx.profiles, seed::kProfiles[0].id);
+    return true;
+}
+
 }  // namespace
 
 bool ensureSeeded(std::string& log) {
+    std::string text;
+    std::string err;
+    Index idx;
+    int schema = 0;
+    bool readable = false;
     if (!LittleFS.exists(kIndexPath)) {
+        err = "The profile list (index.json) is missing.";
+    } else if (!storage::readFile(kIndexPath, text)) {
+        err = "The profile list (index.json) cannot be read.";
+    } else {
+        readable = dash::parseProfileIndex(text, idx, schema, err);
+    }
+    if (!readable && rebuildIndex(text, idx)) {
+        log = err + " Made again from the profiles that are there";
+        if (!writeIndex(idx)) {
+            log += "; cannot write index.json, the built-in profile is used";
+            return true;
+        }
+        log += "; ";
+    } else if (!readable) {
         if (!storage::makeDirs(kRoot)) {
             log = "cannot create /profiles";
             return false;
@@ -433,7 +448,7 @@ bool ensureSeeded(std::string& log) {
             log = err;
             return false;
         }
-        Index idx;
+        idx = Index{};
         idx.active = first.id;
         idx.profiles.push_back({first.id, seedName(first)});
         if (!writeIndex(idx)) {
@@ -445,22 +460,13 @@ bool ensureSeeded(std::string& log) {
         addNewSeeds(idx, log);
         return true;
     }
-
-    std::string text;
-    std::string err;
-    Index idx;
-    int schema = 0;
-    if (!storage::readFile(kIndexPath, text) || !parseIndex(text, idx, schema, err)) {
-        log = err + " The built-in profile is used.";
-        return true;
-    }
-    if (schema > kIndexSchema) {
+    if (schema > dash::kProfileIndexSchema) {
         log = "index.json is from newer firmware (schema " + std::to_string(schema) +
               "); built-in profile will be used";
         return true;
     }
     // Migrations from older schema versions go here (none yet: schema 1 is the first).
-    log = "active profile: " + idx.active;
+    log += "active profile: " + idx.active;
     recover(idx, log);
     addNewSeeds(idx, log);
     return true;
@@ -473,8 +479,8 @@ bool readIndex(Index& out, std::string& err) {
         return false;
     }
     int schema = 0;
-    if (!parseIndex(text, out, schema, err)) return false;
-    if (schema > kIndexSchema) {
+    if (!dash::parseProfileIndex(text, out, schema, err)) return false;
+    if (schema > dash::kProfileIndexSchema) {
         err = "The profile list was written by newer firmware.";
         return false;
     }

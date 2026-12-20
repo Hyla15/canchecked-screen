@@ -14,6 +14,8 @@ import { DESIGNS, normalizeLook, sameLook } from '../model/gauge_design.js';
 import { clockText } from '../model/clock.js';
 import { dotColor } from '../model/shift_light.js';
 import { STYLES, hasDial } from '../model/gauge.js';
+import { labelWithPeak, unofferedLabel } from '../model/screen.js';
+import { ownNumber, shownNumber } from '../profile/units.js';
 import { gaugeSvg } from './gauge_svg.js';
 import { screenShape } from './screen_svg.js';
 import {
@@ -49,7 +51,7 @@ const UNDO_MAX = 30;
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
 // every gauge without a look of its own, on every page.
 export function createLayoutEditor({
-  screen, toast, onChange, describe, values, clockStatus, shiftLights = () => null, gauge = () => null,
+  screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => null, gauge = () => null,
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
@@ -383,13 +385,13 @@ export function createLayoutEditor({
     } else {
       const d = describe(it.key);
       const look = hasDial(it.style) ? gauge(it.key, it.look) : null;
-      const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals }) : null;
-      kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available ? '' : ' missing'}${dial ? ' dial' : ''} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals, peak: d.peak }) : null;
+      kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available && !d.off ? '' : ' missing'}${dial ? ' dial' : ''} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
       if (dial) return svg('g', { 'data-item': i, class: 'item' }, kids, dial);
       const size = textSize(r, big);
       const barH = it.bar ? Math.max(6, r.h * 0.1) : 0;
       const cy = r.y + (r.h - barH) / 2;
-      kids.push(svg('text', { x: r.x + r.w / 2, y: cy - (d.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, d.label));
+      kids.push(svg('text', { x: r.x + r.w / 2, y: cy - (d.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, labelWithPeak(d)));
       if (d.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: cy + size * 0.75, style: `font-size:${size * 0.75}px` }, d.unit));
       if (barH) kids.push(svg('rect', { class: 'bar', x: r.x + r.w * 0.06, y: r.y + r.h - barH - 2, width: r.w * 0.88, height: barH }));
     }
@@ -476,8 +478,12 @@ export function createLayoutEditor({
       const hidden = p.filter((x) => x.hidden).length;
       if (hidden) parts.push(h('p', { class: 'small warn-text' }, `${hidden} item${hidden === 1 ? ' sticks' : 's stick'} out of the screen: ${round ? 'the corners of the round screen are not visible' : 'that part is not visible'}.`));
     }
-    const missing = custom.items.filter((it) => it.type === 'value' && !describe(it.key).available).length;
-    if (missing) parts.push(h('p', { class: 'small muted' }, `${missing} value${missing === 1 ? ' is' : 's are'} not in the CAN data of this profile (orange outline): the screen leaves ${missing === 1 ? 'it' : 'them'} out.`));
+    const values = custom.items.filter((it) => it.type === 'value').map((it) => describe(it.key));
+    const leftOut = (n, why) => {
+      if (n) parts.push(h('p', { class: 'small muted' }, `${n} value${n === 1 ? ' is' : 's are'} ${why} (orange outline): the screen leaves ${n === 1 ? 'it' : 'them'} out.`));
+    };
+    leftOut(values.filter((d) => d.off).length, 'off in the value list');
+    leftOut(values.filter((d) => !d.off && !d.available).length, 'not in the CAN data of this profile');
     replace(warnings, ...parts);
   }
 
@@ -634,7 +640,7 @@ export function createLayoutEditor({
         'aria-label': 'Value',
         onchange: () => edit(() => { it.key = sel.value; }),
       }, opts.map((o) => h('option', { value: o.key, selected: o.key === it.key }, o.label)),
-      opts.some((o) => o.key === it.key) ? null : h('option', { value: it.key, selected: true }, `${describe(it.key).label} (off in the value list)`));
+      opts.some((o) => o.key === it.key) ? null : h('option', { value: it.key, selected: true }, unofferedLabel(describe(it.key))));
       parts.push(field('Value', sel));
       const style = it.style || 'number';
       parts.push(h('div', { class: 'field' }, h('span', null, 'Show as'),
@@ -649,9 +655,10 @@ export function createLayoutEditor({
         parts.push(switchRow('Bar', it.bar, (on) => edit(() => { it.bar = on; }), 'A bar along the bottom that fills from start to end.'));
       }
       if (it.bar && style === 'number') {
-        parts.push(h('div', { class: 'grid2' },
-          numberInput('Bar start', it.barMin, (v) => edit(() => { it.barMin = v; }), 'any'),
-          numberInput('Bar end', it.barMax, (v) => edit(() => { it.barMax = v; }), 'any')));
+        const unit = unitOf(it.key);
+        const end = (label, k) => numberInput(unit ? `${label} (${unit.text})` : label, shownNumber(unit, it[k]),
+          (v) => edit(() => { it[k] = ownNumber(unit, v); }), 'any');
+        parts.push(h('div', { class: 'grid2' }, end('Bar start', 'barMin'), end('Bar end', 'barMax')));
       }
     }
     if (custom.mode === 'free') {

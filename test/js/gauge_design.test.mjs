@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { ARC_IDS, DESIGN_IDS, DESIGN_MIN_RADIUS, gaugeGeometry } from '../../web/js/model/gauge.js';
 import {
   ARCS, COLOR_ROLES, DESIGNS, DESIGN_DEFAULTS, THICKNESS, dialShapes, lookColor, lookColors, normalizeLook, sameLook,
-  segmentCount, segmentsLit, storedLook, valueShapes,
+  peakShapes, segmentCount, segmentsLit, storedLook, valueShapes,
 } from '../../web/js/model/gauge_design.js';
 import { defaultRect, normalizeItem } from '../../web/js/model/custom_layout.js';
 import { buildTrace } from '../../tools/gauge_trace.mjs';
@@ -108,6 +108,23 @@ test('ring and segments light up to the value', () => {
       assert.equal(full.filter((s) => s.k === 'arc').at(-1).color, '#FF2020');
       assert.equal(dialShapes(g, look, c, { min: 0, max: 100 }, zones).filter((s) => s.block !== undefined).length, n);
     }
+  }
+});
+
+test('the mark of a peak lies on the scale, and its colour is not the one behind it', () => {
+  const theme = { background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', needle: '#FF4A1C' };
+  for (const { value: design } of DESIGNS) {
+    const look = { design };
+    const g = gaugeGeometry(300, 300, 'both', look);
+    const c = lookColors(look, theme);
+    const [edge, mark] = peakShapes(g, look, c, 0.5);
+    for (const [x, y] of [[mark.x0, mark.y0], [mark.x1, mark.y1]]) {
+      assert.ok(Math.abs(x - g.cx) < 0.01 && y < g.cy - g.r * 0.5 && y >= g.cy - g.r, `${design}: halfway is straight up`);
+    }
+    assert.ok(edge.t0 > mark.t0 && edge.color === (c.face || '#000000'));
+    for (const other of [edge.color, c.track, c.fill]) assert.notEqual(mark.color, other, design);
+    // Off the scale: at its end.
+    assert.deepEqual(peakShapes(g, look, c, 1.4), peakShapes(g, look, c, 1));
   }
 });
 

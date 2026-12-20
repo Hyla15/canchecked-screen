@@ -3,6 +3,7 @@
 
 import { api, download, upload } from '../api.js';
 import { toJsonText } from './build.js';
+import { makeExport, nowIso } from './files.js';
 
 const q = (id, name) => `id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`;
 
@@ -16,6 +17,13 @@ export function readJsonFile(id, name) {
 
 export function readBytesFile(id, name) {
   return download(`/api/profiles/file?${q(id, name)}`);
+}
+
+/** The export file of a profile on the dashboard, as an object (makeExport). */
+export async function exportOf(id) {
+  const [profile, mapping] = await Promise.all([readJsonFile(id, 'profile.json'), readJsonFile(id, 'mapping.json')]);
+  const dbcBytes = profile.source ? await readBytesFile(id, 'source.dbc') : null;
+  return makeExport({ profile, mapping, dbcBytes, exportedAt: nowIso() });
 }
 
 /** The names in `files` in the order to send them: the DBC first, as it is the largest, and the
@@ -51,6 +59,16 @@ export async function storeProfile(id, files, { activate = false, onProgress = (
   }
   onProgress('The dashboard checks the profile…');
   return api('POST', '/api/profiles/commit', { id, files: names, activate }, { timeout: 30000 });
+}
+
+/** What the dashboard noted when it stored or loaded a profile, as lines of text. */
+export function loadedLines(res) {
+  const { loaded = null, warnings = [] } = res || {};
+  const fallback = loaded && (loaded.fromSeed || loaded.problem);
+  return [
+    ...(fallback ? [`The dashboard could not load the profile and uses its built-in one. ${loaded.problem || ''}`.trim()] : []),
+    ...(warnings || []),
+  ];
 }
 
 export function activateProfile(id) {

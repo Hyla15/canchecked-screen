@@ -4,16 +4,18 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 
 import { FakeWebSocket, installBrowser } from './fake_browser.mjs';
-import { LiveConnection, SILENCE_MS, reconnectDelay } from '../../web/js/live.js';
+import { CONNECT_MS, LiveConnection, SILENCE_MS, reconnectDelay } from '../../web/js/live.js';
 
 let browser;
 let live;
 let states;
+let key;  // what the dashboard answers when the connection asks for the live key
 
 beforeEach(() => {
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
   browser = installBrowser();
-  live = new LiveConnection('ws://dash.test/ws');
+  key = async () => 'secret';
+  live = new LiveConnection('ws://dash.test/ws', () => key());
   states = [];
   live.onState((s) => states.push(s));
   live.start();
@@ -25,6 +27,7 @@ afterEach(() => {
 
 const ws = () => FakeWebSocket.last;
 const made = () => FakeWebSocket.all.length;
+const settled = () => new Promise((r) => { setImmediate(r); });
 
 test('waits longer after each failed attempt, up to 4 s', () => {
   assert.deepEqual([-1, 0, 1, 2, 3, 4, 50].map(reconnectDelay), [500, 500, 1000, 2000, 4000, 4000, 4000]);
@@ -59,13 +62,56 @@ test('tells its state, until a listener has enough', () => {
   assert.deepEqual(some, ['connecting', 'open']);
 });
 
-test('sends only while it is open', () => {
-  assert.equal(live.send({ t: 'nav', a: 'left' }), false);
+test('gives the live key first, the new one after each connect', async () => {
   ws().open();
-  assert.equal(live.send({ t: 'nav', a: 'left' }), true);
-  assert.deepEqual(ws().sent, [{ t: 'nav', a: 'left' }]);
-  ws().drop();
-  assert.equal(live.send({ t: 'nav', a: 'left' }), false);
+  await settled();
+  assert.deepEqual(ws().sent, [{ t: 'key', key: 'secret' }]);
+  key = async () => 'another';
+  live.reconnectNow();
+  assert.deepEqual(ws().sent, [], 'not before it is open');
+  ws().open();
+  await settled();
+  assert.deepEqual(ws().sent, [{ t: 'key', key: 'another' }]);
+});
+
+test('without an answer about the key it connects again; older firmware has no key', async () => {
+  key = async () => { throw new Error('not reachable'); };
+  ws().open();
+  await settled();
+  assert.equal(live.state, 'reconnecting');
+  key = async () => undefined;
+  mock.timers.tick(500);
+  assert.equal(made(), 2);
+  ws().open();
+  await settled();
+  assert.equal(live.state, 'open');
+  assert.deepEqual(ws().sent, []);
+});
+
+test('a key that comes after the connection was replaced goes nowhere', async () => {
+  let give;
+  key = () => new Promise((r) => { give = r; });
+  ws().open();
+  const old = ws();
+  live.reconnectNow();
+  give('late');
+  await settled();
+  assert.deepEqual([old.sent, ws().sent], [[], []]);
+});
+
+test('paused: no connection, whatever the phone does, until it may go on', () => {
+  ws().open();
+  live.pause();
+  assert.equal(live.state, 'paused');
+  assert.equal(ws().readyState, FakeWebSocket.CLOSED);
+  window.fire('online');
+  document.fire('visibilitychange');
+  mock.timers.tick(20000);
+  assert.equal(made(), 1);
+  live.resume();
+  assert.equal(made(), 2);
+  ws().open();
+  assert.equal(live.state, 'open');
 });
 
 test('connects again after a drop, with growing pauses, and starts over once it worked', () => {
@@ -116,6 +162,16 @@ test('a silent connection is replaced', () => {
   mock.timers.tick(1000);
   assert.equal(made(), 2);
   assert.equal(live.state, 'reconnecting');
+});
+
+test('a connection that stays "connecting" is replaced', () => {
+  mock.timers.tick(CONNECT_MS);
+  assert.equal(made(), 1);
+  mock.timers.tick(1000);
+  assert.equal(made(), 2);
+  ws().drop();
+  mock.timers.tick(499);
+  assert.equal(made(), 2, 'between two attempts there is none to replace');
 });
 
 test('back from the lock screen or online again: at once', () => {

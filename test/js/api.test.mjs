@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 
 import { startDashboard } from './mock_dashboard.mjs';
-import { ApiError, api, download, repeat, requestInit, upload, waitForDashboard } from '../../web/js/api.js';
+import { ApiError, api, download, repeat, requestInit, upload } from '../../web/js/api.js';
 
 let dash = null;
 afterEach(() => {
@@ -39,6 +39,22 @@ test('api gives up after its time', async () => {
   try {
     await assert.rejects(api('GET', '/api/slow', undefined, { timeout: 5 }), NOT_REACHABLE);
     await assert.rejects(download('/api/slow', { timeout: 5 }), NOT_REACHABLE);
+  } finally {
+    delete globalThis.fetch;
+  }
+});
+
+test('an answer that stalls halfway is given up too', async () => {
+  globalThis.fetch = async (path, { signal }) => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode('{"a":'));
+      signal.addEventListener('abort', () => c.error(new Error('aborted')));
+    },
+  }));
+  try {
+    await assert.rejects(api('GET', '/api/slow', undefined, { timeout: 5 }), NOT_REACHABLE);
+    await assert.rejects(download('/api/slow', { timeout: 5 }), NOT_REACHABLE);
+    await assert.rejects(download('/api/slow', { as: 'text', timeout: 5 }), NOT_REACHABLE);
   } finally {
     delete globalThis.fetch;
   }
@@ -96,16 +112,43 @@ test('an upload says what it is, and gives up after ten minutes', async () => {
   }
 });
 
-test('waitForDashboard asks until it answers, and stops hoping after its tries', async () => {
-  dash = await startDashboard({ server: false });
-  dash.answers['GET /api/update'] = () => (dash.requests.length < 3 ? { status: 503 } : { json: { version: '2' } });
-  assert.deepEqual(await waitForDashboard({ delay: 1 }), { version: '2' });
-  assert.equal(dash.requests.length, 3);
-  dash.offline = true;
-  await assert.rejects(waitForDashboard({ path: '/api/info', tries: 2, delay: 1 }), {
-    message: 'The dashboard did not come back. Reconnect to its Wi-Fi and reload this page.', status: 0,
-  });
-  assert.equal(dash.requests.length, 5);
+test('an upload that is sent waits for an answer for a while, not for ten minutes', async () => {
+  let xhr;
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    constructor() { xhr = this; }
+    open() {}
+    setRequestHeader() {}
+    abort() { this.aborted = true; }
+    send() { setTimeout(() => this.upload.onload(), 0); }  // all sent, and then nothing
+  };
+  try {
+    await assert.rejects(upload('/api/background/1', new Uint8Array(1), null, { method: 'PUT', answerMs: 5 }), {
+      message: 'The dashboard got the file but did not answer; it may have restarted. Look whether the change is there, and try again if it is not.',
+      status: 0,
+    });
+    assert.ok(xhr.aborted);
+
+    // An answer in time: no waiting left behind.
+    globalThis.XMLHttpRequest = class {
+      upload = {};
+      constructor() { xhr = this; }
+      open() {}
+      setRequestHeader() {}
+      abort() { this.aborted = true; }
+      send() {
+        this.upload.onload();
+        this.status = 200;
+        this.responseText = '{"ok":true}';
+        setTimeout(() => this.onload(), 0);
+      }
+    };
+    assert.deepEqual(await upload('/api/update', new Uint8Array(1), null, { answerMs: 20 }), { ok: true });
+    await new Promise((r) => { setTimeout(r, 40); });
+    assert.ok(!xhr.aborted);
+  } finally {
+    delete globalThis.XMLHttpRequest;
+  }
 });
 
 // The dashboard refuses a change without application/json or application/octet-stream

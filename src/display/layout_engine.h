@@ -8,10 +8,12 @@
 #include "dashcore/alerts.h"
 #include "dashcore/compositor.h"
 #include "dashcore/layout.h"
+#include "dashcore/peaks.h"
 #include "dashcore/shift_light.h"
 #include "dashcore/value_smoother.h"
 #include "backdrop.h"
 #include "display_driver.h"
+#include "widgets/alert_strip_widget.h"
 #include "widgets/clock_widget.h"
 #include "widgets/status_widget.h"
 #include "widgets/value_widget.h"
@@ -31,14 +33,20 @@
 // The shift lights (display.json "shiftLight") are dots along the top edge, on every page,
 // always in front of everything else.
 //
+// An alert of a value that the page does not have shows in a strip over the lowest values
+// (AlertStripWidget), as long as it is on. An alert can also be only for the pages with its value.
+//
 // A value whose place has the style "gauge" or "both" (a page's "styles", a custom item's
 // "style") is an analog dial in the design of its look (a custom item's "look", otherwise
 // display.json "gaugeLook"): its needle follows the raw reading every frame, its digits the
 // averaged one, and the value's above/below alert limits colour its scale.
 //
+// An alert can colour the whole screen, flashing or for as long as it is on: that colour takes
+// the place of the page's background.
+//
 // A page's "background" may be a picture, a GIF or an animal (Backdrop). It moves under the
-// widgets, which are not drawn again for it. A flash stops the animation; so does driving, when
-// display.json "stillWhileDriving" asks for it.
+// widgets, which are not drawn again for it. Such an alert stops the animation; so does driving,
+// when display.json "stillWhileDriving" asks for it.
 class LayoutEngine {
 public:
     static constexpr uint32_t kPeriodMs = 33;  // update() is called this often
@@ -48,8 +56,10 @@ public:
 
     // Builds everything again on the next update (after a rotation change).
     void invalidate() { built_ = false; }
-    // Knob click: stops the flashing of the active alerts. Returns how many.
+    // Knob click: takes the active alerts off the whole screen. Returns how many.
     size_t acknowledgeAlerts() { return alerts_.acknowledge(); }
+    // And without any: the highest and lowest values start again. Returns how many.
+    size_t clearPeaks() { return peaks_.clear(); }
 
 private:
     struct Item {
@@ -58,9 +68,7 @@ private:
         size_t slot = 0;
         int screenValue = -1;     // index in display.json "values" (alert rules), -1: none
         uint16_t baseValue = 0;   // number colour without an alert
-        std::string label;
-        std::string unit;
-        std::string sample;
+        dash::ValueDisplay display;  // label, unit and how a reading becomes what it shows
     };
 
     void rebuild();
@@ -70,11 +78,14 @@ private:
                  float barMax, dash::WidgetStyle drawAs, const dash::GaugeLook* look = nullptr);
     void addShiftLights(int16_t dx, int16_t dy);
     bool needsRebuild(uint32_t nowMs);
-    void updateValues(uint32_t nowMs, uint16_t behind, bool flashing);
-    void updateStatus(uint32_t nowMs);
-    void updateClock(uint16_t behind);
+    dash::Behind showAlertColor(uint32_t nowMs, bool& animationWaits);
+    void updatePeaks(uint32_t nowMs);
+    void updateValues(uint32_t nowMs, const dash::Behind& behind);
+    void updateStatus(uint32_t nowMs, const dash::Behind& behind);
+    void updateClock(const dash::Behind& behind);
+    void updateAlertStrip(uint32_t nowMs, const dash::Behind& behind);
     void updateShiftLights(uint32_t nowMs);
-    void updateBackground(uint32_t nowMs, bool flash);
+    void updateBackground(uint32_t nowMs, bool waits);
 
     DisplayDriver* display_ = nullptr;
     std::shared_ptr<const app::Runtime> rt_;
@@ -82,10 +93,16 @@ private:
     bool built_ = false;
     dash::Compositor compositor_;
     Backdrop backdrop_;
+    dash::Behind page_;            // the backdrop, as the alerts see it
     uint16_t seeThrough_ = 0;      // what the widgets are filled with where the background shows
     std::vector<std::unique_ptr<Item>> items_;
     StatusWidget status_;
     ClockWidget clock_;
+    AlertStripWidget strip_;
+    int stripValue_ = -1;          // the value in it, as in display.json "values"; -1: none
+    int stripSlot_ = -1;
+    dash::ValueDisplay stripDisplay_;
+    dash::ValueSmoother stripSmoother_;
     std::vector<CanvasWidget*> widgets_;  // everything on the page, in drawing order
     std::vector<Rect> occupied_;   // their places without the pixel shift, for the animal
     bool clockSeconds_ = false;
@@ -94,7 +111,8 @@ private:
     dash::ShiftLight shiftLight_;
     int rpmSlot_ = -1;             // catalog slot of the RPM channel, -1: no shift lights
     dash::AlertEvaluator alerts_;
-    std::vector<int> alertSlots_;  // per display.json value: catalog slot, -1 without rules
+    dash::PeakKeeper peaks_;
+    bool demo_ = false;            // the peaks are of made-up values
     std::vector<Rect> changed_;    // by the background's animation
     int speedSlot_ = -1;           // catalog slots the animal reacts to, -1: none
     int moodRpmSlot_ = -1;

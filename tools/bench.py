@@ -134,8 +134,9 @@ class Console:
 # --- dashboard web API -------------------------------------------------------------------------
 
 class Dash:
-    def __init__(self, host):
+    def __init__(self, host, key=None):
         self.host = host
+        self.key = key  # X-Dash-Key, for another network than the dashboard's own Wi-Fi
         self.catalog = None
 
     def raw(self, method, path, data=None, timeout=20):
@@ -143,6 +144,8 @@ class Dash:
         req = urllib.request.Request("http://%s%s" % (self.host, path), data=data, method=method)
         if method != "GET":
             req.add_header("Content-Type", "application/json")  # the dashboard refuses others
+        if self.key:
+            req.add_header("X-Dash-Key", self.key)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read()
 
@@ -184,28 +187,39 @@ class Dash:
 
     def live(self, timeout=5.0):
         """One live message from the WebSocket (docs/web-api.md), with the values by key."""
-        msg = ws_live(self.host, timeout)
+        msg = self.ws_live(timeout)
         if self.catalog is None or msg.get("pg") != self.catalog.get("pg"):
             self.load_catalog()
         keys = [e["key"] for e in self.catalog["values"]]
         msg["values"] = dict(zip(keys, msg.get("v", [])))
         return msg
 
+    def ws_live(self, timeout=5.0):
+        """The first live message from /ws."""
+        deadline = time.time() + timeout
+        for msg in self.ws_messages(timeout):
+            if msg.get("t") == "live":
+                return msg
+            if time.time() > deadline:
+                break
+        raise IOError("no live message in %.0f s" % timeout)
 
-def ws_live(host, timeout=5.0):
-    """The first live message from /ws."""
-    deadline = time.time() + timeout
-    for msg in ws_messages(host, timeout):
-        if msg.get("t") == "live":
-            return msg
-        if time.time() > deadline:
-            break
-    raise IOError("no live message in %.0f s" % timeout)
+    def ws_messages(self, timeout=5.0):
+        """The messages of /ws, after giving the live key that the dashboard wants first."""
+        return ws_messages(self.host, timeout, self.get("/api/info").get("live"))
 
 
-def ws_messages(host, timeout=5.0):
-    """A minimal WebSocket client: connects to /ws and yields its messages, until the caller
-    stops; IOError when nothing comes for `timeout` seconds or the connection closes."""
+def ws_text(text):
+    """A short text (below 126 bytes) as a frame from a client, which must be masked."""
+    data = text.encode()
+    mask = os.urandom(4)
+    return bytes([0x81, 0x80 | len(data)]) + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(data))
+
+
+def ws_messages(host, timeout=5.0, live_key=None):
+    """A minimal WebSocket client: connects to /ws, sends the live key and yields the messages,
+    until the caller stops; IOError when nothing comes for `timeout` seconds or the connection
+    closes."""
     sock = socket.create_connection((host, 80), timeout=timeout)
     try:
         key = base64.b64encode(os.urandom(16)).decode()
@@ -220,6 +234,8 @@ def ws_messages(host, timeout=5.0):
         head, buf = buf.split(b"\r\n\r\n", 1)
         if b" 101 " not in head.split(b"\r\n")[0]:
             raise IOError("no WebSocket: " + head.split(b"\r\n")[0].decode())
+        if live_key:
+            sock.sendall(ws_text(json.dumps({"t": "key", "key": live_key})))
 
         def take(n):
             nonlocal buf
@@ -348,7 +364,7 @@ class Bench:
                 time.sleep(2)
         if not host:
             sys.exit("The dashboard is not on a network ('wifi' shows no address); give --host")
-        self.dash = Dash(host)
+        self.dash = Dash(host, args.key)
 
     def close(self):
         try:
@@ -566,7 +582,8 @@ def frames_decoded(bench):
     """The active profile's channels, decoded by the web page's decoder from /api/frames."""
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench_profile.mjs")
     for attempt in range(3):
-        out = subprocess.run(["node", tool, "--host", bench.dash.host, "decode"], capture_output=True, text=True, timeout=60)
+        env = dict(os.environ, DASH_KEY=bench.dash.key or "")  # not on the command line, where others can see it
+        out = subprocess.run(["node", tool, "--host", bench.dash.host, "decode"], capture_output=True, text=True, timeout=60, env=env)
         if out.returncode == 0:
             return json.loads(out.stdout)["values"]
         time.sleep(1.0)
@@ -852,7 +869,7 @@ class Load:
 
     def listen(self, _):
         last = time.time()
-        for msg in ws_messages(self.dash.host, 10.0):
+        for msg in self.dash.ws_messages(10.0):
             if msg.get("t") == "live":
                 now = time.time()
                 self.done("live", now - last)
@@ -1112,6 +1129,9 @@ def main():
     p.add_argument("--dash", help="the dashboard's serial port (default: found by USB VID 303A)")
     p.add_argument("--sim", help="the simulator's serial port (default: found by USB VID 1A86)")
     p.add_argument("--host", help="the dashboard's address (default: from its 'wifi' command)")
+    p.add_argument("--key", default=os.environ.get("DASH_KEY"),
+                   help="what logging in to the page gives (docs/web-api.md), needed on another network than the "
+                        "dashboard's own Wi-Fi; better in the environment variable DASH_KEY than here")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     e = sub.add_parser("errors")

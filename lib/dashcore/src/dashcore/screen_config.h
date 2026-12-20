@@ -10,6 +10,7 @@
 #include "custom_layout.h"
 #include "gauge_look.h"
 #include "shift_light.h"
+#include "shown_unit.h"
 #include "value_catalog.h"
 #include "widget_style.h"
 
@@ -25,6 +26,7 @@ constexpr int kScreenSchema = 1;
 enum class AlertStyle : uint8_t {
     Number,      // the value's number in the alert colour
     Background,  // the value's background in the alert colour
+    Screen,      // the whole screen background in the alert colour
     Flash,       // the whole screen background flashes in the alert colour
 };
 
@@ -39,6 +41,15 @@ enum class AlertWhen : uint8_t {
 
 const char* alertWhenName(AlertWhen w);
 
+// What an alert can ask of one other value, e.g. "only above 1500 rpm" (JSON "if").
+struct AlertCondition {
+    std::string key;  // ValueSource key; empty: no condition
+    AlertWhen when = AlertWhen::Above;  // Above or Below
+    float limit = 0.0f;
+
+    bool operator==(const AlertCondition& o) const { return key == o.key && when == o.when && limit == o.limit; }
+};
+
 // One alert rule of a value.
 struct AlertRule {
     AlertWhen when = AlertWhen::Above;
@@ -47,27 +58,42 @@ struct AlertRule {
     uint32_t color = 0xFF0000;  // 0xRRGGBB
     uint8_t bit = 0;            // Bit: 0..31
     std::string text;           // optional: shown instead of the label while active
+    AlertCondition onlyIf;      // optional: only while this is true as well
+    uint32_t forMs = 0;         // how long all of it must last first
+    uint32_t keepMs = 0;        // how long it stays at least, also when the value is back
+    uint32_t showMs = 0;        // how long it shows at most; 0: until it is over
+    bool otherPages = true;     // shows while a page without this value is up too
 
     bool operator==(const AlertRule& o) const {
         return when == o.when && limit == o.limit && style == o.style && color == o.color &&
-               bit == o.bit && text == o.text;
+               bit == o.bit && text == o.text && onlyIf == o.onlyIf && forMs == o.forMs &&
+               keepMs == o.keepMs && showMs == o.showMs && otherPages == o.otherPages;
     }
     bool operator!=(const AlertRule& o) const { return !(*this == o); }
 };
 
 constexpr size_t kMaxAlertsPerValue = 4;
 constexpr size_t kMaxAlertText = 20;  // bytes (UTF-8)
+constexpr uint32_t kMaxAlertForMs = 60000;
+constexpr uint32_t kMaxAlertShowMs = 600000;  // also for keepMs
+
+// What else a value shows: the highest or the lowest it has been (dash::PeakKeeper). A number has
+// it behind its label, a gauge as a mark on its scale.
+enum class PeakKind : uint8_t { None, Max, Min };
+const char* peakName(PeakKind p);  // as in display.json, and on the screen: "max", "min"
 
 // One value the user wants available on screen, with optional display overrides.
 struct ScreenValue {
     std::string key;    // ValueSource key: "rpm", "768:RPM", "x419360254:Name"
     bool enabled = true;
     std::string label;  // empty: default label
-    std::string unit;   // empty: default unit
+    std::string unit;   // a text of the user's own, shown instead of the unit; empty: none
+    ShownUnit showIn = ShownUnit::Own;  // Own: as the whole dashboard (ScreenConfig::units)
     int8_t decimals = -1;  // -1: default
+    PeakKind peak = PeakKind::None;
     std::vector<AlertRule> alerts;
-    // Scale of the value's gauges (JSON "gaugeMin", "gaugeMax"); unset: the default for
-    // the channel (dash::defaultGaugeScale), or its plausible range.
+    // Scale of the value's gauges (JSON "gaugeMin", "gaugeMax"), in the channel's own unit;
+    // unset: the default for the channel (dash::defaultGaugeScale), or its plausible range.
     bool hasGaugeMin = false;
     bool hasGaugeMax = false;
     float gaugeMin = 0.0f;
@@ -135,6 +161,22 @@ inline uint16_t toRgb565(uint32_t rgb) {
     return uint16_t(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
 }
 
+// And back, so that toRgb565() gives the same colour again.
+inline uint32_t toRgb888(uint16_t c) {
+    const uint32_t r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+    return (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+}
+
+// A colour (RGB565) next to `c` that none of `used` (0xRRGGBB) has on the panel.
+uint16_t unusedNear(uint16_t c, const std::vector<uint32_t>& used);
+
+// Black or white: what can be read best on `rgb`.
+uint32_t textColorOn(uint32_t rgb);
+// Whether `rgb` can be told from `behind` at a glance.
+bool standsOut(uint32_t rgb, uint32_t behind);
+// `rgb`, or black or white where it would be lost.
+uint32_t readableOn(uint32_t rgb, uint32_t behind);
+
 // How often the values redraw, 0 (calm) .. 10 (as fast as the screen updates).
 constexpr uint8_t kRefreshMax = 10;
 constexpr uint8_t kRefreshDefault = 5;
@@ -151,6 +193,7 @@ struct ScreenConfig {
     bool pixelShift = true;  // move the picture a few pixels now and then (AMOLED burn-in)
     uint8_t refresh = kRefreshDefault;  // 0..kRefreshMax, see refreshIntervalMs()
     Theme theme;
+    UnitChoice units;             // what temperatures, pressures and the speed are shown in
     ShiftLightConfig shiftLight;  // on every page, driven by the RPM channel
     StartupConfig startup;        // the animation while the dashboard starts
     // The look of every gauge without one of its own (JSON "gaugeLook"): the gauges of the
@@ -161,8 +204,8 @@ struct ScreenConfig {
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }
     // Value sources that are not plain mapped channels and must be decoded as well: the
-    // value list, the explicit assignments of every page and the values of custom pages
-    // (not the saved layouts).
+    // value list, the explicit assignments of every page, the values of custom pages (not the
+    // saved layouts) and what alerts look at.
     std::vector<ValueSource> sources() const;
 };
 

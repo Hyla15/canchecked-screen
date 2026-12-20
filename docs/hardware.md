@@ -100,13 +100,105 @@ feeding the rest of the 3V3 rail. Waveshare's product page: "SH1.0 RTC battery h
 - **Termination:** a CAN bus needs 120 Ω at both ends (≈ 60 Ω measured between CANH and CANL
   with power off). Many SN65HVD230 breakouts have a 120 Ω resistor fitted. Check how the
   ME442 side is terminated before adding or removing one.
-- Optional buzzer on **GPIO16**, through a transistor (do not drive a buzzer directly).
 
 ## Power in the car
 
-The board runs from 5 V on USB-C. Use a 12 V → 5 V buck converter rated for automotive
-use (load-dump and reverse-polarity protection, ≥ 1 A), fed from switched ignition power.
-Connect its ground to the same ground as the ECU CAN ground.
+The board runs from **5 V**, at least 1 A. The car gives 12 V to more than 14 V: never connect
+that to the board, not through a cut USB cable either. There is always a converter in between.
+
+| | Option | For | Work |
+|---|---|---|---|
+| **A** | Dashcam hardwire kit with a USB-C plug | permanent use (recommended) | two wires, nothing to cut |
+| **B** | Own converter, 5 V through a USB-C cable | a test, or longer with the surge diode | cut a cable |
+| **C** | Own converter, 5 V on the board's `VBUS` pin | no room for a USB-C plug | fine soldering; the easiest one to get wrong |
+
+No room behind the screen? First try a 90° USB-C plug or adapter (the up/down kind, so that the
+cable runs along the back of the board): A and B then still work.
+
+These steps come from the schematic (V1.2) and the parts' data. None of the three has been
+tried in a car yet.
+
+### The 12 V side (all options)
+
+1. Ignition off, and disconnect the battery's minus.
+2. Put an add-a-fuse (fuse tap) of the right size in the place of a fuse that is only live with
+   the ignition on, such as the cigarette lighter's. The original fuse goes back into one slot,
+   a **2 or 3 A** fuse for the dashboard into the other.
+3. The add-a-fuse's wire goes to the converter's plus (red wire or `IN+`). The converter's minus
+   (black wire or `IN-`) goes to bare metal of the car: the same ground point as the ECU.
+4. Connect the battery and measure, **without the board**:
+   - Ignition on: about 12 V on the add-a-fuse's wire. Ignition off: 0 V. If it stays live, the
+     dashboard drains the battery: choose another fuse.
+   - Ignition on and the *original* fuse taken out: the wire must still have 12 V. If not, turn
+     the add-a-fuse around.
+   - The converter's output: **4.9–5.2 V**, plus and minus the right way round. Measure again
+     with the engine running.
+5. Only then connect the board, with the ignition off. Keep the cables away from the pedals, the
+   steering column and the airbags.
+
+While the engine is cranking the screen may go off and start again: that is normal.
+
+### Option A: dashcam hardwire kit
+
+A kit "12–24 V to 5 V" with a USB-C plug and at least 1 A. The box in the cable is the converter.
+
+- Two wires: red to the add-a-fuse, black to ground. The USB-C plug goes into the board.
+- Three wires (BATT, ACC, GND): put BATT and ACC both on the add-a-fuse, so that everything goes
+  off with the ignition. The colours differ per brand: go by the labels.
+- These kits switch off at a low battery voltage (often about 11.6 V). With the engine running
+  the screen must stay on.
+- Check the first time with something cheap, such as an old phone: it must charge.
+
+### Option B: own converter and a USB-C cable
+
+For a small buck module with a fixed 5 V output, such as the **MP1584EN** (7–28 V in, 3 A).
+
+    add-a-fuse (2 A) ──┬── IN+  [converter]  OUT+ ── red   ──┐
+                       │                                     ├── USB-C plug → board
+                  1.5KE18A (stripe to plus)                  │
+                       │                                     │
+    car ground ────────┴── IN-               OUT- ── black ──┘
+
+1. Take a short, thick USB-A to USB-C cable and cut off the **USB-A** plug.
+2. Red goes to `OUT+`, black to `OUT-`. Cheap cables sometimes use other colours: measure. The
+   data wires (green and white) are not used: insulate them from each other.
+3. The cable carries both plus and minus, so the board needs no separate ground wire for its
+   power. The CAN transceiver keeps its own GND wire to the board.
+
+- **Surge diode:** the module has no protection against reversed wires and little margin above
+  28 V, while a car can give higher peaks (load dump). If it fails, 12 V can reach the board. A
+  TVS diode **1.5KE18A** between `IN+` and `IN-`, stripe to plus, limits peaks to about 25 V, and
+  with reversed wires it lets the fuse blow. It only works together with the fuse. Not the
+  1.5KE18**CA** (no help against reversed wires) and not a 1N400x (no help against peaks).
+  Without the diode: for a short test only.
+- The module is a bare board: heat-shrink around it, fixed in place, not against metal, and with
+  some air, because it gets warm.
+- `IN-` and `OUT-` must be connected inside the module (measure without power): the CAN signal
+  needs the same ground as the ECU.
+
+### Option C: own converter and the board's pins
+
+The converter as in option B, with its diode. Its output goes to the pin header instead of the
+USB-C plug. With the back of the board towards you and the USB-C port down, it is the **left**
+header (J1 on the schematic), outer row, at the bottom:
+
+| Pin | Connect |
+|---|---|
+| `GND` (J1 pin 6) | `OUT-` |
+| `VBUS` (J1 pin 4) | `OUT+`, 5 V |
+| `BAT` (J1 pin 2) | **nothing**: it is for a 3.7 V battery, and 5 V can destroy the board |
+
+- `VBUS` is the same line as the 5 V of the USB-C port (`USB_5V`). From there it goes through D2
+  to the 3.3 V regulator, which takes at most 5.5 V.
+- **Never 5 V on `3V3`**, and none on the BAT or RTC battery connectors.
+- **Never power the board from the car and from USB at the same time.** Nothing separates the
+  pin from the USB port, so the two supplies push against each other and can damage the
+  computer. Put a plug in the 5 V wire and pull it before connecting USB. Updating works over
+  Wi-Fi (the Update tab), so USB is rarely needed in the car.
+- The pins are very close together (about 1.27 mm, estimated from the photo): ordinary
+  breadboard wires do not fit. Use a matching connector or a fine soldering tip.
+- Before the first power: no connection between `VBUS` and `BAT`, nor between `VBUS` and `GND`.
+- Insulate the wires and fix them in place, so that vibration does not pull on the pins.
 
 ## CAN behaviour
 

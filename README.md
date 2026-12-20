@@ -17,7 +17,7 @@ all up over the dashboard's own Wi-Fi, and installs firmware updates the same wa
 
 See also:
 - [docs/spec.md](docs/spec.md): the full plan;
-- [docs/hardware.md](docs/hardware.md): wiring;
+- [docs/hardware.md](docs/hardware.md): wiring, power in the car;
 - [docs/profile-schema.md](docs/profile-schema.md): the file formats;
 - [docs/web-api.md](docs/web-api.md): the web interface's API and the update procedure;
 - [docs/roadmap.md](docs/roadmap.md): the phases as agreed;
@@ -25,24 +25,41 @@ See also:
 
 ## Web interface
 
-1. Connect the phone to the Wi-Fi **MX5-Dash** (password `mx5dashboard`; change it on the
-   Network tab).
+1. At its first start the dashboard makes a Wi-Fi password of its own. The screen shows it with a QR
+   code: scan that with the phone's camera to connect to **MX5-Dash**. It disappears once a phone is
+   connected, and while the engine runs. The Network tab has room for a password you choose.
 2. The page opens by itself on most phones. Otherwise go to `http://192.168.4.1/` or
    `http://mx5dash.local/`.
 
 Nothing needs internet: the page is built into the firmware.
 
+**Forgot the password?** Switch the ignition on, wait for the screen, and switch it off again: five
+times, each time on for less than 10 seconds. The sixth time leave it on. The screen counts down from
+30 at once, without the startup animation, and then shows a new password; switching the ignition off, or starting the engine, keeps the old
+one. Only the password changes.
+
+From your home network or a phone's hotspot the page is closed, because anybody on that network
+could change the dashboard. Turn on "Open the page from these networks too" on the Network tab (on
+the dashboard's own Wi-Fi) and choose a password; each device then logs in once.
+
 | Tab | What it does |
 |---|---|
 | **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob, CAN status, demo values. A value that stays outside what its channel can plausibly be is marked: usually a wrong signal or unit in the profile. |
-| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Each place shows its value as a number, an analog gauge with a needle, or a gauge with the number in it; mix them on one page. Gauges come in five designs (Classic, Sport, Ring, Segments, Vintage), each with its own colours and options, chosen per gauge on your own layout; one look is the default for the rest. The gauge scale is set per value, and its alert limits colour the scale. Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. The value list (on/off, label, unit, decimals, gauge scale, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC); number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click skips it. Background and colours: the colours, and per page a picture or GIF from the phone (darkened if you like) and a pixel-art raccoon, cat or monkey in five sizes that lives between the values and reacts to the car; the values always come first. Screen: brightness, rotation, refresh speed 0–10, pixel shift. Edits stay a draft until Save, also across a reload. |
+| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Each place shows its value as a number, an analog gauge with a needle, or a gauge with the number in it; mix them on one page. Gauges come in five designs (Classic, Sport, Ring, Segments, Vintage), each with its own colours and options, chosen per gauge on your own layout; one look is the default for the rest. The gauge scale is set per value, and its alert limits colour the scale. Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. Temperatures in °C or °F, pressures in kPa, bar or psi and the speed in km/h or mph: for the whole dashboard, and any value can differ; alert limits and gauge scales come along. Any value can also show the highest or the lowest it has been: a small number behind the label, or a mark on the scale of a gauge. The value list (on/off, label, unit, decimals, peak, gauge scale, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC), if you want only while another value is above or below a limit too, and only when it lasts; number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click skips it. Background and colours: the colours, and per page a picture or GIF from the phone (darkened if you like) and a pixel-art raccoon, cat or monkey in five sizes that lives between the values and reacts to the car; the values always come first. Screen: brightness, rotation, refresh speed 0–10, pixel shift. Edits stay a draft until Save, also across a reload. |
 | **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete; a deleted built-in profile can be added again. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
 | **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
-| **Network** | Optional home network or phone hotspot, for updates from the internet. Settings of the dashboard's own Wi-Fi. |
-| **Update** | With internet: the dashboard finds new releases on GitHub by itself and installs one after two confirmations. Without: install `firmware.bin` from the phone. Both are checked first; a new firmware that does not start properly is rolled back by itself. |
+| **Network** | Optional: up to three home networks and phone hotspots, for updates from the internet, and whether the page opens there too. Settings of the dashboard's own Wi-Fi. |
+| **Update** | With internet: the dashboard finds new releases on GitHub by itself and installs one after two confirmations. Without: install `firmware.bin` from the phone. Both are checked first; a new firmware that does not start properly (the screen, the CAN part or the web page) is rolled back by itself, and "Go back to ..." returns to the previous firmware by hand. One bar follows each of them until the new firmware has proven itself. **Backup:** the screen settings, brightness, rotation and all profiles as one file, and back again; without the Wi-Fi settings, pictures and GIFs. After a crash: a [report](#crash-report) to download. |
 
-A click on the knob (or the middle button on the Live tab) stops a flashing alert; the value
-keeps its alert colour until the alert is over.
+An alert colours the number, its background or the whole screen, or lets the screen flash. One of a
+value that is not on the page shows in a strip at the bottom of the screen, with the value. Each
+alert has its own choices: how long the value must be wrong before it comes on, how long it then
+stays at least, whether it shows on pages without its value (yes), and whether it stays as long as it
+lasts (yes) or disappears after a number of seconds.
+
+A click on the knob (or the middle button on the Live tab) gives the screen its own background back;
+the value (or the strip) keeps its alert colour until the alert is over. When there is no such alert,
+the click starts the highest and lowest values again.
 
 **Refresh speed** applies to the small values:
 - 0 shows a new number every 2 s;
@@ -72,6 +89,7 @@ pio test -e native              # unit tests of lib/dashcore on the host (needs 
 npm test                        # JS tests: DBC parser, decoder, profile, web models (Node 20+, no packages)
 node tools/mock_server.mjs      # the web interface at http://localhost:8466/ without hardware
 node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the bus (also: haltech; --skip=<ids>)
+node tools/mock_server.mjs 8470 --elsewhere # ... as a device on another network sees it (login)
 node tools/make_profile.mjs     # regenerate the built-in profiles in profiles/ from their DBCs
 node tools/make_sim_ecus.mjs    # regenerate the simulator's ECU tables (src/sim/generated/) from the DBCs
 node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/
@@ -102,9 +120,10 @@ A change to one side needs the same change on the other, and the trace written a
 
 **Windows:** the ESP32 libraries contain paths longer than 260 characters. Either enable
 long paths in Windows, or point PlatformIO to a short folder, e.g. set the user environment
-variable `PLATFORMIO_CORE_DIR=C:\pio`. When the upload output is redirected (scripts, CI),
-set `PYTHONIOENCODING=utf-8`: otherwise PlatformIO fails on esptool's output and the upload
-hangs.
+variable `PLATFORMIO_CORE_DIR=C:\pio`. Clone into a folder without a space in its path (not below
+a user folder with one), e.g. `C:\dev\canchecked-screen`: elsewhere gcc cannot link the native
+tests. When the upload output is redirected (scripts, CI), set `PYTHONIOENCODING=utf-8`, or
+PlatformIO fails on esptool's output and the upload hangs.
 
 ## Serial console
 
@@ -124,12 +143,13 @@ hangs.
 | `layouts`, `layout <id>`, `page <n>` | list layouts, set the layout of the current page (its previous setup is kept), switch page |
 | `nav left\|right\|up\|down\|click` | same as the knob: page back/forward, brighter/dimmer |
 | `wifi` | Wi-Fi status, with the dashboard Wi-Fi password |
-| `wifi reset` | dashboard Wi-Fi back to MX5-Dash / mx5dashboard, home network off |
+| `wifi reset` | dashboard Wi-Fi back to MX5-Dash with a new password (on the screen), home network off |
 | `wifi scan` | the networks the dashboard can see (checks the radio and antenna) |
 | `shift on\|off` | pixel shift against AMOLED burn-in |
 | `bright 0-255` | display brightness |
 | `rotate 0\|90\|180\|270` | turn the picture clockwise (reboots); 90 = USB-C at the bottom |
 | `panel auto\|co5300\|sh8601`, `offset <x> <y>\|auto` | display controller and RAM offset (reboots; auto = detect) |
+| `crash [clear]` | the [report](#crash-report) of the last crash / delete it |
 | `config`, `reboot` | show configuration, restart |
 | `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
 | `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
@@ -149,6 +169,18 @@ starts with its built-in profile and the standard screen, writes neither your sc
 nor your profiles (the console's `layout` and `shift` refuse) and skips the automatic update
 check. The status line shows "SAFE" and the web page a banner. Your
 settings are all kept: save a change on the web page, or restart, to leave safe mode.
+
+<a id="crash-report"></a>
+**Crash report.** The first start after a crash makes a short text of it: the firmware, the task, the
+reason and the places in the program. It is on the Update tab, or type `crash`. There are no
+passwords, network names or settings in it; the copy of the memory it comes from is erased. To turn
+the places into files and lines, take `firmware.elf` of the release that crashed (or
+`.pio/build/dash/firmware.elf` of your own build) and, from the PlatformIO package
+`toolchain-xtensa-esp-elf`:
+
+```
+xtensa-esp32s3-elf-addr2line -pfiaC -e firmware.elf 0x4205894a 0x42058909
+```
 
 Device settings are in `/config/device.json`, the screen setup in `/config/display.json`,
 Wi-Fi in `/config/wifi.json` and profiles in `/profiles/` on LittleFS. They all survive
@@ -173,7 +205,7 @@ src/display/    driver of the panel, layout engine, page background
 src/storage/    profiles on LittleFS, seed profiles, file helpers
 src/tasks/      FreeRTOS tasks: CAN (high priority), display, serial log, console, net
 src/config/     device configuration on LittleFS
-src/net/        Wi-Fi: access point with captive DNS, optional home network, mDNS
+src/net/        Wi-Fi: access point with captive DNS, optional home networks, mDNS
 src/web/        HTTP server, WebSocket live data, JSON API, uploads of pictures and animations
 src/ota/        firmware upload with checks, rollback bookkeeping, updates from GitHub
 src/input/      navigation actions (the web page now, a knob later)
@@ -193,3 +225,13 @@ test/           native C++ tests (support/: shared helpers), JS tests (test/js),
 docs/           the original assignment (spec), roadmap, hardware notes, file formats, web API,
                 the simulator's manual
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE): use it, change it, share it and sell it as you like, as long as the notice
+stays with it. The parts that others made keep their own licences.
+
+This is an extra display. It does not replace the car's own instruments and warning lights, and it
+comes without any warranty.
+
+The parts that others made, and their licences: [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).

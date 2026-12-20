@@ -2,6 +2,7 @@
 
 #include <unity.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -264,6 +265,42 @@ void test_explicit_assign() {
     ValueDisplay d = displayFor(a[2], screen, catalog);
     TEST_ASSERT_EQUAL_STRING("Knock", d.label.c_str());
     TEST_ASSERT_EQUAL_STRING("8888", d.sample.c_str());
+}
+
+// Its alerts are off, so a value that is off must not show either, also on a page that names it.
+void test_explicit_assign_leaves_out_a_value_that_is_off() {
+    ValueCatalog catalog = catalogWith(kMe442Channels);
+    ScreenConfig screen = defaultScreenConfig();
+    PageConfig& page = screen.page();
+    page.autoAssign = false;
+    page.assign = {"rpm", "oil_press", "clt"};
+    const Layout* big = LayoutRegistry::find("big1small4");
+    auto keys = [&] { return assignedKeys(assignValues(big->meta(), page, screen, catalog), catalog); };
+    TEST_ASSERT_EQUAL_STRING("oil_press", keys()[1].c_str());
+    ScreenValue* oil = nullptr;
+    for (ScreenValue& v : screen.values) {
+        if (v.key == "oil_press") oil = &v;
+    }
+    TEST_ASSERT_NOT_NULL(oil);
+    oil->enabled = false;
+    TEST_ASSERT_EQUAL_STRING("rpm", keys()[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("", keys()[1].c_str());
+    TEST_ASSERT_EQUAL_STRING("clt", keys()[2].c_str());
+
+    // The others get its room, as with a slot that is left empty.
+    const Viewport vp(466, 466, true);
+    const PagePlan off = planPage(*big, page, screen, catalog, vp);
+    page.assign[1] = "";
+    const PagePlan empty = planPage(*big, page, screen, catalog, vp);
+    TEST_ASSERT_EQUAL(empty.placement.slots.size(), off.placement.slots.size());
+    for (size_t i = 0; i < empty.placement.slots.size(); ++i) {
+        TEST_ASSERT_EQUAL_MEMORY(&empty.placement.slots[i], &off.placement.slots[i], sizeof(Rect));
+    }
+
+    // Not in the list at all is not off: the page names it, and it has no alerts to miss.
+    page.assign[1] = "oil_press";
+    screen.values.erase(screen.values.begin() + (oil - screen.values.data()));
+    TEST_ASSERT_EQUAL_STRING("oil_press", keys()[1].c_str());
 }
 
 void test_display_samples() {
@@ -656,6 +693,21 @@ void test_custom_assign() {
     TEST_ASSERT_EQUAL(-1, a[3].slot);         // clock
 }
 
+void test_custom_assign_leaves_out_a_value_that_is_off() {
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(kCustomScreen, std::strlen(kCustomScreen), cfg, warnings, err));
+    const ValueCatalog catalog = catalogWith({Channel::Rpm, Channel::Clt});
+    cfg.pages[0].custom.items[1].key = "clt";
+    cfg.values[0].enabled = false;
+    const auto a = assignCustom(cfg.pages[0].custom, cfg, catalog);
+    TEST_ASSERT_EQUAL(4, a.size());
+    TEST_ASSERT_EQUAL(-1, a[0].slot);
+    TEST_ASSERT_EQUAL(catalog.findKey("clt"), a[1].slot);
+    TEST_ASSERT_EQUAL(1, a[1].screenValue);
+}
+
 void test_refresh_levels_and_colors() {
     TEST_ASSERT_EQUAL_UINT32(0, refreshIntervalMs(kRefreshMax));
     TEST_ASSERT_EQUAL_UINT32(0, refreshIntervalMs(200));
@@ -764,13 +816,6 @@ void test_rotate_to_panel_matches_sprite_rotation() {
     TEST_ASSERT_EQUAL_INT(0, py);
 }
 
-static dash::ValueReading fresh(float v) {
-    dash::ValueReading r;
-    r.state = dash::ValueState::Fresh;
-    r.value = v;
-    return r;
-}
-
 void test_alert_rules_round_trip_and_tolerance() {
     const char* json = R"({"schema":1,"values":[
         {"key":"clt","alerts":[
@@ -815,6 +860,22 @@ static dash::AlertRule rule(dash::AlertWhen when, float limit, dash::AlertStyle 
     return r;
 }
 
+// An evaluator with the channels it looks at; their slot is their place in the list.
+struct AlertBench {
+    explicit AlertBench(const std::vector<Channel>& channels) : catalog(catalogWith(channels)), table(channels.size()) {}
+    // A new reading, and the rules checked.
+    void at(size_t slot, float value, uint32_t nowMs) {
+        table.set(slot, value, nowMs);
+        ev.update(table, nowMs, kStaleMs);
+    }
+    bool active(size_t index = 0) const { return ev.state(index).active; }
+
+    static constexpr uint32_t kStaleMs = 500;
+    ValueCatalog catalog;
+    ValueTable table;
+    AlertEvaluator ev;
+};
+
 void test_alert_evaluator() {
     std::vector<dash::ScreenValue> values(3);
     values[0].key = "clt";
@@ -825,49 +886,512 @@ void test_alert_evaluator() {
     values[1].enabled = false;  // a value that is off never alerts
     values[1].alerts = {rule(dash::AlertWhen::Below, 12, dash::AlertStyle::Flash, 0x00FF00)};
     values[2].key = "afr";
-    dash::AlertEvaluator ev;
-    ev.configure(values);
-    TEST_ASSERT_TRUE(ev.hasRules(0));
-    TEST_ASSERT_FALSE(ev.hasRules(1));
-    TEST_ASSERT_FALSE(ev.hasRules(2));
+    AlertBench bench({Channel::Clt, Channel::Batt, Channel::Afr});
+    AlertEvaluator& ev = bench.ev;
+    ev.configure(values, bench.catalog);
 
-    ev.update(0, fresh(90), 0);
+    bench.at(0, 90, 0);
     TEST_ASSERT_FALSE(ev.state(0).active);
-    ev.update(0, fresh(106), 100);
+    bench.at(0, 106, 100);
     TEST_ASSERT_TRUE(ev.state(0).active);
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Number);
     TEST_ASSERT_EQUAL_HEX32(0xFFA500, ev.state(0).color);
     uint32_t color = 0;
     TEST_ASSERT_FALSE(ev.flash(color));
 
-    ev.update(0, fresh(111), 200);  // both active: the flash wins
+    bench.at(0, 111, 200);  // both active: the flash wins
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Flash);
     TEST_ASSERT_TRUE(ev.flash(color));
     TEST_ASSERT_EQUAL_HEX32(0xFF0000, color);
 
-    ev.update(0, fresh(107), 300);  // below the flash limit: the flash is held for a second
+    bench.at(0, 107, 300);  // below the flash limit: the flash is held for a second
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Flash);
-    ev.update(0, fresh(100), 200 + dash::kAlertHoldMs);
+    bench.at(0, 100, 200 + dash::kAlertHoldMs);
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Number);  // the number rule held longer
-    ev.update(0, fresh(100), 100 + dash::kAlertHoldMs + 400);
+    bench.at(0, 100, 100 + dash::kAlertHoldMs + 400);
     TEST_ASSERT_FALSE(ev.state(0).active);
 
-    ev.update(0, fresh(115), 5000);
-    dash::ValueReading stale;
-    stale.state = dash::ValueState::Stale;
-    stale.value = 115;
-    ev.update(0, stale, 5050);  // missing data ends the alert at once
+    bench.at(0, 115, 5000);
+    bench.table.clear(0);
+    ev.update(bench.table, 5050, AlertBench::kStaleMs);  // missing data ends the alert at once
     TEST_ASSERT_FALSE(ev.state(0).active);
     TEST_ASSERT_FALSE(ev.flash(color));
 
-    ev.update(0, fresh(5), 6000);
+    bench.at(0, 5, 6000);
     TEST_ASSERT_TRUE(ev.state(0).style == dash::AlertStyle::Background);
     TEST_ASSERT_EQUAL_HEX32(0x0000FF, ev.state(0).color);
 
-    ev.update(1, fresh(11), 6000);
+    bench.at(1, 11, 6000);
     TEST_ASSERT_FALSE(ev.state(1).active);
     TEST_ASSERT_TRUE(dash::flashOn(0));
     TEST_ASSERT_FALSE(dash::flashOn(dash::kFlashHalfPeriodMs));
+}
+
+// "Oil pressure too low, but only with the engine running."
+void test_alert_with_a_condition() {
+    std::vector<ScreenValue> values(1);
+    values[0].key = "oil_press";
+    values[0].alerts = {rule(AlertWhen::Below, 100, AlertStyle::Flash, 0xFF0000)};
+    values[0].alerts[0].onlyIf = {"rpm", AlertWhen::Above, 500};
+    constexpr size_t kOil = 0, kRpm = 1;
+    AlertBench bench({Channel::OilPress, Channel::Rpm});
+    bench.ev.configure(values, bench.catalog);
+
+    bench.at(kOil, 0, 0);  // no RPM yet: not known, so no alert
+    TEST_ASSERT_FALSE(bench.active());
+    bench.at(kRpm, 0, 100);  // ignition on, engine off
+    TEST_ASSERT_FALSE(bench.active());
+    bench.at(kRpm, 500, 200);  // "above" is at or above
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(kRpm, 499, 300);  // held for a second, as without a condition
+    bench.at(kOil, 0, 300);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(kRpm, 0, 200 + kAlertHoldMs);
+    TEST_ASSERT_FALSE(bench.active());
+    bench.at(kOil, 300, 1300);  // enough pressure: the condition alone is no alert
+    bench.at(kRpm, 3000, 1300);
+    TEST_ASSERT_FALSE(bench.active());
+
+    // The RPM does not come any more: it counts as not known, not as its last value.
+    bench.at(kOil, 0, 1400);
+    TEST_ASSERT_TRUE(bench.active());
+    for (uint32_t t = 1500; t <= 1400 + ValueTable::kMaxStaleAfterMs + kAlertHoldMs + 100; t += 100) bench.at(kOil, 0, t);
+    TEST_ASSERT_FALSE(bench.active());
+
+    // Below, and a value the profile does not have.
+    values[0].alerts[0].onlyIf = {"rpm", AlertWhen::Below, 500};
+    bench.ev.configure(values, bench.catalog);
+    bench.at(kOil, 0, 10000);
+    bench.at(kRpm, 400, 10000);
+    TEST_ASSERT_TRUE(bench.active());
+    values[0].alerts[0].onlyIf.key = "tps";
+    bench.ev.configure(values, bench.catalog);
+    bench.at(kOil, 0, 10100);
+    TEST_ASSERT_FALSE(bench.active());
+}
+
+// "Too lean, for at least two seconds."
+void test_alert_that_must_last() {
+    std::vector<ScreenValue> values(1);
+    values[0].key = "afr";
+    values[0].alerts = {rule(AlertWhen::Above, 15, AlertStyle::Flash, 0xFF0000)};
+    values[0].alerts[0].forMs = 2000;
+    values[0].alerts[0].onlyIf = {"tps", AlertWhen::Above, 80};
+    constexpr size_t kAfr = 0, kTps = 1;
+    AlertBench bench({Channel::Afr, Channel::Tps});
+    bench.ev.configure(values, bench.catalog);
+    const auto at = [&](uint32_t t, float afr, float tps) {
+        bench.table.set(kTps, tps, t);
+        bench.at(kAfr, afr, t);
+        return bench.active();
+    };
+    TEST_ASSERT_FALSE(at(1000, 16, 100));
+    TEST_ASSERT_FALSE(at(2900, 16, 100));
+    TEST_ASSERT_FALSE(at(2950, 14, 100));  // fine again in time
+    TEST_ASSERT_FALSE(at(3100, 16, 100));  // counts from the start again
+    TEST_ASSERT_FALSE(at(4500, 16, 20));   // the condition must last as long
+    TEST_ASSERT_FALSE(at(4600, 16, 100));
+    bench.ev.configure(values, bench.catalog);  // another page: keeps counting
+    TEST_ASSERT_FALSE(at(6599, 16, 100));
+    TEST_ASSERT_TRUE(at(6600, 16, 100));
+    TEST_ASSERT_TRUE(at(7000, 14, 100));   // held for a second
+    TEST_ASSERT_TRUE(at(7100, 16, 100));   // still on: no new wait
+    TEST_ASSERT_TRUE(at(8000, 14, 100));
+    TEST_ASSERT_FALSE(at(8100, 14, 100));
+    TEST_ASSERT_FALSE(at(8200, 16, 100));  // over: waits again
+}
+
+// An alert of a value that is not on the page that is up.
+void test_alert_off_the_page() {
+    std::vector<ScreenValue> values(4);
+    values[0].key = "clt";
+    values[0].alerts = {rule(AlertWhen::Above, 105, AlertStyle::Number, 0xFFA500)};
+    values[1].key = "oil_press";
+    values[1].alerts = {rule(AlertWhen::Below, 100, AlertStyle::Flash, 0xFF0000)};
+    values[1].alerts[0].text = "OIL PRESSURE";
+    values[2].key = "batt";
+    values[2].alerts = {rule(AlertWhen::Below, 12, AlertStyle::Number, 0x00FF00),
+                        rule(AlertWhen::Below, 11, AlertStyle::Flash, 0x0000FF)};
+    values[2].alerts[1].otherPages = false;
+    values[2].alerts[1].text = "ONLY HERE";
+    values[3].key = "protection_flags";
+    values[3].alerts = {rule(AlertWhen::Bit, 0, AlertStyle::Background, 0x123456)};
+    values[3].alerts[0].bit = 2;
+    constexpr size_t kClt = 0, kOil = 1, kBatt = 2, kProt = 3;
+    AlertBench bench({Channel::Clt, Channel::OilPress, Channel::Batt, Channel::ProtectionFlags});
+    AlertEvaluator& ev = bench.ev;
+    ev.configure(values, bench.catalog);
+    ev.setPage({kClt, 9});  // 9: no such value
+    TEST_ASSERT_EQUAL(-1, ev.offPage());
+
+    bench.at(kClt, 110, 100);  // on the page: it shows there
+    TEST_ASSERT_TRUE(bench.active(kClt));
+    TEST_ASSERT_EQUAL(-1, ev.offPage());
+
+    // Only its milder alert is for every page; the flash is for the pages with the battery.
+    bench.at(kBatt, 10, 200);
+    TEST_ASSERT_EQUAL(kBatt, ev.offPage());
+    TEST_ASSERT_TRUE(ev.state(kBatt).style == AlertStyle::Number);
+    TEST_ASSERT_NULL(ev.state(kBatt).text);
+    uint32_t color = 0;
+    TEST_ASSERT_FALSE(ev.flash(color));
+    TEST_ASSERT_EQUAL(0, ev.acknowledge());  // a click does not stop what nobody sees
+
+    // The most severe style first, then the order of the list.
+    bench.at(kProt, 4, 300);
+    TEST_ASSERT_EQUAL(kProt, ev.offPage());
+    TEST_ASSERT_EQUAL(2, ev.state(kProt).bit);
+    TEST_ASSERT_EQUAL(-1, ev.state(kBatt).bit);
+    bench.at(kOil, 0, 400);
+    TEST_ASSERT_EQUAL(kOil, ev.offPage());
+    TEST_ASSERT_TRUE(ev.flash(color));
+    TEST_ASSERT_EQUAL(1, ev.acknowledge());  // it stops flashing, and stays
+    TEST_ASSERT_FALSE(ev.flash(color));
+    TEST_ASSERT_EQUAL(kOil, ev.offPage());
+    TEST_ASSERT_EQUAL_STRING("OIL PRESSURE", ev.state(kOil).text);
+
+    // The page with the battery and the oil pressure: nothing is missing but the bits.
+    ev.setPage({kOil, kBatt});
+    TEST_ASSERT_EQUAL(kProt, ev.offPage());
+    TEST_ASSERT_TRUE(ev.flash(color));
+    TEST_ASSERT_EQUAL_HEX32(0x0000FF, color);
+    TEST_ASSERT_EQUAL_STRING("ONLY HERE", ev.state(kBatt).text);
+}
+
+// "Show it for ten seconds at most."
+void test_alert_that_shows_for_a_time() {
+    std::vector<ScreenValue> values(1);
+    values[0].key = "clt";
+    values[0].alerts = {rule(AlertWhen::Above, 100, AlertStyle::Number, 0xFFA500),
+                        rule(AlertWhen::Above, 105, AlertStyle::Flash, 0xFF0000)};
+    values[0].alerts[1].showMs = 10000;
+    AlertBench bench({Channel::Clt});
+    bench.ev.configure(values, bench.catalog);
+    const auto flashes = [&](uint32_t t, float clt) {
+        bench.at(0, clt, t);
+        return bench.ev.state(0).style == AlertStyle::Flash && bench.active();
+    };
+    TEST_ASSERT_TRUE(flashes(1000, 110));
+    TEST_ASSERT_TRUE(flashes(10999, 110));
+    TEST_ASSERT_FALSE(flashes(11000, 110));  // its time is up, while it is still true
+    TEST_ASSERT_TRUE(bench.active());        // the other one has no limit
+    bench.ev.configure(values, bench.catalog);
+    TEST_ASSERT_FALSE(flashes(12000, 110));  // not again on another page
+    TEST_ASSERT_FALSE(flashes(12100, 104));  // around the limit: still the same alert
+    TEST_ASSERT_FALSE(flashes(12200, 110));
+    TEST_ASSERT_FALSE(flashes(12300, 104));
+    TEST_ASSERT_FALSE(flashes(13300, 104));  // over
+    TEST_ASSERT_TRUE(flashes(13400, 110));   // a new one shows again
+    TEST_ASSERT_TRUE(flashes(23399, 110));
+    TEST_ASSERT_FALSE(flashes(23400, 110));
+
+    // Only for the pages with this value: the time starts when such a page is up.
+    values[0].alerts = {values[0].alerts[1]};
+    values[0].alerts[0].otherPages = false;
+    bench.ev.configure(values, bench.catalog);
+    TEST_ASSERT_FALSE(flashes(30000, 110));
+    TEST_ASSERT_FALSE(flashes(60000, 110));
+    bench.ev.setPage({0});
+    TEST_ASSERT_TRUE(flashes(60100, 110));
+    TEST_ASSERT_TRUE(flashes(70099, 110));
+    TEST_ASSERT_FALSE(flashes(70100, 110));
+}
+
+// "Once it is on, keep it on for a minute", also when the value is back sooner.
+void test_alert_that_stays_for_a_time() {
+    std::vector<ScreenValue> values(1);
+    values[0].key = "rpm";
+    values[0].alerts = {rule(AlertWhen::Above, 900, AlertStyle::Number, 0x000000)};
+    values[0].alerts[0].keepMs = 60000;
+    AlertBench bench({Channel::Rpm});
+    bench.ev.configure(values, bench.catalog);
+    bench.at(0, 899, 0);
+    TEST_ASSERT_FALSE(bench.active());
+    bench.at(0, 950, 1000);  // at once
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 800, 5000);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 950, 30000);  // again: the minute does not start again
+    bench.at(0, 800, 60999);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 800, 61000);
+    TEST_ASSERT_FALSE(bench.active());
+
+    bench.at(0, 950, 70000);  // longer than a minute: as long as it lasts, and the usual second
+    bench.at(0, 950, 140000);
+    bench.at(0, 800, 140000 + kAlertHoldMs - 1);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 800, 140000 + kAlertHoldMs);
+    TEST_ASSERT_FALSE(bench.active());
+
+    bench.at(0, 950, 150000);  // without data it ends, as any alert
+    bench.table.clear(0);
+    bench.ev.update(bench.table, 150100, AlertBench::kStaleMs);
+    TEST_ASSERT_FALSE(bench.active());
+
+    values[0].alerts[0].showMs = 10000;  // both: "at most" wins
+    bench.ev.configure(values, bench.catalog);
+    bench.ev.setPage({0});
+    bench.at(0, 950, 200000);
+    TEST_ASSERT_TRUE(bench.active());
+    bench.at(0, 800, 210000);
+    TEST_ASSERT_FALSE(bench.active());
+}
+
+// The whole screen in a colour, as long as the alert is on.
+void test_alert_over_the_whole_screen() {
+    std::vector<ScreenValue> values(2);
+    values[0].key = "clt";
+    values[0].alerts = {rule(AlertWhen::Above, 100, AlertStyle::Background, 0x00FF00),
+                        rule(AlertWhen::Above, 105, AlertStyle::Screen, 0xFFA500)};
+    values[1].key = "batt";
+    values[1].alerts = {rule(AlertWhen::Below, 12, AlertStyle::Flash, 0xFF0000)};
+    AlertBench bench({Channel::Clt, Channel::Batt});
+    bench.ev.configure(values, bench.catalog);
+    bench.ev.setPage({1});
+    uint32_t color = 0;
+    bench.at(0, 101, 0);
+    TEST_ASSERT_FALSE(bench.ev.wholeScreen(color));
+    bench.at(0, 110, 100);
+    TEST_ASSERT_TRUE(bench.ev.state(0).style == AlertStyle::Screen);  // stronger than the background
+    TEST_ASSERT_TRUE(bench.ev.wholeScreen(color));
+    TEST_ASSERT_EQUAL_HEX32(0xFFA500, color);
+    TEST_ASSERT_FALSE(bench.ev.flash(color));
+    TEST_ASSERT_EQUAL(0, bench.ev.offPage());  // and the strip says which value it is
+    bench.at(1, 11, 100);  // one that flashes goes over it
+    TEST_ASSERT_TRUE(bench.ev.flash(color));
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000, color);
+    TEST_ASSERT_TRUE(bench.ev.wholeScreen(color));
+    TEST_ASSERT_EQUAL_HEX32(0xFFA500, color);
+    TEST_ASSERT_EQUAL(2, bench.ev.acknowledge());  // a click: the screen is the page's again
+    TEST_ASSERT_FALSE(bench.ev.wholeScreen(color));
+    TEST_ASSERT_FALSE(bench.ev.flash(color));
+    TEST_ASSERT_TRUE(bench.ev.state(0).style == AlertStyle::Background);
+}
+
+// "The screen flashes red and the number turns purple": two alerts of one value.
+void test_alerts_of_one_value_together() {
+    constexpr uint32_t kRed = 0xFF0000, kPurple = 0xD400FF, kWhite = 0xFFFFFF;
+    const AlertRule flash = rule(AlertWhen::Above, 900, AlertStyle::Flash, kRed);
+    const AlertRule number = rule(AlertWhen::Above, 900, AlertStyle::Number, kPurple);
+    for (const auto& rules : {std::vector<AlertRule>{flash, number}, std::vector<AlertRule>{number, flash}}) {
+        std::vector<ScreenValue> values(1);
+        values[0].key = "rpm";
+        values[0].alerts = rules;
+        AlertBench bench({Channel::Rpm});
+        bench.ev.configure(values, bench.catalog);
+        bench.at(0, 899, 0);
+        uint32_t color = 0;
+        TEST_ASSERT_FALSE(bench.ev.flash(color));
+        TEST_ASSERT_EQUAL_HEX32(kWhite, valueColors(bench.ev.state(0), kWhite, Behind{}).number);
+        bench.at(0, 950, 100);
+        TEST_ASSERT_TRUE(bench.ev.flash(color));
+        TEST_ASSERT_EQUAL_HEX32(kRed, color);
+        for (const Behind& b : {Behind{}, coveredBy(kRed)}) {  // between the flashes, and in them
+            TEST_ASSERT_EQUAL_HEX32(kPurple, valueColors(bench.ev.state(0), kWhite, b).number);
+        }
+        TEST_ASSERT_EQUAL_HEX32(kRed, bench.ev.state(0).color);  // the strip has one colour: the strongest
+
+        // A click: no flashing, and the number in its colour still shows the alert.
+        TEST_ASSERT_EQUAL(1, bench.ev.acknowledge());
+        TEST_ASSERT_FALSE(bench.ev.flash(color));
+        const ValueColors c = valueColors(bench.ev.state(0), kWhite, Behind{});
+        TEST_ASSERT_EQUAL_HEX32(kPurple, c.number);
+        TEST_ASSERT_FALSE(c.filled);
+    }
+
+    // All four kinds, each with its own limit; of two of the same kind the last one counts.
+    std::vector<ScreenValue> values(1);
+    values[0].key = "clt";
+    values[0].alerts = {rule(AlertWhen::Above, 100, AlertStyle::Number, 0x000001),
+                        rule(AlertWhen::Above, 105, AlertStyle::Background, 0x000002),
+                        rule(AlertWhen::Above, 110, AlertStyle::Screen, 0x000003),
+                        rule(AlertWhen::Above, 115, AlertStyle::Number, 0x000004)};
+    AlertBench bench({Channel::Clt});
+    bench.ev.configure(values, bench.catalog);
+    const auto shows = [&](AlertStyle s) { return bench.ev.state(0)[s]; };
+    bench.at(0, 111, 0);
+    TEST_ASSERT_EQUAL_HEX32(0x000001, shows(AlertStyle::Number));
+    TEST_ASSERT_EQUAL_HEX32(0x000002, shows(AlertStyle::Background));
+    TEST_ASSERT_EQUAL_HEX32(0x000003, shows(AlertStyle::Screen));
+    TEST_ASSERT_EQUAL_HEX32(kNoColor, shows(AlertStyle::Flash));
+    bench.at(0, 116, 100);
+    TEST_ASSERT_EQUAL_HEX32(0x000004, shows(AlertStyle::Number));
+}
+
+// An alert's colour is taken as it was chosen, whatever the page's background is.
+void test_alert_colors() {
+    constexpr uint32_t kBlack = 0x000000, kWhite = 0xFFFFFF, kRed = 0xFF0000;
+    const auto alert = [](AlertStyle style, uint32_t color) {
+        AlertState a;
+        a.active = true;
+        a.colors[size_t(style)] = color;
+        return a;
+    };
+    const uint32_t colors[] = {kBlack, 0x202020, 0x808080, kWhite, kRed, 0x00FF00, 0x0000FF, 0xFFFF00, 0x400000};
+    for (uint32_t page : colors) {
+        Behind behind;
+        behind.color = page;
+        for (uint32_t rgb : colors) {
+            for (bool onFace : {false, true}) {
+                const ValueColors c = valueColors(alert(AlertStyle::Number, rgb), kRed, behind, onFace);
+                TEST_ASSERT_EQUAL_HEX32(rgb, c.number);
+                TEST_ASSERT_FALSE(c.filled);
+                TEST_ASSERT_EQUAL_HEX32(kNoColor, c.alertBehind);
+            }
+            // One or the other: an alert that takes the screen leaves the number as it is, between
+            // the flashes and in them.
+            for (AlertStyle style : {AlertStyle::Screen, AlertStyle::Flash}) {
+                for (const Behind& b : {behind, coveredBy(rgb)}) {
+                    const ValueColors c = valueColors(alert(style, rgb), kRed, b);
+                    TEST_ASSERT_EQUAL_HEX32(valueColors(AlertState{}, kRed, b).number, c.number);
+                    if (standsOut(kRed, b.color)) TEST_ASSERT_EQUAL_HEX32(kRed, c.number);
+                    TEST_ASSERT_FALSE(c.filled);
+                }
+            }
+            ValueColors c = valueColors(alert(AlertStyle::Background, rgb), kRed, behind);
+            TEST_ASSERT_TRUE(c.filled);
+            TEST_ASSERT_EQUAL_HEX32(rgb, c.fill);
+            TEST_ASSERT_EQUAL_HEX32(rgb, c.alertBehind);
+            TEST_ASSERT_TRUE(standsOut(c.number, rgb));  // also a red number on red
+
+            // The whole screen: the numbers without an alert of their own can still be read.
+            const Behind covered = coveredBy(rgb);
+            TEST_ASSERT_EQUAL_HEX32(rgb, covered.color);
+            c = valueColors(AlertState{}, kRed, covered);
+            TEST_ASSERT_FALSE(c.filled);
+            TEST_ASSERT_TRUE(standsOut(c.number, rgb));
+            TEST_ASSERT_EQUAL_HEX32(rgb, c.alertBehind);
+            TEST_ASSERT_EQUAL_HEX32(kBlack, valueColors(alert(AlertStyle::Number, kBlack), kRed, covered).number);
+
+            for (const Behind& b : {behind, covered}) {
+                c = stripColors(rgb, b);
+                TEST_ASSERT_TRUE(standsOut(c.fill, b.color));  // a bar from edge to edge
+                TEST_ASSERT_TRUE(standsOut(c.number, c.fill));
+            }
+        }
+    }
+    // Two of one value: a block behind the number, and the number in a colour of its own.
+    AlertState both = alert(AlertStyle::Background, kRed);
+    both.colors[size_t(AlertStyle::Number)] = 0xD400FF;
+    const Behind black;
+    TEST_ASSERT_EQUAL_HEX32(kRed, valueColors(both, kWhite, black).fill);
+    TEST_ASSERT_EQUAL_HEX32(0xD400FF, valueColors(both, kWhite, black).number);
+    TEST_ASSERT_EQUAL_HEX32(0x101010, valueColors(AlertState{}, 0x101010, black).number);  // without an alert
+    // The digits of a dial lie on its own face, whatever is around it.
+    TEST_ASSERT_EQUAL_HEX32(kWhite, valueColors(AlertState{}, kWhite, coveredBy(kWhite), true).number);
+
+    for (uint32_t v = 0; v <= 0xFFFF; ++v) TEST_ASSERT_EQUAL(v, toRgb565(toRgb888(uint16_t(v))));
+
+    // The see-through colour is never one that is drawn in: a black number on a dark GIF.
+    TEST_ASSERT_EQUAL_HEX16(0x0001, unusedNear(0x0000, {kBlack, kWhite}));
+    const uint16_t dark = unusedNear(0x0001, {kBlack, kWhite});
+    TEST_ASSERT_TRUE(dark != 0x0000 && dark != 0x0001);
+    TEST_ASSERT_FALSE(standsOut(toRgb888(dark), kBlack));
+}
+
+void test_alert_strip() {
+    for (const Viewport& vp : {Viewport(466, 466, true), Viewport(240, 240, true), Viewport(480, 320, false)}) {
+        const Rect r = alertStripRect(vp);
+        TEST_ASSERT_EQUAL(0, (r.x | r.y | r.w | r.h) & 1);
+        TEST_ASSERT_TRUE(r.y > vp.cy());  // the largest value stays free
+        TEST_ASSERT_TRUE(vp.bandPx(r.y, r.h, 10).w > vp.width() * 6 / 10);  // room for the text
+        // The status line stays free, also when the pixel shift moves it up.
+        const Layout* layout = LayoutRegistry::find("grid6");
+        TEST_ASSERT_NOT_NULL(layout);
+        const Rect status = layout->arrange(vp, {}, std::vector<bool>(6, true)).status;
+        TEST_ASSERT_FALSE(intersects(r, offsetRect(status, 0, -2)));
+    }
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFF, textColorOn(0xFF0000));
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFF, textColorOn(0x0000FF));
+    TEST_ASSERT_EQUAL_HEX32(0x000000, textColorOn(0xFFA500));
+    TEST_ASSERT_EQUAL_HEX32(0x000000, textColorOn(0xFFFF00));
+
+    ValueReading r;
+    TEST_ASSERT_EQUAL_STRING("--", valueText(r, 1).c_str());
+    r.state = ValueState::Fresh;
+    r.value = 0.84f;
+    TEST_ASSERT_EQUAL_STRING("0.8", valueText(r, 1).c_str());
+    r.value = -0.04f;
+    TEST_ASSERT_EQUAL_STRING("0.0", valueText(r, 1).c_str());
+    r.value = -12.6f;
+    TEST_ASSERT_EQUAL_STRING("-13", valueText(r, 0).c_str());
+    r.value = 1e9f;
+    TEST_ASSERT_EQUAL_STRING("1000000000.0000", valueText(r, 4).c_str());
+    TEST_ASSERT_EQUAL_STRING("1e+09", valueText(r, 6).c_str());  // never the first part of a number
+    r.state = ValueState::Stale;
+    TEST_ASSERT_EQUAL_STRING("--", valueText(r, 0).c_str());
+}
+
+void test_alert_choices_in_the_file() {
+    const char* json = R"({"values":[{"key":"clt","alerts":[
+        {"limit":100,"style":"number"},
+        {"limit":101,"style":"screen","showMs":10000,"otherPages":false},
+        {"limit":102,"style":"number","showMs":9999999,"keepMs":9999999,"otherPages":true},
+        {"limit":103,"style":"number","showMs":"x","keepMs":60000,"otherPages":"no"}]}]})";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(json, std::strlen(json), cfg, warnings, err));
+    const auto& a = cfg.values[0].alerts;
+    TEST_ASSERT_EQUAL(4, a.size());
+    const uint32_t showMs[] = {0, 10000, kMaxAlertShowMs, 0};
+    const uint32_t keepMs[] = {0, 0, kMaxAlertShowMs, 60000};
+    for (size_t i = 0; i < 4; ++i) {
+        TEST_ASSERT_EQUAL(showMs[i], a[i].showMs);
+        TEST_ASSERT_EQUAL(keepMs[i], a[i].keepMs);
+        TEST_ASSERT_TRUE(a[i].style == (i == 1 ? AlertStyle::Screen : AlertStyle::Number));
+        TEST_ASSERT_EQUAL(i != 1, a[i].otherPages);
+    }
+    const std::string text = serializeScreenConfig(cfg);
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"otherPages\": false"));
+    TEST_ASSERT_EQUAL(1, countOf(text, "\"otherPages\""));
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"showMs\""));
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"keepMs\""));
+    ScreenConfig back;
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_TRUE(back.values[0].alerts == a);
+}
+
+void test_alert_condition_in_the_file() {
+    const char* json = R"({"values":[{"key":"oil_press","alerts":[
+        {"when":"below","limit":100,"style":"flash","if":{"key":"768:RPM","when":"above","limit":1500.5},"forMs":1500},
+        {"when":"below","limit":90,"style":"flash","if":{"key":"clt","limit":60},"forMs":999999},
+        {"when":"below","limit":80,"style":"flash","if":{"key":"rpm"},"forMs":-5},
+        {"when":"below","limit":70,"style":"flash","if":{"key":"rpm","when":"bit","limit":1},"forMs":"x"}]}]})";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(json, std::strlen(json), cfg, warnings, err));
+    const auto& a = cfg.values[0].alerts;
+    TEST_ASSERT_EQUAL(4, a.size());
+    TEST_ASSERT_EQUAL_STRING("768:RPM", a[0].onlyIf.key.c_str());
+    TEST_ASSERT_TRUE(a[0].onlyIf.when == AlertWhen::Above);
+    TEST_ASSERT_EQUAL_FLOAT(1500.5f, a[0].onlyIf.limit);
+    TEST_ASSERT_EQUAL(1500, a[0].forMs);
+    TEST_ASSERT_TRUE(a[1].onlyIf.when == AlertWhen::Above);
+    TEST_ASSERT_EQUAL(kMaxAlertForMs, a[1].forMs);
+    // A condition that cannot be read: the alert works without it, and the file says so.
+    for (size_t i : {2, 3}) {
+        TEST_ASSERT_TRUE(a[i].onlyIf.key.empty());
+        TEST_ASSERT_EQUAL(0, a[i].forMs);
+    }
+    TEST_ASSERT_EQUAL(2, warnings.size());
+    TEST_ASSERT_EQUAL_STRING("display.json: the condition of an alert of oil_press is not complete; the alert works without it",
+                             warnings[0].c_str());
+
+    // What a condition looks at is decoded, also when no page shows it.
+    const std::vector<ValueSource> sources = cfg.sources();
+    TEST_ASSERT_TRUE(std::any_of(sources.begin(), sources.end(), [](const ValueSource& s) { return s.key() == "768:RPM"; }));
+
+    const std::string text = serializeScreenConfig(cfg);
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"if\""));
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"forMs\""));
+    ScreenConfig back;
+    warnings.clear();
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_EQUAL(0, warnings.size());
+    TEST_ASSERT_TRUE(back.values[0].alerts == a);
 }
 
 void test_alert_bits_text_and_acknowledge() {
@@ -896,11 +1420,12 @@ void test_alert_bits_text_and_acknowledge() {
     TEST_ASSERT_TRUE(dash::parseScreenConfig(text.data(), text.size(), back, warnings, err));
     TEST_ASSERT_TRUE(back.values[0].alerts[0] == a[0]);
 
-    dash::AlertEvaluator ev;
-    ev.configure(cfg.values);
-    ev.update(0, fresh(4), 0);  // bit 2 only: no rule
+    AlertBench bench({Channel::ProtectionFlags});
+    AlertEvaluator& ev = bench.ev;
+    ev.configure(cfg.values, bench.catalog);
+    bench.at(0, 4, 0);  // bit 2 only: no rule
     TEST_ASSERT_FALSE(ev.state(0).active);
-    ev.update(0, fresh(3), 100);  // bits 0 and 1
+    bench.at(0, 3, 100);  // bits 0 and 1
     dash::AlertState s = ev.state(0);
     TEST_ASSERT_TRUE(s.style == dash::AlertStyle::Flash);
     TEST_ASSERT_EQUAL_STRING("OIL PRESSURE", s.text);
@@ -913,24 +1438,24 @@ void test_alert_bits_text_and_acknowledge() {
     TEST_ASSERT_TRUE(s.acknowledged);
     TEST_ASSERT_TRUE(s.style == dash::AlertStyle::Background);
     TEST_ASSERT_FALSE(ev.flash(color));
-    ev.configure(cfg.values);  // same rules (page switch, pixel shift): stays acknowledged
-    ev.update(0, fresh(3), 200);
+    ev.configure(cfg.values, bench.catalog);  // same rules (page switch, pixel shift): stays acknowledged
+    bench.at(0, 3, 200);
     TEST_ASSERT_FALSE(ev.flash(color));
 
-    ev.update(0, fresh(1), 300);                       // bit 1 gone, held
-    ev.update(0, fresh(1), 300 + dash::kAlertHoldMs);  // ended: the acknowledgement too
+    bench.at(0, 1, 300);                       // bit 1 gone, held
+    bench.at(0, 1, 300 + dash::kAlertHoldMs);  // ended: the acknowledgement too
     TEST_ASSERT_EQUAL_STRING(a[1].text.c_str(), ev.state(0).text);
-    ev.update(0, fresh(2), 3000);  // again: flashes again
+    bench.at(0, 2, 3000);  // again: flashes again
     TEST_ASSERT_TRUE(ev.flash(color));
-    ev.update(0, fresh(-2), 3100);  // negative values have no bits
-    ev.update(0, fresh(-2), 3100 + dash::kAlertHoldMs);
+    bench.at(0, -2, 3100);  // negative values have no bits
+    bench.at(0, -2, 3100 + dash::kAlertHoldMs);
     TEST_ASSERT_FALSE(ev.state(0).active);
 
     cfg.values[0].alerts[0].color = 0x00FF00;  // a changed rule starts fresh
-    ev.update(0, fresh(2), 5000);
+    bench.at(0, 2, 5000);
     ev.acknowledge();
-    ev.configure(cfg.values);
-    ev.update(0, fresh(2), 5100);
+    ev.configure(cfg.values, bench.catalog);
+    bench.at(0, 2, 5100);
     TEST_ASSERT_TRUE(ev.flash(color));
     TEST_ASSERT_EQUAL_HEX32(0x00FF00, color);
 }
@@ -1232,9 +1757,10 @@ void test_alert_text_of_a_milder_rule() {
     values[0].alerts = {rule(AlertWhen::Below, 0, AlertStyle::Number, 0x0000FF), warm,
                         rule(AlertWhen::Above, 110, AlertStyle::Flash, 0xFF0000)};
     values[0].alerts[0].text = "COLD";
-    AlertEvaluator ev;
-    ev.configure(values);
-    ev.update(0, fresh(120), 1000);
+    AlertBench bench({Channel::Clt});
+    const AlertEvaluator& ev = bench.ev;
+    bench.ev.configure(values, bench.catalog);
+    bench.at(0, 120, 1000);
     const AlertState s = ev.state(0);
     TEST_ASSERT_TRUE(s.style == AlertStyle::Flash);
     TEST_ASSERT_EQUAL_HEX32(0xFF0000, s.color);
@@ -1281,6 +1807,7 @@ int main(int, char**) {
     RUN_TEST(test_auto_assign_prefers_channels);
     RUN_TEST(test_auto_assign_without_preferred_and_disabled);
     RUN_TEST(test_explicit_assign);
+    RUN_TEST(test_explicit_assign_leaves_out_a_value_that_is_off);
     RUN_TEST(test_display_samples);
     RUN_TEST(test_screen_config_round_trip);
     RUN_TEST(test_screen_config_tolerates_bad_input);
@@ -1294,10 +1821,22 @@ int main(int, char**) {
     RUN_TEST(test_custom_page_tolerant);
     RUN_TEST(test_custom_arrange);
     RUN_TEST(test_custom_assign);
+    RUN_TEST(test_custom_assign_leaves_out_a_value_that_is_off);
     RUN_TEST(test_refresh_levels_and_colors);
     RUN_TEST(test_nav_actions_and_pages);
     RUN_TEST(test_alert_rules_round_trip_and_tolerance);
     RUN_TEST(test_alert_evaluator);
+    RUN_TEST(test_alert_with_a_condition);
+    RUN_TEST(test_alert_that_must_last);
+    RUN_TEST(test_alert_off_the_page);
+    RUN_TEST(test_alert_that_shows_for_a_time);
+    RUN_TEST(test_alert_that_stays_for_a_time);
+    RUN_TEST(test_alert_over_the_whole_screen);
+    RUN_TEST(test_alerts_of_one_value_together);
+    RUN_TEST(test_alert_colors);
+    RUN_TEST(test_alert_strip);
+    RUN_TEST(test_alert_choices_in_the_file);
+    RUN_TEST(test_alert_condition_in_the_file);
     RUN_TEST(test_alert_bits_text_and_acknowledge);
     RUN_TEST(test_designs_and_backgrounds_round_trip);
     RUN_TEST(test_old_files_unchanged);

@@ -14,7 +14,9 @@
 //  - any knob action (or a button on the Live tab) ends it at once;
 //  - after a crash, a watchdog or a brownout (the starter motor pulls the voltage down) it is
 //    left out, so the dashboard comes back straight away. It plays after power-on and after
-//    a deliberate restart (an update, a rotation change, the reboot command).
+//    a deliberate restart (an update, a rotation change, the reboot command);
+//  - at the start that offers a new Wi-Fi password (app::offersNewPassword) it is left out
+//    too: the countdown to it comes at once (asked for on 2026-12-20).
 //
 // The animals are built in. "custom" is your own picture or GIF: the Display tab converts it
 // and uploads it (PUT /api/startup/custom), and it is kept in kCustomPath.

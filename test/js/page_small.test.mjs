@@ -41,6 +41,20 @@ const canRow = (name) => {
   return dt.parentNode.children[dt.parentNode.children.indexOf(dt) + 1].textContent;
 };
 
+test('Live: the values in the chosen units', async () => {
+  const { config } = await (await fetch('/api/screen')).json();
+  const screen = { gen: 1, config: { ...config, units: { temperature: 'degF' } }, warnings: [] };
+  dash.answers['GET /api/screen'] = { json: screen };
+  await open(livePage, { catalog: { get: async () => CATALOG } });
+  live.say({ v: [2000, 85.26, null] });
+  assert.equal(tile(0).querySelector('.num').textContent, '2000');
+  assert.equal(tile(1).querySelector('.num').textContent, '185');
+  assert.equal(tile(1).querySelector('.unit').textContent, '°F');
+  assert.equal(tile(1).querySelector('.odd').textContent, 'Outside -40 to 302 °F: check the profile');
+  live.say({ v: [null, null, null] });
+  assert.equal(tile(1).querySelector('.num').textContent, '--');
+});
+
 test('Live: the values, and which one is missing or out of range', async () => {
   await open(livePage, { catalog: { get: async () => CATALOG } });
   assert.equal(byText(view, 'p', 'Test ECU').textContent, 'Test ECU');
@@ -101,11 +115,8 @@ test('Live: changes the page on the screen', async () => {
   assert.equal(control(view, 'Next page').disabled, true);
 });
 
-test('Live: the remote control goes over the live connection, or as a request', async () => {
+test('Live: the remote control', async () => {
   await open(livePage, { catalog: { get: async () => CATALOG } });
-  control(view, 'Left: previous page').click();
-  assert.deepEqual(live.sent, [{ t: 'nav', a: 'left' }]);
-  live.connected = false;
   control(view, 'Up: brighter').click();
   await until(() => dash.asked('POST /api/nav').length);
   assert.deepEqual(dash.asked('POST /api/nav')[0].body, { action: 'up' });
@@ -145,6 +156,22 @@ test('Live: without /api/info there is still a switch; without a catalog a reaso
   await until(() => hasText(view, 'label', /^Demo values/), 'the switch');
   assert.equal(control(view, 'Demo values').checked, false);
   assert.ok(hasText(view, 'p', 'No profile.'));
+});
+
+test('Live: the values come after all when the first request failed', async () => {
+  let tries = 0;
+  const get = async () => {
+    if (++tries < 3) throw new Error('Not reachable.');
+    return CATALOG;
+  };
+  await open(livePage, { catalog: { get } });
+  live.say({ v: [3000] });
+  assert.ok(hasText(view, 'p', 'Not reachable.'));
+  await until(() => view.querySelectorAll('.value').length === 3, 'the values');
+  assert.equal(tile(0).querySelector('.num').textContent, '3000');
+  bench.leave();
+  await wait(400);
+  assert.equal(tries, 3, 'not asked again');
 });
 
 test('Live: another profile brings other values; a profile may have none', async () => {
@@ -214,8 +241,10 @@ test('CAN: changed bytes light up, old frames are dimmed, and a frame can be too
   await until(() => rows().length === 1);
   assert.equal(view.querySelectorAll('.changed').length, 0, 'the first look shows no change');
   assert.equal(byText(view, 'span', '10.0/s').className, 'frate small muted');
+  const [before] = rows();
   frames = [frame('0001', { hz: 49.6 })];
   await until(() => view.querySelector('.changed'));
+  assert.equal(rows()[0], before, 'the same row: a click between two updates lands');
   assert.equal(view.querySelector('.changed').textContent, '01');
   assert.ok(hasText(view, 'span', '50/s'));
 
@@ -273,30 +302,33 @@ test('CAN: without a catalog the IDs still show', async () => {
 const wifi = (settings = {}, status = {}) => ({
   json: {
     settings: {
-      ap: { ssid: 'MX5-Dash', mode: 'always', minutes: 10, defaultPassword: false }, sta: { enabled: false, ssid: '', hasPassword: false },
+      ap: { ssid: 'MX5-Dash', mode: 'always', minutes: 10 }, sta: { enabled: false, networks: [] },
       hostname: 'mx5dash', ...settings,
     },
     status: {
-      ap: { on: true, ssid: 'MX5-Dash', ip: '192.168.4.1', clients: 1, offInS: 0, defaultPassword: false },
-      sta: { enabled: false, state: 'off', ssid: '', ip: '', rssi: 0, problem: '', retryInS: 0 }, hostname: 'mx5dash', ...status,
+      ap: { on: true, ssid: 'MX5-Dash', ip: '192.168.4.1', clients: 1, offInS: 0 },
+      sta: { enabled: false, state: 'off', ssid: '', ip: '', rssi: 0, problem: '', retryInS: 0, waitsForPhones: false }, hostname: 'mx5dash', ...status,
     },
   },
 });
+const listOf = (...names) => ({ sta: { enabled: names.length > 0, networks: names.map((ssid) => ({ ssid, hasPassword: ssid !== 'Cafe' })) } });
+const onNetwork = (ssid) => ({ sta: { enabled: true, ssid, state: 'connected', ip: '10.0.0.7', rssi: -60, problem: '', retryInS: 0 } });
 const card = (title) => view.children.find((c) => c.querySelector('h2, summary').textContent === title);
 
 test('Network: the state of both networks', async () => {
   await open(networkPage);
-  assert.equal(canRow('Dashboard Wi-Fi'), 'MX5-Dash (1 connected)');
+  assert.equal(canRow('You are on'), "The dashboard's own Wi-Fi");
+  assert.equal(canRow('Dashboard Wi-Fi'), 'MX5-Dash (1 device on it)');
   assert.equal(canRow('Address'), 'http://192.168.4.1/  or  http://mx5dash.local/');
   assert.equal(canRow('Home network'), 'Not used');
-  assert.ok(view.textContent.includes('still has its default password'));
 
   const sta = (extra) => ({ enabled: true, ssid: 'Home', ip: '10.0.0.7', rssi: -60, problem: '', retryInS: 0, state: 'connected', ...extra });
   dash.answers['GET /api/wifi'] = wifi({}, { sta: sta(), ap: { on: true, ssid: 'A', ip: '192.168.4.1', clients: 0, offInS: 61 } });
   await until(() => hasText(view, 'dt', 'Turns off in'), 'the next look');
   assert.equal(canRow('Turns off in'), '2 min (if nobody is connected)');
+  assert.equal(canRow('Dashboard Wi-Fi'), 'A (no device on it)');
   assert.equal(canRow('Home network'), 'Connected: Home');
-  assert.equal(canRow('Address there'), 'http://10.0.0.7/');
+  assert.equal(canRow('Address there'), 'http://10.0.0.7/  or  http://mx5dash.local/');
   assert.equal(canRow('Signal'), 'Good (-60 dBm)');
   for (const [rssi, word] of [[-55, 'Excellent'], [-67, 'Good'], [-75, 'Fair'], [-76, 'Weak']]) {
     dash.answers['GET /api/wifi'] = wifi({}, { sta: sta({ rssi }) });
@@ -306,6 +338,10 @@ test('Network: the state of both networks', async () => {
   await until(() => view.textContent.includes('Not found. Next try in 24 s.'));
   assert.equal(canRow('Home network'), 'Not connected, trying again soon: Home');
   assert.equal(canRow('Dashboard Wi-Fi'), 'Off');
+  dash.answers['GET /api/wifi'] = wifi({}, { sta: sta({ state: 'waiting', problem: 'Not found.', retryInS: 0, waitsForPhones: true }) });
+  await until(() => view.textContent.includes("Not found. It tries again when no phone is on the dashboard's own Wi-Fi."));
+  dash.answers['GET /api/wifi'] = wifi({}, { sta: sta({ state: 'searching', ssid: '' }) });
+  await until(() => canRow('Home network') === 'Looking for your networks…');
   dash.answers['GET /api/wifi'] = { status: 500, json: { error: 'Busy.' } };
   await until(() => hasText(view, 'p', 'Busy.'));
 });
@@ -313,8 +349,10 @@ test('Network: the state of both networks', async () => {
 test('Network: search, pick a network and save it', async () => {
   await open(networkPage);
   const home = card('Home network or hotspot');
-  control(home, 'Use a home network or hotspot').click();
-  press(home, 'Save');
+  assert.equal(card('This page on your networks').hidden, true, 'only with a network');
+  assert.ok(!home.querySelector('input'), 'no field before you ask for one');
+  press(home, 'Add a network');
+  press(home, 'Save and connect');
   assert.deepEqual(bench.toasts.at(-1), ['Enter the name of the network.', 'bad']);
 
   let looks = 0;
@@ -327,36 +365,226 @@ test('Network: search, pick a network and save it', async () => {
   home.querySelectorAll('button').find((b) => b.textContent.startsWith('Home')).click();
   assert.equal(control(home, 'Network name').value, 'Home');
   enter(control(home, 'Password'), 'hunter22');
-  press(home, 'Save');
-  await toasted('Saved. The dashboard connects to that network now.');
-  assert.deepEqual(dash.asked('PUT /api/wifi')[0].body, { sta: { enabled: true, ssid: 'Home', password: 'hunter22' } });
+  press(home, 'Save and connect');
+  await toasted('Saved. The dashboard connects to Home now.');
+  assert.deepEqual(dash.asked('PUT /api/wifi')[0].body, { sta: { enabled: true, networks: [{ ssid: 'Home', password: 'hunter22' }] } });
+  assert.deepEqual(dash.asked('POST /api/wifi/join')[0].body, { ssid: 'Home' });
   await until(() => canRow('Home network') === 'Connected: Home');
-  assert.equal(control(card('Home network or hotspot'), 'Password').placeholder, 'Unchanged (saved)');
+  assert.ok(hasText(home, 'div', 'Homein use'));
+  assert.ok(!hasText(home, 'button', 'Connect'), 'it is on it');
+  assert.deepEqual(home.querySelectorAll('input').map((i) => i.type), ['checkbox'], 'the form is closed');
+  assert.equal(card('This page on your networks').hidden, false);
 
-  enter(control(home, 'Network name'), 'Other');
-  press(home, 'Reset');
-  assert.equal(control(home, 'Network name').value, 'Home');
-  press(home, 'Save');
-  await until(() => dash.asked('PUT /api/wifi').length === 2);
-  assert.deepEqual(dash.asked('PUT /api/wifi')[1].body, { sta: { enabled: true, ssid: 'Home' } }, 'the saved password stays');
+  // A second one: the first keeps its password.
+  press(home, 'Add a network');
+  enter(control(home, 'Network name'), "Phone's hotspot");
+  enter(control(home, 'Password'), 'hotspot-pass');
+  press(home, 'Save and connect');
+  await until(() => canRow('Home network') === "Connected: Phone's hotspot");
+  assert.deepEqual(dash.asked('PUT /api/wifi')[1].body.sta.networks, [{ ssid: 'Home' }, { ssid: "Phone's hotspot", password: 'hotspot-pass' }]);
+
+  // Back to the first, and the same name again with another password.
+  press(home, 'Connect');
+  await toasted('The dashboard connects to Home now.');
+  await until(() => canRow('Home network') === 'Connected: Home');
+  press(home, 'Add a network');
+  enter(control(home, 'Network name'), 'Home');
+  enter(control(home, 'Password'), 'hunter23');
+  press(home, 'Save and connect');
+  await until(() => dash.asked('PUT /api/wifi').length === 3);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[2].body.sta.networks, [{ ssid: "Phone's hotspot" }, { ssid: 'Home', password: 'hunter23' }]);
+
+  // Off and on: the list stays.
+  await until(() => byText(home, 'button', 'Add a network').hidden === false);
   control(home, 'Use a home network or hotspot').click();
-  press(home, 'Save');
-  await toasted('Saved. The home network is no longer used.');
+  await toasted('The home network is no longer used.');
+  await until(() => canRow('Home network') === 'Not used');
+  control(home, 'Use a home network or hotspot').click();
+  await toasted('The dashboard looks for your networks now.');
+  await until(() => canRow('Home network') === 'Connected: Home');
+});
+
+test('Network: the list of networks', async () => {
+  dash.answers['GET /api/wifi'] = wifi(listOf('Home', 'Cafe', 'Garage'), onNetwork('Home'));
+  dash.answers['PUT /api/wifi'] = { json: { ok: true } };
+  await open(networkPage);
+  const home = card('Home network or hotspot');
+  const note = byText(home, 'p', 'Three networks are saved. Remove one to add another.');
+  assert.equal(note.hidden, false);
+  assert.equal(byText(home, 'button', 'Add a network').hidden, true);
+  assert.ok(hasText(home, 'div', 'Connected, good signal'));
+  assert.ok(hasText(home, 'div', 'Saved, without a password'));
+  const removeGarage = () => home.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === 'Remove Garage').click();
+  removeGarage();
+  press(await bench.dialog(), 'Cancel');
+  await wait(10);
+  assert.equal(dash.asked('PUT /api/wifi').length, 0);
+  removeGarage();
+  const dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'h2', 'Remove Garage?'));
+  press(dialog, 'Remove');
+  await toasted('Garage is removed.');
+  assert.deepEqual(dash.asked('PUT /api/wifi')[0].body, { sta: { enabled: true, networks: [{ ssid: 'Home' }, { ssid: 'Cafe' }] } });
+
+  // The last one: nothing left to join.
+  dash.answers['GET /api/wifi'] = wifi(listOf('Home'), onNetwork('Home'));
+  await until(() => !hasText(home, 'div', 'Garage'));
+  assert.equal(note.hidden, true);
+  press(home, 'Remove');
+  press(await bench.dialog(), 'Remove');
+  await until(() => dash.asked('PUT /api/wifi').length === 2);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[1].body, { sta: { enabled: false, networks: [] } });
 });
 
 test('Network: a search that finds nothing, or fails', async () => {
-  dash.answers['GET /api/wifi'] = wifi({ sta: { enabled: true, ssid: 'Home', hasPassword: false } });
+  dash.answers['GET /api/wifi'] = wifi(listOf('Cafe'));
   dash.answers['POST /api/wifi/scan'] = { json: { ok: true } };
   dash.answers['GET /api/wifi/scan'] = { json: { running: false, networks: [] } };
   await open(networkPage);
   const home = card('Home network or hotspot');
-  assert.equal(control(home, 'Password').placeholder, 'Empty for an open network');
+  press(home, 'Add a network');
   press(home, 'Search for networks');
   await until(() => hasText(home, 'p', 'No networks found.'));
   dash.answers['GET /api/wifi/scan'] = { status: 500, json: { error: 'The radio is busy.' } };
   press(home, 'Search for networks');
   await toasted('The radio is busy.');
-  assert.ok(hasText(home, 'button', 'Search for networks'));
+  assert.equal(byText(home, 'button', 'Search for networks').disabled, false);
+  press(home, 'Cancel');
+  assert.ok(!hasText(home, 'button', 'Search for networks'));
+});
+
+test('Network: open the page from the home network too', async () => {
+  dash.answers['GET /api/wifi'] = wifi({ ...listOf('Home', 'Cafe'), page: { open: false, hasPassword: false } });
+  dash.answers['PUT /api/wifi'] = { json: { ok: true } };
+  await open(networkPage);
+  const page = card('This page on your networks');
+  const toggle = () => control(page, 'Open the page from these networks too');
+  assert.equal(toggle().disabled, true, 'not with an open network on the list');
+  assert.ok(hasText(page, 'div', /^Not while Cafe is on the list/));
+  dash.answers['GET /api/wifi'] = wifi({ ...listOf('Home'), page: { open: false, hasPassword: false } });
+  await until(() => !toggle().disabled);
+  toggle().click();
+  press(page, 'Save');
+  assert.deepEqual(bench.toasts.at(-1), ['Choose a password for the page.', 'bad']);
+  enter(control(page, 'Password for the page'), 'garage door');
+  press(page, 'Save');
+  await until(() => dash.asked('PUT /api/wifi').length === 1);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[0].body, { page: { open: true, password: 'garage door' } });
+
+  dash.answers['GET /api/wifi'] = wifi({ ...listOf('Home'), page: { open: true, hasPassword: true } }, onNetwork('Home'));
+  await until(() => hasText(view, 'dd', 'Open, with its password'));
+  await until(() => toggle().checked);
+  assert.equal(control(page, 'Password for the page').placeholder, 'Unchanged (saved)');
+  press(page, 'Save');
+  await until(() => dash.asked('PUT /api/wifi').length === 2);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[1].body, { page: { open: true } }, 'the saved password stays');
+  toggle().click();
+  press(page, 'Reset');
+  assert.equal(toggle().checked, true);
+  toggle().click();
+  press(page, 'Save');
+  await until(() => dash.asked('PUT /api/wifi').length === 3);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[2].body, { page: { open: false } });
+});
+
+// As a phone on the home network sees it, after logging in.
+async function openElsewhere(...names) {
+  const answer = wifi({ ...listOf('Home', ...names), page: { open: true, hasPassword: true } }, onNetwork('Home'));
+  answer.json.ownWifi = false;
+  dash.answers['GET /api/wifi'] = answer;
+  dash.answers['PUT /api/wifi'] = { json: { ok: true } };
+  dash.answers['POST /api/wifi/join'] = { json: { ok: true } };
+  await open(networkPage);
+}
+
+test('Network: from the home network to another one', async () => {
+  await openElsewhere('Garage');
+  const home = card('Home network or hotspot');
+  const page = card('This page on your networks');
+  assert.equal(canRow('You are on'), "Home, not the dashboard's own Wi-Fi");
+  assert.ok(!hasText(page, 'span', /^Open the page from these networks too/), 'only on the own Wi-Fi');
+  assert.ok(hasText(page, 'p', /connect to the dashboard's own Wi-Fi \(MX5-Dash\) and open http:\/\/192\.168\.4\.1\/\.$/));
+  press(home, 'Connect');
+  press(await bench.dialog(), 'Connect');
+  await toasted('The dashboard connects to Garage now.');
+  assert.deepEqual(dash.asked('POST /api/wifi/join')[0].body, { ssid: 'Garage' });
+
+  press(home, 'Add a network');
+  enter(control(home, 'Network name'), 'Phone');
+  enter(control(home, 'Password'), 'hunter22');
+  press(home, 'Save and connect');
+  let dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'h2', 'Connect to Phone?'));
+  press(dialog, 'Cancel');
+  await wait(10);
+  assert.equal(dash.asked('PUT /api/wifi').length, 0);
+  press(home, 'Save and connect');
+  press(await bench.dialog(), 'Connect');
+  await until(() => dash.asked('POST /api/wifi/join').length === 2);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[0].body.sta.networks, [{ ssid: 'Home' }, { ssid: 'Garage' }, { ssid: 'Phone', password: 'hunter22' }]);
+
+  const use = () => control(home, 'Use a home network or hotspot');
+  await until(() => !hasText(home, 'button', 'Save and connect'));
+  use().click();
+  dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'h2', 'Leave Home?'));
+  press(dialog, 'Cancel');
+  await until(() => use().checked, 'still on');
+  use().click();
+  press(await bench.dialog(), 'Leave');
+  await until(() => dash.asked('PUT /api/wifi').length === 2);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[1].body, { sta: { enabled: false } });
+});
+
+test('Network: from the home network, the Wi-Fi of the dashboard needs the password once more', async () => {
+  await openElsewhere();
+  const ap = card('Dashboard Wi-Fi');
+  enter(control(ap, 'New password'), 'long enough');
+  press(ap, 'Save');
+  assert.deepEqual(bench.toasts.at(-1), ['Enter the password for this page.', 'bad']);
+  enter(control(ap, 'Password for this page'), 'garage door');
+  press(ap, 'Save');
+  await toasted('Saved.');
+  const { body } = dash.asked('PUT /api/wifi')[0];
+  assert.deepEqual([body.ap.password, body.pagePassword, body.page], ['long enough', 'garage door', undefined]);
+});
+
+test('Network: a field you are in is not drawn again, until you save', async () => {
+  dash.answers['GET /api/wifi'] = wifi(listOf('Home'));
+  dash.answers['PUT /api/wifi'] = { json: { ok: true } };
+  await open(networkPage);
+  const later = async () => {
+    const looks = dash.asked('GET /api/wifi').length;
+    await until(() => dash.asked('GET /api/wifi').length > looks + 1);
+  };
+  const ap = card('Dashboard Wi-Fi');
+  const name = control(ap, 'Network name');
+  name.focus();
+  await later();
+  assert.equal(control(ap, 'Network name'), name);
+  press(ap, 'Save');
+  await until(() => control(ap, 'Network name') !== name, 'what was saved');
+
+  // Also without the cursor in it: nothing is drawn again until the settings are different.
+  const now = control(ap, 'Network name');
+  document.activeElement.blur();
+  await later();
+  assert.equal(control(ap, 'Network name'), now);
+  const answer = wifi(listOf('Home'));
+  answer.json.settings.ap.ssid = 'Other name';
+  dash.answers['GET /api/wifi'] = answer;
+  await until(() => control(ap, 'Network name').value === 'Other name');
+
+  // The form for another network stays too, while the list beside it goes on.
+  const home = card('Home network or hotspot');
+  press(home, 'Add a network');
+  const other = control(home, 'Network name');
+  enter(other, 'Gar');
+  dash.answers['GET /api/wifi'] = wifi(listOf('Home'), onNetwork('Home'));
+  await until(() => hasText(home, 'div', 'Homein use'));
+  await later();
+  assert.equal(control(home, 'Network name'), other);
+  assert.equal(other.value, 'Gar');
 });
 
 test('Network: the Wi-Fi of the dashboard itself', async () => {

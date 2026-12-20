@@ -328,6 +328,7 @@ void canTask(void*) {
 
     uint32_t lastTick = 0;
     uint32_t lastDemo = 0;
+    bool wasDemo = false;
     dash::CanFrame f;
 
     watchdog::watchThisTask("CAN");
@@ -354,6 +355,8 @@ void canTask(void*) {
         }
 
         const bool demo = app::requests.demo.load();
+        if (demo != wasDemo) app::values.clearAll();  // made-up and real values do not mix
+        wasDemo = demo;
         if (d.running() && d.receive(f, pdMS_TO_TICKS(5))) {
             processFrame(f, *rt, demo);
             // Drain whatever else is queued before doing housekeeping.

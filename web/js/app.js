@@ -1,16 +1,17 @@
 // Web interface of the CAN dashboard: tab bar, router, live connection and shared data.
 
-import { api } from './api.js';
+import { api, onLocked } from './api.js';
 import { LiveConnection } from './live.js';
 import { phoneClock } from './model/clock.js';
 import { pageBuildWatcher } from './model/page_build.js';
-import { h, icon, replace, toast } from './ui.js';
+import { h, icon, keyboardOnlyByTap, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
 import * as profilesPage from './pages/profiles.js';
 import * as networkPage from './pages/network.js';
 import * as canPage from './pages/can.js';
 import * as updatePage from './pages/update.js';
+import { lockCard } from './pages/login.js';
 
 const PAGES = [
   { id: 'live', title: 'Live', icon: 'live', mod: livePage },
@@ -22,7 +23,7 @@ const PAGES = [
 ];
 
 const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-const live = new LiveConnection(wsUrl);
+const live = new LiveConnection(wsUrl, async () => (await askInfo()).live);
 
 // The value list of the active profile. Fetched again when the profile changes (pg).
 const catalog = {
@@ -67,6 +68,7 @@ function navigate(id) {
 }
 
 async function show() {
+  if (lock) return;  // unlock() shows it
   const page = pageFromHash();
   if (current && current.page === page) return;
   if (current && current.page.mod.canLeave && !(await current.page.mod.canLeave())) {
@@ -84,10 +86,36 @@ async function show() {
     if (current && current.page === page) current.cleanup = cleanup;
     else if (cleanup) cleanup();
   } catch (e) {
+    if (!current || current.page !== page) return;  // locked or left meanwhile
     replace(view, h('div', { class: 'card' }, h('h2', null, 'This page could not load'),
       h('p', { class: 'muted' }, e.message || String(e)),
       h('button', { class: 'primary', onclick: () => { current = null; show(); } }, 'Try again')));
   }
+}
+
+// Locked: on another network than the dashboard's own, until this device has logged in (or the
+// page is opened there). A new password locks a page that is open.
+let lock = '';
+const lockHost = document.getElementById('lock');
+
+onLocked((why) => {
+  if (lock === why) return;
+  lock = why;
+  live.pause();
+  if (current && current.cleanup) current.cleanup();
+  current = null;
+  replace(view);
+  view.hidden = tabs.hidden = true;
+  replace(lockHost, lockCard(why, unlock));
+  lockHost.hidden = false;
+});
+
+function unlock() {
+  lock = '';
+  lockHost.hidden = true;
+  view.hidden = tabs.hidden = false;
+  live.resume();
+  show();
 }
 
 // Status pills in the top bar.
@@ -118,13 +146,12 @@ function showSafeMode(dev) {
   }
 }
 
-function checkPageBuild() {
-  api('GET', '/api/info').then((info) => {
-    newPage.hidden = !pageChanged(info.firmware && info.firmware.web);
-    showSafeMode(info.device);
-  }).catch(() => {
-    // the connection dropped again: the next connect asks again
-  });
+// Asked at each connect, by the live connection for its key.
+async function askInfo() {
+  const info = await api('GET', '/api/info');
+  newPage.hidden = !pageChanged(info.firmware && info.firmware.web);
+  showSafeMode(info.device);
+  return info;
 }
 
 // The dashboard has no clock of its own that survives a power-off (unless its RTC has a
@@ -137,13 +164,10 @@ function sendPhoneTime() {
 
 live.onState((state) => {
   const open = state === 'open';
-  if (open) {
-    sendPhoneTime();
-    checkPageBuild();
-  }
-  connPill.textContent = open ? 'Connected' : (state === 'connecting' ? 'Connecting…' : 'Reconnecting…');
+  if (open) sendPhoneTime();
+  connPill.textContent = { open: 'Connected', connecting: 'Connecting…', paused: 'Locked' }[state] || 'Reconnecting…';
   connPill.className = `pill ${open ? 'ok' : 'warn'}`;
-  offline.hidden = open || state === 'connecting';
+  offline.hidden = state !== 'reconnecting';
   if (!open) canPill.hidden = true;
 });
 
@@ -179,5 +203,6 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
+keyboardOnlyByTap(document);
 live.start();
 show();

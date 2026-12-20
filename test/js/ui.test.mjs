@@ -6,8 +6,8 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { byText, control, enter, installBrowser, press } from './fake_browser.mjs';
 import { clearDraft, loadDraft, saveDraft } from '../../web/js/store.js';
 import {
-  ask, askText, clear, createSaveBar, debounce, field, fmtBytes, fmtDuration, fmtValue, h, icon, modal, passwordInput, replace,
-  segmented, svg, switchRow, toast,
+  ask, askText, clear, createSaveBar, debounce, field, fmtBytes, fmtDuration, fmtValue, h, icon, keyboardOnlyByTap, modal, passwordInput,
+  replace, segmented, svg, switchRow, toast,
 } from '../../web/js/ui.js';
 
 let browser;
@@ -113,6 +113,89 @@ test('modal gives what its content says; the keyboard goes back only to what is 
   press(overlay(), 'A');
   assert.equal(await answer, 'a');
   assert.notEqual(document.activeElement, before);
+});
+
+test('on a touch screen nothing opens the keyboard but a tap on the field', async () => {
+  const behind = h('input', { type: 'text' });
+  document.body.append(behind);
+  globalThis.matchMedia = (query) => ({ matches: query === '(pointer: coarse)' });
+  try {
+    behind.focus();  // what a tap does
+    let answer = ask({ title: 'Sure?', body: 'Really.' });
+    assert.equal(document.activeElement.textContent, 'OK');
+    document.activeElement.click();
+    assert.equal(await answer, true);
+    assert.notEqual(document.activeElement, behind, 'the keyboard stays closed after the question');
+    behind.focus();
+    answer = askText({ title: 'Name', label: 'Name', check: () => 'No.' });
+    assert.equal(document.activeElement.getAttribute('role'), 'dialog', 'not the field, also not the one behind it');
+    byText(document.body, 'button', 'OK').click();
+    assert.equal(document.activeElement.tagName, 'DIV', 'also not after a mistake');
+    byText(document.body, 'button', 'Cancel').click();
+    assert.equal(await answer, null);
+
+    // A browser gives a tap on the text of a label to the control in it, unless that is stopped.
+    const input = h('input', { type: 'text' });
+    const named = field('Name', h('div', null, input), 'Any name.');
+    const stopped = (el) => el.fire('click').defaultPrevented;
+    assert.equal(stopped(byText(named, 'div', 'Any name.')), true);
+    assert.equal(stopped(byText(named, 'span', 'Name')), true);
+    assert.equal(stopped(named), true);
+    assert.equal(stopped(input), false);
+    delete globalThis.matchMedia;
+    assert.equal(stopped(byText(named, 'span', 'Name')), false, 'with a mouse it is handy');
+  } finally {
+    delete globalThis.matchMedia;
+    behind.remove();
+  }
+});
+
+test('on a touch screen a field loses a focus that did not come from a tap', async () => {
+  const field1 = h('input', { type: 'text' });
+  const field2 = h('input', { type: 'password' });
+  const box = h('input', { type: 'checkbox' });
+  document.body.append(field1, field2, box);
+  const has = (el) => document.activeElement === el;
+  const tap = (el) => {
+    el.fire('pointerdown');
+    el.fire('pointerup');
+    el.focus();
+  };
+  keyboardOnlyByTap(document);
+  field1.focus();
+  assert.ok(has(field1), 'with a mouse nothing changes');
+  field1.blur();
+  globalThis.matchMedia = (query) => ({ matches: query === '(pointer: coarse)' });
+  try {
+    field1.focus();  // what Safari does by itself
+    assert.ok(!has(field1));
+    tap(field1);
+    assert.ok(has(field1));
+    field2.focus();
+    assert.ok(has(field2), 'the arrows above the keyboard');
+    field2.blur();
+    field1.fire('pointerdown');
+    box.fire('pointerdown');
+    field1.focus();
+    assert.ok(!has(field1), 'the last tap was on something else');
+    box.focus();
+    assert.ok(has(box), 'no keyboard');
+    box.blur();
+
+    // Away to another app and back: the cursor is where it was.
+    tap(field1);
+    mock.timers.enable({ apis: ['Date'], now: Date.now() + 5000 });
+    field1.fire('focusout', { relatedTarget: null });
+    field1.fire('focusin', { relatedTarget: null });
+    assert.ok(has(field1));
+    field1.blur();
+    field1.focus();
+    assert.ok(!has(field1), 'that tap is long ago');
+  } finally {
+    mock.timers.reset();
+    delete globalThis.matchMedia;
+    for (const el of [field1, field2, box]) el.remove();
+  }
 });
 
 test('askText keeps asking until the text is good', async () => {

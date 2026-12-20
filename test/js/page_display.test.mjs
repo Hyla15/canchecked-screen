@@ -133,9 +133,13 @@ test('values by hand start as the screen has them now', async () => {
   assert.deepEqual(draft().pages[0].assign, ['rpm', 'clt', 'afr', 'batt', 'oil_temp']);
   enter(control(view, 'Value of Small 2'), '');
   assert.deepEqual(draft().pages[0].assign, ['rpm', 'clt', '', 'batt', 'oil_temp']);
+  const shown = () => view.querySelector('.page-preview').textContent;
+  await until(() => shown().includes('RPM') && !shown().includes('AFR'), 'the preview');
   card('Values (').open = true;
   control(view, 'Show RPM').click();
   assert.ok(hasText(control(view, 'Value of Main value'), 'option', 'RPM (off in the value list)'));
+  await until(() => shown().includes('CLT') && !shown().includes('RPM'), 'the preview without the value that is off');
+  assert.equal(control(view, 'Value of Main value').value, 'rpm', 'the page still has it, for when it is on again');
   control(view, 'Choose automatically').click();
   assert.equal(draft().pages[0].assign, 'auto');
 });
@@ -254,6 +258,33 @@ test('a save that fails keeps the changes; notes of the dashboard are shown', as
   await bench.toasted('Saved. Note: X was left out.');
 });
 
+test('no edits while saving; saved is saved, also when reading it back fails', async () => {
+  await open();
+  control(view, 'Pixel shift').click();
+  let asked = 0;
+  dash.answers['PUT /api/screen'] = () => {
+    asked++;
+    assert.equal(view.inert, true, 'the form is off');
+    dash.answers['GET /api/screen'] = { status: 500 };
+    return null;
+  };
+  press(savebar(), 'Save');
+  await bench.toasted('Saved. The screen shows it now.');
+  assert.equal(asked, 1);
+  assert.equal(view.inert, false);
+  assert.equal(display.isDirty(), false);
+  assert.equal(sessionStorage.getItem('draft.display'), null);
+  assert.equal(control(view, 'Pixel shift').checked, false);
+
+  // Left while it saves: the next tab can be used.
+  delete dash.answers['GET /api/screen'];
+  control(view, 'Pixel shift').click();
+  press(savebar(), 'Save');
+  assert.equal(view.inert, true);
+  bench.leave();
+  assert.equal(view.inert, false);
+});
+
 test('a draft from before a reload comes back', async () => {
   await open();
   control(view, 'Pixel shift').click();
@@ -364,6 +395,92 @@ test('a value gets its own label, unit, decimals and gauge range', async () => {
   assert.ok(!hasText(list(), 'span', 'Label'), 'closed again');
 });
 
+// Limits and gauge ends are typed in the unit a value is shown in; what is saved stays in °C,
+// kPa and km/h, so another unit changes no alert.
+test('units: for the whole dashboard, and for one value', async () => {
+  await open(['Values (', 'Units']);
+  const value = (key) => draft().values.find((v) => v.key === key);
+  const units = () => card('Units');
+  assert.equal(units().querySelector('summary').textContent, 'Units: °C, kPa, km/h');
+  byText(list(), 'button', /^CLTclt · °C/).click();
+  press(list(), '+ Add alert');
+  enter(control(list(), 'Limit'), '110');
+
+  enter(control(units(), 'Temperature'), 'degF');
+  assert.equal(units().querySelector('summary').textContent, 'Units: °F, kPa, km/h');
+  assert.ok(hasText(list(), 'div', 'clt · °F · 0 decimals'));
+  assert.ok(hasText(list(), 'div', 'Alerts: above 230'));
+  assert.equal(control(list(), 'Limit').value, '230');
+  assert.equal(control(list(), 'Gauge to').placeholder, '260');
+  enter(control(list(), 'Limit'), '239');
+  enter(control(list(), 'Gauge to'), '250');
+  assert.equal(value('clt').alerts[0].limit, 115);
+  assert.equal(value('clt').gaugeMax, 121.111111);
+  await until(() => hasText(view, 'text', '°F'), 'the preview in °F');
+
+  // One value that differs from the rest.
+  assert.deepEqual(control(list(), 'Unit').children.map((o) => o.textContent), ['As the whole dashboard (°F)', '°C', '°F']);
+  enter(control(list(), 'Unit'), 'degC');
+  assert.equal(control(list(), 'Limit').value, '115');
+  assert.equal(control(list(), 'Gauge to').value, '121.111111');
+  enter(control(list(), 'Unit'), '');
+  assert.equal(control(list(), 'Gauge to').value, '250');
+  const body = await save();
+  assert.deepEqual(body.units, { temperature: 'degF' });
+  assert.equal(body.values.find((v) => v.key === 'clt').showIn, undefined);
+  enter(control(units(), 'Temperature'), 'degC');
+  assert.equal(draft().units, undefined);
+});
+
+test('the highest or lowest value: behind the label of a number, a mark on a gauge', async () => {
+  await changeElsewhere({ pages: [{ layout: 'grid6', assign: ['clt', 'oil_press', '', '', '', ''], settings: {}, styles: ['number', 'both'] }], activePage: 0 });
+  await bench.open(display);
+  card('Values (').open = true;
+  await until(() => hasText(view, 'text', 'CLT'), 'the preview');
+  const lines = () => view.querySelector('.page-preview .gauge').querySelectorAll('polygon').length;
+  const before = lines();
+  byText(list(), 'button', /^CLTclt · /).click();
+  assert.deepEqual(control(list(), 'Also show').children.map((o) => o.textContent),
+    ['Nothing', 'The highest since the start', 'The lowest while the engine runs']);
+  enter(control(list(), 'Also show'), 'max');
+  await until(() => hasText(view, 'text', 'CLT max'), 'the number with its peak');
+  byText(list(), 'button', /^Oil Poil_press · /).click();
+  enter(control(list(), 'Also show'), 'min');
+  await until(() => lines() > before, 'the mark on the dial');
+  const body = await save();
+  assert.equal(body.values.find((v) => v.key === 'clt').peak, 'max');
+  assert.equal(body.values.find((v) => v.key === 'oil_press').peak, 'min');
+  assert.equal(control(list(), 'Also show').value, 'min');
+  enter(control(list(), 'Also show'), '');
+  assert.equal('peak' in draft().values.find((v) => v.key === 'oil_press'), false);
+});
+
+test('a unit that was typed before stays a text, and the page says so', async () => {
+  const values = original.values.map((v) => (v.key === 'oil_press' ? { ...v, unit: 'psi', alerts: [{ when: 'below', limit: 100, style: 'number', color: '#FF0000' }] } : v));
+  await changeElsewhere({ values, units: { pressure: 'bar' } });
+  await open(['Values (']);
+  byText(list(), 'button', /^Oil Poil_press · psi · 0 decimals/).click();
+  assert.ok(hasText(list(), 'p', /^"psi" is only a text: the number is not converted\./));
+  assert.equal(control(list(), 'Limit').value, '100');
+  enter(control(list(), 'Unit'), 'psi');
+  assert.ok(!hasText(list(), 'p', /is only a text/));
+  assert.deepEqual(draft().values.find((v) => v.key === 'oil_press').showIn, 'psi');
+  assert.equal(control(list(), 'Limit').value, '14.5038', 'what was 100 kPa');
+});
+
+test('the bar of the main value and the speed to stand still at, in the chosen unit', async () => {
+  const pages = [{ layout: 'big1small4', assign: ['oil_press', '', '', '', ''], settings: { bigBar: true, barMin: 0, barMax: 700 }, background: { type: 'gif', file: '1' } }];
+  await changeElsewhere({ pages, activePage: 0, units: { pressure: 'bar', speed: 'mph' }, stillWhileDriving: { enabled: true, speed: 97, rpm: 2500 } });
+  await bench.open(display);
+  await until(() => hasText(view, 'span', 'Bar end (bar)'), 'the settings');
+  assert.equal(control(view, 'Bar end (bar)').value, '7');
+  enter(control(view, 'Bar end (bar)'), '8.5');
+  assert.equal(draft().pages[0].settings.barMax, 850);
+  assert.equal(control(view, 'Speed (mph)').value, '60');
+  enter(control(view, 'Speed (mph)'), '50');
+  assert.equal(draft().stillWhileDriving.speed, 80);
+});
+
 test('the list of values: order, off, remove and add', async () => {
   await open(['Values (']);
   const keys = () => draft().values.map((v) => v.key);
@@ -426,6 +543,73 @@ test('alerts: limits, bits, texts and colours', async () => {
   assert.equal(alerts(), undefined);
 });
 
+test('an alert only if another value is there too, and only when it lasts', async () => {
+  await open(['Values (']);
+  const alert = () => draft().values.find((v) => v.key === 'oil_press').alerts[0];
+  byText(list(), 'button', /^Oil P/).click();
+  press(list(), '+ Add alert');
+  enter(control(list(), 'When'), 'below');
+  enter(control(list(), 'Limit'), '100');
+  assert.equal(control(list(), 'Condition').value, '');
+  assert.ok(!hasText(list(), 'option', 'Only if Oil P is'));
+  enter(control(list(), 'Condition'), 'rpm');
+  assert.deepEqual(alert().if, { key: 'rpm', when: 'above', limit: 500 });
+  enter(control(list(), 'When the condition is true'), 'below');
+  enter(control(list(), 'When the condition is true'), 'above');
+  enter(control(list(), 'Limit of the condition'), '');
+  assert.equal(control(list(), 'Limit of the condition').style.outline, '2px solid var(--danger)');
+  enter(control(list(), 'Limit of the condition'), '1500');
+  enter(control(list(), 'Seconds it must last before it comes on'), '2');
+  const { alerts } = (await save()).values.find((v) => v.key === 'oil_press');
+  assert.deepEqual(alerts, [{
+    when: 'below', limit: 100, style: 'number', color: '#FF0000', if: { key: 'rpm', when: 'above', limit: 1500 }, forMs: 2000,
+  }]);
+  assert.ok(hasText(list(), 'div', 'Alerts: below 100 if RPM above 1500 for 2 s'));
+
+  // A value without data: that alert would never come.
+  const noData = () => hasText(list(), 'p', /^There is no data for Lambda in this profile/);
+  assert.ok(!noData());
+  enter(control(list(), 'Condition'), 'lambda');
+  assert.ok(noData());
+  enter(control(list(), 'Condition'), '');
+  assert.equal(alert().if, undefined);
+  assert.throws(() => control(list(), 'Limit of the condition'));
+});
+
+test('an alert for a time, and only on the pages with its value', async () => {
+  await open(['Values (']);
+  byText(list(), 'button', /^CLT/).click();
+  press(list(), '+ Add alert');
+  press(list(), '+ Add alert');
+  const alerts = () => draft().values.find((v) => v.key === 'clt').alerts;
+  const all = (label) => [...list().querySelectorAll('label')].filter((l) => l.textContent.startsWith(label)).map((l) => l.querySelector('input'));
+  assert.deepEqual(all('Show as long as it lasts').map((s) => s.checked), [true, true], 'the default');
+  assert.deepEqual(all('Show on other pages too').map((s) => s.checked), [true, true], 'the default');
+  assert.throws(() => control(list(), 'Seconds it shows at most'));
+
+  all('Show as long as it lasts')[1].click();
+  assert.equal(alerts()[1].showMs, 10000);
+  const seconds = control(list(), 'Seconds it shows at most');
+  enter(seconds, '0');
+  assert.equal(seconds.style.outline, '2px solid var(--danger)');
+  enter(seconds, '5');
+  all('Show on other pages too')[1].click();
+  const plain = { when: 'above', limit: 0, style: 'number', color: '#FF0000' };
+  const saved = (await save()).values.find((v) => v.key === 'clt').alerts;
+  assert.deepEqual(saved, [plain, { ...plain, showMs: 5000, otherPages: false }], 'each alert has its own');
+
+  all('Show as long as it lasts')[1].click();
+  all('Show on other pages too')[1].click();
+  assert.deepEqual(alerts(), [plain, plain]);
+
+  // It stays a minute at least, over the whole screen; "at most" then starts with that.
+  enter(control(list(), 'Seconds it stays at least'), '60');
+  enter(control(list(), 'How it shows'), 'screen');
+  all('Show as long as it lasts')[0].click();
+  assert.deepEqual(alerts()[0], { ...plain, style: 'screen', keepMs: 60000, showMs: 60000 });
+  assert.equal((await save()).values.find((v) => v.key === 'clt').alerts[0].style, 'screen');
+});
+
 test('alerts on a bit mask use the names of the DBC', async () => {
   await open(['Values (']);
   enter(control(list(), 'Value to add'), 'protection_flags');
@@ -440,6 +624,31 @@ test('alerts on a bit mask use the names of the DBC', async () => {
   enter(control(list(), 'Text on the screen'), 'OIL!');
   enter(control(list(), 'Bit'), '0');
   assert.equal(alert().text, 'OIL!', 'a text of your own stays');
+});
+
+test('no bit alerts on a value of more than 24 bits', async () => {
+  const signals = await (await fetch('/api/signals')).json();
+  signals.messages.flatMap((m) => m.signals).find((s) => s.name === 'EPS_Ev_Msk').len = 32;
+  dash.answers['GET /api/signals'] = { json: signals };
+  await open(['Values (']);
+  enter(control(list(), 'Value to add'), 'protection_flags');
+  press(list(), '+ Add alert');
+  await until(() => hasText(list(), 'option', 'Bit is on (not for more than 24 bits)'), 'the signal');
+  const bit = () => control(list(), 'When').options.find((o) => o.value === 'bit');
+  assert.equal(bit().disabled, true);
+  const warning = () => hasText(list(), 'p', /cannot tell the bits apart/);
+  assert.ok(!warning());
+
+  // One that was made before: it can still be seen and changed, and says what is wrong.
+  await changeElsewhere({ values: [{ key: 'rpm' }, { key: 'protection_flags', alerts: [{ when: 'bit', bit: 1, style: 'flash', color: '#FF0000' }] }] });
+  bench.leave();
+  sessionStorage.removeItem('draft.display');
+  await open(['Values (']);
+  byText(list(), 'button', /^Prot/).click();
+  await until(warning, 'the warning');
+  assert.equal(control(list(), 'When').value, 'bit');
+  enter(control(list(), 'When'), 'above');
+  assert.ok(!warning());
 });
 
 // ---- shift lights and startup screen ----------------------------------------------------------------
@@ -487,6 +696,24 @@ function choose(root, file) {
 const UPLOAD = 'Upload to the dashboard';
 const converted = (root) => until(() => hasText(root, 'button', UPLOAD) && !byText(root, 'button', UPLOAD).disabled, 'the picture to be converted');
 const startup = () => card('Startup screen');
+
+test('the progress of an upload changes the button, not the card', async () => {
+  await open(['Startup screen']);
+  press(startup(), 'Your own');
+  await until(() => hasText(startup(), 'p', /^No picture on the dashboard yet\./));
+  choose(startup(), gif([1, 2]));
+  await converted(startup());
+  let shown;
+  dash.answers['PUT /api/startup/custom'] = () => {
+    const button = byText(startup(), 'button', /^Uploading/);
+    shown = [button.textContent, startup().querySelector('canvas')];
+    return { status: 500, json: { error: 'Enough.' } };
+  };
+  press(startup(), UPLOAD);
+  const canvas = startup().querySelector('canvas');
+  await until(() => hasText(startup(), 'p', 'Enough.'));
+  assert.deepEqual(shown, ['Uploading… 50 %', canvas]);
+});
 
 test('startup screen: an animal, how long, or none', async () => {
   await open(['Startup screen']);

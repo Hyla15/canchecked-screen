@@ -37,8 +37,10 @@ bool defaultGaugeScale(Channel ch, GaugeScale& out);
 GaugeScale defaultGaugeScale(const CatalogEntry& e);
 
 // The scale of a value with the display.json overrides ("gaugeMin", "gaugeMax") applied;
-// an override that would make the scale end at or below its start is ignored.
-GaugeScale gaugeScaleFor(const CatalogEntry& e, const ScreenValue* overrides);
+// an override that would make the scale end at or below its start is ignored. In another unit
+// (`in`) its ends become round numbers: 0-1200 kPa is 0-180 psi, not 174. An override that is
+// a short number in that unit stays as it is: someone typed it.
+GaugeScale gaugeScaleFor(const CatalogEntry& e, const ScreenValue* overrides, const ShownUnitInfo* in = nullptr);
 
 constexpr float kGaugeMinRadius = 24.0f;  // a smaller Classic dial is drawn as a number instead
 
@@ -98,6 +100,8 @@ struct GaugeZone {
 
 // Coloured stretches of the scale from a value's alert rules: "above" from the limit to
 // the end, "below" from the start to the limit, in the rule's colour. Bit rules have none.
-std::vector<GaugeZone> gaugeZones(const std::vector<AlertRule>& rules, const GaugeScale& scale);
+// `shown`: from the rules' unit to that of the scale.
+std::vector<GaugeZone> gaugeZones(const std::vector<AlertRule>& rules, const GaugeScale& scale,
+                                  const Conversion& shown = {});
 
 }  // namespace dash

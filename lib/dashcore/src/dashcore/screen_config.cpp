@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -78,6 +79,38 @@ void readGaugeEnd(JsonVariantConst v, bool& has, float& out) {
     if (!std::isfinite(d) || std::fabs(d) > 1e9) return;
     out = float(d);
     has = true;
+}
+
+// A unit to show values of the kind `q` in; Own, with a warning, for what is not one.
+ShownUnit readShownUnit(JsonVariantConst v, Quantity q, const std::string& where, std::vector<std::string>& warnings) {
+    if (v.isNull()) return ShownUnit::Own;
+    ShownUnit u = ShownUnit::Own;
+    if (shownUnitFromName(v.as<const char*>(), u) && shownUnitInfo(u)->quantity == q) return u;
+    warnings.push_back("display.json: " + where + " is not a unit for this");
+    return ShownUnit::Own;
+}
+
+// A time in milliseconds, cut to `most`; 0 for what is not one.
+uint32_t readMs(JsonVariantConst v, uint32_t most) {
+    const double ms = jsonNumber(v, 0);
+    if (!(ms > 0)) return 0;
+    return ms < most ? uint32_t(ms) : most;
+}
+
+// The condition of an alert ("if"); false when it is not complete.
+bool readCondition(JsonVariantConst v, AlertCondition& out) {
+    ValueSource probe;
+    AlertCondition c;
+    c.key = v["key"] | "";
+    const char* when = v["when"] | "above";
+    const bool below = std::strcmp(when, "below") == 0;
+    if (!ValueSource::fromKey(c.key, probe) || (!below && std::strcmp(when, "above") != 0)) return false;
+    if (!v["limit"].is<float>()) return false;
+    c.when = below ? AlertWhen::Below : AlertWhen::Above;
+    c.limit = v["limit"].as<float>();
+    if (!std::isfinite(c.limit)) return false;
+    out = c;
+    return true;
 }
 
 // A gauge's look ("look" of an item, "gaugeLook" of the root). Unknown names fall back to the
@@ -322,6 +355,34 @@ void LayoutSettings::set(const std::string& key, double value) {
     items_.emplace_back(key, value);
 }
 
+uint16_t unusedNear(uint16_t c, const std::vector<uint32_t>& used) {
+    const auto isUsed = [&](uint16_t color) {
+        return std::any_of(used.begin(), used.end(), [&](uint32_t rgb) { return toRgb565(rgb) == color; });
+    };
+    for (uint16_t d = 1; d < 32; ++d) {  // the lowest bits of blue, green and red
+        const uint16_t color = uint16_t(c ^ ((d & 1) | (d & 2) << 4 | (d & 4) << 9 | (d & 8) >> 2 | (d & 16) << 2));
+        if (!isUsed(color)) return color;
+    }
+    return uint16_t(c ^ 1);
+}
+
+uint32_t textColorOn(uint32_t rgb) {
+    // How light the colour looks, 0..255.
+    const uint32_t light = (299 * ((rgb >> 16) & 0xFF) + 587 * ((rgb >> 8) & 0xFF) + 114 * (rgb & 0xFF)) / 1000;
+    return light >= 140 ? 0x000000 : 0xFFFFFF;
+}
+
+bool standsOut(uint32_t rgb, uint32_t behind) {
+    for (int shift : {0, 8, 16}) {
+        if (std::abs(int((rgb >> shift) & 0xFF) - int((behind >> shift) & 0xFF)) >= 64) return true;
+    }
+    return false;
+}
+
+uint32_t readableOn(uint32_t rgb, uint32_t behind) {
+    return standsOut(rgb, behind) ? rgb : textColorOn(behind);
+}
+
 std::vector<ValueSource> ScreenConfig::sources() const {
     std::vector<ValueSource> out;
     auto addKey = [&](const std::string& key) {
@@ -341,6 +402,9 @@ std::vector<ValueSource> ScreenConfig::sources() const {
         } else {
             for (const std::string& key : p.assign) addKey(key);  // explicit keys not in the list
         }
+    }
+    for (const ScreenValue& v : values) {
+        for (const AlertRule& r : v.alerts) addKey(r.onlyIf.key);
     }
     return out;
 }
@@ -380,8 +444,16 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             v.enabled = o["enabled"] | true;
             v.label = o["label"] | "";
             v.unit = o["unit"] | "";
+            if (!o["showIn"].isNull()) {
+                const Quantity q = probe.kind == ValueSource::Kind::Channel ? channelInfo(probe.channel).quantity
+                                                                            : Quantity::Count;
+                v.showIn = readShownUnit(o["showIn"], q, "the unit of " + v.key, warnings);
+            }
             int d = o["decimals"] | -1;
             v.decimals = int8_t(d < -1 ? -1 : (d > 6 ? 6 : d));
+            if (!o["peak"].isNull() && !enumFromName(o["peak"].as<const char*>(), peakName, 1, size_t(PeakKind::Min) + 1, v.peak)) {
+                warnings.push_back("display.json: the peak of " + v.key + " must be \"max\" or \"min\"");
+            }
             readGaugeEnd(o["gaugeMin"], v.hasGaugeMin, v.gaugeMin);
             readGaugeEnd(o["gaugeMax"], v.hasGaugeMax, v.gaugeMax);
             if (v.hasGaugeMin && v.hasGaugeMax && !(v.gaugeMin < v.gaugeMax)) {
@@ -417,6 +489,15 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 if (!a["color"].isNull() && !parseHexColor(a["color"].as<const char*>(), r.color)) {
                     warnings.push_back("display.json: an alert colour of " + v.key + " is not #RRGGBB");
                 }
+                // Rather an alert too often than one that never comes.
+                if (!a["if"].isNull() && !readCondition(a["if"], r.onlyIf)) {
+                    warnings.push_back("display.json: the condition of an alert of " + v.key +
+                                       " is not complete; the alert works without it");
+                }
+                r.forMs = readMs(a["forMs"], kMaxAlertForMs);
+                r.keepMs = readMs(a["keepMs"], kMaxAlertShowMs);
+                r.showMs = readMs(a["showMs"], kMaxAlertShowMs);
+                r.otherPages = a["otherPages"] | true;
                 v.alerts.push_back(r);
             }
             cfg.values.push_back(v);
@@ -497,6 +578,11 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         cfg.stillWhileDriving.rpm = uint16_t(clampRound(rpm, 0, kStillRpmMax));
     }
 
+    JsonObjectConst units = root["units"];
+    cfg.units.temperature = readShownUnit(units["temperature"], Quantity::Temperature, "units.temperature", warnings);
+    cfg.units.pressure = readShownUnit(units["pressure"], Quantity::Pressure, "units.pressure", warnings);
+    cfg.units.speed = readShownUnit(units["speed"], Quantity::VehicleSpeed, "units.speed", warnings);
+
     JsonObjectConst theme = root["theme"];
     struct {
         const char* key;
@@ -519,9 +605,19 @@ const char* alertStyleName(AlertStyle s) {
     switch (s) {
         case AlertStyle::Number: return "number";
         case AlertStyle::Background: return "background";
+        case AlertStyle::Screen: return "screen";
         case AlertStyle::Flash: return "flash";
     }
     return "number";
+}
+
+const char* peakName(PeakKind p) {
+    switch (p) {
+        case PeakKind::Max: return "max";
+        case PeakKind::Min: return "min";
+        case PeakKind::None: break;
+    }
+    return "";
 }
 
 const char* alertWhenName(AlertWhen w) {
@@ -547,7 +643,9 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         if (!v.enabled) o["enabled"] = false;
         if (!v.label.empty()) o["label"] = v.label;
         if (!v.unit.empty()) o["unit"] = v.unit;
+        if (v.showIn != ShownUnit::Own) o["showIn"] = shownUnitName(v.showIn);
         if (v.decimals >= 0) o["decimals"] = v.decimals;
+        if (v.peak != PeakKind::None) o["peak"] = peakName(v.peak);
         if (v.hasGaugeMin) o["gaugeMin"] = v.gaugeMin;
         if (v.hasGaugeMax) o["gaugeMax"] = v.gaugeMax;
         if (!v.alerts.empty()) {
@@ -560,6 +658,16 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
                 a["style"] = alertStyleName(r.style);
                 a["color"] = colorText(r.color);
                 if (!r.text.empty()) a["text"] = r.text;
+                if (!r.onlyIf.key.empty()) {
+                    JsonObject c = a["if"].to<JsonObject>();
+                    c["key"] = r.onlyIf.key;
+                    c["when"] = alertWhenName(r.onlyIf.when);
+                    c["limit"] = r.onlyIf.limit;
+                }
+                if (r.forMs > 0) a["forMs"] = r.forMs;
+                if (r.keepMs > 0) a["keepMs"] = r.keepMs;
+                if (r.showMs > 0) a["showMs"] = r.showMs;
+                if (!r.otherPages) a["otherPages"] = false;
             }
         }
     }
@@ -595,6 +703,15 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     startup["animation"] = startupAnimationName(cfg.startup.animation);
     startup["seconds"] = cfg.startup.seconds;
     // Newer fields only when they differ from the default, so the file stays as it was.
+    if (!(cfg.units == UnitChoice{})) {
+        JsonObject units = doc["units"].to<JsonObject>();
+        const auto put = [&](const char* kind, ShownUnit u) {
+            if (u != ShownUnit::Own) units[kind] = shownUnitName(u);
+        };
+        put("temperature", cfg.units.temperature);
+        put("pressure", cfg.units.pressure);
+        put("speed", cfg.units.speed);
+    }
     if (!isDefaultLook(cfg.gaugeLook)) writeLook(doc["gaugeLook"].to<JsonObject>(), cfg.gaugeLook);
     if (!(cfg.stillWhileDriving == StillWhileDriving{})) {
         JsonObject still = doc["stillWhileDriving"].to<JsonObject>();

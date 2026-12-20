@@ -4,6 +4,7 @@
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
+#include <esp_random.h>
 #include <freertos/FreeRTOS.h>
 
 #include <algorithm>
@@ -12,6 +13,9 @@
 #include "app/app_state.h"
 #include "app/lock.h"
 #include "dashcore/ms_time.h"
+#include "dashcore/request_guard.h"
+#include "dashcore/wifi_join.h"
+#include "page_password.h"
 #include "storage/fs_util.h"
 
 namespace net {
@@ -20,16 +24,20 @@ namespace {
 constexpr const char* kPath = "/config/wifi.json";
 constexpr uint32_t kConnectTimeoutMs = 20000;
 constexpr uint32_t kReconnectAfterLossMs = 5000;
+constexpr uint32_t kNextNetworkMs = 1000;  // after the network somebody asked for did not work
+constexpr uint32_t kApplyDelayMs = 400;    // so the answer to a change is sent before the radio drops it
 constexpr uint32_t kStatusPeriodMs = 500;
 constexpr uint32_t kScanKeepMs = 60000;
 constexpr uint8_t kLoginFailuresForPassword = 2;
 
-SemaphoreHandle_t mutex = nullptr;  // guards everything below that other tasks read
+SemaphoreHandle_t changeMutex = nullptr;  // one change of the settings at a time
+SemaphoreHandle_t mutex = nullptr;        // guards everything below that other tasks read
 dash::WifiConfig settings;          // saved settings
 Status cachedStatus;
 std::vector<ScanEntry> scanList;
 bool scanRunning = false;
 uint32_t scanDoneMs = 0;
+std::string joinRequest;  // join(), until the net task has it
 
 // Net task only.
 dash::WifiConfig applied;  // what the radio uses
@@ -40,16 +48,25 @@ bool mdnsOn = false;
 DNSServer dns;
 uint32_t bootMs = 0;
 StaState sta = StaState::Off;
+dash::WifiNetwork current;  // being joined, or joined
+std::string wanted;         // the network somebody asked for, until it was tried
+std::string failedSsid;     // what did not work the last time: first another one
+size_t unseenTurn = 0;      // which one to try when none is seen
+bool staAsked = false;      // somebody waits for the next try, so a phone on the access point does not stop it
 uint32_t staTryStartMs = 0;
 uint32_t staNextTryMs = 0;
-uint8_t staFailures = 0;
 uint8_t staLoginFailures = 0;  // failed logins in a row
 std::string staProblem;
 uint32_t lastStatusMs = 0;
 
 // Set by the Wi-Fi event callback (Arduino event task).
 std::atomic<bool> changed{false};
+std::atomic<uint32_t> changedAtMs{0};
+std::atomic<uint32_t> accessChanges{0};
 std::atomic<bool> scanRequested{false};
+std::atomic<bool> passwordRequested{false};
+std::atomic<uint32_t> shownPassword{0};  // passwordToShow()
+std::atomic<bool> evPhoneJoined{false};
 std::atomic<bool> evGotIp{false};
 std::atomic<bool> evDisconnected{false};
 std::atomic<int> evReason{0};
@@ -60,6 +77,11 @@ struct Lock : app::Lock {
 };
 
 IPAddress apIp() { return IPAddress(kApIp[0], kApIp[1], kApIp[2], kApIp[3]); }
+
+// As dashcore/request_guard.h counts: 192.168.4.1 = 0xC0A80401.
+uint32_t asNumber(const IPAddress& a) {
+    return uint32_t(a[0]) << 24 | uint32_t(a[1]) << 16 | uint32_t(a[2]) << 8 | a[3];
+}
 
 // A failed login: a wrong password, but just as well a weak signal or a busy router.
 bool loginFailed(int reason) {
@@ -84,15 +106,7 @@ std::string reasonText(int reason, uint8_t loginFailures) {
     }
 }
 
-uint32_t retryDelayMs(uint8_t failures) {
-    switch (failures) {
-        case 0:
-        case 1: return 10000;
-        case 2: return 30000;
-        case 3: return 60000;
-        default: return 120000;
-    }
-}
+unsigned phonesOnAp() { return apOn ? unsigned(WiFi.softAPgetStationNum()) : 0; }
 
 void onEvent(arduino_event_id_t event, arduino_event_info_t info) {
     switch (event) {
@@ -101,20 +115,20 @@ void onEvent(arduino_event_id_t event, arduino_event_info_t info) {
             evReason.store(info.wifi_sta_disconnected.reason);
             evDisconnected.store(true);
             break;
+        case ARDUINO_EVENT_WIFI_AP_STACONNECTED: evPhoneJoined.store(true); break;
         default: break;
     }
 }
 
-bool loadSettings(dash::WifiConfig& out) {
-    std::string text;
-    if (!storage::readFile(kPath, text)) return true;  // first start: defaults
-    std::string err;
-    if (!dash::parseWifiConfig(text.data(), text.size(), out, err)) {
-        app::logf("[wifi] %s; using the default access point", err.c_str());
-        out = dash::WifiConfig{};
-        return false;
+// The saved settings; those of a first start when there are none, or when they cannot be read.
+dash::WifiConfig loadSettings() {
+    dash::WifiConfig cfg;
+    std::string text, err;
+    if (storage::readFile(kPath, text) && !dash::parseWifiConfig(text.data(), text.size(), cfg, err)) {
+        app::logf("[wifi] %s; starting with new settings", err.c_str());
+        return dash::WifiConfig{};
     }
-    return true;
+    return cfg;
 }
 
 bool saveSettings(const dash::WifiConfig& cfg) {
@@ -131,6 +145,7 @@ void startAp(const dash::WifiConfig& cfg) {
         return;
     }
     apOn = true;
+    evPhoneJoined.store(false);  // that was with the old settings
     if (!dnsOn) {
         dnsOn = dns.start(53, "*", ip);
     }
@@ -145,19 +160,62 @@ void stopAp() {
     app::logf("[wifi] access point off");
 }
 
-void startSta(uint32_t now) {
+void joinNetwork(const dash::WifiNetwork& n, uint32_t now) {
+    if (n.ssid != current.ssid) staLoginFailures = 0;
+    current = n;
     evDisconnected.store(false);
     evGotIp.store(false);
-    WiFi.begin(applied.staSsid.c_str(), applied.staPassword.empty() ? nullptr : applied.staPassword.c_str());
+    WiFi.begin(n.ssid.c_str(), n.password.empty() ? nullptr : n.password.c_str());
     sta = StaState::Connecting;
     staTryStartMs = now;
-    app::logf("[wifi] joining '%s'", applied.staSsid.c_str());
+    app::logf("[wifi] joining '%s'", n.ssid.c_str());
+}
+
+bool scanning() {
+    Lock l;
+    return scanRunning;
+}
+
+// False when the radio cannot scan now. One that is running already will do.
+bool startScan() {
+    if (scanning()) return true;
+    if (WiFi.scanNetworks(true, false) == WIFI_SCAN_FAILED) {
+        app::logf("[wifi] scan failed to start");
+        return false;
+    }
+    Lock l;
+    scanRunning = true;
+    return true;
+}
+
+void trySoon(uint32_t now) {
+    sta = StaState::Waiting;
+    staNextTryMs = now + kNextNetworkMs;
+    staAsked = true;
+}
+
+// The next try. With one network, one that was asked for, or one whose first login failed:
+// straight at it, which also finds a hidden name. Otherwise a search first; handleScan() goes on
+// with what it found.
+void startSta(uint32_t now) {
+    staAsked = false;
+    const dash::WifiNetwork* one = applied.networks.size() == 1 ? &applied.networks[0] : applied.network(wanted);
+    if (one == nullptr && staLoginFailures == 1) one = applied.network(current.ssid);
+    if (one != nullptr && !scanning()) {
+        joinNetwork(*one, now);
+    } else if (one == nullptr && startScan()) {
+        sta = StaState::Searching;
+        staTryStartMs = now;
+    } else {
+        trySoon(now);  // the radio cannot search and join together
+    }
 }
 
 void stopSta() {
     if (sta != StaState::Off) WiFi.disconnect(false, false);
     sta = StaState::Off;
-    staFailures = 0;
+    current = dash::WifiNetwork{};
+    failedSsid.clear();
     staLoginFailures = 0;
     staProblem.clear();
 }
@@ -173,14 +231,31 @@ void setMode(bool ap, bool staWanted) {
 // Brings the radio in line with `next`.
 void apply(const dash::WifiConfig& next, uint32_t now, bool first) {
     const bool apChanged = first || next.apSsid != applied.apSsid || next.apPassword != applied.apPassword;
-    const bool staChanged = first || next.staEnabled != applied.staEnabled ||
-                            next.staSsid != applied.staSsid || next.staPassword != applied.staPassword;
-    const bool keepAp = first || apOn;  // a timed-out access point stays off until restart
+    {
+        Lock l;
+        wanted = joinRequest;
+        joinRequest.clear();
+    }
+    // It stays on a network that is still on the list, unless another one was asked for.
+    const dash::WifiNetwork* same = next.network(current.ssid);
+    const bool stays = sta == StaState::Connected && next.staEnabled && same != nullptr && *same == current &&
+                       (wanted.empty() || wanted == current.ssid);
+    // While it is trying, only for another list; while it waits, any change is a reason to try.
+    const bool staChanged = first || (!stays && (next.staEnabled != applied.staEnabled || !wanted.empty() ||
+                                                 next.networks != applied.networks || sta == StaState::Waiting));
+    if (stays) wanted.clear();
+    // One that timed out stays off until the next start, unless somebody needs its new password.
+    const bool keepAp = first || apOn || next.apPasswordNew;
+    const bool nameChanged = !first && next.hostname != applied.hostname;
     applied = next;
 
     if (staChanged) stopSta();
     setMode(keepAp, applied.staEnabled);
     if (keepAp && (apChanged || !apOn)) startAp(applied);
+    if (mdnsOn && nameChanged) {  // the page only answers to the new name (dash::isOwnHost)
+        MDNS.end();
+        mdnsOn = false;
+    }
     if (!mdnsOn) {
         mdnsOn = MDNS.begin(applied.hostname.c_str());
         if (mdnsOn) MDNS.addService("http", "tcp", 80);
@@ -188,68 +263,91 @@ void apply(const dash::WifiConfig& next, uint32_t now, bool first) {
     if (staChanged && applied.staEnabled) startSta(now);
 }
 
-// The network was not joined: say why, and try again later.
-void joinFailed(uint32_t now, int reason) {
-    ++staFailures;
-    staLoginFailures = loginFailed(reason) ? uint8_t(staLoginFailures + 1) : 0;
-    staProblem = reasonText(reason, staLoginFailures);
+// The network was not joined: say why, and try again later; `soon` for once more at once.
+void joinFailed(uint32_t now, const std::string& problem, bool soon) {
+    staProblem = problem;
     sta = StaState::Waiting;
-    staNextTryMs = now + retryDelayMs(staFailures);
+    failedSsid = current.ssid;
+    staNextTryMs = now + dash::kJoinAgainMs;
+    if (soon) {
+        trySoon(now);
+    } else if (!wanted.empty()) {
+        wanted.clear();
+        if (applied.networks.size() > 1) trySoon(now);  // on with the others
+    }
+    app::logf("[wifi] '%s': %s", current.ssid.c_str(), problem.c_str());
+}
+
+void joinFailed(uint32_t now, int reason) {
+    staLoginFailures = loginFailed(reason) ? uint8_t(staLoginFailures + 1) : 0;
+    // The first failed login once more: then it is clear whether it is the password.
+    joinFailed(now, reasonText(reason, staLoginFailures), staLoginFailures == 1);
+}
+
+// The search is done: the strongest network that is on the list. None: one of them all the same,
+// each in turn, as a hidden name does not show in a search.
+void joinStrongest(const std::vector<ScanEntry>& found, uint32_t now) {
+    std::vector<dash::SeenNetwork> seen;
+    for (const ScanEntry& e : found) seen.push_back({e.ssid, e.rssi});
+    const dash::WifiNetwork* n = dash::chooseNetwork(applied.networks, seen, failedSsid);
+    if (n == nullptr) n = &applied.networks[unseenTurn++ % applied.networks.size()];
+    joinNetwork(*n, now);
 }
 
 void handleSta(uint32_t now) {
     if (!applied.staEnabled) return;
 
-    if (evGotIp.exchange(false)) {
+    const bool gotIp = evGotIp.exchange(false) && sta == StaState::Connecting;
+    if (gotIp && dash::overlapsOwnWifi(asNumber(WiFi.localIP()), asNumber(WiFi.subnetMask()))) {
+        // Its devices could not be told from phones on the own Wi-Fi, which need no password.
+        WiFi.disconnect(false, false);
+        staLoginFailures = 0;
+        joinFailed(now, "This network uses the same addresses as the dashboard's own Wi-Fi (192.168.4.x), so the "
+                        "dashboard cannot stay on it. Choose other addresses in the router.",
+                   false);
+    } else if (gotIp) {
+        const std::string ip = WiFi.localIP().toString().c_str();
         sta = StaState::Connected;
-        staFailures = 0;
+        wanted.clear();
+        failedSsid.clear();
         staLoginFailures = 0;
         staProblem.clear();
-        app::logf("[wifi] joined '%s' as %s", applied.staSsid.c_str(), WiFi.localIP().toString().c_str());
+        app::logf("[wifi] joined '%s' as %s", current.ssid.c_str(), ip.c_str());
     }
     if (evDisconnected.exchange(false)) {
         const int reason = evReason.load();
         if (sta == StaState::Connected) {
-            app::logf("[wifi] lost '%s' (reason %d)", applied.staSsid.c_str(), reason);
+            app::logf("[wifi] lost '%s' (reason %d)", current.ssid.c_str(), reason);
             sta = StaState::Waiting;
             staNextTryMs = now + kReconnectAfterLossMs;
+            staAsked = true;
             staProblem = "Connection lost; reconnecting.";
         } else if (sta == StaState::Connecting && reason != WIFI_REASON_ASSOC_LEAVE) {
             joinFailed(now, reason);
-            app::logf("[wifi] '%s': %s", applied.staSsid.c_str(), staProblem.c_str());
         }
     }
     if (sta == StaState::Connecting && dash::msElapsed(now, staTryStartMs, kConnectTimeoutMs)) {
         WiFi.disconnect(false, false);
         joinFailed(now, 0);
     }
-    if (sta == StaState::Waiting && dash::msReached(now, staNextTryMs)) startSta(now);
+    if (sta == StaState::Searching && dash::msElapsed(now, staTryStartMs, kConnectTimeoutMs)) {
+        sta = StaState::Waiting;  // the radio never finished: another search later
+        staNextTryMs = now + dash::kJoinAgainMs;
+    }
+    if (sta == StaState::Waiting && dash::mayJoinNow(now, staNextTryMs, phonesOnAp(), staAsked)) startSta(now);
 }
 
 void handleApTimeout(uint32_t now) {
     if (!apOn || applied.apMode != dash::ApMode::Timeout) return;
     if (!dash::msElapsed(now, bootMs, uint32_t(applied.apMinutes) * 60000u)) return;
-    if (WiFi.softAPgetStationNum() > 0) return;  // someone is using it: keep it
+    if (phonesOnAp() > 0 || applied.apPasswordNew) return;  // someone is using it, or is about to
     stopAp();
     setMode(false, applied.staEnabled);
 }
 
-bool scanning() {
-    Lock l;
-    return scanRunning;
-}
-
 void handleScan(uint32_t now) {
-    if (scanRequested.exchange(false)) {
-        if (!scanning() && (apOn || applied.staEnabled)) {
-            if (WiFi.scanNetworks(true, false) == WIFI_SCAN_FAILED) {
-                app::logf("[wifi] scan failed to start");
-            } else {
-                Lock l;
-                scanRunning = true;
-            }
-        }
-    }
+    // Not while joining: the radio refuses it. The request waits until that is done.
+    if (sta != StaState::Connecting && scanRequested.exchange(false) && (apOn || applied.staEnabled)) startScan();
     if (!scanning()) return;
     const int16_t n = WiFi.scanComplete();
     if (n == WIFI_SCAN_RUNNING) return;
@@ -266,6 +364,7 @@ void handleScan(uint32_t now) {
     }
     WiFi.scanDelete();
     std::sort(found.begin(), found.end(), [](const ScanEntry& a, const ScanEntry& b) { return a.rssi > b.rssi; });
+    if (sta == StaState::Searching) joinStrongest(found, now);
     Lock l;
     scanList = std::move(found);
     scanRunning = false;
@@ -277,16 +376,15 @@ void updateStatus(uint32_t now) {
     s.apOn = apOn;
     s.apSsid = applied.apSsid;
     s.apIp = apIp().toString().c_str();
-    s.apClients = apOn ? WiFi.softAPgetStationNum() : 0;
+    s.apClients = uint8_t(phonesOnAp());
     if (apOn && applied.apMode == dash::ApMode::Timeout) {
         const uint32_t end = uint32_t(applied.apMinutes) * 60000u;
         const uint32_t up = dash::msAge(now, bootMs);
         s.apOffInS = up < end ? (end - up + 999) / 1000 : 1;
     }
-    s.apDefaultPassword = applied.apPassword == dash::kDefaultApPassword;
     s.staEnabled = applied.staEnabled;
     s.sta = sta;
-    s.staSsid = applied.staSsid;
+    s.staSsid = current.ssid;
     if (sta == StaState::Connected) {
         s.staIp = WiFi.localIP().toString().c_str();
         s.staRssi = int8_t(WiFi.RSSI());
@@ -296,28 +394,69 @@ void updateStatus(uint32_t now) {
     if (sta == StaState::Waiting) {
         const int32_t left = dash::msUntil(now, staNextTryMs);
         s.staRetryInS = left > 0 ? uint32_t(left + 999) / 1000 : 0;
+        s.staWaitsForPhones = s.apClients > 0 && !staAsked;
     }
     s.hostname = applied.hostname;
     Lock l;
     cachedStatus = s;
 }
 
-// Saves `next` and makes it the settings in use (the net task applies them).
-bool useSettings(const dash::WifiConfig& next, std::string& err) {
+// The net task applies the settings in a moment, once the answer to the request is sent.
+void applySoon() {
+    changedAtMs.store(millis());
+    changed.store(true);
+}
+
+// Makes `next` the settings that every task sees.
+void publish(const dash::WifiConfig& next) {
+    Lock l;
+    if (settings.page != next.page) accessChanges.fetch_add(1);
+    if (!next.apPasswordNew) {
+        shownPassword.store(0);
+    } else if (shownPassword.load() == 0 || settings.apSsid != next.apSsid || settings.apPassword != next.apPassword) {
+        static uint32_t count = 0;
+        shownPassword.store(++count);
+    }
+    settings = next;
+}
+
+// Lets `change(settings, err)` change the settings, saves them and has the net task apply them.
+template <class Change>
+bool changeSettings(Change change, std::string& err) {
     if (mutex == nullptr) {
         err = "Wi-Fi is not running.";
         return false;
     }
+    app::Lock one(changeMutex);
+    dash::WifiConfig next = config();
+    if (!change(next, err)) return false;
     if (!saveSettings(next)) {
         err = "The settings could not be saved.";
         return false;
     }
-    {
-        Lock l;
-        settings = next;
-    }
-    changed.store(true);
+    publish(next);
+    applySoon();
     return true;
+}
+
+void makeNewPassword() {
+    std::string err;
+    const auto change = [](dash::WifiConfig& cfg, std::string&) {
+        cfg.newApPassword(esp_random);
+        return true;
+    };
+    app::logf("[wifi] %s", changeSettings(change, err) ? "new password for the access point" : err.c_str());
+}
+
+// A phone is on the access point with the password that the dashboard made: the screen does not
+// have to show it any more.
+void passwordUsed() {
+    app::Lock one(changeMutex);
+    dash::WifiConfig next = config();
+    if (next.apPassword != applied.apPassword) return;  // there is another one already
+    applied.apPasswordNew = next.apPasswordNew = false;
+    if (!saveSettings(next)) app::logf("[wifi] not saved that the password is in use: the next start shows it again");
+    publish(next);
 }
 
 }  // namespace
@@ -325,6 +464,7 @@ bool useSettings(const dash::WifiConfig& next, std::string& err) {
 const char* staStateName(StaState s) {
     switch (s) {
         case StaState::Off: return "off";
+        case StaState::Searching: return "searching";
         case StaState::Connecting: return "connecting";
         case StaState::Connected: return "connected";
         case StaState::Waiting: return "waiting";
@@ -333,13 +473,11 @@ const char* staStateName(StaState s) {
 }
 
 void begin() {
-    if (mutex == nullptr) mutex = xSemaphoreCreateMutex();
-    dash::WifiConfig cfg;
-    loadSettings(cfg);
-    {
-        Lock l;
-        settings = cfg;
+    if (mutex == nullptr) {
+        changeMutex = xSemaphoreCreateMutex();
+        mutex = xSemaphoreCreateMutex();
     }
+    dash::WifiConfig cfg = loadSettings();
     bootMs = millis();
     WiFi.persistent(false);  // settings live in wifi.json, not in the Wi-Fi NVS
     WiFi.setAutoReconnect(false);
@@ -349,6 +487,14 @@ void begin() {
     WiFi.setSleep(false);
     WiFi.setHostname(cfg.hostname.c_str());
     WiFi.onEvent(onEvent);
+    if (cfg.hasDefaultPassword()) {
+        WiFi.mode(WIFI_STA);  // esp_random() can be foretold while the radio is off
+        cfg.newApPassword(esp_random);
+        const bool saved = saveSettings(cfg);
+        app::logf("[wifi] the access point has a password of its own now: see the screen%s",
+                  saved ? "" : ". It could not be saved: the next start makes another one");
+    }
+    publish(cfg);
     apply(cfg, bootMs, true);
     started = true;
     updateStatus(bootMs);
@@ -356,7 +502,8 @@ void begin() {
 
 void loop(uint32_t now) {
     if (!started) return;
-    if (changed.exchange(false)) {
+    if (changed.load() && dash::msElapsed(now, changedAtMs.load(), kApplyDelayMs)) {
+        changed.store(false);
         dash::WifiConfig next;
         {
             Lock l;
@@ -364,6 +511,8 @@ void loop(uint32_t now) {
         }
         apply(next, now, false);
     }
+    if (passwordRequested.exchange(false)) makeNewPassword();
+    if (evPhoneJoined.exchange(false) && applied.apPasswordNew && phonesOnAp() > 0) passwordUsed();
     handleSta(now);
     handleApTimeout(now);
     handleScan(now);
@@ -385,12 +534,43 @@ dash::WifiConfig config() {
     return settings;
 }
 
+uint32_t accessGeneration() { return accessChanges.load(); }
+
 bool change(const char* json, size_t len, std::string& err) {
-    dash::WifiConfig next = config();
-    return dash::applyWifiChange(next, json, len, err) && useSettings(next, err);
+    return changeSettings(
+        [&](dash::WifiConfig& cfg, std::string& problem) {
+            return dash::applyWifiChange(cfg, json, len, setPagePassword, problem);
+        },
+        err);
 }
 
-bool resetToDefaults(std::string& err) { return useSettings(dash::WifiConfig{}, err); }
+bool join(const std::string& ssid, std::string& err) {
+    const dash::WifiConfig now = config();
+    if (!now.staEnabled || now.network(ssid) == nullptr) {
+        err = "That network is not on the list.";
+        return false;
+    }
+    {
+        Lock l;
+        joinRequest = ssid;
+    }
+    applySoon();
+    return true;
+}
+
+bool resetToDefaults(std::string& err) {
+    return changeSettings(
+        [](dash::WifiConfig& cfg, std::string&) {
+            cfg = dash::WifiConfig{};
+            cfg.newApPassword(esp_random);
+            return true;
+        },
+        err);
+}
+
+void requestNewPassword() { passwordRequested.store(true); }
+
+uint32_t passwordToShow() { return shownPassword.load(); }
 
 void requestScan() { scanRequested.store(true); }
 
@@ -401,7 +581,7 @@ std::vector<ScanEntry> scanResults(bool& running, uint32_t& ageMs) {
         return {};
     }
     Lock l;
-    running = scanRunning;
+    running = scanRunning || scanRequested.load();
     const uint32_t age = dash::msAge(millis(), scanDoneMs);
     ageMs = scanDoneMs == 0 ? 0 : age;
     if (scanDoneMs != 0 && age > kScanKeepMs) return {};

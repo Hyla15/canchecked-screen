@@ -3,6 +3,7 @@
 // A canvas that sits behind the preview's SVG; it moves on its own (GIF frames, the animal at
 // 10 steps a second) while it is on the page.
 
+import { download } from '../api.js';
 import { decodeAnimation, rgbFrom565 } from '../model/boot_anim.js';
 import { baseColor, normalizeBackground, usesFile } from '../model/background.js';
 import { spriteBox } from '../model/critter_frames.js';
@@ -32,11 +33,8 @@ export function frameCanvas(px, w, h, transparentBlack = false) {
   return c;
 }
 
-async function fetchBytes(url) {
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`${url}: ${res.status}`);
-  return new Uint8Array(await res.arrayBuffer());
-}
+// Up to 2 MB, which takes a while on a weak Wi-Fi.
+const fetchBytes = (url) => download(url, { timeout: 120000 });
 
 export function loadCritterSheet(animal) {
   if (!sheets.has(animal)) {

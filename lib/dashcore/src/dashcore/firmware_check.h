@@ -34,12 +34,26 @@ bool parseFirmwareId(const std::string& text, FirmwareId& out);
 // Chip name for an image header chip id, e.g. "ESP32-S3".
 std::string chipName(uint16_t chipId);
 
-// A new firmware from an update confirms itself (so the bootloader no longer goes back to
-// the old one) once the web server has run for `afterMs`: true when that time has passed.
-// Times are millis(); `startedMs` 0 means the server has not started. The start time is kept
-// rounded up to an odd number (0 is taken), so it can lie 1 ms after `nowMs`: the difference
-// is counted signed, or it would wrap to 49 days and confirm at once.
-bool firmwareProven(uint32_t nowMs, uint32_t startedMs, uint32_t afterMs);
+// A new firmware from an update is on trial at its first start: it is kept once the web server
+// has run for a while and the screen and the CAN task both work. One that does not get there goes
+// back to the previous firmware by itself, as a screen that stays dark restarts nothing.
+struct FirmwareTrial {
+    static constexpr uint32_t kKeepAfterMs = 8000;     // of the web server
+    static constexpr uint32_t kGiveUpAfterMs = 60000;  // since the start of the board
+
+    // millis() when the web server started, 0: it has not. Kept rounded up to an odd number (0 is
+    // taken), so it can lie 1 ms after "now": the difference is counted signed, or it would wrap
+    // to 49 days and keep the firmware at once.
+    uint32_t webStartedMs = 0;
+    bool displayRuns = false;  // the loop of the display task came round in the last second
+    bool canRuns = false;      // and that of the CAN task (it does without a car as well)
+
+    enum class Verdict : uint8_t { Wait, Keep, GoBack };
+    Verdict judge(uint32_t nowMs) const;
+
+    // What did not work, for the user: "The screen did not start."
+    const char* problem() const;
+};
 
 class FirmwareChecker {
 public:

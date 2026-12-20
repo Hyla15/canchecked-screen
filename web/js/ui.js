@@ -58,24 +58,58 @@ export function toast(message, kind = 'info', ms = 3500) {
   setTimeout(() => t.remove(), ms);
 }
 
+const touchScreen = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+// Whether the keyboard (or a list to pick from) opens when `el` gets the focus on a phone.
+function opensKeyboard(el) {
+  return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' ||
+    (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'file', 'button'].includes(el.type)));
+}
+
+// Puts the focus on `el`. On a touch screen not on something to type in: that opens the keyboard,
+// and there it only opens for a tap on the field itself. Returns whether `el` got it.
+export function focusOn(el) {
+  if (opensKeyboard(el) && touchScreen()) return false;
+  el.focus();
+  return true;
+}
+
+// The same rule for the browser, which can put the cursor in a field by itself, as in a form it
+// takes for a login. On a touch screen a field only keeps the focus after a tap on it, from
+// another field (the arrows above the keyboard), or when the browser was away for a moment.
+export function keyboardOnlyByTap(doc) {
+  const kTapMs = 1000;
+  let tap = { on: null, at: 0 };
+  let left = null;  // the field the cursor was in when the browser went away
+  for (const type of ['pointerdown', 'pointerup', 'click']) {
+    doc.addEventListener(type, (e) => { tap = { on: e.target, at: Date.now() }; }, true);
+  }
+  doc.addEventListener('focusout', (e) => { left = doc.activeElement === e.target ? e.target : null; });
+  doc.addEventListener('focusin', (e) => {
+    const el = e.target;
+    if (!opensKeyboard(el) || !touchScreen() || opensKeyboard(e.relatedTarget) || el === left) return;
+    if (el !== tap.on || Date.now() - tap.at > kTapMs) el.blur();
+  });
+}
+
 // Dialogs name themselves by their title, so a screen reader reads it when one opens.
 let dialogCount = 0;
 function dialog(title, ...children) {
   const titleId = `dialog-title-${++dialogCount}`;
-  return h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+  return h('div', { class: 'dialog', role: 'dialog', tabindex: '-1', 'aria-modal': 'true', 'aria-labelledby': titleId },
     h('h2', { id: titleId }, title), ...children);
 }
 
 // A modal dialog. `content(done)` returns { body: [elements], focus() (puts the keyboard in it),
 // onKey(event) (optional) }. Resolves to what done() is called with; Escape or a tap beside the
-// dialog give `dismissed`. The keyboard goes back where it was.
+// dialog give `dismissed`. The focus goes back where it was (focusOn).
 export function modal(title, dismissed, content) {
   return new Promise((resolve) => {
     const before = document.activeElement;
     const done = (v) => {
       overlay.remove();
       document.removeEventListener('keydown', onKey);
-      if (before && before.isConnected) before.focus();
+      if (before && before.isConnected) focusOn(before);
       resolve(v);
     };
     const c = content(done);
@@ -83,11 +117,13 @@ export function modal(title, dismissed, content) {
       if (e.key === 'Escape') done(dismissed);
       else if (c.onKey) c.onKey(e);
     };
-    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(dismissed); } },
-      dialog(title, ...c.body));
+    const box = dialog(title, ...c.body);
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(dismissed); } }, box);
     document.addEventListener('keydown', onKey);
     document.body.append(overlay);
     c.focus();
+    // Never left on a field behind the dialog, where a phone would keep its keyboard open.
+    if (!box.contains(document.activeElement)) box.focus();
   });
 }
 
@@ -116,7 +152,7 @@ export function askText({ title, label, value = '', ok = 'OK', hint = '', check 
       if (why) {
         msg.textContent = why;
         msg.hidden = false;
-        input.focus();
+        focusOn(input);
         return;
       }
       done(input.value.trim());
@@ -130,8 +166,7 @@ export function askText({ title, label, value = '', ok = 'OK', hint = '', check 
           h('button', { class: 'primary', onclick: submit }, ok)),
       ],
       focus: () => {
-        input.focus();
-        input.select();
+        if (focusOn(input)) input.select();
       },
       onKey: (e) => { if (e.key === 'Enter' && document.activeElement === input) submit(); },
     };
@@ -161,6 +196,28 @@ export function createSaveBar() {
   };
 }
 
+// Lets the user choose a file on the phone. Resolves to it, or to null when none was chosen.
+export function pickFile(accept) {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'file', accept, style: { display: 'none' } });
+    const done = (f) => { input.remove(); resolve(f); };
+    input.addEventListener('change', () => done(input.files[0] || null));
+    input.addEventListener('cancel', () => done(null));
+    document.body.append(input);
+    input.click();
+  });
+}
+
+// Gives the user `text` (JSON) as a download with this `name`.
+export function saveFile(name, text, type = 'application/json') {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = h('a', { href: url, download: name, style: { display: 'none' } });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 // The rows of a definition list (<dl class="kv">): `rows` are [name, value] pairs.
 export function kvRows(rows) {
   return rows.map(([name, value]) => [h('dt', null, name), h('dd', null, value)]);
@@ -180,8 +237,13 @@ export function switchRow(label, checked, onchange, hint) {
     input);
 }
 
+// A control with its label above it and a hint below. On a touch screen only a tap on the control
+// itself counts: a tap on the text beside it would open the keyboard too.
 export function field(label, input, hint) {
-  return h('label', { class: 'field' }, h('span', null, label), input,
+  const onclick = (e) => {
+    if (touchScreen() && !input.contains(e.target)) e.preventDefault();
+  };
+  return h('label', { class: 'field', onclick }, h('span', null, label), input,
     hint ? h('div', { class: 'small muted', style: { marginTop: '4px' } }, hint) : null);
 }
 

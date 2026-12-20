@@ -6,6 +6,7 @@
 #include <esp_wifi.h>
 
 #include "app/app_state.h"
+#include "app/crash_report.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "dashcore/bus_errors.h"
@@ -52,8 +53,9 @@ void printHelp() {
         "  panel <auto|co5300|sh8601>   display controller, auto = detect (reboots)\n"
         "  offset <x> <y> | auto        display RAM offset (reboots)\n"
         "  wifi                         Wi-Fi status, with the access point password\n"
-        "  wifi reset                   default access point (MX5-Dash), home network off\n"
+        "  wifi reset                   access point MX5-Dash with a new password, home network off\n"
         "  wifi scan                    list the networks the dashboard can see\n"
+        "  crash [clear]                the report of the last crash / delete it\n"
         "  reboot                       restart the dashboard\n"
         "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
         "  test hang <can|display>      test: that task stops; the watchdog restarts the board\n"
@@ -210,6 +212,8 @@ void printWifi() {
     } else {
         Serial.printf("Network:      '%s' %s %s%s\n", s.staSsid.c_str(), net::staStateName(s.sta),
                       s.staIp.c_str(), s.staProblem.empty() ? "" : (" - " + s.staProblem).c_str());
+        Serial.printf("On the list:  %u network%s%s\n", unsigned(c.networks.size()), c.networks.size() == 1 ? "" : "s",
+                      s.staWaitsForPhones ? "; no tries while a phone is on the access point" : "");
     }
     // What the radio itself reports, to tell a settings problem from a radio problem.
     wifi_mode_t mode = WIFI_MODE_NULL;
@@ -571,12 +575,23 @@ bool cmdOffset(char* xText, char* yText) {
 bool cmdWifi(char* what, char*) {
     if (what && is(what, "reset")) {
         std::string err;
-        Serial.println(net::resetToDefaults(err) ? "Wi-Fi back to the default access point." : err.c_str());
+        Serial.println(net::resetToDefaults(err) ? "Wi-Fi back to MX5-Dash, with a new password: see the screen, or 'wifi'." : err.c_str());
     } else if (what && is(what, "scan")) {
         scanWifi();
     } else {
         printWifi();
     }
+    return true;
+}
+
+bool cmdCrash(char* what, char*) {
+    if (what && is(what, "clear")) {
+        app::clearCrashReport();
+        Serial.println("Crash report deleted.");
+        return true;
+    }
+    const std::string text = app::crashReport().text;
+    Serial.print(text.empty() ? "No crash report.\n" : text.c_str());
     return true;
 }
 
@@ -602,7 +617,7 @@ const struct {
     {"demo", cmdDemo},       {"layouts", cmdLayouts},  {"layout", cmdLayout}, {"page", cmdPage},
     {"nav", cmdNav},         {"shift", cmdShift},      {"bright", cmdBright}, {"panel", cmdPanel},
     {"rotate", cmdRotate},   {"offset", cmdOffset},    {"wifi", cmdWifi},     {"reboot", cmdReboot},
-    {"test", cmdTest},
+    {"crash", cmdCrash},     {"test", cmdTest},
 };
 
 void handle(char* line) {

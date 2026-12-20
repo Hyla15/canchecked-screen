@@ -11,26 +11,57 @@ a phone that joins the dashboard Wi-Fi opens the page by itself.
 
 ## Security
 
-There is no login: whoever is on the dashboard Wi-Fi (or on the home network it joined) can
-use the page, so the Wi-Fi password is the lock (the Network tab warns while it is still the
-default). What the API does refuse is a change sent by **another website** through the
-phone's browser (`lib/dashcore/src/dashcore/request_guard.h`, checked for every request that
-is not a `GET`):
+Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request_guard.h`,
+`dash::checkRequest`). What it takes depends on the network the request comes from:
 
-- **Content type** `application/json` or `application/octet-stream` (uploads), also for a
-  request without a body; otherwise `415`. A form or a "simple" `fetch` of another site can
-  only send the types of a form or none; the two above need a CORS preflight, which the
-  dashboard never allows.
-- **Host** an IP address, `<hostname>`, `<hostname>.local` or `<hostname>.<anything>` (a
-  router's name for it, such as `mx5dash.fritz.box`); otherwise `403`. This stops DNS
-  rebinding, where a site points its own name at the dashboard's address.
+| The device is on | What it needs |
+|---|---|
+| The dashboard's own Wi-Fi: the connection runs from `192.168.4.x` to `192.168.4.1` | Nothing more: the Wi-Fi password is the lock (the Network tab warns while it is still the default). |
+| The home network or hotspot | Closed until "Open the page from these networks too" is on (Network tab). Then the key that logging in gives, for a `GET` as well. |
 
-`web/js/api.js` sends `Content-Type: application/json` with every change. Still open: the
-WebSocket (`/ws`) cannot check where a page comes from (ESP-IDF calls no handler during the
-handshake), so another site could read the live values and send `nav` actions (the same as
-the knob: switch pages, change brightness).
+**On the dashboard's own Wi-Fi** what is left to stop is another website that the phone has open:
+
+- **Host** `192.168.4.1`, `<hostname>` or `<hostname>.local`; otherwise `403`, also for a `GET`.
+  This stops DNS rebinding, where a site points its own name at the dashboard's address. Anything
+  else that is opened there under another name gets the captive portal's redirect.
+- **Content type** of a change (anything but a `GET`) `application/json` or
+  `application/octet-stream` (uploads), also without a body; otherwise `415`. A form or a "simple"
+  `fetch` of another site can only send the types of a form or none; the two above need a CORS
+  preflight, which the dashboard never allows. This holds on every network.
+
+**On another network:**
+
+- `POST /api/login` `{"password": "…"}` answers `{"ok": true, "key": "…"}`, or `403` for a wrong
+  password. After five wrong ones in a row every try gets `429` for a minute. (On the dashboard's
+  own Wi-Fi it answers `{"ok": true}` and looks at nothing.)
+- Every other request carries that key in the header **`X-Dash-Key`**. A header and not a cookie:
+  a browser adds cookies by itself, also to a request that another website starts. The page keeps
+  the key in `localStorage` (so per address: `http://mx5dash.local/` and `http://192.168.1.57/`
+  each log in once). A new password makes a new key, which logs every device out.
+- Refused: `401` with `"lock": "login"`, or `403` with `"lock": "closed"` while the page is not
+  open there. The page shows the login or the explanation (`web/js/pages/login.js`).
+- `PUT /api/wifi` holds the locks, so the key is not always enough (`dash::wifiChangeNeeds`). The
+  network to join (`sta`): just the key. The dashboard's own Wi-Fi (`ap`) and `hostname`: the
+  page's password once more, as `"pagePassword"`; wrong ones count as for the login. Who may open
+  the page (`page`): refused (`403`), only from the dashboard's own Wi-Fi. So a phone that was left
+  unlocked cannot lock you out.
+- Not with a network without a Wi-Fi password on the list, and the dashboard does not stay on a network that
+  uses `192.168.4.x` itself: its devices could not be told from phones on the own Wi-Fi.
+- There is no HTTPS: whoever is on the same network and listens in while you log in can learn the
+  password. Use it on your own network or hotspot, not on a shared one.
+
+The page files themselves hold no secrets and are open to all, with
+`Content-Security-Policy: frame-ancestors 'none'`, so no other site can show the page inside its
+own.
 
 ## Live: WebSocket `/ws`
+
+ESP-IDF cannot check who opens a WebSocket. So the dashboard sends nothing until the first
+message has the live key: `{"t": "key", "key": "<live of GET /api/info>"}`. Another website can
+open the connection, but its browser does not let it read `/api/info`. The key is new after every
+start and whenever the page is opened, closed or gets a new password for other networks; a
+connection with an older or wrong key is closed, and the page asks for the new one when it
+connects again. Nothing else is read from the WebSocket: commands go through the API.
 
 The dashboard sends every 100 ms while a page is connected, every second while firmware is
 being written (an upload or an online update; on a weak Wi-Fi the download needs the
@@ -54,14 +85,14 @@ airtime):
 - `can.err`, `can.fpm`: bus errors and frames received in the last `can.win` seconds (a
   minute, less just after the CAN start). The Live tab shows them as errors per frame attempt
   (errors / (frames + errors)), as the console's `stats` does.
-- `v`: one number per catalog slot (`/api/catalog` `values`, same order); `null` means
+- `v`: one number per catalog slot (`/api/catalog` `values`, same order), in the unit of the
+  catalog: °C, kPa and km/h, whatever unit the screen shows (display.json `units`). `null` means
   missing or stale: older than 500 ms, or than three and a half times the time between its
   messages when those come slowly (at most 3 s).
 - `gen` changes whenever the running configuration changes (screen saved, page switched,
   profile reloaded); `pg` only when the profile changes, so the value list must be fetched
   again.
 
-The page may send `{"t": "nav", "a": "left|right|up|down|click"}`, the same as the knob.
 The page reconnects by itself: 0.5 s, 1 s, 2 s, then every 4 s, and at once when the phone
 screen turns on again. Eight seconds without a message count as a lost connection (on a weak
 Wi-Fi, TCP itself waits seconds before it sends a lost packet again).
@@ -70,7 +101,7 @@ A client that does not keep up (its socket has less than half of its send buffer
 lwIP's `select()` says not writable) gets no live message until it has caught up: an old
 snapshot is not worth sending late, and a send into a full socket would stall the server and
 then close the connection. Each message sent counts as traffic for the server's
-least-recently-used purge (`httpd_sess_update_lru_counter`): the page never sends on the
+least-recently-used purge (`httpd_sess_update_lru_counter`): the page sends only its key on the
 WebSocket, and without it a new connection while all sockets are taken would close the live
 connection first.
 
@@ -89,7 +120,7 @@ the Live tab keeps running meanwhile.
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
 | `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). In safe mode the screen shows the standard setup, and `config` is the stored file (a warning says so): saving it leaves safe mode. |
 | `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
-| `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`, `style` `number`, `gauge` or `both`), `status` rect. For a page with its own layout (`custom`): one slot per value item (`name` `item1`…, `item` its index, `kind` `big` or `value`, `rect` as drawn, without `rect` when it is off the screen), and the `status` and `clock` rects when it has them. With the shift lights on: `shiftLights`, the 11 dots left to right (`x`, `y` centre, `r`, `color` `#RRGGBB`). |
+| `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`, `style` `number`, `gauge` or `both`), `status` rect. For a page with its own layout (`custom`): one slot per value item (`name` `item1`…, `item` its index, `kind` `big` or `value`, `rect` as drawn, without `rect` when it is off the screen), and the `status` and `clock` rects when it has them. With the shift lights on: `shiftLights`, the 11 dots left to right (`x`, `y` centre, `r`, `color` `#RRGGBB`). A value that is off is left out: a slot of a fixed layout then has no `key`, an item of a custom page has `available` `false`. |
 | `GET /api/startup/<name>` | A startup animation as the display plays it: built in (`raccoon`, `cat`, `monkey`) or your own (`custom`; 404 when none was uploaded) (`application/octet-stream`, format "DBA1": see `lib/dashcore/src/dashcore/boot_anim.h`). The Display tab shows it. |
 | `PUT /api/startup/custom` | Body: your own startup animation ("DBA1", at most 2 MB), made by the Display tab. Every frame is checked, and that it is no larger than the screen; then it replaces the stored one. Answer `{ok, size, width, height, frames, frameMs}`; 400 with the reason when it cannot be played, 413 over 2 MB, 507 without room. Chosen with `"startup": {"animation": "custom"}` in `display.json`. |
 | `DELETE /api/startup/custom` | Removes your own startup animation. |
@@ -100,7 +131,7 @@ the Live tab keeps running meanwhile.
 | `GET /api/critters/<animal>` | The sprites of a background animal (`raccoon`, `cat`, `monkey`), built into the firmware ("DBA1", 48 × 48 frames, black is see-through). The previews draw the animals with them. |
 | `GET /api/layouts` | `screen` and every layout: `id`, `name`, `description`, `fits`, `slots` (`name`, `kind`, `preferred`), `settings` (`key`, `label`, `type`, `default`, `min`, `max`), `preview` rects with all slots used. |
 | `POST /api/page` | `{"index": 1}`: show that page. Saved after 2 s without further changes. |
-| `POST /api/nav` | `{"action": "right"}`: same as the knob. |
+| `POST /api/nav` | `{"action": "left\|right\|up\|down\|click"}`: same as the knob. A click takes an alert off the whole screen, or else starts the highest and lowest values again. |
 | `GET /api/device` | `brightness`, `rotation` (quarter turns), `width`, `height`, `round`, `panel`. |
 | `PUT /api/device` | `{"brightness": 0-255}` (applied at once, saved after 2 s quiet) and/or `{"rotation": 0-3}`. |
 
@@ -138,15 +169,20 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason`; memory, storage), `demo`, `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
-| `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`, `defaultPassword`; `sta`: `enabled`, `ssid`, `hasPassword`; `hostname`) and `status`. Passwords are never sent back. |
-| `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "ssid": "Home", "password": "..."}}`. A password that is left out is kept; a new network name without a password clears it. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason`; `crashReport`; memory, storage), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
+| `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`; `sta`: `enabled`, `networks` (`ssid`, `hasPassword`); `page`: `open`, `hasPassword`; `hostname`), `status`, and `ownWifi`: whether this request came over the dashboard's own Wi-Fi. In `status.sta`: `state` (`off`, `searching`, `connecting`, `connected`, `waiting`), `ssid` (the network it is on, or tried last), `ip`, `rssi`, `problem`, `retryInS`, and `waitsForPhones`: no tries now, as a phone is on the dashboard's own Wi-Fi. Passwords are never sent back. |
+| `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "networks": [{"ssid": "Home"}, {"ssid": "Phone", "password": "..."}]}}`: `networks` is the whole list, three at most. A password that is left out is kept; for a network that was not on the list it means an open one. The dashboard applies the change 0.4 s after the answer, stays on a network that is still on the list, and otherwise tries at once. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. What another network can change: [Security](#security). |
+| `POST /api/login` | `{"password": "..."}`: the key for a device on another network, see [Security](#security). |
+| `POST /api/wifi/join` | `{"ssid": "Phone"}`: to this network of the list now, also when it is on another one. When that fails, it goes on with the others. 404 when it is not on the list. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
-| `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`) and `online` (see below). |
+| `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `previous` (`version` of the firmware in the other slot; absent when there is none to go back to), `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`) and `online` (see below). |
 | `POST /api/update` | Body: the raw `firmware.bin`. See below. |
 | `POST /api/update/check` | Look for a new release on GitHub now (needs internet). |
 | `POST /api/update/install` | `{"version": "0.4.0"}`: download and install the release that the last check found. |
+| `POST /api/update/previous` | `{"version": "0.8.0"}`: back to the firmware in the other slot, the one `previous` names. Answers like `POST /api/update`. |
 | `DELETE /api/update/last` | Forget the last result. |
+| `GET /api/crash` | The report of the last crash: `version` (of the firmware that crashed, or `unknown`) and `text`; 404 when there is none. `device.crashReport` in `/api/info` says whether there is one. The copy of the memory behind it cannot be asked for: it is erased when the report is made. |
+| `DELETE /api/crash` | Delete the report. |
 | `POST /api/demo` | `{"on": true}`: moving test values instead of CAN data. |
 | `POST /api/restart` | Restart in 1 s. |
 | `GET /api/time` | The clock: `valid`, `now` (ms since 1970, UTC; only when valid), `source` (`none`, `rtc`, `phone`, `internet`), `setAgoS`, `zone` (e.g. `Europe/Amsterdam`), `tz` (POSIX), `rtc` (the RTC chip answers), `rtcKept` (it still had the time at start-up). |
@@ -165,11 +201,18 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 
    A wrong file is refused before anything is switched. It writes to the other app slot,
    lets ESP-IDF verify the image, switches the boot slot and restarts after 2 s.
-3. The new firmware starts in "pending verify". It confirms itself only after its web
-   server has run for 8 s. If it crashes or resets before that, the bootloader goes back to
-   the previous slot, and the Update tab shows that the update was rolled back.
+3. The new firmware starts in "pending verify". It confirms itself only once its web server has
+   run for 8 s and its screen and CAN tasks run too (`dash::FirmwareTrial`; they run without a car
+   as well). If it crashes or resets before that, the bootloader goes back to the previous slot;
+   when one of the three still does not run after a minute, it goes back by itself. The Update tab
+   then shows that the update was rolled back, with what did not start when that is known.
 4. Settings and profiles on LittleFS are not touched. The new fields in `display.json` are
    optional, so an older firmware can still read the file after a rollback.
+
+The firmware from before an update stays in the other slot until the next one. `previous` in
+`GET /api/update` is its version, once ESP-IDF has verified the image and its marker was found; not
+while the running firmware is on trial itself, and not for one that went back before.
+`POST /api/update/previous` restarts into it, and it is on trial then like a new one.
 
 ## Updates from GitHub
 

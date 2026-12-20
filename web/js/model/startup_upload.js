@@ -209,8 +209,8 @@ export function buildStartupAnimation(source, {
     for (const step of scale === SCALES[SCALES.length - 1] ? THINNING : [1]) {
       const kept = reduced.filter((_, i) => i % step === 0);
       if (step > 1 && kept.length < 2) break;  // a GIF has to move
-      const bytes = encodeAnimation({ width: w, height: h, frameMs: frameMs * step, frames: kept });
-      if (bytes.length <= maxBytes) {
+      const bytes = encodeAnimation({ width: w, height: h, frameMs: frameMs * step, frames: kept }, maxBytes);
+      if (bytes) {
         return {
           bytes, width: w, height: h, scale, frameCount: kept.length, frameMs: frameMs * step, every: (source.every || 1) * step,
         };

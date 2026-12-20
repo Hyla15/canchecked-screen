@@ -65,7 +65,6 @@ struct DeviceConfig {
     CanConfig can;
     DisplayConfig display;
     ClockConfig clock;
-    int8_t buzzerPin = 16;  // -1 = no buzzer
 };
 
 namespace config {

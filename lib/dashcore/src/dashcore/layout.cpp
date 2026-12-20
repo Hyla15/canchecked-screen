@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+
+#include "layouts/layout_util.h"
 
 namespace dash {
 namespace {
@@ -18,6 +21,17 @@ int screenValueOf(const ScreenConfig& screen, const std::string& key) {
         if (screen.values[i].key == key) return int(i);
     }
     return -1;
+}
+
+// The value `key` of a page that names it itself. Empty when it is off in the value list: its
+// alerts are off then, so it must not show as if somebody watched over it.
+AssignedValue namedValue(const std::string& key, const ScreenConfig& screen, const ValueCatalog& catalog) {
+    AssignedValue out;
+    const int listed = screenValueOf(screen, key);
+    if (listed >= 0 && !screen.values[size_t(listed)].enabled) return out;
+    out.slot = catalog.findKey(key);
+    out.screenValue = listed;
+    return out;
 }
 
 }  // namespace
@@ -94,10 +108,7 @@ std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig
 
     if (!page.autoAssign) {
         for (size_t i = 0; i < out.size() && i < page.assign.size(); ++i) {
-            const std::string& key = page.assign[i];
-            if (key.empty()) continue;
-            out[i].slot = catalog.findKey(key);
-            out[i].screenValue = screenValueOf(screen, key);
+            if (!page.assign[i].empty()) out[i] = namedValue(page.assign[i], screen, catalog);
         }
         return out;
     }
@@ -158,23 +169,21 @@ std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const Screen
     std::vector<AssignedValue> out(layout.items.size());
     for (size_t i = 0; i < layout.items.size(); ++i) {
         const CustomItem& item = layout.items[i];
-        if (item.type != CustomItemType::Value) continue;
-        out[i].slot = catalog.findKey(item.key);
-        out[i].screenValue = screenValueOf(screen, item.key);
+        if (item.type == CustomItemType::Value) out[i] = namedValue(item.key, screen, catalog);
     }
     return out;
 }
 
 namespace {
 
-std::string makeSample(const CatalogEntry& e, uint8_t decimals) {
+std::string makeSample(const CatalogEntry& e, uint8_t decimals, const Conversion& shown) {
     int digits = 4;
     bool negative = false;
     if (e.hasRange) {
-        const float big = std::fmax(std::fabs(e.rangeMin), std::fabs(e.rangeMax));
+        const double big = std::fmax(std::fabs(shown.apply(e.rangeMin)), std::fabs(shown.apply(e.rangeMax)));
         digits = 1;
-        for (float limit = 10.0f; big >= limit && digits < 4; limit *= 10.0f) ++digits;
-        negative = e.rangeMin < 0;
+        for (double limit = 10; big >= limit && digits < 4; limit *= 10) ++digits;
+        negative = shown.apply(e.rangeMin) < 0;
     }
     std::string s = negative ? "-" : "";
     s.append(size_t(digits), '8');
@@ -183,6 +192,13 @@ std::string makeSample(const CatalogEntry& e, uint8_t decimals) {
         s.append(decimals, '8');
     }
     return s;
+}
+
+// The unit a person chose for a channel; nullptr: none.
+const ShownUnitInfo* chosenUnit(const CatalogEntry& e, const ScreenConfig& screen, const ScreenValue* v) {
+    if (e.source.kind != ValueSource::Kind::Channel || (v != nullptr && !v->unit.empty())) return nullptr;
+    const ShownUnit forAll = screen.units.of(channelInfo(e.source.channel).quantity);
+    return shownUnitInfo(v != nullptr && v->showIn != ShownUnit::Own ? v->showIn : forAll);
 }
 
 }  // namespace
@@ -195,16 +211,40 @@ ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
     d.label = e.label;
     d.unit = e.unit;
     d.decimals = e.decimals;
-    const ScreenValue* v = nullptr;
-    if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
-        v = &screen.values[size_t(a.screenValue)];
+    const bool listed = a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size();
+    const ScreenValue* v = listed ? &screen.values[size_t(a.screenValue)] : nullptr;
+    const ShownUnitInfo* chosen = chosenUnit(e, screen, v);
+    if (chosen != nullptr) {
+        d.unit = chosen->text;
+        d.decimals = shownDecimals(e.source.channel, *chosen);
+        d.shown = chosen->shown;
+    }
+    if (v != nullptr) {
         if (!v->label.empty()) d.label = v->label;
         if (!v->unit.empty()) d.unit = v->unit;
         if (v->decimals >= 0) d.decimals = uint8_t(v->decimals);
     }
-    d.sample = makeSample(e, d.decimals);
-    d.scale = gaugeScaleFor(e, v);
+    d.sample = makeSample(e, d.decimals, d.shown);
+    d.scale = gaugeScaleFor(e, v, chosen);
     return d;
+}
+
+std::string valueText(const ValueReading& reading, uint8_t decimals) {
+    if (reading.state != ValueState::Fresh) return "--";
+    double v = double(reading.value);
+    // Avoid "-0" / "-0.0" for values that round to zero.
+    if (std::fabs(v) < 0.5 * std::pow(10.0, -int(decimals))) v = 0.0;
+    char text[kMaxValueText + 1];
+    if (snprintf(text, sizeof text, "%.*f", int(decimals), v) >= int(sizeof text)) {
+        snprintf(text, sizeof text, "%.3g", v);  // half a number would read as another one
+    }
+    return text;
+}
+
+Rect alertStripRect(const Viewport& vp) {
+    const int16_t h = layout_util::even(std::max(24, int(vp.height() * 0.135f)));
+    const int16_t bottom = int16_t(layout_util::statusRect(vp).y - 2);  // the pixel shift moves the line
+    return alignEvenInward(Rect{0, int16_t(bottom - h), vp.width(), h});
 }
 
 }  // namespace dash

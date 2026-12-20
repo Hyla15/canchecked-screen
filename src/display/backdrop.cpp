@@ -9,12 +9,18 @@
 #include "app/app_state.h"
 #include "dashcore/screen_config.h"
 #include "generated/critters.h"
-#include "storage/fs_util.h"
 
 namespace {
 
 constexpr float kDeg = 3.14159265f / 180.0f;
 constexpr size_t kSpritePixels = size_t(dash::kCritterSprite) * dash::kCritterSprite;
+
+// Reading takes about 0.65 ms per KB (measured): this much at a time fits in an update, next to what
+// has to be drawn.
+constexpr size_t kPieceBytes = 24 * 1024;
+// A file up to this size is read at once: a moment without new numbers (0.1 s) is better then than
+// a page that changes its looks twice.
+constexpr size_t kAtOnceBytes = 192 * 1024;
 
 }  // namespace
 
@@ -47,6 +53,7 @@ Backdrop::~Backdrop() = default;
 size_t Backdrop::memoryBytes() const {
     size_t n = framePixelCount_;
     if (file_) n += fileBytes_;
+    if (reader_.active()) n += reader_.size();
     if (sheet_) n += boxes_.size() * kSpritePixels * 2;
     if (vinePixels_) n += size_t(vine_.area.w) * vine_.area.h * 2;
     return n;
@@ -80,6 +87,7 @@ uint16_t Backdrop::averageColor() const {
 // ---- the picture --------------------------------------------------------------------------
 
 void Backdrop::dropPicture() {
+    reader_.stop();
     file_.reset();
     fileBytes_ = 0;
     fileId_ = 0;
@@ -88,23 +96,39 @@ void Backdrop::dropPicture() {
     picture_ = dash::EnlargedPicture{};
 }
 
-// The file of `id` into file_, unless it is there already. False (logged) without a usable one.
+// The file of `id` into file_, unless it is there already. False when it is not there (yet): a large
+// one is read by loadMore(), and one that is no good is logged.
 bool Backdrop::loadFile(uint8_t id, uint32_t files) {
-    if (file_ && fileId_ == id && fileVersion_ == files) return true;
+    if (fileId_ == id && fileVersion_ == files && (file_ || reader_.active())) return file_ != nullptr;
     dropPicture();
-    size_t len = 0;
-    std::string why;
-    psram::Ptr<uint8_t> data = storage::readFilePsram(backdrop::filePath(id).c_str(), dash::kMaxUploadedAnimBytes, len, why);
-    if (!data) {
-        app::logf("[display] background %u %s", unsigned(id), why.c_str());
-        return false;
-    }
-    file_ = std::move(data);
-    fileBytes_ = len;
     fileId_ = id;
     fileVersion_ = files;
     frame_ = 0;
+    std::string why;
+    if (!reader_.begin(backdrop::filePath(id), dash::kMaxUploadedAnimBytes, why) ||
+        (reader_.size() <= kAtOnceBytes && !reader_.next(reader_.size(), why))) {
+        app::logf("[display] background %u %s", unsigned(id), why.c_str());
+        return false;
+    }
+    return takeFile();
+}
+
+// The file that reader_ has read into file_; false while there is more to read.
+bool Backdrop::takeFile() {
+    if (!reader_.done()) return false;
+    fileBytes_ = reader_.size();
+    file_ = reader_.take();
     return true;
+}
+
+bool Backdrop::loadMore() {
+    if (!reader_.active()) return false;
+    std::string why;
+    if (!reader_.next(kPieceBytes, why)) {
+        app::logf("[display] background %u %s", unsigned(fileId_), why.c_str());
+        return false;
+    }
+    return takeFile();
 }
 
 // The picture in file_ on the middle of the screen, as large as whole pixels allow, moved by
@@ -309,11 +333,13 @@ void Backdrop::build(DisplayDriver& display, const dash::PageBackground& b, uint
     darkenMul_ = b.usesFile() ? uint16_t(256 - (std::min<int>(b.darken, dash::kMaxDarken) * 256 + 50) / 100) : 256;
     color_ = darkened(theme);
 
-    if (!b.usesFile() || !loadFile(b.file, files) || !placePicture(dx, dy)) dropPicture();
+    const bool loaded = b.usesFile() && loadFile(b.file, files);
+    const bool loading = b.usesFile() && reader_.active();
+    if (!loading && !(loaded && placePicture(dx, dy))) dropPicture();
     if (b.animal == dash::Animal::None || !placeAnimal(b.animal, b.animalSize, occupied)) dropAnimal();
     const bool animal = animal_ != dash::Animal::None;
-    app::logf("[display] background: %s%s%s, %u KB PSRAM", dash::backgroundTypeName(b.type), animal ? " with the " : "",
-              dash::animalName(animal_), unsigned(memoryBytes() / 1024));
+    app::logf("[display] background: %s%s%s, %u KB PSRAM%s", dash::backgroundTypeName(b.type), animal ? " with the " : "",
+              dash::animalName(animal_), unsigned(memoryBytes() / 1024), loading ? ", being read" : "");
 }
 
 void Backdrop::paint(const dash::PixelBlock& dst) const {

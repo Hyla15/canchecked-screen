@@ -272,6 +272,7 @@ function changeWant(st, want) {
     if (p.kind === 'dot') p.gone = true;
   }
   st.props = st.props.filter((p) => !p.gone);
+  if (st.nextJoke === Infinity) event(st, 'joke');  // it was in a joke: another one later
   if (from === 'doze' && want === 'normal') {
     if (st.animal === 'monkey') push(st, hold(['hang'], 1, 14, { swing: 8 }));
     else push(st, hold(['look1'], 1, 3), hold(['look0'], 1, 8), hold(['sit'], 1, 6));

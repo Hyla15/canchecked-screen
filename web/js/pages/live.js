@@ -4,16 +4,20 @@
 // The demo switch does not wait for the live messages: it reads /api/info when the page
 // opens, so it is there even when the WebSocket stays silent.
 
-import { api } from '../api.js';
+import { api, repeat } from '../api.js';
 import { busErrorsText } from '../model/bus_errors.js';
+import { valueDisplay } from '../model/screen.js';
+import { shownUnit } from '../model/shown_unit.js';
+import { shownNumber } from '../profile/units.js';
 import { fmtValue, h, kvRows, replace, switchRow } from '../ui.js';
 
 const ODD_AFTER_MS = 1000;
+const RETRY_MS = 3000;  // between tries to get the value list
 
 const NAV = [
   { a: 'up', label: '▲', title: 'Up: brighter' },
   { a: 'left', label: '◀', title: 'Left: previous page' },
-  { a: 'click', label: '●', title: 'Click: stop a flashing alert' },
+  { a: 'click', label: '●', title: 'Click: take an alert off the whole screen; without one, the highest and lowest values start again' },
   { a: 'right', label: '▶', title: 'Right: next page' },
   { a: 'down', label: '▼', title: 'Down: dimmer' },
 ];
@@ -21,6 +25,7 @@ const NAV = [
 export async function mount(view, ctx) {
   const { live, catalog, toast } = ctx;
   let cat = null;
+  let config = null;  // display.json, for the units
   let tiles = [];
   let lastMsg = null;
   let demoBusy = false;
@@ -46,7 +51,7 @@ export async function mount(view, ctx) {
     h('div', { style: { height: '14px' } }),
     h('details', { class: 'card' },
       h('summary', null, 'Remote control'),
-      h('p', { class: 'small muted' }, 'These buttons do what the knob will do: left and right change the page, up and down change the brightness, the middle stops a flashing alert.'),
+      h('p', { class: 'small muted' }, 'These buttons do what the knob will do: left and right change the page, up and down change the brightness, the middle takes an alert that flashes or colours the whole screen off it.'),
       h('div', { class: 'remote' }, NAV.map((n) => h('button', {
         class: n.a, title: n.title, 'aria-label': n.title, onclick: () => nav(n.a),
       }, n.label)))),
@@ -70,7 +75,6 @@ export async function mount(view, ctx) {
   }
 
   async function nav(action) {
-    if (live.send({ t: 'nav', a: action })) return;
     try {
       await api('POST', '/api/nav', { action });
     } catch (e) {
@@ -118,17 +122,20 @@ export async function mount(view, ctx) {
     tiles = [];
     const values = cat ? cat.values : [];
     replace(valuesGrid, ...values.map((v, slot) => {
+      const chosen = shownUnit(v.key, config);
+      const { unit, decimals } = chosen ? valueDisplay(v.key, config, cat) : v;
       const num = h('span', { class: 'num' }, '--');
+      const end = (n) => fmtValue(shownNumber(chosen, n), decimals);
       const ranged = Number.isFinite(v.min) && Number.isFinite(v.max);
       const odd = ranged ? h('div', { class: 'note odd', hidden: true },
-        `Outside ${fmtValue(v.min, v.decimals)} to ${fmtValue(v.max, v.decimals)}${v.unit ? ` ${v.unit}` : ''}: check the profile`) : null;
+        `Outside ${end(v.min)} to ${end(v.max)}${unit ? ` ${unit}` : ''}: check the profile`) : null;
       const tile = h('div', { class: `value${v.available ? '' : ' missing'}` },
         h('div', { class: 'label', title: v.label }, v.label),
-        h('div', null, num, v.unit ? h('span', { class: 'unit' }, v.unit) : null),
+        h('div', null, num, unit ? h('span', { class: 'unit' }, unit) : null),
         v.available ? null : h('div', { class: 'note' }, 'Not in the CAN data of this profile'),
         odd);
       tiles[slot] = {
-        num, tile, decimals: v.decimals, shown: null, odd, min: ranged ? v.min : null, max: ranged ? v.max : null,
+        num, tile, chosen, decimals, shown: null, odd, min: ranged ? v.min : null, max: ranged ? v.max : null,
         outSince: 0, isOdd: false,
       };
       return tile;
@@ -154,7 +161,7 @@ export async function mount(view, ctx) {
       const t = tiles[i];
       if (!t) continue;
       const v = values[i];
-      const text = fmtValue(v, t.decimals);
+      const text = fmtValue(shownNumber(t.chosen, v), t.decimals);
       if (text !== t.shown) {
         t.num.textContent = text;
         t.shown = text;
@@ -194,7 +201,9 @@ export async function mount(view, ctx) {
 
   async function loadCatalog(force) {
     try {
-      cat = await catalog.get(force);
+      const [values, screen] = await Promise.all([catalog.get(force), api('GET', '/api/screen')]);
+      cat = values;
+      config = screen.config;
     } catch (e) {
       cat = null;
       replace(valuesGrid, h('p', { class: 'muted' }, e.message));
@@ -206,6 +215,7 @@ export async function mount(view, ctx) {
 
   loadDemo();
   await loadCatalog(false);
+  const stopRetry = repeat(() => (cat ? null : loadCatalog(true)), RETRY_MS);
   const off = live.on((msg) => {
     if (msg.t !== 'live') return;
     if (cat && msg.pg !== cat.pg) {
@@ -214,5 +224,8 @@ export async function mount(view, ctx) {
     }
     render(msg);
   });
-  return () => off();
+  return () => {
+    off();
+    stopRetry();
+  };
 }

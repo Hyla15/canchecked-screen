@@ -236,17 +236,51 @@ void test_resume_skip() {
     TEST_ASSERT_EQUAL_INT64(-1, dash::resumeSkip(200, int64_t(total), "", total, total));  // nothing left
 }
 
-void test_firmware_proven_only_after_the_wait() {
-    const uint32_t wait = 8000;
-    TEST_ASSERT_FALSE(firmwareProven(5000, 0, wait));          // web server not started
-    TEST_ASSERT_FALSE(firmwareProven(1160, 1161, wait));       // start rounded up past now (the bug)
-    TEST_ASSERT_FALSE(firmwareProven(1161, 1161, wait));
-    TEST_ASSERT_FALSE(firmwareProven(1161 + 7999, 1161, wait));
-    TEST_ASSERT_TRUE(firmwareProven(1161 + 8000, 1161, wait));
-    TEST_ASSERT_TRUE(firmwareProven(1161 + 600000, 1161, wait));
-    // millis() wraps after 49 days
-    TEST_ASSERT_FALSE(firmwareProven(0xFFFFFF01u + 7999u, 0xFFFFFF01u, wait));
-    TEST_ASSERT_TRUE(firmwareProven(0xFFFFFF01u + 8000u, 0xFFFFFF01u, wait));
+namespace {
+using Verdict = FirmwareTrial::Verdict;
+
+Verdict judge(uint32_t now, uint32_t web, bool display = true, bool can = true) {
+    FirmwareTrial t;
+    t.webStartedMs = web;
+    t.displayRuns = display;
+    t.canRuns = can;
+    return t.judge(now);
+}
+}  // namespace
+
+void test_new_firmware_is_kept_only_after_the_wait() {
+    TEST_ASSERT_TRUE(judge(5000, 0) == Verdict::Wait);           // web server not started
+    TEST_ASSERT_TRUE(judge(1160, 1161) == Verdict::Wait);        // start rounded up past now (the bug)
+    TEST_ASSERT_TRUE(judge(1161, 1161) == Verdict::Wait);
+    TEST_ASSERT_TRUE(judge(1161 + 7999, 1161) == Verdict::Wait);
+    TEST_ASSERT_TRUE(judge(1161 + 8000, 1161) == Verdict::Keep);
+}
+
+void test_new_firmware_needs_the_screen_and_the_can_task() {
+    TEST_ASSERT_TRUE(judge(20000, 1161, false, true) == Verdict::Wait);
+    TEST_ASSERT_TRUE(judge(20000, 1161, true, false) == Verdict::Wait);
+    TEST_ASSERT_TRUE(judge(20000, 1161, false, false) == Verdict::Wait);
+    // The startup animation, or a slow bitrate detection: still in time.
+    TEST_ASSERT_TRUE(judge(59000, 1161, true, true) == Verdict::Keep);
+}
+
+void test_new_firmware_that_does_not_work_goes_back_by_itself() {
+    const uint32_t end = FirmwareTrial::kGiveUpAfterMs;
+    TEST_ASSERT_TRUE(judge(end - 1, 1161, false, true) == Verdict::Wait);
+    TEST_ASSERT_TRUE(judge(end, 1161, false, true) == Verdict::GoBack);
+    TEST_ASSERT_TRUE(judge(end, 1161, true, false) == Verdict::GoBack);
+    TEST_ASSERT_TRUE(judge(end, 0) == Verdict::GoBack);          // no web page: no way to repair it
+    TEST_ASSERT_TRUE(judge(end, end - 100) == Verdict::GoBack);
+    TEST_ASSERT_TRUE(judge(end, 1161) == Verdict::Keep);
+}
+
+void test_what_did_not_work() {
+    FirmwareTrial t;
+    TEST_ASSERT_EQUAL_STRING("The screen did not start.", t.problem());
+    t.displayRuns = true;
+    TEST_ASSERT_EQUAL_STRING("The CAN part did not start.", t.problem());
+    t.canRuns = true;
+    TEST_ASSERT_EQUAL_STRING("The web page did not start.", t.problem());
 }
 
 void test_chip_names() {
@@ -325,7 +359,10 @@ int main(int, char**) {
     RUN_TEST(test_parse_release_problems);
     RUN_TEST(test_parse_content_range);
     RUN_TEST(test_resume_skip);
-    RUN_TEST(test_firmware_proven_only_after_the_wait);
+    RUN_TEST(test_new_firmware_is_kept_only_after_the_wait);
+    RUN_TEST(test_new_firmware_needs_the_screen_and_the_can_task);
+    RUN_TEST(test_new_firmware_that_does_not_work_goes_back_by_itself);
+    RUN_TEST(test_what_did_not_work);
     RUN_TEST(test_chip_names);
     RUN_TEST(test_marker_that_is_no_text_is_skipped);
     RUN_TEST(test_checker_keeps_its_first_error);

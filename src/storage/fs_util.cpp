@@ -2,6 +2,11 @@
 
 #include <LittleFS.h>
 
+#include <algorithm>
+
+#include "app/app_state.h"
+#include "app/lock.h"
+
 namespace storage {
 
 bool readFile(const char* path, std::string& out) {
@@ -21,45 +26,169 @@ bool readFile(const char* path, std::string& out) {
 
 psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& size, std::string& why) {
     size = 0;
-    File f = LittleFS.open(path, "r");
-    if (!f || f.isDirectory()) {
-        why = "has not been uploaded";
-        return {};
-    }
-    const size_t len = f.size();
-    if (len == 0 || len > maxBytes) {
-        why = "has a bad size (" + std::to_string(len) + " bytes)";
-        return {};
-    }
-    psram::Ptr<uint8_t> data = psram::alloc<uint8_t>(len);
-    if (!data || f.read(data.get(), len) != len) {
-        why = "could not be read";
-        return {};
-    }
-    size = len;
-    return data;
+    PieceReader reader;
+    if (!reader.begin(path, maxBytes, why) || !reader.next(reader.size(), why)) return {};
+    size = reader.size();
+    return reader.take();
 }
 
+void PieceReader::stop() {
+    data_.reset();
+    file_ = File();
+}
+
+bool PieceReader::open() {
+    file_ = LittleFS.open(path_.c_str(), "r");
+    pieces_ = 0;
+    letGo_ = false;
+    return file_ && !file_.isDirectory();
+}
+
+bool PieceReader::begin(const std::string& path, size_t maxBytes, std::string& why) {
+    stop();
+    path_ = path;
+    got_ = 0;
+    if (!open()) {
+        why = "has not been uploaded";
+        return false;
+    }
+    size_ = file_.size();
+    if (size_ == 0 || size_ > maxBytes) {
+        why = "has a bad size (" + std::to_string(size_) + " bytes)";
+        stop();
+        return false;
+    }
+    data_ = psram::alloc<uint8_t>(size_);
+    if (!data_) {
+        why = "could not be read";
+        stop();
+    }
+    return active();
+}
+
+bool PieceReader::next(size_t bytes, std::string& why) {
+    // Opening it takes as long as a piece (16 ms, and 7 ms to go on where it was), so not every time.
+    constexpr uint8_t kPiecesOpen = 12;
+    if (!active()) return false;
+    if (letGo_) {  // a save that waits for the file gets its turn
+        letGo_ = false;
+        return true;
+    }
+    const size_t n = bytes < size_ - got_ ? bytes : size_ - got_;
+    const bool there = file_ || (open() && file_.size() == size_ && file_.seek(got_));
+    if (!there || file_.read(data_.get() + got_, n) != n) {
+        why = "could not be read";
+        stop();
+        return false;
+    }
+    got_ += n;
+    if (done() || ++pieces_ >= kPiecesOpen) {
+        file_ = File();
+        letGo_ = true;
+    }
+    return true;
+}
+
+namespace {
+
+// How long a save waits for a task that reads the old file: a second.
+constexpr int kRenameAttempts = 50;
+constexpr uint32_t kRenameWaitMs = 20;
+
+// LittleFS is closed to every other task while one writes. A large file is written a piece at a
+// time, with another task's turn after each piece: a task that reads waits for one piece at most.
+// Written at once, a GIF of 1.3 MB kept the display task waiting for longer than the watchdog's
+// 10 s, as it was reading a page's background in pieces (2026-12-20).
+constexpr size_t kWritePieceBytes = 4096;
+
+// One save per file at a time, as two saves of the same file share its temporary one. A save of
+// another file does not wait: the page that is shown is saved while a GIF is.
+class FileTurn {
+public:
+    explicit FileTurn(const char* path) : path_(path) {
+        for (;;) {
+            {
+                const app::Lock lock(mutex());
+                if (std::find(busy().begin(), busy().end(), path_) == busy().end()) {
+                    busy().push_back(path_);
+                    return;
+                }
+            }
+            delay(5);
+        }
+    }
+    ~FileTurn() {
+        const app::Lock lock(mutex());
+        busy().erase(std::find(busy().begin(), busy().end(), path_));
+    }
+    FileTurn(const FileTurn&) = delete;
+    FileTurn& operator=(const FileTurn&) = delete;
+
+private:
+    static SemaphoreHandle_t mutex() {
+        static const SemaphoreHandle_t m = xSemaphoreCreateMutex();
+        return m;
+    }
+    static std::vector<std::string>& busy() {
+        static std::vector<std::string> paths;  // being saved
+        return paths;
+    }
+    std::string path_;
+};
+
+// The size of a file as it is stored, or -1 when there is none.
+int32_t storedSize(const char* path) {
+    if (!LittleFS.exists(path)) return -1;
+    File f = LittleFS.open(path, "r");
+    return f ? int32_t(f.size()) : -1;
+}
+
+}  // namespace
+
 bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
+    const FileTurn turn(path);
     std::string tmp = std::string(path) + ".tmp";
     File f = LittleFS.open(tmp.c_str(), "w");
     if (!f) return false;
-    size_t written = f.write(data, len);
+    size_t written = 0;
+    while (written < len) {
+        const size_t n = std::min(kWritePieceBytes, len - written);
+        if (f.write(data + written, n) != n) break;
+        written += n;
+        if (written < len) delay(1);  // another task's turn at the storage
+    }
     f.close();
-    if (written != len) {
+    // A full storage can show only at close(), which does not tell: look at what is there.
+    if (written != len || storedSize(tmp.c_str()) != int32_t(len)) {
         LittleFS.remove(tmp.c_str());
         return false;
     }
     // LittleFS renames over an existing file in one step: after a power loss the file is
     // either the old one or the new one. Removing it first left a moment without either.
-    if (LittleFS.rename(tmp.c_str(), path)) return true;
-    // Not expected on LittleFS; the old way as a last resort.
-    LittleFS.remove(path);
-    return LittleFS.rename(tmp.c_str(), path);
+    // It refuses while another task has the old one open: that is read in a moment.
+    for (int attempt = 0; attempt < kRenameAttempts; ++attempt) {
+        if (attempt > 0) delay(kRenameWaitMs);
+        if (LittleFS.rename(tmp.c_str(), path)) return true;
+    }
+    LittleFS.remove(tmp.c_str());
+    return false;
 }
 
 bool removeFile(const char* path) {
     return !LittleFS.exists(path) || LittleFS.remove(path);
+}
+
+void removeTemporaryFiles(const char* dir) {
+    for (const std::string& path : listDir(dir)) {
+        if (path.size() < 4 || path.compare(path.size() - 4, 4, ".tmp") != 0) continue;
+        File f = LittleFS.open(path.c_str(), "r");
+        const size_t size = f ? f.size() : 0;
+        f.close();
+        if (LittleFS.remove(path.c_str())) {
+            app::logf("[storage] removed %s (%u bytes), left by a save that a restart broke off", path.c_str(),
+                      unsigned(size));
+        }
+    }
 }
 
 std::vector<std::string> listDir(const char* path) {

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  REFRESH_MS, addPage, addValue, addableValues, canonical, clampRefresh, movePage, parseKey, refreshText,
+  REFRESH_MS, addPage, addValue, addableValues, canonical, clampRefresh, labelWithPeak, movePage, parseKey, refreshText,
   removePage, removeValue, sameConfig, setAuto, setSlot, setValueEnabled, setValueOverride, signalKey,
-  slotLabel, switchLayout, valueDisplay,
+  slotLabel, switchLayout, unofferedLabel, valueDisplay,
 } from '../../web/js/model/screen.js';
 import { reconnectDelay } from '../../web/js/live.js';
 
@@ -73,6 +73,12 @@ test('values: add, switch off, overrides', () => {
   setValueOverride(cfg, 0, 'label', '');
   setValueOverride(cfg, 0, 'decimals', '');
   assert.deepEqual(cfg.values[0], { key: 'rpm' });
+  setValueOverride(cfg, 0, 'peak', 'max');
+  assert.deepEqual(cfg.values[0], { key: 'rpm', peak: 'max' });
+  assert.equal(labelWithPeak({ label: 'RPM', peak: 'max' }), 'RPM max');
+  setValueOverride(cfg, 0, 'peak', '');
+  assert.deepEqual(cfg.values[0], { key: 'rpm' });
+  assert.equal(labelWithPeak({ label: 'RPM', peak: '' }), 'RPM');
   assert.ok(removeValue(cfg, 3));
   assert.equal(cfg.values.length, 3);
 });
@@ -100,7 +106,9 @@ test('value keys and display', () => {
     channels: [{ id: 'clt', label: 'CLT', unit: '°C', decimals: 0, mapped: true }, { id: 'egt1', label: 'EGT', unit: '°C', decimals: 0, mapped: false }],
   };
   const cfg = { values: [{ key: 'clt', label: 'Water', unit: '' }] };
-  assert.deepEqual(valueDisplay('clt', cfg, catalog), { label: 'Water', unit: '', decimals: 0, available: true });
+  assert.deepEqual(valueDisplay('clt', cfg, catalog), { label: 'Water', unit: '', decimals: 0, available: true, off: false, peak: '' });
+  assert.equal(unofferedLabel(valueDisplay('egt1', cfg, catalog)), 'EGT (not in the value list)');
+  assert.equal(unofferedLabel(valueDisplay('clt', { values: [{ key: 'clt', enabled: false }] }, catalog)), 'CLT (off in the value list)');
   assert.equal(valueDisplay('egt1', cfg, catalog).available, false);
   assert.equal(valueDisplay('774:Knock', cfg, catalog).label, 'Knock');
   const signals = { messages: [{ id: 774, ext: false, name: 'ME1_7', signals: [{ name: 'Knock' }] }] };
@@ -140,6 +148,66 @@ test('alerts per value', async () => {
   assert.equal(alertSummary(cfg.values[1].alerts.slice(0, 2)), 'above 105.5, below 0');
   for (let i = 0; i < MAX_ALERTS; i++) assert.ok(removeAlert(cfg, 1, 0));
   assert.equal(cfg.values[1].alerts, undefined, 'no empty list left in display.json');
+});
+
+test('the condition and duration of an alert', async () => {
+  const { addAlert, alertSummary, conditionValues, setAlert, setAlertCondition } = await import('../../web/js/model/screen.js');
+  const cfg = config();
+  addAlert(cfg, 1);
+  const a = cfg.values[1].alerts[0];
+  assert.equal(setAlertCondition(cfg, 1, 0, 'limit', '5'), false, 'no condition yet');
+  assert.ok(setAlertCondition(cfg, 1, 0, 'key', 'afr'));
+  assert.deepEqual(a.if, { key: 'afr', when: 'above', limit: 0 });
+  assert.ok(setAlertCondition(cfg, 1, 0, 'key', 'rpm'));
+  assert.deepEqual(a.if, { key: 'rpm', when: 'above', limit: 500 }, 'with the engine running');
+  assert.ok(setAlertCondition(cfg, 1, 0, 'limit', '1500,5'));
+  assert.equal(setAlertCondition(cfg, 1, 0, 'limit', ''), false);
+  assert.ok(setAlertCondition(cfg, 1, 0, 'when', 'below'));
+  assert.equal(setAlertCondition(cfg, 1, 0, 'bit', 1), false);
+  assert.equal(setAlertCondition(cfg, 1, 3, 'key', 'rpm'), false, 'no such alert');
+  assert.deepEqual(a.if, { key: 'rpm', when: 'below', limit: 1500.5 });
+
+  assert.ok(setAlert(cfg, 1, 0, 'forS', '1,5'));
+  assert.equal(a.forMs, 1500);
+  for (const bad of ['-1', '61', 'x']) assert.equal(setAlert(cfg, 1, 0, 'forS', bad), false, bad);
+  assert.equal(a.forMs, 1500);
+  assert.equal(alertSummary([a]), 'above 0 if rpm below 1500.5 for 1.5 s');
+  assert.equal(alertSummary([{ when: 'bit', bit: 2, if: { key: 'rpm', when: 'above', limit: 500 } }], () => 'RPM'), 'bit 2 if RPM above 500');
+  assert.ok(setAlert(cfg, 1, 0, 'forS', ''));
+  assert.ok(setAlertCondition(cfg, 1, 0, 'key', ''));
+  assert.deepEqual(a, { when: 'above', limit: 0, style: 'number', color: '#FF0000' }, 'as before, without either');
+
+  const catalog = { values: [{ key: 'rpm', label: 'RPM' }, { key: 'clt', label: 'CLT' }, { key: 'gear', label: 'Gear' }], channels: [] };
+  assert.deepEqual(conditionValues(cfg, catalog, 'clt').map((c) => c.label), ['RPM', 'Gear', 'afr'], 'not the value itself');
+});
+
+test('how long an alert shows, and on which pages', async () => {
+  const { addAlert, alertSummary, setAlert } = await import('../../web/js/model/screen.js');
+  const cfg = config();
+  addAlert(cfg, 1);
+  const a = cfg.values[1].alerts[0];
+  const asBefore = { ...a };
+  assert.equal(alertSummary([a]), 'above 0');
+  assert.ok(setAlert(cfg, 1, 0, 'showS', '2,5'));
+  assert.equal(a.showMs, 2500);
+  for (const bad of ['', '0', '-1', '601', 'x']) assert.equal(setAlert(cfg, 1, 0, 'showS', bad), false, bad);
+  assert.equal(a.showMs, 2500);
+  assert.ok(setAlert(cfg, 1, 0, 'otherPages', false));
+  assert.equal(a.otherPages, false);
+  assert.equal(alertSummary([a, { when: 'below', limit: 5 }]), 'above 0 (at most 2.5 s, only on its own page), below 5');
+  // It stays at least this long; not longer than it may show.
+  assert.equal(setAlert(cfg, 1, 0, 'keepS', '60'), false);
+  assert.ok(setAlert(cfg, 1, 0, 'showS', null));
+  assert.ok(setAlert(cfg, 1, 0, 'keepS', '60'));
+  assert.equal(a.keepMs, 60000);
+  for (const bad of ['-1', '601', 'x']) assert.equal(setAlert(cfg, 1, 0, 'keepS', bad), false, bad);
+  assert.equal(setAlert(cfg, 1, 0, 'showS', '59'), false);
+  assert.ok(setAlert(cfg, 1, 0, 'showS', '90'));
+  assert.equal(alertSummary([a]), 'above 0 (at least 60 s, at most 90 s, only on its own page)');
+  assert.ok(setAlert(cfg, 1, 0, 'keepS', ''));
+  assert.ok(setAlert(cfg, 1, 0, 'showS', null));
+  assert.ok(setAlert(cfg, 1, 0, 'otherPages', true));
+  assert.deepEqual(a, asBefore, 'the defaults are not written');
 });
 
 test('bit alerts, alert text and DBC bit names', async () => {

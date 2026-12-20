@@ -1,5 +1,5 @@
 // The project's own EMU Black DBC (written from ECUMaster's EMU Black User Manual 1.4,
-// chapter "CAN Stream") against the DBC from a user forum that the tests used before.
+// chapter "CAN Stream"): frames filled in by hand from the table in the manual.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,94 +8,54 @@ import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../../web/js/dbc/parse
 import { decodeSignal } from '../../web/js/dbc/decode.js';
 import { root } from '../../tools/cli.mjs';
 
-function load(file) {
-  const dbc = parseDbc(decodeDbcBytes(readFileSync(join(root, 'test/fixtures', file))));
-  assert.deepEqual(dbc.warnings, [], `${file} parses without warnings`);
-  return toSignalsLayer(dbc);
-}
-const own = load('ECUMaster_EMU_Black_CAN_stream.dbc');
-const forum = load('emu_black.dbc');
+const dbc = parseDbc(decodeDbcBytes(readFileSync(join(root, 'test/fixtures/ECUMaster_EMU_Black_CAN_stream.dbc'))));
+const emu = toSignalsLayer(dbc);
 
-const signal = (layer, id, name) => {
-  const m = layer.messages.find((x) => x.id === id);
-  return m && m.signals.find((s) => s.name === name);
+const FRAMES = {
+  1536: ['AC 0D 64 FB B4 00 36 01', { RPM: 3500, TPS: 50, IAT: -5, MAP: 180, INJECTOR_PW: 310 * 0.016129 }],
+  1537: ['00 02 00 04 00 01 FF 03', { AIN1: 2.5, AIN2: 5, AIN3: 1.25, AIN4: 1023 * 5 / 1024 }],
+  1538: ['64 00 65 5F 48 30 F6 FF', { VSPD: 100, BARO: 101, OIL_TEMPERATURE: 95, OIL_PRESSURE: 4.5, FUEL_PRESSURE: 3, CLT: -10 }],
+  1539: ['E7 3C 80 D2 34 03 20 03', { IGNITION_ANGLE: -12.5, DWELL_TIME: 3, LAMBDA: 1, LAMBDA_CORRECTION: 105, EGT1: 820, EGT2: 800 }],
+  1540: ['03 28 F4 01 09 04 44 55', {
+    GEAR: 3, ECU_TEMPERATURE: 40, BATTERY_VOLTAGE: 13.5, ERROR_FLAGS: 0x409, FLAGS1: 0x44, ETHANOL_CONTENT: 85,
+  }],
+  1541: ['50 52 F6 FF 0A 00 0F 14', {
+    DBW_POSITION: 40, DBW_TARGET: 41, TC_DRPM_RAW: -10, TC_DRPM: 10, TC_TORQUE_REDUCTION: 15, PIT_LIMITER_TORQUE_REDUCTION: 20,
+  }],
+  1542: ['00 02 00 01 01 02 04 08', { AIN5: 2.5, AIN6: 1.25, OUTFLAGS1: 1, OUTFLAGS2: 2, OUTFLAGS3: 4, OUTFLAGS4: 8 }],
+  // Byte 2 PWM#1, byte 3 DSG mode, byte 4 lambda target in hundredths: some files that go round have
+  // these three wrong.
+  1543: ['B4 00 28 05 5F 3C D2 04', { BOOST_TARGET: 180, PWM1_DC: 40, DSG_MODE: 5, LAMBDA_TARGET: 0.95, PWM2_DC: 60, FUEL_USED: 12.34 }],
 };
 
-// Forum name -> own name, for the values both files carry at the same place.
-const SAME = {
-  1536: { RPM: 'RPM', TPS: 'TPS', IAT: 'IAT', MAP: 'MAP', INJPW: 'INJECTOR_PW' },
-  1537: { AIN1: 'AIN1', AIN2: 'AIN2', AIN3: 'AIN3', AIN4: 'AIN4' },
-  1538: { VSPD: 'VSPD', BARO: 'BARO', OILT: 'OIL_TEMPERATURE', OILP: 'OIL_PRESSURE', FUELP: 'FUEL_PRESSURE', CLT: 'CLT' },
-  1539: { IGNANG: 'IGNITION_ANGLE', DWELL: 'DWELL_TIME', LAMBDA: 'LAMBDA', LAMCORR: 'LAMBDA_CORRECTION', EGT1: 'EGT1', EGT2: 'EGT2' },
-  1540: { GEAR: 'GEAR', ECUTEMP: 'ECU_TEMPERATURE', BATT: 'BATTERY_VOLTAGE', ETHANOL_CONTENT: 'ETHANOL_CONTENT' },
-  1541: {
-    DBW_POS: 'DBW_POSITION', DBW_TRGT: 'DBW_TARGET', TC_DRPM_RAW: 'TC_DRPM_RAW', TC_DRPM: 'TC_DRPM',
-    TC_TORQUE_REDUCTION: 'TC_TORQUE_REDUCTION', PIT_LIMIT_TORQUE_REDUCTION: 'PIT_LIMITER_TORQUE_REDUCTION',
-  },
-  1542: { AIN5: 'AIN5', AIN6: 'AIN6' },
-  1543: { BOOST_TARGET: 'BOOST_TARGET', PWM2_DC: 'PWM2_DC', FUEL_USED: 'FUEL_USED' },
-};
-
-function randomFrames(count) {
-  let seed = 12345;
-  const next = () => (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24;
-  return Array.from({ length: count }, () => Uint8Array.from({ length: 8 }, next));
-}
-
-test('the own EMU DBC has the eight stream frames 0x600-0x607, little-endian', () => {
-  assert.deepEqual(own.messages.map((m) => m.id), [1536, 1537, 1538, 1539, 1540, 1541, 1542, 1543]);
-  for (const m of own.messages) {
+test('the EMU DBC has the eight stream frames 0x600-0x607, little-endian', () => {
+  assert.deepEqual(dbc.warnings, []);
+  assert.deepEqual(emu.messages.map((m) => m.id), Object.keys(FRAMES).map(Number));
+  for (const m of emu.messages) {
     assert.equal(m.dlc, 8);
     for (const s of m.signals) assert.equal(s.order, 'intel', s.name);
   }
 });
 
-test('the own EMU DBC decodes what the forum DBC decodes, where both describe the same bytes', () => {
-  const frames = randomFrames(200);
-  for (const [id, pairs] of Object.entries(SAME)) {
-    for (const [forumName, ownName] of Object.entries(pairs)) {
-      const a = signal(forum, Number(id), forumName);
-      const b = signal(own, Number(id), ownName);
-      assert.ok(a && b, `${id} ${forumName} / ${ownName}`);
-      for (const data of frames) {
-        const va = decodeSignal(data, 8, a);
-        const vb = decodeSignal(data, 8, b);
-        // The forum file rounds 5/1024 and 1/128 to four significant digits.
-        assert.ok(Math.abs(va - vb) <= Math.abs(vb) * 2e-4 + 1e-9, `${id} ${ownName}: ${va} vs ${vb}`);
-      }
+test('every signal of the EMU DBC reads what the manual says', () => {
+  for (const m of emu.messages) {
+    const [hex, values] = FRAMES[m.id];
+    const data = Uint8Array.from(hex.split(' '), (b) => parseInt(b, 16));
+    assert.deepEqual(m.signals.map((s) => s.name), Object.keys(values));
+    for (const s of m.signals) {
+      const value = decodeSignal(data, 8, s);
+      assert.ok(Math.abs(value - values[s.name]) < 1e-9, `${s.name}: ${value}, not ${values[s.name]}`);
     }
   }
 });
 
-test('the forum DBC has frame 0x607 wrong; the own one follows the manual', () => {
-  // Manual (and the EMUcan library): byte 2 PWM#1, byte 3 DSG mode, byte 4 lambda target / 100.
-  const data = Uint8Array.from([0, 0, 40, 5, 95, 0, 0, 0]);
-  assert.equal(decodeSignal(data, 8, signal(own, 1543, 'PWM1_DC')), 40);
-  assert.equal(decodeSignal(data, 8, signal(own, 1543, 'DSG_MODE')), 5);
-  assert.ok(Math.abs(decodeSignal(data, 8, signal(own, 1543, 'LAMBDA_TARGET')) - 0.95) < 1e-9);
-  // The forum file reads lambda target from byte 3 with 1/128, and PWM#1 from byte 4.
-  assert.notEqual(decodeSignal(data, 8, signal(forum, 1543, 'PWM1_DC')), 40);
-  assert.ok(Math.abs(decodeSignal(data, 8, signal(forum, 1543, 'LAMBDA_TARGET')) - 0.95) > 0.5);
-});
-
-test('the bit masks of the own EMU DBC name the bits the forum DBC has as one-bit signals', () => {
-  const masks = { 1540: ['ERROR_FLAGS', 'FLAGS1'], 1542: ['OUTFLAGS1', 'OUTFLAGS2', 'OUTFLAGS3', 'OUTFLAGS4'] };
-  const key = (text) => text.toLowerCase().replace(/[^a-z0-9]/g, '');
-  for (const [id, names] of Object.entries(masks)) {
-    const ownMasks = names.map((n) => signal(own, Number(id), n));
-    for (const s of forum.messages.find((m) => m.id === Number(id)).signals) {
-      if (s.len !== 1) continue;
-      const mask = ownMasks.find((m) => s.start >= m.start && s.start < m.start + m.len);
-      const bit = s.start - mask.start;
-      if (s.name === 'CRUISE_CTRL_ACTIVE') {
-        // Not in the manual: bit 7 of OUTFLAGS4 stays unnamed.
-        assert.equal(mask.bits[bit], undefined);
-        continue;
-      }
-      assert.ok(mask.bits && mask.bits[bit], `${s.name}: ${mask.name} bit ${bit} has a name`);
-      const ownKey = key(mask.bits[bit]);
-      const forumKey = key(s.name).replace(/state$/, '').replace(/^paramout(\d)$/, 'po$1').replace(/^virtualout(\d)$/, 'vpo$1');
-      assert.ok(ownKey.startsWith(forumKey) || ownKey.startsWith(forumKey.replace('limiter', 'limit')), `${s.name} = ${mask.bits[bit]}`);
-    }
-  }
+test('the bits of the EMU flags have the names of the manual', () => {
+  const bits = (id, name) => emu.messages.find((m) => m.id === id).signals.find((s) => s.name === name).bits;
+  assert.match(bits(1540, 'ERROR_FLAGS')[0], /^ERR_CLT/);
+  assert.match(bits(1540, 'ERROR_FLAGS')[10], /^ERR_FPR/);
+  assert.match(bits(1540, 'FLAGS1')[0], /^GEARCUT/);
+  assert.match(bits(1540, 'FLAGS1')[7], /^BRAKE SWITCH/);
+  assert.equal(Object.keys(bits(1540, 'ERROR_FLAGS')).length, 11);
+  assert.equal(Object.keys(bits(1540, 'FLAGS1')).length, 8);
+  for (const name of ['OUTFLAGS1', 'OUTFLAGS2', 'OUTFLAGS3', 'OUTFLAGS4']) assert.ok(bits(1542, name)[0], name);
 });

@@ -7,9 +7,11 @@
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "app/short_starts.h"
 #include "display/boot_screen.h"
 #include "display/display_driver.h"
 #include "display/layout_engine.h"
+#include "display/wifi_screen.h"
 #include "input/nav_input.h"
 #include "tasks.h"
 #include "watchdog.h"
@@ -43,8 +45,11 @@ void handleNav(dash::NavAction a, DisplayDriver& display, LayoutEngine& screen) 
         case dash::NavAction::Up: changeBrightness(display, kBrightnessStep); break;
         case dash::NavAction::Down: changeBrightness(display, -kBrightnessStep); break;
         case dash::NavAction::Click: {
-            const size_t n = screen.acknowledgeAlerts();
-            if (n) app::logf("[display] flashing stopped (%u alert%s)", unsigned(n), n == 1 ? "" : "s");
+            if (const size_t n = screen.acknowledgeAlerts()) {
+                app::logf("[display] flashing stopped (%u alert%s)", unsigned(n), n == 1 ? "" : "s");
+            } else if (const size_t peaks = screen.clearPeaks()) {
+                app::logf("[display] highest and lowest values start again (%u)", unsigned(peaks));
+            }
             break;
         }
     }
@@ -72,6 +77,9 @@ void displayTask(void*) {
 
     static LayoutEngine screen;
     screen.begin(display);
+    static WifiScreen wifi;
+    if (app::offersNewPassword()) wifi.offerNewPassword();
+    bool wifiShown = false;
 
     TickType_t last = xTaskGetTickCount();
     watchdog::watchThisTask("display");
@@ -87,10 +95,18 @@ void displayTask(void*) {
             screen.invalidate();
         }
         dash::NavAction a;
-        for (int i = 0; i < 8 && input::poll(a); ++i) handleNav(a, display, screen);
+        for (int i = 0; i < 8 && input::poll(a); ++i) {
+            if (!wifi.dismiss()) handleNav(a, display, screen);
+        }
 
         const uint32_t t0 = micros();
-        screen.update(millis());
+        if (wifi.update(display, millis())) {
+            wifiShown = true;
+        } else {
+            if (wifiShown) screen.invalidate();  // the page has to be drawn again
+            wifiShown = false;
+            screen.update(millis());
+        }
         const uint32_t took = micros() - t0;
         app::status.displayLoops.fetch_add(1, std::memory_order_relaxed);
         if (took > kFramePeriodMs * 1000) app::status.displayOver.fetch_add(1, std::memory_order_relaxed);

@@ -14,11 +14,10 @@
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
-#include "dashcore/nav.h"
 #include "dashcore/request_guard.h"
 #include "generated/web_assets.h"
 #include "http.h"
-#include "input/nav_input.h"
+#include "net/page_password.h"
 #include "net/wifi_manager.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
@@ -43,9 +42,16 @@ uint32_t lastPushMs = 0;
 int deadFds[kMaxSockets];  // sockets whose send failed; closing, not to be sent to again
 size_t deadCount = 0;
 
+// The live key, and which one it is, counted from 1: what a WebSocket that gave the right key has
+// as its session context. Server task only.
+std::string liveKeyText;
+uintptr_t liveKeyNumber = 0;
+uint32_t liveKeyAccess = 0;  // net::accessGeneration() it was made for
+
 // A route's handler, behind guarded().
 struct Route {
     esp_err_t (*fn)(httpd_req_t*);
+    std::string uri;
 };
 
 const webassets::Asset* findAsset(const std::string& path) {
@@ -55,17 +61,21 @@ const webassets::Asset* findAsset(const std::string& path) {
     return nullptr;
 }
 
-// True if the request was meant for the dashboard (by IP or name), false for a phone's
-// connectivity check to some other host, which gets the captive-portal redirect.
-bool forUs(httpd_req_t* req) {
-    std::string host = header(req, "Host");
-    const size_t colon = host.find(':');
-    if (colon != std::string::npos) host.resize(colon);
-    if (host.empty()) return true;
-    for (char& c : host) c = char(tolower(static_cast<unsigned char>(c)));
-    const net::Status st = net::status();
-    return host == st.apIp || host == st.hostname + ".local" || host == st.hostname ||
-           (!st.staIp.empty() && host == st.staIp);
+// The IPv4 address in `a` as a number (192.168.4.1 = 0xC0A80401), 0 when it has none. The server
+// listens on IPv6 too, where an IPv4 address looks like ::ffff:192.168.4.1.
+uint32_t ipv4Of(const sockaddr_storage& a) {
+    if (a.ss_family == AF_INET) return ntohl(reinterpret_cast<const sockaddr_in&>(a).sin_addr.s_addr);
+    if (a.ss_family != AF_INET6) return 0;
+    const uint8_t* b = reinterpret_cast<const sockaddr_in6&>(a).sin6_addr.s6_addr;
+    static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    if (std::memcmp(b, mapped, sizeof mapped) != 0) return 0;
+    return uint32_t(b[12]) << 24 | uint32_t(b[13]) << 16 | uint32_t(b[14]) << 8 | b[15];
+}
+
+// True for a phone's connectivity check on the dashboard Wi-Fi, or any other address opened
+// there: our DNS answers every name. It gets the captive-portal redirect.
+bool forAnotherName(httpd_req_t* req) {
+    return onOwnWifi(req) && !dash::isOwnHost(header(req, "Host"), net::status().hostname);
 }
 
 esp_err_t redirectToPortal(httpd_req_t* req) {
@@ -80,11 +90,10 @@ esp_err_t handleStatic(httpd_req_t* req) {
     const size_t q = path.find('?');
     if (q != std::string::npos) path.resize(q);
     if (path == "/") path = "/index.html";
+    // Also for the page itself: under another name its requests would be refused.
+    if (forAnotherName(req)) return redirectToPortal(req);
     const webassets::Asset* a = findAsset(path);
-    if (a == nullptr) {
-        if (!forUs(req)) return redirectToPortal(req);
-        return sendError(req, "404 Not Found", "Not found.");
-    }
+    if (a == nullptr) return sendError(req, "404 Not Found", "Not found.");
     if (header(req, "If-None-Match") == a->etag) {
         httpd_resp_set_status(req, "304 Not Modified");
         httpd_resp_set_hdr(req, "ETag", a->etag);
@@ -95,23 +104,27 @@ esp_err_t handleStatic(httpd_req_t* req) {
     // Revalidate every time (cheap 304): after a firmware update the new files show at once.
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
     httpd_resp_set_hdr(req, "ETag", a->etag);
+    // No other site may show the page inside its own and have the user tap on it unseen.
+    httpd_resp_set_hdr(req, "Content-Security-Policy", "frame-ancestors 'none'");
     return httpd_resp_send(req, reinterpret_cast<const char*>(a->data), a->size);
 }
 
 esp_err_t handleNotFound(httpd_req_t* req, httpd_err_code_t) {
-    if (!forUs(req)) return redirectToPortal(req);
+    if (forAnotherName(req)) return redirectToPortal(req);
     sendError(req, "404 Not Found", "Not found.");
     return ESP_OK;
 }
 
-void handleWsMessage(const std::string& text) {
+// The first message of a page: {"t":"key","key":"..."} (liveKey()). Nothing else is done over the
+// WebSocket. False closes the connection: the page connects again and asks for the key again.
+bool handleWsMessage(httpd_req_t* req, const std::string& text) {
     JsonDocument doc;
-    if (deserializeJson(doc, text)) return;
-    const char* type = doc["t"] | "";
-    if (std::strcmp(type, "nav") == 0) {
-        dash::NavAction a;
-        if (dash::navActionFromName(doc["a"] | "", a)) input::post(a);
-    }
+    if (deserializeJson(doc, text)) return true;
+    if (std::strcmp(doc["t"] | "", "key") != 0) return true;
+    if (!dash::sameSecret(doc["key"] | "", liveKey())) return false;
+    req->sess_ctx = reinterpret_cast<void*>(liveKeyNumber);
+    req->free_ctx = [](void*) {};  // a number, nothing to free
+    return true;
 }
 
 esp_err_t handleWs(httpd_req_t* req) {
@@ -127,7 +140,7 @@ esp_err_t handleWs(httpd_req_t* req) {
     pkt.payload = reinterpret_cast<uint8_t*>(&buf[0]);
     err = httpd_ws_recv_frame(req, &pkt, pkt.len);
     if (err != ESP_OK) return err;
-    if (pkt.type == HTTPD_WS_TYPE_TEXT) handleWsMessage(buf);
+    if (pkt.type == HTTPD_WS_TYPE_TEXT && !handleWsMessage(req, buf)) return ESP_FAIL;
     return ESP_OK;
 }
 
@@ -210,6 +223,21 @@ bool isDead(int fd) {
     return false;
 }
 
+// Closed once the current request is done; until then nothing more is sent to it.
+void closeClient(int fd) {
+    if (deadCount < kMaxSockets) deadFds[deadCount++] = fd;
+    httpd_sess_trigger_close(server, fd);
+}
+
+// True for a WebSocket that gave the live key. One that gave an older key is closed, so its page
+// asks for the new one; one that gave none yet just gets nothing.
+bool mayGetLive(int fd) {
+    liveKey();  // a new one, if the access to the page changed
+    const uintptr_t given = reinterpret_cast<uintptr_t>(httpd_sess_get_ctx(server, fd));
+    if (given != 0 && given != liveKeyNumber) closeClient(fd);
+    return given == liveKeyNumber;
+}
+
 // Server task only. Sends the live message to every WebSocket client that has room for it.
 // ESP-IDF 5.5 does not call the handler after the handshake, so the clients are found here
 // each time.
@@ -238,7 +266,8 @@ void pushLive(uint32_t now) {
     FD_ZERO(&ready);
     int maxFd = -1;
     for (size_t i = 0; i < count; ++i) {
-        if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET || isDead(fds[i])) {
+        if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET || isDead(fds[i]) ||
+            !mayGetLive(fds[i])) {
             fds[i] = -1;
             continue;
         }
@@ -267,10 +296,7 @@ void pushLive(uint32_t now) {
             // close the live connection first.
             httpd_sess_update_lru_counter(server, fds[i]);
         } else {
-            // Closed once the current request is done; until then a long upload must not
-            // wait for this socket again every 100 ms.
-            if (deadCount < kMaxSockets) deadFds[deadCount++] = fds[i];
-            httpd_sess_trigger_close(server, fds[i]);
+            closeClient(fds[i]);  // a long upload must not wait for this socket every 100 ms
         }
     }
 }
@@ -281,27 +307,52 @@ void liveWork(void*) {
     pushLive(millis());
 }
 
-// Every request that changes something passes here first (see dashcore/request_guard.h).
-bool allowChange(httpd_req_t* req) {
-    const std::string hostname = net::status().hostname;
-    if (!dash::isOwnHost(header(req, "Host"), hostname)) {
-        sendError(req, "403 Forbidden",
-                  "Changes are only accepted on the dashboard's own address: open http://192.168.4.1/ or http://" +
-                      hostname + ".local/.");
-        return false;
+// An answer that tells the page to show the login (`lock` "login") or why it is closed here
+// ("closed"), see web/js/api.js.
+esp_err_t sendLocked(httpd_req_t* req, const char* status, const char* lock, const char* message) {
+    JsonDocument doc;
+    doc["ok"] = false;
+    doc["error"] = message;
+    doc["lock"] = lock;
+    return sendJson(req, doc, status);
+}
+
+// Every request for the API passes here first (see dashcore/request_guard.h). False: refused,
+// and the answer has been sent.
+bool allowed(httpd_req_t* req, const std::string& uri) {
+    const dash::WifiConfig wifi = net::config();
+    dash::ApiRequest r;
+    r.ownWifi = onOwnWifi(req);
+    r.change = req->method != HTTP_GET;
+    r.route = uri;
+    r.host = header(req, "Host");
+    r.contentType = header(req, "Content-Type");
+    r.key = header(req, "X-Dash-Key");
+    switch (dash::checkRequest(r, wifi)) {
+        case dash::Verdict::Allow: return true;
+        case dash::Verdict::WrongHost:
+            sendError(req, "403 Forbidden",
+                      "The dashboard only answers at its own address: open http://192.168.4.1/ or http://" + wifi.hostname +
+                          ".local/.");
+            break;
+        case dash::Verdict::WrongType:
+            sendError(req, "415 Unsupported Media Type",
+                      "The dashboard only accepts changes sent by its own page (as application/json or "
+                      "application/octet-stream).");
+            break;
+        case dash::Verdict::Closed:
+            sendLocked(req, "403 Forbidden", "closed", "This page is closed on this network.");
+            break;
+        case dash::Verdict::NeedsLogin:
+            sendLocked(req, "401 Unauthorized", "login", "Log in first.");
+            break;
     }
-    if (!dash::isApiContentType(header(req, "Content-Type"))) {
-        sendError(req, "415 Unsupported Media Type",
-                  "The dashboard only accepts changes sent by its own page (as application/json or "
-                  "application/octet-stream).");
-        return false;
-    }
-    return true;
+    return false;
 }
 
 esp_err_t guarded(httpd_req_t* req) {
     const Route* r = static_cast<const Route*>(req->user_ctx);
-    if (req->method != HTTP_GET && !allowChange(req)) return ESP_OK;
+    if (r->uri.compare(0, 5, "/api/") == 0 && !allowed(req, r->uri)) return ESP_OK;
     return r->fn(req);
 }
 
@@ -312,9 +363,30 @@ void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (
     u.uri = uri;
     u.method = method;
     u.handler = guarded;
-    u.user_ctx = new Route{fn};  // lives as long as the server
+    u.user_ctx = new Route{fn, uri};  // lives as long as the server
     const esp_err_t err = httpd_register_uri_handler(s, &u);
     if (err != ESP_OK) app::logf("[web] cannot register %s: %s", uri, esp_err_to_name(err));
+}
+
+const std::string& liveKey() {
+    const uint32_t access = net::accessGeneration();
+    if (liveKeyNumber == 0 || access != liveKeyAccess) {
+        liveKeyText = net::randomHex(16);
+        liveKeyAccess = access;
+        ++liveKeyNumber;
+    }
+    return liveKeyText;
+}
+
+bool onOwnWifi(httpd_req_t* req) {
+    const int fd = httpd_req_to_sockfd(req);
+    sockaddr_storage local = {}, peer = {};
+    socklen_t localLen = sizeof local, peerLen = sizeof peer;
+    if (getsockname(fd, reinterpret_cast<sockaddr*>(&local), &localLen) != 0 ||
+        getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &peerLen) != 0) {
+        return false;
+    }
+    return dash::onOwnWifi(ipv4Of(local), ipv4Of(peer));
 }
 
 void liveDuringRequest() {
@@ -336,7 +408,7 @@ bool start() {
     cfg.core_id = 0;
     cfg.task_priority = tskIDLE_PRIORITY + 5;
     cfg.max_open_sockets = kMaxSockets;
-    cfg.max_uri_handlers = 48;
+    cfg.max_uri_handlers = 64;
     cfg.max_resp_headers = 8;
     cfg.lru_purge_enable = true;  // phones open many connections (captive checks)
     cfg.send_wait_timeout = 3;    // a sleeping phone must not stall the server for long
@@ -362,6 +434,7 @@ bool start() {
     registerProfilesApi(server);
     registerBackgroundApi(server);
     route(server, "/api/update", HTTP_POST, ota::handleUpload);
+    route(server, "/api/update/previous", HTTP_POST, ota::handlePrevious);
     route(server, "/*", HTTP_GET, handleStatic);  // last: everything else
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handleNotFound);
 

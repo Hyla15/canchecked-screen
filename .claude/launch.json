@@ -24,6 +24,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["tools/mock_server.mjs", "8469", "--safe"],
       "port": 8469
+    },
+    {
+      "name": "web-mock-elsewhere",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/mock_server.mjs", "8470", "--elsewhere"],
+      "port": 8470
     }
   ]
 }

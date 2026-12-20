@@ -9,6 +9,8 @@
 //   node tools/bench_profile.mjs --host ... decode   the active profile's channels, read by
 //        the web page's decoder from the frames in /api/frames: a check of the dashboard's
 //        own decoder that does not go through it (tools/bench.py compare)
+//   --key <key>, or better the environment variable DASH_KEY: what logging in to the page gives
+//        (docs/web-api.md), needed on another network than the dashboard's own Wi-Fi
 //
 // The page also adds the new channels to the screen's value list; this tool does not, so a
 // bench run leaves the screen alone.
@@ -25,7 +27,7 @@ function option(name, fallback = null) {
   return i > 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback;
 }
 const flag = (name) => process.argv.includes(`--${name}`);
-const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && !(i > 0 && ['--host', '--bitrate'].includes(all[i - 1])));
+const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && !(i > 0 && ['--host', '--bitrate', '--key'].includes(all[i - 1])));
 
 const host = option('host', process.env.DASH_HOST || '');
 if (!host) {
@@ -33,10 +35,12 @@ if (!host) {
   process.exit(2);
 }
 const base = `http://${host}`;
+const key = option('key', process.env.DASH_KEY || '');
 
 async function call(method, path, body, { timeout = 30000, type = 'application/json' } = {}) {
   const init = { method, headers: {}, signal: AbortSignal.timeout(timeout) };
   if (method !== 'GET') init.headers['Content-Type'] = type;  // the dashboard refuses other types (415)
+  if (key) init.headers['X-Dash-Key'] = key;
   if (body !== undefined) init.body = body;
   // A GET is tried three times: over Wi-Fi a single request sometimes gets no answer.
   let res;

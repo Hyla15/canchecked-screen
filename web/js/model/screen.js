@@ -7,7 +7,9 @@
 // slot shows a number, as the firmware writes it.
 
 import { frameKey } from '../dbc/can_id.js';
+import { ownNumber, shownDecimals } from '../profile/units.js';
 import { normalizeStyle } from './gauge.js';
+import { shownUnit } from './shown_unit.js';
 
 export const REFRESH_MS = [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0];
 export const REFRESH_MAX = REFRESH_MS.length - 1;
@@ -179,7 +181,15 @@ export function setValueEnabled(cfg, index, on) {
   else v.enabled = false;
 }
 
-// Sets a value override; empty text or -1 decimals removes it (the default applies).
+// What else a value can show (display.json "peak"): the highest or lowest since the start.
+export const PEAKS = [
+  { value: '', label: 'Nothing' },
+  { value: 'max', label: 'The highest since the start' },
+  { value: 'min', label: 'The lowest while the engine runs' },
+];
+
+// Sets a value override; empty text or -1 decimals removes it (the default applies). The ends of
+// the gauge are typed in the unit the value is shown in.
 export function setValueOverride(cfg, index, field, value) {
   const v = cfg.values[index];
   if (!v) return;
@@ -191,7 +201,7 @@ export function setValueOverride(cfg, index, field, value) {
     const text = String(value ?? '').trim().replace(',', '.');
     const n = Number(text);
     if (!text || !Number.isFinite(n)) delete v[field];
-    else v[field] = n;
+    else v[field] = ownNumber(shownUnit(v.key, cfg), n);
   } else {
     const text = String(value ?? '').trim();
     if (text) v[field] = text;
@@ -229,7 +239,8 @@ export function parseKey(key) {
 }
 
 // Label, unit and decimals of a value: the dashboard's defaults (catalog or channel list)
-// with the overrides from the value list.
+// with the chosen unit and the overrides from the value list. `available`: the profile can decode it. `off`: it is
+// switched off in the value list, so no page shows it.
 export function valueDisplay(key, cfg, catalog) {
   const entry = catalog?.values?.find((v) => v.key === key);
   const channel = catalog?.channels?.find((c) => c.id === key);
@@ -238,12 +249,25 @@ export function valueDisplay(key, cfg, catalog) {
     label: parsed.kind === 'signal' ? parsed.name : key, unit: '', decimals: 0,
   };
   const ov = cfg?.values?.find((v) => v.key === key) || {};
+  const chosen = shownUnit(key, cfg);
+  const unit = chosen ? chosen.text : (base.unit || '');
+  const decimals = chosen ? shownDecimals(key, chosen) : (base.decimals ?? 0);
   return {
     label: ov.label || base.label || key,
-    unit: ov.unit !== undefined ? ov.unit : (base.unit || ''),
-    decimals: Number.isFinite(ov.decimals) ? ov.decimals : (base.decimals ?? 0),
+    unit: ov.unit !== undefined ? ov.unit : unit,
+    decimals: Number.isFinite(ov.decimals) ? ov.decimals : decimals,
     available: entry ? entry.available : (channel ? !!channel.mapped : false),
+    off: ov.enabled === false,
+    peak: ov.peak || '',
   };
+}
+
+// The label above a number in a preview; the screen has the peak's number behind it.
+export const labelWithPeak = ({ label, peak }) => (peak ? `${label} ${peak}` : label);
+
+// The name of a value (from valueDisplay) that a page has and the choices of that page do not.
+export function unofferedLabel({ label, off }) {
+  return `${label} (${off ? 'off' : 'not'} in the value list)`;
 }
 
 // Values that can be added to the list: channels and signals not in it yet. `signals` is
@@ -280,9 +304,14 @@ export function slotLabel(name, kind) {
 // Alerts per value (display.json values[].alerts), as lib/dashcore/screen_config.
 export const MAX_ALERTS = 4;
 export const MAX_ALERT_TEXT = 20; // bytes, as the firmware
+export const MAX_ALERT_FOR_S = 60;
+export const MAX_ALERT_SHOW_S = 600; // also for how long it stays at least
+export const ALERT_SHOW_S = 10; // what "not as long as it lasts" starts with
+const ENGINE_RUNS_RPM = 500; // above this the engine runs: what a condition on the RPM starts with
 export const ALERT_STYLES = [
   { value: 'number', label: 'Number in colour' },
   { value: 'background', label: 'Background in colour' },
+  { value: 'screen', label: 'Whole screen in colour' },
   { value: 'flash', label: 'Whole screen flashes' },
 ];
 
@@ -304,13 +333,39 @@ export function removeAlert(cfg, index, rule) {
   return true;
 }
 
+// A number as typed, with a point or a comma; NaN when it is not one.
+function typedNumber(value) {
+  const text = String(value ?? '').trim();
+  return text ? Number(text.replace(',', '.')) : NaN;
+}
+
+// Limits are typed in the unit the value is shown in, and kept in the channel's own: another unit
+// never changes when an alert goes off.
 export function setAlert(cfg, index, rule, field, value) {
   const a = cfg.values[index]?.alerts?.[rule];
   if (!a) return false;
   if (field === 'limit') {
-    const n = Number(String(value).replace(',', '.'));
-    if (String(value).trim() === '' || !Number.isFinite(n)) return false;
-    a.limit = n;
+    const n = typedNumber(value);
+    if (!Number.isFinite(n)) return false;
+    a.limit = ownNumber(shownUnit(cfg.values[index].key, cfg), n);
+  } else if (field === 'forS') {  // how long it must last; nothing or 0: it shows at once
+    const n = String(value ?? '').trim() ? typedNumber(value) : 0;
+    if (!(n >= 0 && n <= MAX_ALERT_FOR_S)) return false;
+    if (Math.round(n * 1000)) a.forMs = Math.round(n * 1000);
+    else delete a.forMs;
+  } else if (field === 'keepS') {  // how long it stays at least, also when the value is back
+    const n = String(value ?? '').trim() ? typedNumber(value) : 0;
+    if (!(n >= 0 && n * 1000 <= (a.showMs || MAX_ALERT_SHOW_S * 1000))) return false;
+    if (Math.round(n * 1000)) a.keepMs = Math.round(n * 1000);
+    else delete a.keepMs;
+  } else if (field === 'showS') {  // how long it shows at most; null: as long as it lasts
+    const n = value === null ? 0 : typedNumber(value);
+    if (value !== null && !(n >= 1 && n <= MAX_ALERT_SHOW_S && n * 1000 >= (a.keepMs || 0))) return false;
+    if (n) a.showMs = Math.round(n * 1000);
+    else delete a.showMs;
+  } else if (field === 'otherPages') {  // also while a page without this value is up
+    if (value) delete a.otherPages;
+    else a.otherPages = false;
   } else if (field === 'when') {
     const when = ['above', 'below', 'bit'].includes(value) ? value : 'above';
     if (when === 'bit' && a.when !== 'bit') {
@@ -341,11 +396,51 @@ export function setAlert(cfg, index, rule, field, value) {
   return true;
 }
 
-// One line for the value list, e.g. "above 105 · below 10".
-export function alertSummary(alerts) {
+// The condition of a rule, "if": one other value (`key`; '' takes the condition away) that
+// must be above or below a limit as well.
+export function setAlertCondition(cfg, index, rule, field, value) {
+  const a = cfg.values[index]?.alerts?.[rule];
+  if (!a) return false;
+  if (field === 'key') {
+    if (value) a.if = { key: value, when: 'above', limit: value === 'rpm' ? ENGINE_RUNS_RPM : 0 };
+    else delete a.if;
+  } else if (!a.if) {
+    return false;
+  } else if (field === 'when') {
+    a.if.when = value === 'below' ? 'below' : 'above';
+  } else if (field === 'limit') {
+    const n = typedNumber(value);
+    if (!Number.isFinite(n)) return false;
+    a.if.limit = ownNumber(shownUnit(a.if.key, cfg), n);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+// The values a condition can look at: what the profile has and what is in the value list,
+// without `own`, the value the alert is of.
+export function conditionValues(cfg, catalog, own) {
+  const keys = new Set([...(catalog?.values || []), ...cfg.values].map((v) => v.key));
+  keys.delete(own);
+  return [...keys].map((key) => ({ key, label: valueDisplay(key, cfg, catalog).label }));
+}
+
+// One line for the value list, e.g. "above 105, below 100 if RPM above 500 for 2 s".
+// `labelOf` names the value of a condition; `shown` gives a limit as a person sees it, of that
+// value or (without a key) of the alert's own.
+export function alertSummary(alerts, labelOf = (key) => key, shown = (limit) => limit) {
+  const limit = (a, key) => `${a.when === 'below' ? 'below' : 'above'} ${shown(a.limit, key)}`;
   return (alerts || []).map((a) => {
-    if (a.when === 'bit') return a.text ? `${a.text} (bit ${a.bit})` : `bit ${a.bit}`;
-    return `${a.when === 'below' ? 'below' : 'above'} ${a.limit}`;
+    let text = limit(a);
+    if (a.when === 'bit') text = a.text ? `${a.text} (bit ${a.bit})` : `bit ${a.bit}`;
+    if (a.if) text += ` if ${labelOf(a.if.key)} ${limit(a.if, a.if.key)}`;
+    if (a.forMs) text += ` for ${a.forMs / 1000} s`;
+    const shows = [];
+    if (a.keepMs) shows.push(`at least ${a.keepMs / 1000} s`);
+    if (a.showMs) shows.push(`at most ${a.showMs / 1000} s`);
+    if (a.otherPages === false) shows.push('only on its own page');
+    return shows.length ? `${text} (${shows.join(', ')})` : text;
   }).join(', ');
 }
 
@@ -377,6 +472,11 @@ export function bitNames(signal) {
   }
   return names;
 }
+
+// The dashboard keeps a value as a float, which is exact up to 24 bits: in a wider signal it
+// cannot tell the bits apart, so a bit alert could look at the wrong one.
+export const MAX_ALERT_BITS = 24;
+export const tooWideForBits = (signal) => (signal?.len || 0) > MAX_ALERT_BITS;
 
 // The signals.json entry of a catalog value ({ msg, ext, signal }), or null.
 export function findSignalDef(signals, ref) {

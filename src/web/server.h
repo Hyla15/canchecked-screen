@@ -3,6 +3,7 @@
 #include <esp_http_server.h>
 
 #include <cstdint>
+#include <string>
 
 #include "dashcore/viewport.h"
 
@@ -28,11 +29,19 @@ void tick(uint32_t nowMs);
 // this the Live tab would freeze, and its connection count as lost, until the request ends.
 void liveDuringRequest();
 
+// Server task only. The key a page sends as the first message on /ws, before it gets live
+// values: made at every start and whenever the access to the page changes (dash::PageAccess).
+// Another website can open /ws, but not read /api/info, which has the key.
+const std::string& liveKey();
+
+// True when the request came in over the dashboard's own Wi-Fi (dash::onOwnWifi).
+bool onOwnWifi(httpd_req_t* req);
+
 // The screen as layouts see it (rotation applied), from the device config.
 dash::Viewport screenViewport();
 
-// Used by the API files. A request that is not a GET (it changes something) is refused
-// before `fn` runs unless it comes from the dashboard's own page (dashcore/request_guard.h).
+// Used by the API files. `fn` only runs for a request under /api/ that dash::checkRequest
+// allows (dashcore/request_guard.h).
 void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (*fn)(httpd_req_t*));
 void registerScreenApi(httpd_handle_t s);
 void registerSystemApi(httpd_handle_t s);

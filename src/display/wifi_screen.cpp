@@ -1,0 +1,79 @@
+#include "wifi_screen.h"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "app/app_state.h"
+#include "app/runtime.h"
+#include "net/wifi_manager.h"
+
+namespace {
+
+using Shows = dash::WifiNotice::Shows;
+
+constexpr uint16_t kWhite = 0xFFFF;
+constexpr uint16_t kGrey = 0xBDF7;
+
+bool engineRuns(uint32_t nowMs) {
+    const auto rt = app::runtime();
+    float rpm = 0;
+    return rt && app::readFresh(rt->profile.catalog.findChannel(dash::Channel::Rpm), nowMs, rpm) && rpm > 0;
+}
+
+// `text` in the middle of `place`, smaller when it does not fit.
+void drawText(lgfx::LGFX_Sprite& s, const Rect& place, const lgfx::IFont& font, uint16_t color, const std::string& text) {
+    s.setFont(&font);
+    s.setTextSize(1.0f);
+    const float w = std::max<float>(1, s.textWidth(text.c_str()));
+    s.setTextSize(std::min({1.0f, float(place.w) / w, float(place.h) / float(s.fontHeight())}));
+    s.setTextColor(color);
+    s.setTextDatum(lgfx::textdatum_t::middle_center);
+    s.drawString(text.c_str(), place.x + place.w / 2, place.y + place.h / 2);
+}
+
+}  // namespace
+
+bool WifiScreen::update(DisplayDriver& display, uint32_t nowMs) {
+    Drawn now;
+    now.shows = notice_.update(nowMs, engineRuns(nowMs), net::passwordToShow());
+    if (notice_.takeNewPassword()) net::requestNewPassword();
+    if (now.shows == Shows::Countdown) now.number = notice_.secondsLeft(nowMs);
+    if (now.shows == Shows::Password) now.number = net::passwordToShow();
+    now.rotation = display.rotation();
+    if (now.shows != Shows::Nothing && !(now == drawn_) && !draw(display, now)) {
+        app::logf("[display] no memory to show the Wi-Fi password");
+        notice_.dismiss();  // nor a new password that nobody saw coming
+        now.shows = Shows::Nothing;
+    }
+    drawn_ = now;
+    return now.shows != Shows::Nothing;
+}
+
+bool WifiScreen::draw(DisplayDriver& display, const Drawn& what) {
+    const Viewport& vp = display.viewport();
+    const dash::WifiNoticePlaces at = dash::wifiNoticePlaces(vp);
+    lgfx::LGFX_Sprite s;
+    if (!display.createSprite(s, vp.width(), vp.height(), true)) return false;
+    s.fillScreen(0);
+    if (what.shows == Shows::Countdown) {
+        const std::vector<Rect> lines = dash::splitRows(at.question, 2, 0);
+        drawText(s, lines[0], fonts::DejaVu40, kWhite, "New Wi-Fi");
+        drawText(s, lines[1], fonts::DejaVu40, kWhite, "password?");
+        drawText(s, at.seconds, fonts::DejaVu72, kWhite, std::to_string(what.number));
+        drawText(s, at.how, fonts::DejaVu24, kWhite, "Leave the ignition on");
+        drawText(s, at.cancel, fonts::DejaVu18, kGrey, "Switch it off to keep the old one");
+    } else {
+        const dash::WifiConfig wifi = net::config();
+        drawText(s, at.title, fonts::DejaVu24, kWhite, "Scan with your phone");
+        // Around the code stays a white edge of at least four of its dots.
+        const int edge = at.qr.w * 4 / 37;
+        s.fillRect(at.qr.x, at.qr.y, at.qr.w, at.qr.h, kWhite);
+        s.qrcode(dash::wifiQrText(wifi.apSsid, wifi.apPassword).c_str(), at.qr.x + edge, at.qr.y + edge, at.qr.w - 2 * edge);
+        drawText(s, at.name, fonts::DejaVu24, kWhite, "Wi-Fi: " + wifi.apSsid);
+        drawText(s, at.label, fonts::DejaVu18, kGrey, "Password");
+        drawText(s, at.password, fonts::DejaVu40, kWhite, wifi.apPassword);
+    }
+    display.push(s, Rect{0, 0, vp.width(), vp.height()});
+    return true;
+}

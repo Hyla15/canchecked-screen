@@ -40,15 +40,29 @@ internet connection: on 2026-12-10 the board installed v0.5.0 from the release o
 home network. Still to see on the real screen: alerts and sniffer. Still to test: pulling
 the power during and after an update (see [simulator.md](simulator.md), bench test list).
 
-- **Alerts** per value, with three strengths:
+- **Alerts** per value, with four strengths:
   1. the value's number changes colour;
   2. the value's background changes colour;
-  3. the most severe: the **whole screen background flashes** in a configurable colour.
+  3. the whole screen background changes colour (since 2026-12-16);
+  4. the most severe: the **whole screen background flashes** in a configurable colour.
   - Above or below a limit, or **one bit** of a bit mask such as `EPS_Ev_Msk`, with the bit
     names from the DBC and an optional text that replaces the label while the alert is on.
   - A knob click (or the Live tab) stops the flashing; the value keeps its colour until the
     alert is over.
   - No buzzer.
+  - Since 2026-12-16 an alert can ask for more: only if one other value is above or below a limit
+    too, and only when it lasts (up to a minute). One condition, no and/or.
+  - Since 2026-12-16 an alert of a value that is not on the page shows in a strip at the bottom, with
+    its text and value, as long as it lasts. Chosen by the user over the value large across the whole
+    screen, and over a jump to the page that has it. Two choices per alert, both as the user asked:
+    whether it shows on other pages at all (yes), and whether it stays as long as it lasts (yes) or
+    disappears after a number of seconds.
+  - Since 2026-12-16 an alert can also stay on for a time at least, also when the value is back
+    sooner. And an alert's colour is taken as it is, without a look at the background: the dashboard used
+    to leave a black number out on a black page, and on a GIF. A block of white behind such a number
+    was built and taken out again: the user did not want it.
+  - Since 2026-12-16 the alerts of one value work together: one lets the screen flash, another colours
+    the number. Before, only the strongest showed.
 - **Sniffer** (CAN tab): every CAN ID with its latest bytes, rate and count; changed bytes
   light up; tap for the signals decoded with the DBC.
 - **Updates from GitHub**, only with internet on the Network tab:
@@ -57,6 +71,10 @@ the power during and after an update (see [simulator.md](simulator.md), bench te
     ignition on and don't disconnect power");
   - it downloads (SHA-256 checked when GitHub lists one) and installs with a progress bar;
   - a failed update falls back to the previous version.
+  - Since 2026-12-20 one card shows the progress of every way to change the firmware: a file, a
+    release, and the other firmware that is still on the dashboard ("Go back to …", or "Switch to …"
+    when that one is newer). One bar from the start, through the restart and the trial, until it is
+    clear what came of it; the card says that itself, so no message lies over the result.
   - A GitHub Actions workflow publishes `firmware.bin` for every version tag. The
     repository must be public for dashboards to download it.
 
@@ -201,9 +219,8 @@ in the list by themselves, the project writes its own EMU DBC, and all four safe
 Decided without the user, the most careful choice each time:
 
 - The EMU profile starts its bitrate detection at 1 Mbit/s, ECUMaster's default, not 500k.
-- The EMU DBC follows ECUMaster's manual where the forum file differs (frame 0x607). The
-  forum file stays as a test fixture only; whether it leaves the repository (it has no
-  license) is the user's choice.
+- The EMU DBC follows ECUMaster's manual where a file from a forum differs (frame 0x607). That
+  file had no licence; it was a test fixture until 2026-12-17 and has left the repository.
 - Only crashes and watchdogs count for safe mode, not a brownout (starting the engine), and
   the count starts again after five minutes without one: one minute would miss a setting that
   crashes the board a little later.
@@ -269,8 +286,125 @@ Decided without the user, the most careful choice each time:
   pictures of eight pages, with the values moving, no shift light was incomplete; and after
   moving, the gauge designs, numbers and labels were the same to the pixel as drawn at once.
 
+## Locks on the web page (asked 2026-12-16)
+
+- **Asked:** the page must work from the dashboard's own Wi-Fi, from the home network and from a
+  phone's hotspot, and be safe on all three.
+- **Another network needs a password of its own:** off by default, turned on from the dashboard's
+  own Wi-Fi, asked once per device. A dashboard that was used over the home network before this
+  update is closed there until that is done.
+- **A device stays logged in** until the page gets a new password (kept so on 2026-12-20, after a
+  browser opened `http://mx5dash.local/` without asking while the address asked). A browser keeps the
+  key per address, so the name and the address each ask once. Not added: a button to log out, a
+  choice not to be remembered, and logging every device out without a new password.
+- **Choosing the network also works from another network** (asked 2026-12-16, after trying it: at
+  first all network settings needed the dashboard's own Wi-Fi). Changing the dashboard's own Wi-Fi
+  from there takes the page's password once more; who may open the page stays with the own Wi-Fi.
+- **The keyboard of a phone** only opens for a tap on a field (asked 2026-12-16): the page never
+  puts the cursor in one by itself there, a tap on the text beside a field does nothing, and when
+  the browser does it (Safari did, in the Dashboard Wi-Fi card while that was drawn again every few
+  seconds) the field loses it again at once.
+- **The dashboard's own Wi-Fi needs no login:** its password is the lock, so every
+  dashboard has one of its own ([below](#the-dashboards-wi-fi-password-2026-12-17)).
+- **Another website** open on the phone can no longer read or change anything: only the
+  dashboard's exact names are accepted, the live values need a key, and the WebSocket takes no
+  commands.
+- **A network that uses `192.168.4.x` itself** is left again at once, with the reason on the
+  Network tab. Refusing only the password there was not enough: its devices could pass for phones
+  on the dashboard's own Wi-Fi.
+- **No HTTPS:** without a real certificate every phone shows a warning.
+
+## Home network and hotspot (asked 2026-12-16)
+
+- **The page's address there is on the Network tab**, with the reason when joining does not work.
+  Tried first and taken out again at the user's request: a strip on the screen with the address for
+  30 seconds after joining. It lay over the start animation and the values.
+- **Three networks** instead of one. The strongest is joined and kept until it is gone: no
+  switching while it works. "Connect" on the Network tab goes to another one at once.
+- **It tries again every 20 seconds**, as a phone shows its hotspot only for a short time, and
+  not while a phone is on the dashboard's own Wi-Fi, as looking for networks can interrupt it.
+- **The switch and the page's password count for all of them.** One network without a Wi-Fi
+  password on the list keeps the page closed on every one.
+
+## Backup (asked 2026-12-16)
+
+- **One file with everything you set up**, on the Update tab: the screen settings, brightness,
+  rotation and all profiles. Put back on the same dashboard or on another one.
+- **Not in it:** Wi-Fi settings, so the file holds no password or network name and can be kept
+  anywhere; and pictures and GIFs, which would make it megabytes large. The page says which picture
+  is missing after putting a backup back.
+- **Made and put back by the page**, with the API that was there already, so a backup goes through
+  the same checks as a change by hand.
+
+## Safe updates (with the improvement plan, 2026-12-16)
+
+- **New firmware is kept only when its screen and CAN task run too**, not just its web page. After
+  a minute without one of them it goes back by itself, and the Update tab says what did not start.
+  The last one is needed because a screen that does not start restarts nothing: waiting for the
+  bootloader would have taken until the ignition went off.
+- **Back to the previous firmware** by hand, on the Update tab. With the same two questions as an
+  install, and the warning that an older version also lacks the newer locks on the page.
+
+## Crash report (asked 2026-12-16)
+
+- **A short text, without anything private**, so it can be sent to anyone. The chip's own copy of the
+  memory can hold a password: it is erased at the first start after the crash, and nothing gives it.
+- **Only what the firmware recognises** gets in: names of its own tasks, reasons that start as the
+  code writes them, and addresses in the program. A damaged copy can hold other data in their place.
+- **What that costs:** no values of variables and no other tasks. A dashboard that hangs is harder to
+  explain than one that crashes.
+- **In safe mode the report is in memory only**, as no file is written then.
+
+## The dashboard's Wi-Fi password (2026-12-17)
+
+- **Every dashboard makes its own** at the first start: 10 letters and digits that cannot be taken for
+  one another. One that still had the shared default, or whose `wifi.json` cannot be read, gets one
+  too. The old default cannot be chosen any more, so nothing asks about it either.
+- **The screen shows it with a QR code** until a phone has connected with it, at every start again.
+  Not while the engine runs (the gauges go first), not for longer than 10 minutes (a still
+  picture burns into the screen), and a knob click takes it away. The access point stays on until then.
+- **Forgotten** (chosen 2026-12-16): the ignition on and off five times, each time on for less than 10 s,
+  and then left on. A countdown of 30 s, and a new password; never the old one, so it cannot be copied
+  unnoticed. Only starts after the power was off count. The ignition off, a running engine or the knob
+  stops it. A profile without an RPM cannot tell that the engine runs: there only the ignition stops it.
+  Since 2026-12-20 that sixth start leaves the startup animation out, so the countdown comes at once.
+
+## Units (asked 2026-12-16)
+
+- **Three choices for the whole dashboard:** temperature, pressure and speed. One value can differ,
+  because MAP in kPa next to an oil pressure in bar is common.
+- **Only what a person sees or types is converted.** Readings, alerts and everything saved stay in
+  °C, kPa and km/h, so another unit never changes when an alert goes off, and changing back gives
+  exactly what was there.
+- **A unit typed as a text in the past stays a text** and is never converted: the profile may have
+  done that already. The page says so next to that value.
+- **Gauges get round ends** in the new unit (0 to 180 psi for 0 to 1200 kPa), unless the end was typed
+  in that unit.
+
+## Highest and lowest value (2026-12-17)
+
+- **Chosen per value:** the highest or the lowest, not both: there is room for one, and for each value
+  one of them is the one to know (the highest temperature, the lowest oil pressure).
+- **A small number behind the label, a mark on a gauge.** Under a small gauge another number could
+  not be read.
+- **The lowest only counts while the engine runs**, and not in its first 5 s. Otherwise it is the
+  oil pressure before the start, and the voltage while the starter motor turns.
+- **One button for two things:** a click takes an alert off the whole screen; only without one it
+  starts the peaks again. So nobody loses them by silencing an alert.
+- **Not saved:** it is about this drive.
+
+## Licence (asked 2026-12-16, decided 2026-12-17)
+
+- **MIT, in the name of Hyla15** (the GitHub name), for the code of this project.
+- **`ME1_4.dbc` stays:** Motorsport Electronics offers it for anyone to download. It is theirs and
+  named as such in [THIRD-PARTY.md](THIRD-PARTY.md), not covered by the MIT licence.
+- **The FreeSans and FreeSerif bitmaps stay** on the Sport and Vintage gauges, as LovyanGFX gives them
+  out (Adafruit's BSD licence).
+- **The DBC from a forum is gone** from the repository (it had no licence); it stays in the git
+  history.
+
 ## Later
 
-- Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 (and 16 when no
-  buzzer is used; not 7, the touch interrupt, see [hardware.md](hardware.md)). A rotary encoder with push needs 3 pins, a 5-way switch 5; an I2C
+- Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16
+  (not 7, the touch interrupt, see [hardware.md](hardware.md)). A rotary encoder with push needs 3 pins, a 5-way switch 5; an I2C
   version shares the touch bus (GPIO47/48) and needs no extra pins.

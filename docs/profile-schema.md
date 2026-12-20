@@ -15,9 +15,10 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 ```
 /config/device.json            hardware: pins, panel, CAN mode (src/config/device_config.h)
 /config/display.json           screen configuration (this document, below)
-/config/wifi.json              Wi-Fi: the dashboard's access point, optional home network
+/config/wifi.json              Wi-Fi: the dashboard's access point, optional home networks
 /config/update.json            an installed update waiting to prove itself (firmware only)
 /config/update_last.json       result of the last update, shown on the Update tab
+/config/crash.json             the report of the last crash: version and text (firmware only)
 /profiles/index.json           list of profiles and the active one
 /profiles/builtins.json        the built-in profiles this dashboard was given (see below)
 /profiles/<id>/profile.json    meta data and CAN settings
@@ -69,6 +70,11 @@ removes the directory.
 Profile ids use `a-z`, `0-9`, `_` and `-`, with at most 32 characters. The page makes
 them from the name (`EMU Black` → `emu_black`, then `emu_black_2`, ...). The name in the
 index is a copy of the one in `profile.json`, for the list.
+
+When the file is missing or damaged at a start (no JSON, or a list without a single profile), the
+firmware makes it again from the folders in `/profiles`: every folder with at least one file of a
+profile counts, so nothing is cleared away as unknown. The active profile is the one the damaged text
+still names, if it is there; otherwise the default one. A list of newer firmware is left alone.
 
 ## Layer 1: source.dbc
 
@@ -215,6 +221,28 @@ The Profiles tab exports a whole profile as one JSON file, `<id>.profile.json`:
 makes it again from the DBC on import, with the parser it has then. An import never
 replaces a profile: with the same id or name, it gets a new one.
 
+### Backup file
+
+The Update tab saves everything you set up as one JSON file, `dashboard-<date>.backup.json`, and
+puts it back:
+
+```json
+{ "format": "canchecked-backup", "schema": 1, "savedAt": "2026-12-17T08:00:00Z",
+  "firmware": "0.9.0", "screen": { … display.json … },
+  "device": { "brightness": 200, "rotation": 3 },
+  "active": "me442", "profiles": [ { … export file … }, … ] }
+```
+
+- **`profiles`** holds the export file (above) of every profile that is not damaged. Putting a backup
+  back replaces the profile with the same id, as it is the same one. Profiles that are not in the
+  backup stay.
+- **Not in it:** the Wi-Fi settings, as the dashboard never gives a password away, and pictures and
+  GIFs. The pins and the panel in `device.json` belong to the board and are not in it either.
+- **Checked first:** the page reads the whole file, compares each DBC with the `sha256` in its
+  `profile.json`, and lets the dashboard check the screen settings (`POST /api/preview`). Only then
+  it asks, and only after that something changes: the profiles one by one, the active profile, the
+  screen, the brightness and the rotation. When that stops halfway, the same file finishes it.
+
 ## Value keys
 
 The screen configuration and the value catalog use one text key per value:
@@ -280,7 +308,8 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "schema": 1,
   "values": [
     { "key": "rpm" },
-    { "key": "clt", "label": "Water", "gaugeMin": 40, "gaugeMax": 130 },
+    { "key": "clt", "label": "Water", "peak": "max", "gaugeMin": 40, "gaugeMax": 130 },
+    { "key": "map", "showIn": "kPa" },
     { "key": "774:Knock_Evs_Cnt", "label": "Knock", "enabled": false, "decimals": 0 }
   ],
   "pages": [
@@ -288,6 +317,7 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
       "styles": ["both", "gauge"] },
     { "layout": "grid6", "assign": ["rpm", "clt", "", "774:Knock_Evs_Cnt"], "settings": {} }
   ],
+  "units": { "temperature": "degF", "pressure": "psi" },
   "activePage": 0,
   "pixelShift": true,
   "refresh": 5,
@@ -341,8 +371,8 @@ dragging; see [Layouts](#your-own-layout).
     margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
   - `type`: `value` (default), `status` (the CAN status line) or `clock` (the time of day).
     At most one status line and one clock.
-  - `key`: the value key. A value that is off in `values`, or that the profile cannot
-    decode, shows `--`.
+  - `key`: the value key. A value that is off in `values` is left out: its alerts are off
+    too. One that the profile cannot decode shows `--`.
   - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
   - `bar`: a bar along the bottom from `barMin` to `barMax`. Only with the style `number`.
   - `style`: `number` (default), `gauge` or `both`, as in a page's `styles` (see
@@ -380,6 +410,10 @@ Every value on the screen can be a number, an analog gauge or both.
   | `afr`, `afr_target` | 10–20 | `egt1` | 0–1000 °C |
   | `lambda`, `lambda_target` | 0.7–1.3 | `gear` | 0–6 |
   | `speed` | 0–200 km/h | | |
+
+  In another unit (see [Units](#units)) the ends become round numbers: 0–1200 kPa is 0–180 psi, not
+  174. An end that is a short number in that unit (`174.0`, `1.45` bar) stays as it is: it was
+  typed there.
 
   Other values use the plausible range of their channel, otherwise 0–100. A scale whose end
   is not above its start uses the default; when both ends are in the file, with a warning.
@@ -523,16 +557,19 @@ If the file is missing, the defaults apply.
 - **Defaults:** every channel in the order `rpm, clt, afr, batt, oil_temp, oil_press, iat,
   map, tps, speed, gear, ign_adv, afr_target, fuel_press, egt1, lambda`, and the pages
   `big1small4` and `grid6`.
-- **`values`:** the values that may be shown, in order of importance. `label`, `unit` and
-  `decimals` override the defaults. `gaugeMin` and `gaugeMax` set the scale of its gauges
-  (see [Analog gauges](#analog-gauges)). A channel that the active profile does not provide is
+- **`values`:** the values that may be shown, in order of importance. `label` and `decimals`
+  override the defaults, and so does `showIn` (see [Units](#units)). `unit` is only a text behind the
+  number. `gaugeMin` and `gaugeMax` set the scale of its gauges
+  (see [Analog gauges](#analog-gauges)). `peak` (optional, `"max"` or `"min"`) also shows the highest
+  or the lowest the value has been (see [Highest and lowest value](#highest-and-lowest-value)). A
+  channel that the active profile does not provide is
   allowed: it is skipped, or shows `--` when it is assigned explicitly.
 - **`assign`:**
   - `"auto"`: each layout slot first gets its preferred channel. The remaining slots are
     filled with the enabled values in list order, skipping values the profile cannot
     decode.
-  - A list: one key per slot, in slot order. `""` leaves a slot empty; layouts give the
-    space of empty slots to the others.
+  - A list: one key per slot, in slot order. `""` leaves a slot empty, and so does a value
+    that is off in `values`; layouts give the space of empty slots to the others.
 - **`settings`:** numbers, with booleans as 0/1. Unknown keys are kept.
 - **`pixelShift`:** moves the picture in 2-pixel steps every 3 minutes, against AMOLED
   burn-in.
@@ -590,27 +627,102 @@ If the file is missing, the defaults apply.
     dashboard checks every frame and that it fits the screen before it stores it. Without a
     stored picture `"custom"` starts without an animation. A still picture is drawn once.
 - **`alerts`** (per value, at most 4):
-  `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"flash", "color": "#FF0000"}`,
+  `{"when": "above"|"below", "limit": 105, "style": "number"|"background"|"screen"|"flash", "color": "#FF0000"}`,
   or for one bit of a bit mask such as `EPS_Ev_Msk`:
   `{"when": "bit", "bit": 1, "style": "flash", "color": "#FF0000", "text": "OIL PRESSURE"}`.
   - `above` / `below`: on while the value is at or above (below) `limit`.
   - `bit` (0–31): on while that bit of the value is 1. The Display tab names the bits from
-    the DBC (the signal's `bits` in `signals.json`, or a value table of powers of two).
+    the DBC (the signal's `bits` in `signals.json`, or a value table of powers of two). It
+    refuses this for a signal of more than 24 bits: values are kept as a float, which cannot
+    tell those bits apart.
   - `text` (optional, at most 20 bytes): shown instead of the value's label while the alert
-    is on, in the alert colour.
+    is on, in the colour the number has then.
+  - `if` (optional): `{"key": "rpm", "when": "above"|"below", "limit": 500}`: the alert is only
+    on while this other value is at or above (below) its limit too, such as a low oil pressure
+    only with the engine running. One condition per alert. Without data for that value the
+    alert does not come on. An `if` that cannot be read is left out with a warning, and the
+    alert works without it.
+  - `forMs` (optional, at most 60000): the alert (with its condition) must last this long, in
+    milliseconds, before it comes on. Missing or 0: at once.
+  - `keepMs` (optional, at most 600000): once it is on, the alert stays at least this long, in
+    milliseconds, also when the value is back sooner (but not without data). Missing or 0: the
+    usual second.
+  - `showMs` (optional, at most 600000): the alert shows this long at most, in milliseconds, also
+    when it is still true, and also with a longer `keepMs`. It shows again after it has been over.
+    Missing or 0: as long as it lasts.
+  - `otherPages` (optional, default `true`): the alert also shows while a page without this value
+    is up: in a strip at the bottom of the screen, from edge to edge in the alert's colour, with its
+    `text` (or the value's label) and the value. With more than one, the strongest style comes first,
+    then the order of `values`. `false`: nothing shows of it on those pages, also not over the whole
+    screen; `showMs` counts from the first page that does show it.
   - `number`: the number turns that colour.
   - `background`: the background of that value turns that colour.
-  - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page.
-    Between the flashes the value's number shows in that colour.
-  - When several alerts of a value are on, `flash` beats `background`, which beats
-    `number`. Between two of the same style, the last in the list wins.
+  - `screen`: the whole screen background is that colour while the alert is on, instead of the
+    page's colour, picture or animal, on every page (see `otherPages`).
+  - `flash`: the whole screen background flashes (0.4 s on, 0.4 s off), on every page (see
+    `otherPages`).
+    The number keeps its own colour, also between the flashes, unless a `number` alert is on too.
+  - An alert's colour is taken as it is, whatever the page's background is: a black number on a black
+    page cannot be seen. Only the strip changes its two colours round where it would be lost. Texts
+    that are not in an alert's colour themselves turn black or white where that colour lies behind
+    them and would hide them.
+  - Alerts of one value work together: with a `flash` and a `number` the screen flashes and the
+    number has its own alert colour. Between two of the same style, the last in the list wins. The
+    strip has one colour: that of the strongest, `flash`, then `screen`, `background` and `number`.
+    The text is that of the strongest one that has a text.
   - An alert stays on for 1 s after the value is back, against flicker.
   - Missing data or a value that is switched off never alerts.
   - Alerts react to the raw readings, not to the averaged ones (see `refresh`).
-  - A click on the knob (or the middle button on the Live tab) stops the flashing of the
-    alerts that are on. They stay visible as a coloured background until they end; an
-    alert that comes back later flashes again.
+  - A click on the knob (or the middle button on the Live tab) takes the alerts that are on off
+    the whole screen. They stay visible as a coloured background until they end, unless another alert
+    colours that value already; an alert that comes back later takes the screen again.
 - **Pages:** at most 8; more are ignored with a warning.
+
+### Units
+
+Temperatures, pressures and the speed can be shown in another unit:
+
+| `units` (root, optional) | Names | For the channels |
+|---|---|---|
+| `temperature` | `degC`, `degF` | `clt`, `iat`, `oil_temp`, `egt1` |
+| `pressure` | `kPa`, `bar`, `psi` | `map`, `oil_press`, `fuel_press` |
+| `speed` | `km/h`, `mph` | `speed` |
+
+- **`showIn`** (per value, optional): the same names, for this value alone. Without it the value
+  follows `units`; without either it shows °C, kPa or km/h.
+- **Every number in this file stays in °C, kPa and km/h**, whatever is shown: `gaugeMin` and
+  `gaugeMax`, the `limit` of an alert and of its `if`, `barMin` and `barMax`, and `speed` of
+  `stillWhileDriving`. So are the readings the alerts look at. The web page converts what it shows
+  and what is typed.
+- **Decimals:** one in bar (the MAP two), otherwise none; `decimals` of the value wins.
+- **A value with a `unit` text is not converted**, not by `units` either: the profile may have done
+  that already. The web page offers the text only for values without a choice of units, and takes it
+  away when a unit is chosen.
+- An unknown name, or one for another kind of value, counts as no choice, with a warning.
+
+### Highest and lowest value
+
+`peak` of a value in `values`: `"max"` shows the highest it has been since the dashboard started,
+`"min"` the lowest. Without it, or with anything else (a warning), only the value itself shows.
+
+- **Where:** a number has it behind its label ("CLT max 104"), in the same unit and decimals; while
+  an alert's text is there it waits. A gauge has a mark at that place of its scale, also when it has
+  digits; a value off the scale is marked at the end.
+- **What counts:** what is in the value table at each update of the screen (30 times a second), like
+  the alerts, also for values on another page. A value off in `values` does not count.
+- **The lowest value counts only while the engine runs:** from 5 s after the RPM has come to 500, until
+  it drops below that. Otherwise the lowest oil pressure is always 0. In a profile without an RPM it
+  always counts.
+- **It starts again** after a restart, with another profile, when the demo starts or ends, and at a
+  click on the knob (or the middle button on the Live tab) while no alert has the whole screen.
+  Nothing of it is saved.
+
+### Older firmware
+
+- `peak` is optional. Firmware before it shows the value alone, and drops it when it saves the file
+  itself.
+- `units` and `showIn` are optional. Firmware before them shows °C, kPa and km/h, with the same alerts,
+  and drops both when it saves the file itself.
 - **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight`, `startup`,
   `styles`, `style`, `gaugeMin`, `gaugeMax`, `needle`, `gaugeLook`, `look`, `background`
   and `stillWhileDriving` are optional and the schema stays 1.
@@ -621,6 +733,9 @@ If the file is missing, the defaults apply.
   fields when it saves the file itself.
   Firmware before the shift lights ignores `shiftLight` and drops it when it saves the file;
   firmware before the startup screen does the same with `startup`.
+  Firmware before `if`, `forMs`, `keepMs`, `showMs` and `otherPages` shows such an alert without its
+  condition, at once, as long as it lasts and on every page, and drops them when it saves the file
+  itself. It leaves out an alert with the style `screen`, with a warning.
   Firmware 0.3 reads a `bit` alert as an `above` alert with an incomplete limit and skips
   it with a warning.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update
@@ -631,24 +746,41 @@ If the file is missing, the defaults apply.
 ```json
 {
   "schema": 1,
-  "ap": { "ssid": "MX5-Dash", "password": "mx5dashboard", "mode": "always", "minutes": 10 },
-  "sta": { "enabled": false, "ssid": "", "password": "" },
+  "ap": { "ssid": "MX5-Dash", "password": "k7mhq2xw9d", "passwordNew": true, "mode": "always", "minutes": 10 },
+  "sta": { "enabled": true, "ssid": "Home", "password": "…", "others": [{ "ssid": "Phone", "password": "…" }] },
+  "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 10000, "key": "c0…" },
   "hostname": "mx5dash"
 }
 ```
 
 - **`ap`:** the dashboard's own network. The password must be 8–63 characters.
+  - The dashboard makes one itself when there is no file, when it cannot be read, or when the password
+    is still `mx5dashboard`, which every dashboard had up to version 0.8.0.
+  - `passwordNew`: the dashboard made it and no phone has used it yet, so the screen shows it.
+    Left out otherwise. Older firmware ignores it.
   - `mode` `always`: the network is always on.
   - `mode` `timeout`: it turns off `minutes` after start, but only while no phone is
     connected.
-  - The serial command `wifi reset` restores the defaults.
-- **`sta`:** an optional home network or phone hotspot. The password may be empty (open
-  network) or 8–64 characters.
-  - The dashboard retries after 10, 30, 60 and then every 120 s.
+  - The serial command `wifi reset` starts with new settings, and a new password.
+- **`sta`:** optional home networks and phone hotspots, three at most: the first in `ssid` and
+  `password`, the rest in `others`. So firmware from before the list reads the first one. A
+  password may be empty (open network) or 8–64 characters.
+  - The dashboard joins the strongest one it sees, and stays on it until it is gone. When one does
+    not work, it tries another one first.
+  - It tries again every 20 s, but not while a phone is on its own Wi-Fi: looking for networks can
+    interrupt that phone. After a start, a change or a lost connection it always tries once.
   - Its own network stays on.
+- **`page`:** the web page on the home network or hotspot (see [web-api.md](web-api.md),
+  Security). Missing: closed.
+  - `open`: the page opens there, after logging in. Needs a password, and a Wi-Fi password
+    on every network of the list; otherwise the dashboard reads it as `false`.
+  - `salt`, `hash`, `rounds`: PBKDF2 (HMAC-SHA-256) of the page's password, in hex; the salt goes
+    in as its hex text. The password itself is not kept.
+  - `key`: what logging in gives, 32 random bytes in hex; a new one with every new password.
 - **`hostname`:** the name for `http://<hostname>.local/` (a–z, 0–9, -).
 
-The file holds the passwords in plain text. The API never sends them back.
+The file holds the Wi-Fi passwords in plain text. The API never sends them back, and gives the key
+only to a device that logs in.
 
 ## Layouts
 
@@ -716,10 +848,8 @@ exactly. That covers DBC factors and offsets. Values in the value table are `flo
   out of date.
 - **`test/fixtures/ECUMaster_EMU_Black_CAN_stream.dbc`:** written for this project from the
   table in ECUMaster's EMU Black User Manual (document version 1.4, chapter "CAN Stream"):
-  the seed profile, the simulator and the mock server use it.
-  `test/fixtures/emu_black.dbc` comes from a user forum (no license given) and stays for the
-  mapping tests; it has frame 0x607 wrong (bytes 2 to 4 swapped, lambda target scaled by
-  1/128 instead of 1/100), which `test/js/emu_dbc.test.mjs` shows.
+  the seed profile, the simulator and the mock server use it. `test/js/emu_dbc.test.mjs` checks
+  every signal with frames filled in by hand.
 - **`test/fixtures/Haltech_Broadcast_V2.dbc`:** written from Haltech's published protocol
   description; not checked against an ECU.
 - **`test/fixtures/decode_vectors.json`:** shared test vectors with expected values worked

@@ -33,13 +33,18 @@ export function emptyMapping() {
   return { schema: MAPPING_SCHEMA, channels: {}, overrides: [], manual: [], snapshot: {} };
 }
 
-/** A copy of mapping.json with every list present. */
+/** Whether `o` names a signal (a damaged file may hold anything). */
+const isRef = (o) => !!o && typeof o === 'object' && Number.isInteger(o.msg) && typeof o.signal === 'string' && o.signal !== '';
+const refsOf = (list) => (Array.isArray(list) ? list.filter(isRef) : []);
+
+/** A copy of mapping.json with every list present, without the entries that name no signal
+ * (a channel that is null was switched off). */
 export function normalizeMapping(m) {
   const out = emptyMapping();
   if (!m) return out;
-  out.channels = { ...(m.channels || {}) };
-  out.overrides = (m.overrides || []).map((o) => ({ ...refOf(o), set: { ...(o.set || {}) } }));
-  out.manual = (m.manual || []).map((s) => ({ ...refOf(s), dlc: s.dlc ?? 8, def: { ...s.def } }));
+  out.channels = Object.fromEntries(Object.entries(m.channels || {}).filter(([, c]) => c === null || isRef(c)));
+  out.overrides = refsOf(m.overrides).map((o) => ({ ...refOf(o), set: { ...(o.set || {}) } }));
+  out.manual = refsOf(m.manual).map((s) => ({ ...refOf(s), dlc: s.dlc ?? 8, def: { ...s.def } }));
   out.snapshot = { ...(m.snapshot || {}) };
   return out;
 }
@@ -94,9 +99,8 @@ export function effectiveSignal(signalsLayer, mapping, ref) {
 
 /**
  * mapping.json for channels { id: {msg, ext, signal, convert} } chosen by autoMap() or by
- * hand (the seed tables in tools/profiles/). convert null: none; missing: derived from the
- * signal's unit, as autoMap() does. Every reference must be a DBC signal or a manual signal
- * of `base`, else it throws.
+ * hand (the seed tables in tools/profiles/). `convert` as in setChannel(). Every reference
+ * must be a DBC signal or a manual signal of `base`, else it throws.
  */
 export function buildMapping(signalsLayer, channelTable, { auto = false, base = null } = {}) {
   const out = normalizeMapping(base);
@@ -106,8 +110,9 @@ export function buildMapping(signalsLayer, channelTable, { auto = false, base = 
 
 /**
  * Maps channel `ch` to `ref` ({msg, ext, signal}), or unmaps it with ref = null (kept as
- * null, so a new DBC does not map it again by itself). `convert` undefined: derived from
- * the unit.
+ * null, so a new DBC does not map it again by itself). The conversion follows from the
+ * signal's unit, with its correction applied; only a mapping made by hand (not `auto`) can
+ * set its own with `convert` (null: none).
  */
 export function setChannel(mapping, signalsLayer, ch, ref, { auto = false, convert } = {}) {
   const channel = channelById(ch);
@@ -121,8 +126,11 @@ export function setChannel(mapping, signalsLayer, ch, ref, { auto = false, conve
   const manual = findManual(mapping, full);
   const found = manual ? null : findSignal(signalsLayer, full);
   if (!manual && !found) throw new Error(`Channel ${ch}: signal ${full.signal} not found in message ${full.msg}.`);
-  const unit = manual ? (manual.def.unit || '') : (found.sig.unit || '');
-  mapping.channels[ch] = { ...full, auto, convert: convert === undefined ? conversionFor(unit, channel) : convert };
+  const derived = auto || convert === undefined;
+  mapping.channels[ch] = {
+    ...full, auto,
+    convert: derived ? conversionFor(effectiveSignal(signalsLayer, mapping, full).sig.unit, channel) : convert,
+  };
   if (found) mapping.snapshot[ch] = { ...full, ...signalSnapshot(found.sig) };
   else delete mapping.snapshot[ch];
 }
@@ -190,7 +198,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
       const diff = snap ? snapshotDiff(snap, now) : [];
       let note = '';
       if (m.auto && diff.some((d) => d.field === 'unit')) {
-        m.convert = conversionFor(now.unit, channel);
+        m.convert = conversionFor(effectiveSignal(newSignals, mapping, ref).sig.unit, channel);
         note = m.convert ? ` The value is now converted from ${m.convert.from}.` : '';
       }
       if (diff.length) {
@@ -209,7 +217,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
     if (elsewhere.length === 1) {
       const to = elsewhere[0];
       const next = { msg: to.msg.id, ext: !!to.msg.ext, signal: ref.signal };
-      setChannel(mapping, newSignals, ch, next, { auto: !!m.auto, convert: m.auto ? undefined : m.convert });
+      setChannel(mapping, newSignals, ch, next, { auto: !!m.auto, convert: m.convert });
       const snap = oldMapping.snapshot?.[ch];
       const diff = snap ? snapshotDiff(snap, signalSnapshot(to.sig)) : [];
       changes.push({
@@ -232,7 +240,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
   const free = CHANNELS.map((c) => c.id).filter((ch) => !(ch in mapping.channels) || toRemap.includes(ch));
   const auto = autoMap(newSignals, { only: free, frames: opts.frames });
   for (const f of auto.found) {
-    setChannel(mapping, newSignals, f.channel, f, { auto: true, convert: f.convert });
+    setChannel(mapping, newSignals, f.channel, f, { auto: true });
     const was = toRemap.includes(f.channel);
     changes.push({
       kind: was ? 'remapped' : 'new', channel: f.channel,

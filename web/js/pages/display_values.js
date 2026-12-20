@@ -4,10 +4,14 @@
 
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
-import { field, h, replace } from '../ui.js';
+import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.js';
+import { shownNumber } from '../profile/units.js';
+import { field, focusOn, h, replace, switchRow } from '../ui.js';
 import {
-  ALERT_STYLES, MAX_ALERTS, MAX_ALERT_TEXT, addAlert, addValue, addableValues, alertSummary, bitNames,
-  findSignalDef, moveItem, removeAlert, removeValue, setAlert, setValueEnabled, setValueOverride, valueDisplay,
+  ALERT_SHOW_S, ALERT_STYLES, PEAKS, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT,
+  addAlert, addValue, addableValues,
+  alertSummary, bitNames, conditionValues, findSignalDef, moveItem, removeAlert, removeValue, setAlert,
+  setAlertCondition, setValueEnabled, setValueOverride, tooWideForBits, valueDisplay,
 } from '../model/screen.js';
 
 export function createValuesCard({ st, changed }) {
@@ -35,38 +39,46 @@ export function createValuesCard({ st, changed }) {
           class: 'ghost grow', style: { textAlign: 'left', padding: '0' }, 'aria-expanded': String(st.openValue === v.key),
           onclick: () => { st.openValue = st.openValue === v.key ? null : v.key; render(); },
         }, title, h('div', { class: 'sub' }, `${v.key}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`),
-        v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts)}`) : null),
+        v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts,
+          (key) => valueDisplay(key, d, st.cat).label, (limit, key = v.key) => shownNumber(shownUnit(key, d), limit))}`) : null),
         h('label', { class: 'switch' }, toggle));
       item.append(head);
       if (st.openValue === v.key) {
-        const base = valueDisplay(v.key, { values: [] }, st.cat);
+        const shownIn = shownUnit(v.key, d);
+        // Without what the fields below change: the defaults in the unit it is shown in.
+        const plain = { units: d.units, values: [{ key: v.key, unit: v.unit, showIn: v.showIn }] };
+        const base = valueDisplay(v.key, plain, st.cat);
         const label = h('input', { type: 'text', value: v.label || '', placeholder: base.label, maxLength: 24,
           oninput: () => { setValueOverride(d, i, 'label', label.value); title.firstChild.textContent = label.value || base.label; changed({ pages: false, editor: false }); } });
-        const unit = h('input', { type: 'text', value: v.unit || '', placeholder: base.unit || '(none)', maxLength: 12,
-          oninput: () => { setValueOverride(d, i, 'unit', unit.value); changed({ pages: false, editor: false }); } });
         const dec = h('input', { type: 'number', inputMode: 'numeric', min: 0, max: 6, step: 1, value: Number.isFinite(v.decimals) ? String(v.decimals) : '', placeholder: String(base.decimals),
           oninput: () => { setValueOverride(d, i, 'decimals', dec.value); changed({ pages: false, editor: false }); } });
-        const scale = gaugeScale(v.key, { values: [] }, st.cat);
+        const peak = h('select', { onchange: () => { setValueOverride(d, i, 'peak', peak.value); changed(); } },
+          PEAKS.map((p) => h('option', { value: p.value, selected: p.value === (v.peak || '') }, p.label)));
+        const scale = gaugeScale(v.key, plain, st.cat);
+        const own = gaugeScale(v.key, { values: [] }, st.cat);
         const scaleNote = h('div', { class: 'small muted', style: { marginTop: '4px' } });
         const showScaleNote = () => {
-          const lo = Number.isFinite(v.gaugeMin) ? v.gaugeMin : scale.min;
-          const hi = Number.isFinite(v.gaugeMax) ? v.gaugeMax : scale.max;
-          scaleNote.textContent = lo < hi
+          const ok = endsOk();
+          scaleNote.textContent = ok
             ? 'For the gauges of this value. Empty: the usual range. Its alert limits colour the scale.'
             : 'The end must be above the start; until then the gauge uses the usual range.';
-          scaleNote.classList.toggle('warn-text', !(lo < hi));
+          scaleNote.classList.toggle('warn-text', !ok);
         };
-        const gaugeEnd = (fieldName, base) => h('input', {
-          type: 'text', inputMode: 'decimal', value: Number.isFinite(v[fieldName]) ? String(v[fieldName]) : '', placeholder: String(base),
+        const endsOk = () => (Number.isFinite(v.gaugeMin) ? v.gaugeMin : own.min) < (Number.isFinite(v.gaugeMax) ? v.gaugeMax : own.max);
+        // What the gauge does: an end that was typed in another unit has become a round number.
+        const now = endsOk() ? gaugeScale(v.key, d, st.cat) : { min: shownNumber(shownIn, v.gaugeMin), max: shownNumber(shownIn, v.gaugeMax) };
+        const gaugeEnd = (fieldName, value, base) => h('input', {
+          type: 'text', inputMode: 'decimal', value: Number.isFinite(v[fieldName]) ? String(value) : '', placeholder: String(base),
           oninput: (e) => { setValueOverride(d, i, fieldName, e.target.value); showScaleNote(); changed({ pages: false, editor: true }); },
         });
         showScaleNote();
         item.append(h('div', { class: 'edit stack' },
           field('Label', label, 'Empty: the name from the profile.'),
-          field('Unit', unit),
+          unitField(i),
           field('Decimals', dec),
+          field('Also show', peak, 'A number has it behind its label, a gauge as a mark on its scale. A click on the knob (or the middle button on the Live tab) starts it again.'),
           h('div', null, h('div', { class: 'grid2' },
-            field('Gauge from', gaugeEnd('gaugeMin', scale.min)), field('Gauge to', gaugeEnd('gaugeMax', scale.max))), scaleNote),
+            field('Gauge from', gaugeEnd('gaugeMin', now.min, scale.min)), field('Gauge to', gaugeEnd('gaugeMax', now.max, scale.max))), scaleNote),
           alertsEditor(i, disp.unit),
           h('div', { class: 'row' },
             h('button', { class: 'small', disabled: i === 0, onclick: () => { moveItem(d.values, i, -1); changed({ values: true }); } }, '↑ Earlier'),
@@ -98,7 +110,7 @@ export function createValuesCard({ st, changed }) {
       if (key === '__signals') {
         await loadSignals();
         fillAdd();
-        addSel.focus();
+        focusOn(addSel);
         return;
       }
       const i = addValue(d, key);
@@ -113,17 +125,83 @@ export function createValuesCard({ st, changed }) {
       h('div', { style: { marginTop: '12px' } }, addSel));
   }
 
-  // Alert rules of value `i`: above/below a limit, how it shows, which colour.
+  // The unit of value `i`: a list for a temperature, a pressure or the speed, which are converted;
+  // for anything else a text behind the number.
+  function unitField(i) {
+    const d = st.draft;
+    const v = d.values[i];
+    const kind = unitKind(v.key);
+    if (!kind) {
+      const text = h('input', {
+        type: 'text', value: v.unit || '', maxLength: 12,
+        placeholder: valueDisplay(v.key, { values: [] }, st.cat).unit || '(none)',
+        oninput: () => { setValueOverride(d, i, 'unit', text.value); changed({ pages: false, editor: false }); },
+      });
+      return field('Unit', text);
+    }
+    const sel = h('select', { onchange: () => { setUnitOf(d, i, sel.value); changed({ values: true }); } },
+      v.unit ? h('option', { value: '', selected: true, disabled: true }, `"${v.unit}", as you typed it`) : null,
+      h('option', { value: '', selected: !v.unit && !v.showIn }, `As the whole dashboard (${unitForAll(d, kind).text})`),
+      kind.units.map((u) => h('option', { value: u.id, selected: !v.unit && v.showIn === u.id }, u.text)));
+    return h('div', { 'data-keep': `unit-${v.key}` }, field('Unit', sel),
+      v.unit ? h('p', { class: 'small warn-text' }, `"${v.unit}" is only a text: the number is not converted. Choose a unit from the list to convert it, unless the profile does that already (a conversion you typed there).`) : null);
+  }
+
+  // Alert rules of value `i`: above/below a limit, maybe only if another value is too and
+  // only when it lasts, how it shows, which colour.
   function alertsEditor(i, unit) {
     const d = st.draft;
     const box = h('div', { class: 'stack' });
     const edited = () => changed({ pages: false, editor: false });
+    // A field for a number; `set` answers whether it took what was typed.
+    const numberField = (value, label, set, props = {}) => {
+      const input = h('input', {
+        type: 'number', step: 'any', value: String(value), 'aria-label': label, ...props,
+        oninput: () => {
+          const ok = set(input.value);
+          input.style.outline = ok ? '' : '2px solid var(--danger)';
+          if (ok) edited();
+        },
+      });
+      return input;
+    };
+    // "Only if RPM is | above | 500 rpm".
+    const conditionRows = (a, j) => {
+      const key = a.if ? a.if.key : '';
+      const choices = conditionValues(d, st.cat, d.values[i].key);
+      if (key && !choices.some((c) => c.key === key)) choices.push({ key, label: valueDisplay(key, d, st.cat).label });
+      const sel = h('select', {
+        'aria-label': 'Condition',
+        onchange: () => { setAlertCondition(d, i, j, 'key', sel.value); edited(); draw(); },
+      }, h('option', { value: '' }, 'Always'),
+      choices.map((c) => h('option', { value: c.key, selected: c.key === key }, `Only if ${c.label} is`)));
+      if (!key) return [h('div', { class: 'row' }, sel)];
+      const when = h('select', {
+        'aria-label': 'When the condition is true',
+        onchange: () => { setAlertCondition(d, i, j, 'when', when.value); edited(); },
+      }, h('option', { value: 'above', selected: a.if.when !== 'below' }, 'above'),
+      h('option', { value: 'below', selected: a.if.when === 'below' }, 'below'));
+      const other = valueDisplay(key, d, st.cat);
+      return [
+        h('div', { class: 'row' }, sel),
+        h('div', { class: 'row' }, when,
+          numberField(shownNumber(shownUnit(key, d), a.if.limit), 'Limit of the condition', (text) => setAlertCondition(d, i, j, 'limit', text)),
+          other.unit ? h('span', { class: 'muted' }, other.unit) : null),
+        other.available ? null : h('p', { class: 'small warn-text' }, `There is no data for ${other.label} in this profile (a value you just added gets it after saving). Without it this alert never shows.`),
+      ];
+    };
     // Bit names from the DBC (signals.json), for bit masks such as EPS_Ev_Msk.
     const entry = st.cat?.values?.find((c) => c.key === d.values[i]?.key);
     let names = {};
+    let tooWide = false;
+    const lookUp = () => {
+      const signal = findSignalDef(st.signals, entry);
+      tooWide = tooWideForBits(signal);
+      names = bitNames(signal);
+    };
     if (entry && entry.signal) {
-      if (st.signals) names = bitNames(findSignalDef(st.signals, entry));
-      else loadSignals().then(() => { names = bitNames(findSignalDef(st.signals, entry)); draw(); });
+      if (st.signals) lookUp();
+      else loadSignals().then(() => { lookUp(); draw(); });
     }
     const draw = () => {
       const v = d.values[i];
@@ -131,9 +209,9 @@ export function createValuesCard({ st, changed }) {
       const hasNames = Object.keys(names).length > 0;
       replace(box,
         h('h3', null, 'Alerts'),
-        list.length ? null : h('p', { class: 'small muted' }, hasNames
-          ? 'Colour the number, colour the background, or flash the whole screen when one of these bits is on, or when the value is too high or too low.'
-          : 'Colour the number, colour the background, or flash the whole screen when this value is too high or too low.'),
+        list.length ? null : h('p', { class: 'small muted' }, hasNames && !tooWide
+          ? 'Colour the number, its background or the whole screen, or let the screen flash, when one of these bits is on, or when the value is too high or too low.'
+          : 'Colour the number, its background or the whole screen, or let the screen flash, when this value is too high or too low.'),
         list.map((a, j) => {
           const when = h('select', {
             'aria-label': 'When',
@@ -147,7 +225,8 @@ export function createValuesCard({ st, changed }) {
           },
           h('option', { value: 'above', selected: a.when === 'above' || !a.when }, 'Above'),
           h('option', { value: 'below', selected: a.when === 'below' }, 'Below'),
-          h('option', { value: 'bit', selected: a.when === 'bit' }, 'Bit is on'));
+          h('option', { value: 'bit', selected: a.when === 'bit', disabled: tooWide && a.when !== 'bit' },
+            tooWide ? `Bit is on (not for more than ${MAX_ALERT_BITS} bits)` : 'Bit is on'));
           const textInput = h('input', {
             type: 'text', value: a.text || '', maxLength: MAX_ALERT_TEXT, placeholder: 'Text on the screen (optional)',
             'aria-label': 'Text on the screen', autocapitalize: 'characters',
@@ -166,19 +245,9 @@ export function createValuesCard({ st, changed }) {
                 },
               }, Array.from({ length: 32 }, (_, b) => b).filter((b) => names[b] || b === a.bit)
                 .map((b) => h('option', { value: String(b), selected: b === a.bit }, names[b] ? `${b}: ${names[b]}` : `Bit ${b}`)))
-              : h('input', {
-                type: 'number', min: 0, max: 31, step: 1, value: String(a.bit ?? 0), 'aria-label': 'Bit number (0 to 31)',
-                oninput: () => { const ok = setAlert(d, i, j, 'bit', target.value); target.style.outline = ok ? '' : '2px solid var(--danger)'; if (ok) edited(); },
-              });
+              : numberField(a.bit ?? 0, 'Bit number (0 to 31)', (text) => setAlert(d, i, j, 'bit', text), { min: 0, max: 31, step: 1 });
           }
-          const limit = a.when === 'bit' ? null : h('input', {
-            type: 'number', step: 'any', value: String(a.limit), 'aria-label': 'Limit',
-            oninput: () => {
-              const ok = setAlert(d, i, j, 'limit', limit.value);
-              limit.style.outline = ok ? '' : '2px solid var(--danger)';
-              if (ok) edited();
-            },
-          });
+          const limit = a.when === 'bit' ? null : numberField(shownNumber(shownUnit(v.key, d), a.limit), 'Limit', (text) => setAlert(d, i, j, 'limit', text));
           const style = h('select', { 'aria-label': 'How it shows', onchange: () => { setAlert(d, i, j, 'style', style.value); edited(); } },
             ALERT_STYLES.map((s) => h('option', { value: s.value, selected: s.value === a.style }, s.label)));
           const color = h('input', { type: 'color', value: (a.color || '#FF0000').toLowerCase(), 'aria-label': 'Alert colour',
@@ -187,13 +256,31 @@ export function createValuesCard({ st, changed }) {
             a.when === 'bit'
               ? [h('div', { class: 'row' }, when), h('div', { class: 'row' }, target)]  // bit names need the width
               : h('div', { class: 'row' }, when, limit, unit ? h('span', { class: 'muted' }, unit) : null),
+            a.when === 'bit' && tooWide ? h('p', { class: 'small warn-text' }, `This value has more than ${MAX_ALERT_BITS} bits, and the dashboard cannot tell the bits apart then: this alert can come on for another bit. Use Above or Below, or remove it.`) : null,
+            conditionRows(a, j),
+            h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Comes on after'),
+              numberField((a.forMs || 0) / 1000, 'Seconds it must last before it comes on', (text) => setAlert(d, i, j, 'forS', text), { min: 0, max: MAX_ALERT_FOR_S }),
+              h('span', { class: 'muted' }, 's')),
+            h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Then stays at least'),
+              numberField((a.keepMs || 0) / 1000, 'Seconds it stays at least', (text) => setAlert(d, i, j, 'keepS', text), { min: 0, max: MAX_ALERT_SHOW_S }),
+              h('span', { class: 'muted' }, 's')),
             h('div', { class: 'row' }, style),
             h('div', { class: 'row' }, textInput),
+            switchRow('Show as long as it lasts', !a.showMs, (on) => {
+              setAlert(d, i, j, 'showS', on ? null : Math.max(ALERT_SHOW_S, (a.keepMs || 0) / 1000));
+              edited();
+              draw();
+            }),
+            a.showMs ? h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'At most'),
+              numberField(a.showMs / 1000, 'Seconds it shows at most', (text) => setAlert(d, i, j, 'showS', text), { min: 1, max: MAX_ALERT_SHOW_S }),
+              h('span', { class: 'muted' }, 's')) : null,
+            switchRow('Show on other pages too', a.otherPages !== false, (on) => { setAlert(d, i, j, 'otherPages', on); edited(); },
+              'On a page without this value: in a strip at the bottom of the screen.'),
             h('div', { class: 'row' }, color, h('span', { class: 'grow small muted' }, 'Colour'),
               h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
         }),
         list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
-        list.length ? h('p', { class: 'small muted' }, 'Works on every page, whichever page is shown. An alert stays on for a second after the value is back, so it does not flicker; missing data never alerts. When several alerts are on, the strongest wins: flash, then background, then number. A click on the knob (or the middle button on the Live tab) stops the flashing until the alert is over. The text replaces the label while the alert is on.') : null,
+        list.length ? h('p', { class: 'small muted' }, '"Comes on after" waits until the value has been too high or too low for that long; 0 is at once. "Then stays at least" keeps the alert on that long, also when the value is back sooner; without it an alert stays for one second, so it does not flicker. Missing data never alerts. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). Alerts of one value work together: one can let the screen flash while another colours the number. Of two that colour the same thing, the last one counts. A click on the knob (or the middle button on the Live tab) gives the screen its own background back until the alert is over. The text replaces the label while the alert is on.') : null,
         v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
     };
     draw();

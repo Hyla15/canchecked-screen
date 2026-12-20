@@ -41,6 +41,11 @@ const DRIVE = [
   { at: 420, rpm: 0, speed: null, flash: false },   // engine off
 ];
 
+// The shift light flashes during a joke, and then nothing more happens.
+const BROKEN_OFF = [
+  { at: 0, rpm: 3000, speed: 60, flash: false }, { at: 15, rpm: 7200, speed: 60, flash: true }, { at: 25, rpm: 3000, speed: 60, flash: false },
+];
+
 // The joke at tick 5 and every `step` ticks after it (refused while the animal is busy).
 const everyTicks = (step, until, joke) =>
   Array.from({ length: Math.ceil((until - 5) / step) }, (_, i) => [5 + i * step, joke]);
@@ -62,6 +67,9 @@ export const CASES = [
   // that the oldest rubbish has to go (MAX_PROPS).
   { animal: 'raccoon', screen: { w: 480, h: 320, round: false }, occupied: [], seed: 64, ticks: 700, car: CALM, jokes: everyTicks(60, 700, 'bin') },
   { animal: 'monkey', screen: { w: 480, h: 320, round: false }, occupied: [], seed: 65, ticks: 600, car: DRIVE, jokes: everyTicks(60, 600, 'banana') },
+  // Long enough for the next joke after one that was broken off.
+  { animal: 'cat', screen: { w: 466, h: 466, round: true }, occupied: ITEMS, seed: 1701, ticks: 900, car: BROKEN_OFF, jokes: [[5, 'butterfly']] },
+  { animal: 'monkey', screen: { w: 466, h: 466, round: true }, occupied: ITEMS, seed: 1702, ticks: 900, car: BROKEN_OFF, jokes: [[5, 'banana']] },
 ];
 
 export function carAt(car, tick) {

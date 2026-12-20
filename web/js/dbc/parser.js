@@ -172,6 +172,7 @@ function parseMessage(cur, tok) {
   };
 }
 
+// The signal, or null (with a warning) when the dashboard cannot receive it.
 function parseSignal(cur, warnings) {
   // SG_ name [mux] : start|len@order sign (factor,offset) [min|max] "unit" receivers
   const sgTok = cur.next();
@@ -220,8 +221,13 @@ function parseSignal(cur, warnings) {
     const t = cur.next();
     if (t.type === 'ident' && t.value !== 'Vector__XXX') receivers.push(t.value);
   }
-  if (len < 1 || len > 64) throw syntaxError(sgTok, `invalid length ${len} for ${name}`);
-  if (start < 0 || start > 63) throw syntaxError(sgTok, `invalid start bit ${start} for ${name}`);
+  if (len < 1) throw syntaxError(sgTok, `invalid length ${len} for ${name}`);
+  if (start < 0) throw syntaxError(sgTok, `invalid start bit ${start} for ${name}`);
+  // Outside the 8 bytes of a classic CAN frame: a CAN FD message, or a mistake in one signal.
+  if (len > 64 || start > 63) {
+    warnings.push(`Signal ${name} at line ${sgTok.line} is left out: it does not fit in 8 bytes (start bit ${start}, ${len} bits). The dashboard does not receive CAN FD.`);
+    return null;
+  }
 
   // [0|0] means "range not specified": never use it to clamp values.
   const noRange = min === 0 && max === 0;
@@ -366,7 +372,8 @@ export function parseDbc(text) {
 
     if (tok.value === 'SG_') {
       if (!current) throw syntaxError(tok, 'signal outside a message');
-      current.signals.push(parseSignal(cur, warnings));
+      const sig = parseSignal(cur, warnings);
+      if (sig) current.signals.push(sig);
       continue;
     }
 
@@ -440,9 +447,12 @@ export function extractBitDescriptions(comment) {
   const bits = {};
   let count = 0;
   for (const line of comment.split(/\r?\n/)) {
-    const m = /^\s*(?:bit\s*)?(\d{1,2})\s*[-:=]\s*(.+?)\s*$/i.exec(line);
-    if (m && Number(m[1]) < 64) {
-      bits[String(Number(m[1]))] = m[2];
+    // The text after it is cut off with trim(): as part of the pattern, a long row of spaces
+    // keeps the browser busy for seconds.
+    const m = /^\s*(?:bit\s*)?(\d{1,2})\s*[-:=]/i.exec(line);
+    const text = m ? line.slice(m[0].length).trim() : '';
+    if (text && Number(m[1]) < 64) {
+      bits[String(Number(m[1]))] = text;
       count++;
     }
   }

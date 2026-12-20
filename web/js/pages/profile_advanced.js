@@ -256,7 +256,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
             toast(`No signal of this profile looks like ${ch.label}.`, 'info');
             return;
           }
-          setChannel(st.draft.mapping, st.loaded.signals, ch.id, r.found[0], { auto: true, convert: r.found[0].convert });
+          setChannel(st.draft.mapping, st.loaded.signals, ch.id, r.found[0], { auto: true });
           edited();
         },
       }, 'Choose automatically')));
@@ -344,7 +344,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
     idIn.addEventListener('change', applyId);
     extIn.addEventListener('change', applyId);
     rows.push(h('div', { style: { gridColumn: '1 / -1' } },
-      h('label', { class: 'field' }, h('span', null, 'CAN ID'), idIn),
+      field('CAN ID', idIn),
       h('label', { class: 'switch small' }, h('span', { class: 'grow small muted' }, 'Extended (29-bit) ID'), extIn),
       origLine(idText(ref.msg, ref.ext), 'msg')));
 
@@ -371,7 +371,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
       if (f === 'order') shown = orderText(orig.order);
       else if (f === 'signed') shown = orig.signed ? 'signed' : 'unsigned';
       else if (f === 'unit') shown = orig.unit ? orig.unit : '(none)';
-      rows.push(h('div', null, h('label', { class: 'field' }, h('span', null, label), input), origLine(String(shown), f)));
+      rows.push(h('div', null, field(label, input), origLine(String(shown), f)));
     }
     return h('div', { class: 'edit stack' },
       h('div', { class: 'grid2' }, rows),
@@ -542,6 +542,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
   async function save() {
     if (st.saving || !dirty()) return;
     st.saving = true;
+    host.inert = true;  // an edit made now would be gone once the profile is read again
     renderSaveBar();
     try {
       const files = { 'mapping.json': st.draft.mapping };
@@ -563,6 +564,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
       toast(`Not saved: ${e.message}`, 'bad', 8000);
     } finally {
       st.saving = false;
+      host.inert = false;
       render();
     }
   }

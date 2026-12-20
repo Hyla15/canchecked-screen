@@ -36,12 +36,6 @@ void spot(lgfx::LGFX_Sprite& s, int32_t cx, int32_t cy, float r, uint16_t c) {
 
 uint16_t to565(uint32_t rgb) { return dash::toRgb565(rgb); }
 
-// RGB565 to 0xRRGGBB, so that to565() gives the same colour back.
-uint32_t to888(uint16_t c) {
-    const uint32_t r = c >> 11, g = (c >> 5) & 0x3F, b = c & 0x1F;
-    return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
-}
-
 float needleK(dash::GaugeThickness t) {
     return t == dash::GaugeThickness::Thin ? 0.6f : (t == dash::GaugeThickness::Thick ? 1.6f : 1.0f);
 }
@@ -71,7 +65,7 @@ void ValueWidget::setGauge(dash::WidgetStyle style, const dash::GaugeScale& scal
     scale_ = scale;
     zones_ = zones;
     look_ = look;
-    colors_ = colors;
+    colors_ = shownColors_ = colors;
     gauge_ = false;
     if (dash::hasDial(style)) {
         geo_ = dash::gaugeGeometry(area_.w, area_.h, style, look.design, look.arc);
@@ -105,7 +99,7 @@ void ValueWidget::setGauge(dash::WidgetStyle style, const dash::GaugeScale& scal
 }
 
 uint16_t ValueWidget::lookColor(LookRole r) const {
-    const uint32_t c = colors_[r];
+    const uint32_t c = shownColors_[r];
     return c == dash::kNoColor ? background_ : to565(c);
 }
 
@@ -120,7 +114,7 @@ void ValueWidget::computeGaugeScale() {
     s.setTextSize(labelScale_);
     float labelW = float(s.textWidth(label_));
     if (gaugeStyle_ == dash::WidgetStyle::Gauge && unit_[0]) {
-        labelW += labelFontH * labelScale_ * 0.25f + float(drawUnit(0, 0, 0, /*measureOnly=*/true));
+        labelW += labelFontH * labelScale_ * 0.25f + float(unitWidth());
     }
     const float room = float(geo_.label.w) * 0.96f;
     if (labelW > room) labelScale_ *= room / labelW;
@@ -128,7 +122,7 @@ void ValueWidget::computeGaugeScale() {
 
     // The digits (style Both): as large as the opening allows for the widest text.
     if (gaugeStyle_ == dash::WidgetStyle::Both) {
-        const float unitW = float(drawUnit(0, 0, 0, /*measureOnly=*/true));
+        const float unitW = float(unitWidth());
         s.setFont(style_.valueFont);
         s.setTextSize(1.0f);
         const float fontH = float(s.fontHeight());
@@ -136,6 +130,7 @@ void ValueWidget::computeGaugeScale() {
         const float byHeight = fontH > 0 ? float(geo_.number.h) * 0.9f / fontH : 1.0f;
         const float byWidth = sampleW > 0 ? (float(geo_.number.w) * 0.96f - unitW) / sampleW : byHeight;
         valueScale_ = std::max(0.3f, std::min(byHeight, byWidth));
+        valueScale_ = scaleFor(sample_, geo_.number.w);
     }
 
     // Tick numbers (Classic; the other designs size theirs per shape).
@@ -145,6 +140,12 @@ void ValueWidget::computeGaugeScale() {
     s.setTextSize(1.0f);
     const float fontH = float(s.fontHeight());
     tickScale_ = fontH > 0 ? tickH / fontH : 1.0f;
+}
+
+// Where on the scale a reading is, in needle positions; -1: nowhere (no fresh value, or no dial).
+int16_t ValueWidget::scalePosition(const dash::ValueReading& reading) const {
+    if (!gauge_ || reading.state != dash::ValueState::Fresh) return -1;
+    return int16_t(std::lround(dash::gaugeFraction(reading.value, scale_) * needleSteps_));
 }
 
 float ValueWidget::needleFraction(int16_t position) const {
@@ -230,7 +231,7 @@ void ValueWidget::drawDial(lgfx::LGFX_Sprite& s) {
 // The static part of Sport, Ring, Segments and Vintage.
 void ValueWidget::drawDesignDial(lgfx::LGFX_Sprite& s) {
     std::vector<dash::GaugeShape> shapes;
-    dash::dialShapes(geo_, look_, colors_, scale_, zones_, shapes);
+    dash::dialShapes(geo_, look_, shownColors_, scale_, zones_, shapes);
     for (const dash::GaugeShape& shape : shapes) drawShape(s, shape);
     drawLabel(s);
 }
@@ -245,7 +246,7 @@ void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s) {
     s.setFont(style_.labelFont);
     s.setTextSize(labelScale_);
     const int16_t gap = withUnit ? int16_t(s.fontHeight() * 0.25f) : 0;
-    const int16_t unitW = withUnit ? drawUnit(0, 0, 0, /*measureOnly=*/true) : 0;
+    const int16_t unitW = withUnit ? unitWidth() : 0;
     s.setFont(style_.labelFont);
     float scale = labelScale_;
     s.setTextSize(scale);
@@ -261,7 +262,7 @@ void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s) {
     s.setTextColor(alertText ? style_.valueColor : lookColor(LookRole::Label));
     s.setTextDatum(lgfx::textdatum_t::baseline_left);
     s.drawString(label, x0, baseline);
-    if (withUnit) drawUnit(int16_t(x0 + tw + gap), baseline, lookColor(LookRole::Unit), /*measureOnly=*/false);
+    if (withUnit) drawOwnUnit(s, int16_t(x0 + tw + gap), baseline, lookColor(LookRole::Unit));
 }
 
 // One shape of dashcore's (widget coordinates).
@@ -318,17 +319,17 @@ void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& sh) {
 
 void ValueWidget::designValueShapes(int16_t position, std::vector<dash::GaugeShape>& out) const {
     dash::ValueShapeColors vc;
-    if (style_.valueColor != baseValueColor_) vc.alert = to888(style_.valueColor);
-    vc.stale = to888(style_.staleColor);
-    vc.background = to888(background_);
-    dash::valueShapes(geo_, look_, colors_, zones_, position >= 0, needleFraction(position), vc, out);
+    if (style_.valueColor != baseValueColor_) vc.alert = dash::toRgb888(style_.valueColor);
+    vc.stale = dash::toRgb888(readable(style_.staleColor));
+    vc.background = dash::toRgb888(background_);
+    dash::valueShapes(geo_, look_, shownColors_, zones_, position >= 0, needleFraction(position), vc, out);
 }
 
 // The digits in the dial (style Both).
 void ValueWidget::drawGaugeDigits() {
     const bool alert = style_.valueColor != baseValueColor_;
-    drawDigits(placeDigits(geo_.number), !shownFresh_ ? style_.staleColor : (alert ? style_.valueColor : lookColor(LookRole::Digits)),
-               shownFresh_ ? lookColor(LookRole::Unit) : style_.staleColor);
+    drawDigits(placeDigits(geo_.number), !shownFresh_ ? readable(style_.staleColor) : (alert ? style_.valueColor : lookColor(LookRole::Digits)),
+               shownFresh_ ? lookColor(LookRole::Unit) : readable(style_.staleColor));
 }
 
 // The needle and its hub (or the band, or the blocks). Without a fresh value the needle rests at
@@ -343,7 +344,7 @@ void ValueWidget::drawNeedle() {
     }
     const bool fresh = shownNeedle_ >= 0;
     const bool alert = style_.valueColor != baseValueColor_;
-    const uint16_t color = !fresh ? style_.staleColor : (alert ? style_.valueColor : lookColor(LookRole::Needle));
+    const uint16_t color = !fresh ? readable(style_.staleColor) : (alert ? style_.valueColor : lookColor(LookRole::Needle));
     const float r = geo_.r;
     const float a = dash::gaugeAngle(geo_, needleFraction(shownNeedle_));
     float tx, ty, bx, by;
@@ -422,8 +423,42 @@ void ValueWidget::needleParts(int16_t position, std::vector<Rect>& parts) const 
     addDisc(geo_.cx, geo_.cy, std::max(3.0f, std::round(r * kHub)) + 2);
 }
 
-// Ring and Segments: the part of the band between two positions, with the round end, and with
-// all of the round start or nothing of it (spot()).
+// The mark of the highest or lowest value.
+std::vector<dash::GaugeShape> ValueWidget::markShapes(int16_t position) const {
+    std::vector<dash::GaugeShape> shapes;
+    if (position >= 0) {
+        dash::peakShapes(geo_, look_, shownColors_, needleFraction(position), dash::toRgb888(background_), shapes);
+    }
+    return shapes;
+}
+
+void ValueWidget::drawMark() {
+    for (const dash::GaugeShape& shape : markShapes(shownMark_)) drawShape(sprite_, shape);
+}
+
+// The pixels it covers, in the widget; empty without one.
+Rect ValueWidget::markBox(int16_t position) const {
+    Box box;
+    for (const dash::GaugeShape& sh : markShapes(position)) {
+        const float room = std::max(sh.t0, sh.t1) + 3;
+        box.add(sh.x, sh.y, room);
+        box.add(sh.x1, sh.y1, room);
+    }
+    return dash::intersection(box.rect(), Rect{0, 0, area_.w, area_.h});
+}
+
+// Ring and Segments: `r` with all of the band's round start, or with nothing of it (spot()).
+Rect ValueWidget::withBandStart(const Rect& r) const {
+    float outer, inner;
+    dash::bandRadii(geo_, look_, outer, inner);
+    Box start;
+    float x, y;
+    dash::gaugePoint(geo_, geo_.start, (outer + inner) / 2, x, y);
+    start.add(x, y, (outer - inner) / 2 + 3);
+    return dash::intersects(r, start.rect()) ? dash::unite(r, start.rect()) : r;
+}
+
+// Ring and Segments: the part of the band between two positions, with the round end.
 Rect ValueWidget::bandBox(int16_t from, int16_t to) const {
     float outer, inner;
     dash::bandRadii(geo_, look_, outer, inner);
@@ -453,16 +488,13 @@ Rect ValueWidget::bandBox(int16_t from, int16_t to) const {
         add(a1, r);
     }
     for (float q = std::ceil(a0 / 90.0f) * 90.0f; q < a1; q += 90.0f) add(q, outer);
-    Box start;
-    float x, y;
-    dash::gaugePoint(geo_, geo_.start, (outer + inner) / 2, x, y);
-    start.add(x, y, (outer - inner) / 2 + 3);
-    return dash::intersects(box.rect(), start.rect()) ? dash::unite(box.rect(), start.rect()) : box.rect();
+    return withBandStart(box.rect());
 }
 
-// What to draw again since the last time. The needle goes over the digits, and both over the
-// clean dial, which has to come back under all of the needle: drawn over itself, its soft edges
-// would get harder every time.
+// What to draw again since the last time. The needle goes over the digits and the peak's mark, and
+// all of them over the clean dial, which has to come back under all of the needle or the mark:
+// drawn over themselves, their soft edges would get harder every time. On a band the mark lies on
+// top.
 ValueWidget::GaugeChange ValueWidget::gaugeChange(bool everything) const {
     constexpr size_t kPartCost = 800;  // in pixels: beginning to draw again somewhere else
     const Rect all{0, 0, area_.w, area_.h};
@@ -476,30 +508,44 @@ ValueWidget::GaugeChange ValueWidget::gaugeChange(bool everything) const {
         c.parts.push_back(all);
         c.needle = all;
         c.digits = !digits.empty();
+        c.mark = true;
         return c;
     }
     const bool band = dash::designHasBand(look_.design);
     const bool moved = shownNeedle_ != drawnNeedle_;
     const bool text = textChanged() && !digits.empty();
+    const bool markMoved = shownMark_ != drawnMark_;
+    const Rect mark = markBox(shownMark_), oldMark = markBox(drawnMark_);
     if (band) {
-        if (moved) {
+        if (moved || markMoved) {
             c.needle = bandBox(drawnNeedle_, shownNeedle_);
+            if (markMoved || dash::intersects(c.needle, mark)) {  // with all of the mark, and the band up to it
+                const auto ends = std::minmax({drawnNeedle_, shownNeedle_, drawnMark_, shownMark_});
+                c.needle = withBandStart(dash::unite(bandBox(ends.first, ends.second), dash::unite(mark, oldMark)));
+            }
             c.parts.push_back(c.needle);
         }
     } else {
         needleParts(shownNeedle_, c.parts);
         if (moved) {
             needleParts(drawnNeedle_, c.parts);
-        } else if (!text || std::none_of(c.parts.begin(), c.parts.end(), onDigits)) {
+        } else if (!markMoved && !(text && (onDigits(mark) || std::any_of(c.parts.begin(), c.parts.end(), onDigits)))) {
             c.parts.clear();
         }
         if (!c.parts.empty()) c.needle = all;
+        if (markMoved) {
+            c.parts.push_back(mark);
+            c.parts.push_back(oldMark);
+        }
     }
     if (text) c.parts.push_back(digits);
     for (Rect& p : c.parts) p = dash::intersection(p, all);
     if (!band) {  // a larger part could have more of a band in it than `needle`
         dash::mergeRectsIf(c.parts, [](const Rect& a, const Rect& b) { return dash::betterTogether(a, b, kPartCost); });
     }
+    const auto onMark = [&](const Rect& r) { return dash::intersects(r, mark); };
+    c.mark = std::any_of(c.parts.begin(), c.parts.end(), onMark);
+    if (c.mark) c.parts.push_back(mark);
     c.digits = std::any_of(c.parts.begin(), c.parts.end(), onDigits);
     return c;
 }
@@ -515,12 +561,16 @@ void ValueWidget::drawGauge() {
         const dash::PixelBlock to = display_->pixelsOf(sprite_, area_), from = display_->pixelsOf(dial_, area_);
         for (const Rect& p : c.parts) dash::copyPixels(to, from, display_->toPanel(dash::offsetRect(p, area_.x, area_.y)));
     }
+    const bool band = dash::designHasBand(look_.design);
+    if (c.mark && !band) drawMark();
     if (c.digits) drawGaugeDigits();
     if (!c.needle.empty()) {
         sprite_.setClipRect(c.needle.x, c.needle.y, c.needle.w, c.needle.h);
         drawNeedle();
         sprite_.clearClipRect();
     }
+    if (c.mark && band) drawMark();
     for (const Rect& p : c.parts) drawn(p);
     drawnNeedle_ = shownNeedle_;
+    drawnMark_ = shownMark_;
 }

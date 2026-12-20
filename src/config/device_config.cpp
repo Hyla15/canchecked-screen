@@ -112,7 +112,6 @@ bool load(DeviceConfig& cfg) {
     cfg.clock.tz = clock["tz"] | "";
     cfg.clock.zone = clock["zone"] | "";
 
-    readPin(root, "buzzerPin", cfg.buzzerPin);
     return true;
 }
 
@@ -152,8 +151,6 @@ bool save(const DeviceConfig& cfg) {
         clock["zone"] = cfg.clock.zone;
     }
 
-    doc["buzzerPin"] = cfg.buzzerPin;
-
     // Through a string, so a full storage (a short write) never replaces a good file.
     std::string text;
     serializeJsonPretty(doc, text);
@@ -172,7 +169,6 @@ void print(const DeviceConfig& cfg, Print& out) {
                d.rotation * 90u, offset, (unsigned long)d.spiFreq, d.brightness);
     out.printf("         cs=%d sclk=%d io=%d,%d,%d,%d rst=%d en=%d\n", d.pinCs, d.pinSclk, d.pinIo0,
                d.pinIo1, d.pinIo2, d.pinIo3, d.pinRst, d.pinEnable);
-    out.printf("Buzzer:  %d\n", cfg.buzzerPin);
     out.printf("Clock:   time zone %s\n", cfg.clock.zone.empty() ? "not set (UTC)" : cfg.clock.zone.c_str());
 }
 

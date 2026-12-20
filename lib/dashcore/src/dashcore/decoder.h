@@ -41,7 +41,7 @@ bool extractBits(const uint8_t* data, uint8_t dlc, const SignalLayout& layout, u
 
 // Decodes the physical value: raw * factor + offset, where raw is the integer (signed or
 // unsigned) or the IEEE 754 float the bits hold. Returns false when the signal does not
-// fit in the frame. Min/max from the DBC are deliberately not applied here: a "[0|0]" range
+// fit in the frame, or when that float is not a number or infinite. Min/max from the DBC are deliberately not applied here: a "[0|0]" range
 // means "not specified" and must never clamp values.
 bool decodePhysical(const uint8_t* data, uint8_t dlc, const SignalLayout& layout, double& value);
 

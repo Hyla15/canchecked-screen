@@ -87,6 +87,27 @@ test('every joke ends, and the changed areas cover what moved', () => {
   }
 });
 
+test('an animal that was startled out of a joke has another one later', () => {
+  const jokes = { raccoon: 'bin', cat: 'butterfly', monkey: 'banana' };
+  const calm = carMood({ rpm: 3000, speed: 60 });
+  for (const animal of ANIMAL_IDS) {
+    const st = createCritter({ animal, screen: { w: 466, h: 466, round: true }, occupied: [], seed: 5, boxes: critterBoxes(animal) });
+    startJoke(st, jokes[animal]);
+    for (let i = 0; i < 8; i++) stepCritter(st, calm);
+    assert.equal(st.nextJoke, Infinity, `${animal} is in a joke`);
+    // Not at once: a jump is finished first.
+    for (let i = 0; i < 60 && st.want !== 'startle'; i++) stepCritter(st, carMood({ rpm: 7200, flash: true }));
+    assert.equal(st.want, 'startle', animal);
+    assert.ok(st.nextJoke >= st.t + JOKE_TICKS[0] && st.nextJoke <= st.t + JOKE_TICKS[1], `${animal}: the next one at ${st.nextJoke}`);
+    let again = false;
+    for (let i = 0; i < JOKE_TICKS[1] + 200 && !again; i++) {
+      stepCritter(st, calm);
+      again = st.nextJoke === Infinity;
+    }
+    assert.ok(again, `${animal} jokes again`);
+  }
+});
+
 test('every size is drawn that much bigger and keeps to the screen', () => {
   const jokes = { raccoon: ['bin', 'steal'], cat: ['butterfly', 'laser', 'roll', 'sleep'], monkey: ['banana', 'flip', 'scratch'] };
   const item = { x: 148, y: 148, w: 170, h: 170 };

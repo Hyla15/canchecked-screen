@@ -28,14 +28,17 @@ export function rgbFrom565(c) {
   return [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)];
 }
 
-// frames: arrays of width * height RGB565 values. Returns the file as a Uint8Array.
-export function encodeAnimation({ width, height, frameMs, frames }) {
+// frames: arrays of width * height RGB565 values. Returns the file as a Uint8Array, or null as
+// soon as it is sure to be larger than `maxBytes`: a noisy GIF would take a gigabyte to finish.
+export function encodeAnimation({ width, height, frameMs, frames }, maxBytes = Infinity) {
   if (!(width >= 1 && width <= MAX_SIDE && height >= 1 && height <= MAX_SIDE)) throw new Error('bad size');
   if (!(frames.length >= 1 && frames.length <= MAX_FRAMES)) throw new Error('bad frame count');
   if (!(frameMs >= 1 && frameMs <= 65535)) throw new Error('bad frame time');
   const palette = [];
   const index = new Map();
-  const runs = frames.map((frame) => {
+  const runs = [];
+  let size = HEADER_BYTES + (frames.length + 1) * 4;  // the palette comes with the last frame
+  for (const frame of frames) {
     if (frame.length !== width * height) throw new Error('frame has the wrong number of pixels');
     const bytes = [];
     let prev = -1;
@@ -56,11 +59,14 @@ export function encodeAnimation({ width, height, frameMs, frames }) {
       }
     }
     bytes.push(count, prev);
-    return bytes;
-  });
+    size += bytes.length;
+    if (size > maxBytes) return null;
+    runs.push(bytes);
+  }
+  size += palette.length * 2;
+  if (size > maxBytes) return null;
   const tableAt = HEADER_BYTES + palette.length * 2;
   const dataAt = tableAt + (frames.length + 1) * 4;
-  const size = dataAt + runs.reduce((n, r) => n + r.length, 0);
   const out = new Uint8Array(size);
   const view = new DataView(out.buffer);
   for (let i = 0; i < 4; i++) out[i] = MAGIC.charCodeAt(i);

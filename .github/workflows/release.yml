@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false  # the tests and tools below cannot write to the repository
 
       - name: Version from the tag
         run: |
@@ -46,7 +48,7 @@ jobs:
           key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
 
       - name: Install PlatformIO
-        run: pip install --upgrade platformio
+        run: pip install platformio==6.2.0  # as in ci.yml; raise both together
 
       - name: Tests
         run: |
@@ -59,7 +61,7 @@ jobs:
       - name: Check the firmware says this version
         run: |
           grep -a -q "#CANDASH-FW#app=canchecked-screen;hw=esp32s3-16mb;ver=${FW_VERSION};" .pio/build/dash/firmware.bin
-          cp .pio/build/dash/firmware.bin firmware.bin
+          cp .pio/build/dash/firmware.bin .pio/build/dash/firmware.elf .
           sha256sum firmware.bin
 
       - name: Publish the release
@@ -68,5 +70,6 @@ jobs:
         run: |
           pre=""
           [[ "$FW_VERSION" == *-* ]] && pre="--prerelease"
-          gh release create "$GITHUB_REF_NAME" firmware.bin \
+          # firmware.elf: to turn the places in a crash report into files and lines.
+          gh release create "$GITHUB_REF_NAME" firmware.bin firmware.elf \
             --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $pre

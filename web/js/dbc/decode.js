@@ -49,7 +49,7 @@ export function extractBits(data, dlc, sig) {
 
 /**
  * Decodes the physical value (raw * factor + offset). Returns null when the signal does
- * not fit in the frame. Min/max are not applied: "[0|0]" means "not specified".
+ * not fit in the frame, or when the float in it is not a number or infinite. Min/max are not applied: "[0|0]" means "not specified".
  * @param {Uint8Array|number[]} data
  * @param {number} dlc
  * @param {{start:number,len:number,order:string,signed:boolean,type?:string,factor:number,offset:number}} sig
@@ -74,7 +74,8 @@ export function decodeSignal(data, dlc, sig) {
   } else {
     raw = Number(bits);
   }
-  return raw * sig.factor + sig.offset;
+  const value = raw * sig.factor + sig.offset;
+  return Number.isFinite(value) ? value : null;
 }
 
 /** Parses "D0 07 00" or "D00700" into bytes. */

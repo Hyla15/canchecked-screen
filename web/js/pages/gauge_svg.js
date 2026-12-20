@@ -5,7 +5,7 @@
 import { svg } from '../ui.js';
 import { gaugeFraction, gaugeGeometry, gaugePoint } from '../model/gauge.js';
 import {
-  DEFAULT_LOOK, dialShapes, lookColors, normalizeLook, valueShapes,
+  DEFAULT_LOOK, dialShapes, hasBand, lookColors, normalizeLook, peakShapes, valueShapes,
 } from '../model/gauge_design.js';
 
 const f1 = (v) => Math.round(v * 10) / 10;
@@ -114,10 +114,10 @@ function boxText(b, rect, text, color, { cls, weight = 600, family = 'system-ui,
 // The dial for a value in `rect` (screen pixels). `style` "gauge" or "both" (digits in the
 // dial); `look` its design (none: Classic); `theme` the theme colours; `scale` { min, max };
 // `zones` from gaugeZones(); `value` where it points (default: a bit past the middle);
-// `decimals` of the digits. Returns null when the rect is too small for the dial: the screen
+// `decimals` of the digits; `peak` "max" or "min": with its mark. Returns null when the rect is too small for the dial: the screen
 // then shows the number.
 export function gaugeSvg(rect, {
-  style, look = DEFAULT_LOOK, theme = {}, scale, zones = [], label = '', unit = '', value, decimals = 0, needle,
+  style, look = DEFAULT_LOOK, theme = {}, scale, zones = [], label = '', unit = '', value, decimals = 0, needle, peak = '',
 }) {
   const n = normalizeLook(look);
   const g = gaugeGeometry(rect.w, rect.h, style, n);
@@ -154,7 +154,12 @@ export function gaugeSvg(rect, {
       }, unit));
     }
   }
-  parts.push(...shapesSvg(valueShapes(g, n, c, zones, gaugeFraction(shown, scale), { background: theme.background || '#000000' }), g, rect.x, rect.y));
+  // The needle goes over the mark of the peak, the mark over a band.
+  const fraction = gaugeFraction(shown, scale);
+  const behind = { background: theme.background || '#000000' };
+  const marks = peak ? peakShapes(g, n, c, Math.max(0, Math.min(1, fraction + (peak === 'max' ? 0.18 : -0.3))), behind) : [];
+  const moving = valueShapes(g, n, c, zones, fraction, behind);
+  parts.push(...shapesSvg(hasBand(n.design) ? [...moving, ...marks] : [...marks, ...moving], g, rect.x, rect.y));
   kids.push(svg('g', { 'clip-path': `url(#${id})` }, parts));
   return svg('g', { class: 'gauge' }, kids);
 }

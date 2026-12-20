@@ -1,8 +1,8 @@
 // Display: pages and their layouts, which value goes where, with a preview of the selected page.
 // The other parts of the screen settings each have a card of their own: the value list
-// (display_values.js), the shift lights (display_shift.js), the startup screen
-// (display_startup.js), the colours and page backgrounds (display_look.js) and the screen
-// (display_screen.js). Edits stay in a draft until Save; the brightness and rotation apply at
+// (display_values.js), the units (display_units.js), the shift lights (display_shift.js), the
+// startup screen (display_startup.js), the colours and page backgrounds (display_look.js) and the
+// screen (display_screen.js). Edits stay in a draft until Save; the brightness and rotation apply at
 // once. A page with the layout "Your own" is edited by dragging (pages/layout_editor.js), its
 // gauges' designs too.
 
@@ -15,15 +15,18 @@ import { screenPreview } from './screen_svg.js';
 import { DEFAULT_LOOK, storedLook } from '../model/gauge_design.js';
 import { STYLES, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
 import { normalizeShiftLight, shiftLightDots } from '../model/shift_light.js';
+import { shownUnit } from '../model/shown_unit.js';
+import { ownNumber, shownNumber } from '../profile/units.js';
 import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import {
-  MAX_PAGES, addPage, canonical, clone, commonStyle, movePage, removePage, sameConfig, setAllStyles, setAuto,
-  setSlot, setSlotStyle, slotLabel, slotStyle, switchLayout, themeOf, valueDisplay,
+  MAX_PAGES, addPage, canonical, clone, commonStyle, labelWithPeak, movePage, removePage, sameConfig, setAllStyles, setAuto,
+  setSlot, setSlotStyle, slotLabel, slotStyle, switchLayout, themeOf, unofferedLabel, valueDisplay,
 } from '../model/screen.js';
 import { createLookCard } from './display_look.js';
 import { createScreenCard } from './display_screen.js';
 import { createShiftCard } from './display_shift.js';
 import { createStartupCard } from './display_startup.js';
+import { createUnitsCard } from './display_units.js';
 import { createValuesCard } from './display_values.js';
 
 const DRAFT_KEY = 'display';
@@ -70,12 +73,13 @@ export async function mount(view, ctx) {
   const editorHost = h('section', { class: 'card' });
   const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, schedulePreview: () => schedulePreview() };
   const valuesCard = createValuesCard(shared);
+  const unitsCard = createUnitsCard(shared);
   const shiftCard = createShiftCard(shared);
   const startupCard = createStartupCard(shared);
   const lookCard = createLookCard(shared);
   const screenCard = createScreenCard(shared);
   replace(view, conflictHost, pagesHost, editorHost,
-    valuesCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el);
+    valuesCard.el, unitsCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el);
   const saveBar = createSaveBar();
 
   // ---- loading -----------------------------------------------------------------------
@@ -129,13 +133,14 @@ export async function mount(view, ctx) {
   // After every edit: keep the draft, update the save bar and redraw what changed, with the
   // control that was used where it was on the screen.
   function changed({
-    pages = true, editor = true, values = false, look = false, shift = false, startup = false,
+    pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false,
   } = {}) {
     saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected });
     keepPlace(() => {
       if (pages) renderPages();
       if (editor) renderEditor();
       if (values) valuesCard.render();
+      if (units) unitsCard.render();
       if (shift) shiftCard.render();
       if (startup) startupCard.render();
       // Pages added, moved or removed: the page backgrounds follow.
@@ -182,22 +187,36 @@ export async function mount(view, ctx) {
 
   async function save(activePage) {
     if (st.saving) return;
-    st.saving = true;
+    lock(true);
     renderSaveBar();
     const body = clone(st.draft);
     if (activePage !== undefined) body.activePage = activePage;
     try {
       const res = await api('PUT', '/api/screen', JSON.stringify(body));
-      await takeSaved(true);
+      try {
+        await takeSaved(true);
+      } catch (e) {
+        // It is saved. How the dashboard wrote it comes with the next look (followServer).
+        st.base = body;
+        st.draft = clone(body);
+        st.conflict = null;
+        clearDraft(DRAFT_KEY);
+      }
       const notes = (res.warnings || []).filter(Boolean);
       toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The screen shows it now.', 'ok', notes.length ? 7000 : 3000);
     } catch (e) {
       toast(`Not saved: ${e.message}`, 'bad', 6000);
     } finally {
-      st.saving = false;
+      lock(false);
       renderAll();
       schedulePreview();
     }
+  }
+
+  // No edits while saving: the page takes over what was saved, and they would be gone.
+  function lock(on) {
+    st.saving = on;
+    view.inert = on;
   }
 
   // Takes the saved display.json as the dashboard has it now. `asDraft`: the draft becomes it
@@ -270,7 +289,7 @@ export async function mount(view, ctx) {
     const scale = gaugeScale(key, st.draft, st.cat);
     const v = st.draft.values.find((x) => x.key === key);
     return {
-      scale, zones: gaugeZones(v && v.alerts, scale), theme: themeOf(st.draft),
+      scale, zones: gaugeZones(v && v.alerts, scale, shownUnit(key, st.draft)), theme: themeOf(st.draft),
       look: own || st.draft.gaugeLook || DEFAULT_LOOK,
     };
   }
@@ -311,6 +330,7 @@ export async function mount(view, ctx) {
         toast,
         onChange: () => changed({ pages: true, editor: false }),
         describe: (key) => valueDisplay(key, st.draft, st.cat),
+        unitOf: (key) => shownUnit(key, st.draft),
         gauge: (key, own) => gaugeLook(key, own),
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,
@@ -366,6 +386,7 @@ export async function mount(view, ctx) {
     renderPages();
     renderEditor();
     valuesCard.render();
+    unitsCard.render();
     shiftCard.render();
     startupCard.render();
     lookCard.render();
@@ -381,16 +402,24 @@ export async function mount(view, ctx) {
     replace(conflictHost, h('div', { class: 'banner banner-warn', style: { margin: '0 0 14px' } },
       'The screen settings were changed somewhere else (another phone or the serial console) while you were editing.',
       h('div', { class: 'row' },
-        h('button', { class: 'small', onclick: async () => {
-          await takeSaved(true);
-          renderAll();
-          schedulePreview();
-        } }, 'Use theirs'),
-        h('button', { class: 'small', onclick: async () => {
-          await takeSaved(false);  // saving now overwrites theirs with yours
-          changed({ values: true, look: true });
-          renderConflict();
-        } }, 'Keep mine'))));
+        h('button', { class: 'small', onclick: () => resolve(true) }, 'Use theirs'),
+        h('button', { class: 'small', onclick: () => resolve(false) }, 'Keep mine'))));
+  }
+
+  async function resolve(useTheirs) {
+    try {
+      await takeSaved(useTheirs);
+    } catch (e) {
+      toast(e.message, 'bad');
+      return;
+    }
+    if (useTheirs) {
+      renderAll();
+      schedulePreview();
+    } else {  // saving now overwrites theirs with yours
+      changed({ values: true, look: true });
+      renderConflict();
+    }
   }
 
   function renderPages() {
@@ -488,7 +517,7 @@ export async function mount(view, ctx) {
         h('option', { value: '' }, '(empty)'),
         options.map((o) => h('option', { value: o.key, selected: o.key === key }, o.label)),
         key && !options.some((o) => o.key === key)
-          ? h('option', { value: key, selected: true }, `${valueDisplay(key, d, st.cat).label} (off in the value list)`) : null);
+          ? h('option', { value: key, selected: true }, unofferedLabel(valueDisplay(key, d, st.cat))) : null);
         const cur = slotStyle(page, s);
         const styleSel = h('select', {
           class: 'style-select', 'aria-label': `How ${slotLabel(slot.name, slot.kind)} shows its value`,
@@ -508,18 +537,21 @@ export async function mount(view, ctx) {
           const gaugeNote = s.key === 'bigBar' && hasDial(slotStyle(page, 0)) ? 'Only when the main value shows a number, not a gauge.' : undefined;
           parts.push(switchRow(s.label, !!cur, (on) => { page.settings = { ...page.settings, [s.key]: on }; changed(); }, gaugeNote));
         } else {
+          // The bar is that of the main value: in its unit, when one was chosen.
+          const unit = s.key === 'barMin' || s.key === 'barMax' ? shownUnit(auto ? currentKeys[0] : (page.assign || [])[0], d) : null;
+          const whole = s.type === 'int' && !unit;
           const input = h('input', {
-            type: 'number', inputMode: s.type === 'int' ? 'numeric' : 'decimal', value: String(cur), min: s.min, max: s.max,
-            step: s.type === 'int' ? 1 : 0.1,
+            type: 'number', inputMode: whole ? 'numeric' : 'decimal', min: s.min, max: s.max, step: whole ? 1 : 0.1,
+            value: String(unit ? Number(shownNumber(unit, cur).toFixed(unit.decimals + 1)) : cur),
             onchange: () => {
               let v = Number(input.value);
-              if (!Number.isFinite(v)) v = s.default;
-              v = Math.max(s.min, Math.min(s.max, s.type === 'int' ? Math.round(v) : v));
+              if (!Number.isFinite(v)) v = shownNumber(unit, s.default);
+              v = ownNumber(unit, Math.max(s.min, Math.min(s.max, whole ? Math.round(v) : v)));
               page.settings = { ...page.settings, [s.key]: v };
               changed();
             },
           });
-          parts.push(field(`${s.label} (${s.min} to ${s.max})`, input));
+          parts.push(field(unit ? `${s.label} (${unit.text})` : `${s.label} (${s.min} to ${s.max})`, input));
         }
       }
     }
@@ -586,7 +618,7 @@ export async function mount(view, ctx) {
       if (dial) {
         kids.push(dial);
       } else if (s.key) {
-        kids.push(svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 - (s.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, s.label));
+        kids.push(svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 - (s.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, labelWithPeak({ label: s.label, peak: valueDisplay(s.key, st.draft, st.cat).peak })));
         if (s.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: r.y + r.h / 2 + size * 0.75, style: `font-size:${size * 0.75}px` }, s.unit));
       }
     }
@@ -600,7 +632,7 @@ export async function mount(view, ctx) {
   function gaugeFor(s, r) {
     const look = gaugeLook(s.key);
     const disp = valueDisplay(s.key, st.draft, st.cat);
-    return gaugeSvg(r, { style: s.style, ...look, label: s.label, unit: s.unit, decimals: disp.decimals });
+    return gaugeSvg(r, { style: s.style, ...look, label: s.label, unit: s.unit, decimals: disp.decimals, peak: disp.peak });
   }
 
   function layoutSvg(l) {
@@ -637,6 +669,7 @@ export async function mount(view, ctx) {
     off();
     document.removeEventListener('visibilitychange', onVisible);
     saveBar.remove();
+    view.inert = false;
     dirtyNow = () => false;
   };
 }

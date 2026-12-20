@@ -1,6 +1,6 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
-//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe]
+//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe] [--elsewhere]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
 // the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -9,9 +9,12 @@
 // sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
 // is active, so a profile that does not fit shows it. --silent accepts the WebSocket but
 // never sends on it, as a dashboard whose live messages do not arrive. --safe starts in safe
-// mode (after crashes in a row), until a save or a restart. No dependencies.
+// mode (after crashes in a row, with the report of the last one), until a save or a restart. --elsewhere answers as to a device on
+// another network than the dashboard's own Wi-Fi: the page is closed there until it is opened with
+// a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
+// dependencies.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
@@ -20,6 +23,7 @@ import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.j
 import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { GAUGE_DEFAULTS, normalizeStyle } from '../web/js/model/gauge.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
+import { valueDisplay } from '../web/js/model/screen.js';
 import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
 import { decodeAnimation } from '../web/js/model/boot_anim.js';
 import { BACKGROUND_FILES } from '../web/js/model/background.js';
@@ -129,12 +133,29 @@ const ECUS = {
 const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
 const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
 const SILENT = args.includes('--silent');
+let elsewhere = args.includes('--elsewhere');  // not web::onOwnWifi()
 let safeMode = args.includes('--safe');  // as app::safeMode(): a save or a restart leaves it
+// As dash::crashReportText writes it.
+const MOCK_CRASH = {
+  version: '0.4.0-dev',
+  text: `MX5 Dash crash report
+Firmware that crashed:  0.4.0-dev
+Firmware that runs now: 0.4.0-dev
+Restarted by: a crash
+Crashes in a row: 3
+Task: display
+Reason: read from an address that does not exist (LoadProhibited)
+Places in the program, the last one first:
+  0x4203a1c4
+  0x4203b022
+  0x4037f655
+`,
+};
 const car = toSignalsLayer(parseDbc(decodeDbcBytes(await readFile(join(root, ECUS[ECU])))));
 const carMap = autoMap(car).channels;  // which signal of the car carries which channel
 const carChannelOf = new Map(Object.entries(carMap).map(([ch, m]) => [`${m.msg}:${m.signal}`, ch]));
 
-const MOCK_FILES = new Set([...Object.values(ECUS).map((p) => p.split('/').pop()), 'emu_black.dbc']);
+const MOCK_FILES = new Set(Object.values(ECUS).map((p) => p.split('/').pop()));
 
 // Positions on the 466 x 466 round screen (approximate; the dashboard computes the real ones).
 const LAYOUTS = [
@@ -160,7 +181,8 @@ const rect = ([x, y, w, h]) => ({ x, y, w, h });
 const screenInfo = () => ({ w: 466, h: 466, round: true });
 
 const state = {
-  gen: 1, pg: 1, demo: true, rx: 0, started: Date.now(), downUntil: 0,
+  gen: 1, pg: 1, demo: true, rx: 0, started: Date.now(), bootAt: Date.now(), downUntil: 0,
+  crash: safeMode ? MOCK_CRASH : null,
   // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
   device: { brightness: 200, rotation: 0, width: 466, height: 466, round: true, panel: 'co5300' },
@@ -176,11 +198,14 @@ const state = {
     startup: { animation: 'raccoon', seconds: 3 },
   },
   wifi: {
-    ap: { ssid: 'MX5-Dash', password: 'mx5dashboard', mode: 'always', minutes: 10 },
-    sta: { enabled: false, ssid: '', password: '' }, hostname: 'mx5dash',
+    ap: { ssid: 'MX5-Dash', password: 'mockpassword', mode: 'always', minutes: 10 },
+    sta: { enabled: false, networks: [], joined: '' }, hostname: 'mx5dash',
+    page: { open: false, password: '', key: '' },
   },
+  liveKey: randomBytes(16).toString('hex'),
+  wrongLogins: 0, wrongLoginAt: 0,
   scan: { running: false, at: 0, networks: [] },
-  update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null },
+  update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null, running: 'app0' },
   // Online update: a release "on GitHub", reachable once the mock has internet (Network tab:
   // home network "Home"). Set MOCK_RELEASE=none to see "no release yet".
   online: { state: 'idle', checkedAt: 0, until: 0, received: 0, message: '', manual: false },
@@ -212,11 +237,14 @@ function catalog() {
   return values;
 }
 
+// A value that is off is never shown, also on a page that names it (as dashcore's namedValue()).
+const isOff = (cfg, key) => cfg.values.some((v) => v.key === key && v.enabled === false);
+
 function assign(layout, page) {
   const cat = catalog();
   const keys = new Array(layout.slots.length).fill('');
   if (Array.isArray(page.assign)) {
-    page.assign.slice(0, keys.length).forEach((k, i) => { keys[i] = cat.some((c) => c.key === k) ? k : ''; });
+    page.assign.slice(0, keys.length).forEach((k, i) => { keys[i] = cat.some((c) => c.key === k) && !isOff(state.screen, k) ? k : ''; });
     return keys;
   }
   const candidates = state.screen.values.filter((v) => v.enabled !== false && cat.some((c) => c.key === v.key)).map((v) => v.key);
@@ -250,12 +278,12 @@ function customPreview(cfg, page) {
       if (r) out[it.type] = r;
       return;
     }
-    const entry = cat.find((e) => e.key === it.key);
-    const ov = cfg.values.find((v) => v.key === it.key) || {};
+    const entry = isOff(cfg, it.key) ? null : cat.find((e) => e.key === it.key);
+    const ov = (entry && cfg.values.find((v) => v.key === it.key)) || {};
     const o = { name: `item${i + 1}`, item: i, kind: it.big ? 'big' : 'value', style: normalizeStyle(it.style), key: it.key };
     if (r) o.rect = r;
     o.label = ov.label || (entry ? entry.label : it.key);
-    o.unit = ov.unit ?? (entry ? entry.unit : '');
+    o.unit = valueDisplay(it.key, cfg, { values: entry ? cat : [] }).unit;
     o.available = !!(entry && entry.available);
     out.slots.push(o);
   });
@@ -287,7 +315,7 @@ function preview(cfg, index) {
         o.rect = rect(layout.rects[i]);
         o.key = keys[i];
         o.label = ov.label || entry.label;
-        o.unit = ov.unit ?? entry.unit;
+        o.unit = valueDisplay(keys[i], cfg, { values: cat }).unit;
         o.available = true;
       }
       return o;
@@ -379,22 +407,28 @@ function live() {
   const now = Date.now();
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
-    up: Math.floor((now - state.started) / 1000),
+    up: Math.floor((now - state.bootAt) / 1000),
     can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win: Math.min(60, Math.floor((now - state.started) / 1000)) },
     demo: state.demo, v: liveValues(now), ...(safeMode ? { safe: true } : {}),
     ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
   });
 }
 
+// The networks the mock can join, strongest first.
+const IN_RANGE = { Home: { ip: '192.168.1.57', rssi: -61 }, "Phone's hotspot": { ip: '192.168.43.7', rssi: -63 } };
+
 function wifiStatus() {
   const w = state.wifi;
-  const sta = { enabled: w.sta.enabled, state: 'off', ssid: w.sta.ssid, ip: '', rssi: 0, problem: '', retryInS: 0 };
+  const known = (ssid) => w.sta.networks.some((n) => n.ssid === ssid);
+  const sta = { enabled: w.sta.enabled, state: 'off', ssid: '', ip: '', rssi: 0, problem: '', retryInS: 0, waitsForPhones: false };
   if (w.sta.enabled) {
-    if (w.sta.ssid === 'Home') Object.assign(sta, { state: 'connected', ip: '192.168.1.57', rssi: -61 });
-    else Object.assign(sta, { state: 'waiting', problem: `Network '${w.sta.ssid}' not found. Is it on and in range?`, retryInS: 24 });
+    // The one it was told to join or is on; otherwise the strongest of the list.
+    const there = known(w.sta.joined) && IN_RANGE[w.sta.joined] ? w.sta.joined : Object.keys(IN_RANGE).find(known);
+    if (there) Object.assign(sta, { state: 'connected', ssid: there, ...IN_RANGE[there] });
+    else Object.assign(sta, { state: 'waiting', ssid: w.sta.networks[0].ssid, problem: 'Network not found. Is it switched on and in range?', retryInS: elsewhere ? 14 : 0, waitsForPhones: !elsewhere });
   }
   return {
-    ap: { on: true, ssid: w.ap.ssid, ip: '192.168.4.1', clients: 1, offInS: 0, defaultPassword: w.ap.password === 'mx5dashboard' },
+    ap: { on: true, ssid: w.ap.ssid, ip: '192.168.4.1', clients: elsewhere ? 0 : 1, offInS: 0 },
     sta, channel: 1, hostname: w.hostname,
   };
 }
@@ -441,9 +475,7 @@ function onlineState() {
     o.received = Math.min(MOCK_RELEASE.size, Math.round(active / 6000 * MOCK_RELEASE.size));
     if (o.received >= MOCK_RELEASE.size && t > 7000 + pause) {
       o.state = 'installed';
-      const from = state.update.version;
-      state.update = { ...state.update, from, version: MOCK_RELEASE.version, pendingUntil: now + 3000 + 9000, last: null };
-      state.downUntil = now + 3000 + 5000;
+      restartInto(MOCK_RELEASE.version, 3000);
       setTimeout(() => { state.online = { state: 'upToDate', checkedAt: Date.now(), until: 0, received: 0, message: '', manual: false }; }, 3000);
     }
   }
@@ -460,6 +492,22 @@ function onlineState() {
   return out;
 }
 
+// The dashboard restarts in `inMs` and answers again `downMs` after that: its uptime starts again.
+function restartIn(inMs, downMs) {
+  state.downUntil = Date.now() + inMs + downMs;
+  state.bootAt = Date.now() + inMs;
+}
+
+// The firmware `version` is ready: it restarts in `inMs` from the other slot, and is on trial
+// for 9 s once it answers.
+function restartInto(version, inMs = 2000) {
+  const from = state.update.version;
+  const running = state.update.running === 'app0' ? 'app1' : 'app0';
+  state.update = { ...state.update, from, version, running, pendingUntil: Date.now() + inMs + 5000 + 9000, last: null };
+  restartIn(inMs, 5000);
+  return { ok: true, version, from, restartInMs: inMs };
+}
+
 function updateState() {
   const u = state.update;
   if (u.pendingUntil && Date.now() > u.pendingUntil) {
@@ -468,13 +516,58 @@ function updateState() {
   }
   return {
     version: u.version, built: u.built, app: 'canchecked-screen', hw: 'esp32s3-16mb', chipId: 9,
-    running: u.from ? 'app1' : 'app0', next: u.from ? 'app0' : 'app1', maxBytes: 3 * 1024 * 1024,
+    running: u.running, next: u.running === 'app0' ? 'app1' : 'app0', maxBytes: 3 * 1024 * 1024,
+    ...(u.from && !u.pendingUntil ? { previous: { version: u.from } } : {}),
     pendingVerify: !!u.pendingUntil, uploading: false, received: 0, total: 0, ...(u.last ? { last: u.last } : {}),
     online: onlineState(),
   };
 }
 
 // ---- HTTP -----------------------------------------------------------------------------
+
+// As dash::checkRequest (dashcore/request_guard): the answer when a request is refused, or null.
+function refusal(req, path) {
+  const w = state.wifi;
+  const change = req.method !== 'GET';
+  const error = (status, text, extra) => [status, { ok: false, error: text, ...extra }];
+  if (!elsewhere) {
+    if (!isOwnHost(req)) return error(403, `The dashboard only answers at its own address: open http://192.168.4.1/ or http://${w.hostname}.local/.`);
+  } else if (!w.page.open) {
+    return error(403, 'This page is closed on this network.', { lock: 'closed' });
+  }
+  if (change && !isApiContentType(req.headers['content-type'])) {
+    return error(415, 'The dashboard only accepts changes sent by its own page (as application/json or application/octet-stream).');
+  }
+  if (elsewhere) {
+    if (change && path === '/api/login') return null;
+    if (req.headers['x-dash-key'] !== w.page.key) return error(401, 'Log in first.', { lock: 'login' });
+  }
+  return null;
+}
+
+// The answer to a wrong password for the page, or null when it is right. As isPagePassword in
+// src/web/api_system.cpp: five wrong ones, then a minute's pause.
+function wrongPassword(password) {
+  const wait = state.wrongLogins >= 5 ? state.wrongLoginAt + 60000 - Date.now() : 0;
+  if (wait > 0) return [429, { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.` }];
+  if (state.wrongLogins >= 5) state.wrongLogins = 0;
+  if (password !== state.wifi.page.password) {
+    state.wrongLogins++;
+    state.wrongLoginAt = Date.now();
+    return [403, { ok: false, error: 'That is not the password.' }];
+  }
+  state.wrongLogins = 0;
+  return null;
+}
+
+// The names of the dashboard, and those of the mock itself: localhost or the address it was
+// reached at.
+function isOwnHost(req) {
+  const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  const { hostname } = state.wifi;
+  const own = String(req.socket.localAddress || '').replace('::ffff:', '');
+  return ['', '192.168.4.1', hostname, `${hostname}.local`, 'localhost', own, `[${own}]`].includes(host);
+}
 
 function send(res, status, obj) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -734,7 +827,9 @@ const routes = {
     if (!Array.isArray(cfg.pages) || !cfg.pages.length) return [400, { ok: false, error: 'display.json needs at least one page' }];
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
     safeMode = false;
-    state.screen = { ...state.screen, ...cfg, schema: 1 };
+    // As the firmware: without one of these the default applies, not what was there before.
+    const { units, gaugeLook, stillWhileDriving, ...kept } = state.screen;
+    state.screen = { ...kept, ...cfg, schema: 1 };
     state.screen.shiftLight = normalizeShiftLight(state.screen.shiftLight);
     state.screen.startup = normalizeStartup(state.screen.startup);
     // As the firmware: a custom page is stored normalized (unknown items dropped).
@@ -785,36 +880,81 @@ const routes = {
   'GET /api/info': () => ({
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
     device: {
-      chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.started) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
+      chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.bootAt) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
       psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL, crashesInARow: safeMode ? 3 : 0, safeMode,
-      ...(safeMode ? { safeReason: '3 crashes in a row (the last: a crash)' } : {}),
+      ...(safeMode ? { safeReason: '3 crashes in a row (the last: a crash)' } : {}), crashReport: !!state.crash,
     },
-    demo: state.demo, wifi: wifiStatus(),
+    demo: state.demo, live: state.liveKey, wifi: wifiStatus(),
   }),
+  'POST /api/login': async (req) => {
+    if (!elsewhere) return { ok: true };
+    const { password } = await json(req);
+    return wrongPassword(password) || { ok: true, key: state.wifi.page.key };
+  },
+  // Mock only: the device moves to another network, or back to the dashboard's own Wi-Fi.
+  'POST /__elsewhere': async (req) => {
+    elsewhere = !!(await json(req)).on;
+    return { ok: true };
+  },
   'GET /api/wifi': () => ({
     settings: {
-      ap: { ssid: state.wifi.ap.ssid, mode: state.wifi.ap.mode, minutes: state.wifi.ap.minutes, defaultPassword: state.wifi.ap.password === 'mx5dashboard' },
-      sta: { enabled: state.wifi.sta.enabled, ssid: state.wifi.sta.ssid, hasPassword: !!state.wifi.sta.password },
+      ap: { ssid: state.wifi.ap.ssid, mode: state.wifi.ap.mode, minutes: state.wifi.ap.minutes },
+      sta: { enabled: state.wifi.sta.enabled, networks: state.wifi.sta.networks.map((n) => ({ ssid: n.ssid, hasPassword: !!n.password })) },
+      page: { open: state.wifi.page.open, hasPassword: !!state.wifi.page.password },
       hostname: state.wifi.hostname,
     },
-    status: wifiStatus(),
+    ownWifi: !elsewhere, status: wifiStatus(),
   }),
   'PUT /api/wifi': async (req) => {
     const p = await json(req);
+    if (elsewhere) {  // as dash::wifiChangeNeeds
+      if (p.page) return [403, { ok: false, error: "Who may open this page can only be changed on the dashboard's own Wi-Fi." }];
+      const no = p.ap || p.hostname ? wrongPassword(p.pagePassword) : null;
+      if (no) return no;
+    }
     const w = structuredClone(state.wifi);
     if (p.ap) {
       if (p.ap.password !== undefined && (p.ap.password.length < 8 || p.ap.password.length > 63)) return [400, { ok: false, error: "The dashboard's Wi-Fi password must be 8 to 63 characters." }];
+      if (p.ap.password === 'mx5dashboard') return [400, { ok: false, error: 'Every dashboard once had that password: choose another one.' }];
       Object.assign(w.ap, p.ap);
     }
     if (p.sta) {
-      if (p.sta.ssid !== undefined && p.sta.ssid !== w.sta.ssid && p.sta.password === undefined) w.sta.password = '';
-      Object.assign(w.sta, p.sta);
+      if (p.sta.enabled !== undefined) w.sta.enabled = !!p.sta.enabled;
+      if (p.sta.networks) {
+        const saved = (ssid) => (w.sta.networks.find((n) => n.ssid === ssid) || { password: '' }).password;
+        w.sta.networks = p.sta.networks.map((n) => ({ ssid: n.ssid || '', password: n.password === undefined ? saved(n.ssid) : n.password }));
+      }
+      const list = w.sta.networks;
+      const problem = (w.sta.enabled && !list.length && 'Add a network first.') ||
+        (list.length > 3 && 'Three networks at most: remove one first.') ||
+        (list.some((n) => !n.ssid || n.ssid.length > 32) && 'Enter the name of the network to join (up to 32 characters).') ||
+        (new Set(list.map((n) => n.ssid)).size < list.length && 'That network is on the list twice.') ||
+        (list.some((n) => n.password && n.password.length < 8) && 'A Wi-Fi password has at least 8 characters (leave it empty for an open network).');
+      if (problem) return [400, { ok: false, error: problem }];
     }
     if (p.hostname !== undefined) {
       if (!/^[a-z0-9-]{1,32}$/.test(p.hostname)) return [400, { ok: false, error: 'The name may only use a to z, 0 to 9 and -.' }];
       w.hostname = p.hostname;
     }
+    if (p.page) {
+      if (p.page.open !== undefined) w.page.open = !!p.page.open;
+      if (p.page.password) {
+        if (p.page.password.length < 8 || p.page.password.length > 64) return [400, { ok: false, error: 'The password for the page must be 8 to 64 characters.' }];
+        w.page.password = p.page.password;
+        w.page.key = randomBytes(32).toString('hex');
+      }
+    }
+    if (w.page.open && !w.page.password) return [400, { ok: false, error: 'Choose a password for the page before you open it on another network.' }];
+    if (w.page.open && w.sta.enabled && w.sta.networks.some((n) => !n.password)) return [400, { ok: false, error: 'The page cannot be open on a network without a Wi-Fi password: anybody can join it.' }];
+    if (JSON.stringify(w.page) !== JSON.stringify(state.wifi.page)) newLiveKey();
     state.wifi = w;
+    return { ok: true };
+  },
+  'POST /api/wifi/join': async (req) => {
+    const { ssid } = await json(req);
+    const { sta } = state.wifi;
+    if (!sta.enabled || !sta.networks.some((n) => n.ssid === ssid)) return [404, { ok: false, error: 'That network is not on the list.' }];
+    sta.joined = ssid;
     return { ok: true };
   },
   'POST /api/wifi/scan': () => {
@@ -827,6 +967,8 @@ const routes = {
     return { ok: true };
   },
   'GET /api/wifi/scan': () => ({ running: state.scan.running, ageS: Math.floor((Date.now() - state.scan.at) / 1000), networks: state.scan.networks }),
+  'GET /api/crash': () => state.crash || [404, { ok: false, error: 'There is no crash report.' }],
+  'DELETE /api/crash': () => { state.crash = null; return { ok: true }; },
   'GET /api/update': () => updateState(),
   'DELETE /api/update/last': () => { state.update.last = null; return { ok: true }; },
   'POST /api/update/check': () => {
@@ -845,13 +987,17 @@ const routes = {
     const bytes = new Uint8Array(await body(req, 4 * 1024 * 1024));
     const check = checkFirmware(bytes, { chipId: 9, app: 'canchecked-screen', hw: 'esp32s3-16mb' });
     if (!check.ok) return [400, { ok: false, error: check.error }];
-    const from = state.update.version;
-    state.update = { ...state.update, from, version: check.id.version, pendingUntil: Date.now() + 9000, last: null };
-    state.downUntil = Date.now() + 2000 + 5000;
-    return { ok: true, version: check.id.version, from, restartInMs: 2000 };
+    return restartInto(check.id.version);
+  },
+  'POST /api/update/previous': async (req) => {
+    const { version } = await json(req);
+    const { previous } = updateState();
+    if (!previous) return [409, { ok: false, error: 'There is no previous firmware to go back to.' }];
+    if (version !== previous.version) return [409, { ok: false, error: `The previous firmware is version ${previous.version}. Reload this page.` }];
+    return restartInto(version);
   },
   'POST /api/demo': async (req) => { state.demo = !!(await json(req)).on; return { ok: true }; },
-  'POST /api/restart': () => { state.downUntil = Date.now() + 1000 + 4000; safeMode = false; return { ok: true }; },
+  'POST /api/restart': () => { restartIn(1000, 4000); safeMode = false; return { ok: true }; },
   'GET /api/time': () => timeStatus(),
   'POST /api/time': async (req) => {
     const b = await json(req);
@@ -897,9 +1043,9 @@ const server = createServer(async (req, res) => {
     return;
   }
   const handler = routes[`${req.method} ${url.pathname}`];
-  if (handler && req.method !== 'GET' && !isApiContentType(req.headers['content-type'])) {
-    // As the dashboard (dashcore/request_guard): changes only from the page itself.
-    return fail(res, 415, 'The dashboard only accepts changes sent by its own page (as application/json or application/octet-stream).');
+  if (handler && url.pathname.startsWith('/api/')) {
+    const no = refusal(req, url.pathname);
+    if (no) return send(res, ...no);
   }
   if (handler) {
     try {
@@ -925,7 +1071,10 @@ const server = createServer(async (req, res) => {
   if (!path.startsWith(WEB + sep)) return fail(res, 404, 'Not found.');
   try {
     const data = await readFile(path);
-    res.writeHead(200, { 'Content-Type': TYPES[extname(path)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, {
+      'Content-Type': TYPES[extname(path)] || 'application/octet-stream', 'Cache-Control': 'no-cache',
+      'Content-Security-Policy': "frame-ancestors 'none'",
+    });
     res.end(data);
   } catch (e) {
     fail(res, 404, 'Not found.');
@@ -934,7 +1083,14 @@ const server = createServer(async (req, res) => {
 
 // ---- WebSocket (just enough: text frames, no fragmentation) ---------------------------
 
-const sockets = new Set();
+const sockets = new Set();  // that gave the live key: the others get nothing
+
+// Whoever may use the page has changed: a page has to ask /api/info again.
+function newLiveKey() {
+  state.liveKey = randomBytes(16).toString('hex');
+  for (const s of sockets) s.destroy();
+  sockets.clear();
+}
 
 server.on('upgrade', (req, socket) => {
   if (Date.now() < state.downUntil || new URL(req.url, 'http://localhost').pathname !== '/ws') {
@@ -943,7 +1099,6 @@ server.on('upgrade', (req, socket) => {
   }
   const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-  sockets.add(socket);
   let buf = Buffer.alloc(0);
   socket.on('data', (chunk) => {
     buf = Buffer.concat([buf, chunk]);
@@ -963,7 +1118,9 @@ server.on('upgrade', (req, socket) => {
       if (op === 1) {
         try {
           const msg = JSON.parse(payload.toString('utf8'));
-          if (msg.t === 'nav') nav(msg.a);
+          if (msg.t !== 'key') continue;
+          if (msg.key === state.liveKey) sockets.add(socket);
+          else socket.destroy();
         } catch (e) { /* ignore */ }
       }
     }

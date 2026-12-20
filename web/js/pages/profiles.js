@@ -6,19 +6,18 @@
 import { api } from '../api.js';
 import { idText } from '../dbc/can_id.js';
 import { summarize } from '../profile/automap.js';
+import { toJsonText } from '../profile/build.js';
 import { channelById } from '../profile/channels.js';
 import {
-  activateProfile, addBuiltinProfile, deleteProfile, listProfiles, liveFrames, readBytesFile, readJsonFile, storeProfile,
+  activateProfile, addBuiltinProfile, deleteProfile, exportOf, listProfiles, liveFrames, loadedLines, readJsonFile, storeProfile,
 } from '../profile/device.js';
 import {
-  checkName, cleanVersion, emptySignals, exportFileName, makeExport, makeId, makeProfileJson, nameFromFile, newProfileFiles, nowIso,
-  readDbc, readExport, uniqueName,
+  checkName, cleanVersion, emptySignals, exportedFiles, exportFileName, makeId, makeProfileJson, nameFromFile, newProfileFiles, nowIso,
+  readDbc, readExport, uniqueName, VALID_ID,
 } from '../profile/files.js';
 import { emptyMapping, mappedChannels, updateMapping } from '../profile/mapping.js';
-import { ask, askText, fmtBytes, fmtValue, h, replace, rowButton } from '../ui.js';
+import { ask, askText, fmtBytes, fmtValue, h, pickFile, replace, rowButton, saveFile } from '../ui.js';
 import { createAdvanced } from './profile_advanced.js';
-
-const VALID_ID = /^[a-z0-9_-]{1,32}$/;
 
 let advancedNow = null;
 
@@ -75,26 +74,6 @@ export async function mount(view, ctx) {
     }
   }
 
-  function pickFile(accept) {
-    return new Promise((resolve) => {
-      const input = h('input', { type: 'file', accept, style: { display: 'none' } });
-      const done = (f) => { input.remove(); resolve(f); };
-      input.addEventListener('change', () => done(input.files[0] || null));
-      input.addEventListener('cancel', () => done(null));
-      document.body.append(input);
-      input.click();
-    });
-  }
-
-  function saveFile(name, text) {
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    const a = h('a', { href: url, download: name, style: { display: 'none' } });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  }
-
   // The catalog again after the active profile changed. Without an answer the next page asks.
   const freshCatalog = () => catalog.get(true).catch(() => null);
 
@@ -114,23 +93,14 @@ export async function mount(view, ctx) {
     return add;
   }
 
-  // What reading the DBC noted, as a list of a result; null without notes.
-  function dbcNotes(warnings) {
-    return warnings.length ? { title: `Notes on the DBC (${warnings.length})`, items: warnings.map((w) => h('li', null, w)) } : null;
+  // What reading the file noted, as a list of a result; null without notes.
+  function fileNotes(warnings) {
+    return warnings.length ? { title: `Notes on the file (${warnings.length})`, items: warnings.map((w) => h('li', null, w)) } : null;
   }
 
   // Asks before an action that drops the changes in Advanced.
   function askToDiscard(why) {
     return ask({ title: 'Discard your changes in Advanced?', body: why, ok: 'Discard', danger: true });
-  }
-
-  // What the dashboard said after loading the profile.
-  function loadedLines(res) {
-    const out = [];
-    const l = res && res.loaded;
-    if (l && (l.fromSeed || l.problem)) out.push(`The dashboard could not load the profile and uses its built-in one. ${l.problem || ''}`.trim());
-    for (const w of (res && res.warnings) || []) out.push(w);
-    return out;
   }
 
   // ---- actions -----------------------------------------------------------------------
@@ -149,7 +119,11 @@ export async function mount(view, ctx) {
     }
   }
 
+  // The same, before the dashboard switches to another profile.
+  const askToSwitch = () => askToDiscard('They belong to the profile that is active now.');
+
   async function newFromDbc() {
+    if (isDirty() && !(await askToSwitch())) return;
     const dbc = await pickDbc();
     if (!dbc) return;
     const { file, bytes, parsed } = dbc;
@@ -165,6 +139,7 @@ export async function mount(view, ctx) {
       progress('Mapping the signals…');
       const { id, auto, mapping, files } = await newProfileFiles({ name, fileName: file.name, bytes, parsed, frames, taken: ids() });
       const res = await storeProfile(id, files, { activate: true, onProgress: progress });
+      advanced.discard();
       let added = [];
       try {
         added = await addToScreen(mapping);
@@ -207,7 +182,7 @@ export async function mount(view, ctx) {
         items: auto.rejected.map((r) => h('li', null, `${channelById(r.channel).label}: ${r.signal} (${r.msgName}): ${r.reason}`)),
       });
     }
-    lists.push(dbcNotes(warnings));
+    lists.push(fileNotes(warnings));
     return {
       title: `"${name}" is active`, kind: auto.found.length && !auto.busMismatch ? 'ok' : 'warn', lines, lists,
       actions: [
@@ -253,7 +228,7 @@ export async function mount(view, ctx) {
         ],
         lists: [
           changes.length ? { items: changes.map((c) => h('li', null, c.text)), open: true } : null,
-          dbcNotes(parsed.warnings),
+          fileNotes(parsed.warnings),
         ],
         actions: [],
       };
@@ -262,6 +237,7 @@ export async function mount(view, ctx) {
   }
 
   async function newWithoutDbc() {
+    if (isDirty() && !(await askToSwitch())) return;
     const name = await askText({
       title: 'Profile without a DBC', label: 'Name', value: uniqueName('My ECU', names()), ok: 'Make the profile',
       hint: 'For an ECU without a DBC file: you add its signals yourself under Advanced. The dashboard switches to this profile.',
@@ -274,6 +250,7 @@ export async function mount(view, ctx) {
       const res = await storeProfile(id, {
         'signals.json': emptySignals(), 'mapping.json': emptyMapping(), 'profile.json': profile,
       }, { activate: true, onProgress: progress });
+      advanced.discard();
       await freshCatalog();
       st.result = {
         title: `"${name}" is active`, kind: 'ok',
@@ -301,18 +278,14 @@ export async function mount(view, ctx) {
       let name = String(p.name).trim() || id;
       if (checkName(name)) name = id;
       name = uniqueName(name, names());
-      const profile = { ...p, id, name, updatedAt: nowIso() };
-      if (!data.dbcBytes) delete profile.source;
-      const files = { 'signals.json': data.signals, 'mapping.json': data.mapping, 'profile.json': profile };
-      if (data.dbcBytes) files['source.dbc'] = data.dbcBytes;
-      const res = await storeProfile(id, files, { onProgress: progress });
+      const res = await storeProfile(id, exportedFiles(data, { id, name, updatedAt: nowIso() }), { onProgress: progress });
       st.result = {
         title: `Imported "${name}"`, kind: 'ok',
         lines: [
           name !== p.name ? `A profile named "${p.name}" was here already, so this one is called "${name}".` : 'The dashboard keeps using the profile it has now.',
           ...((res && res.warnings) || []),
         ],
-        lists: [dbcNotes(data.warnings)],
+        lists: [fileNotes(data.warnings)],
         actions: [{ label: 'Use this profile', primary: true, onclick: () => use({ id, name }) }],
       };
       await refreshList();
@@ -320,7 +293,7 @@ export async function mount(view, ctx) {
   }
 
   async function use(p) {
-    if (isDirty() && !(await askToDiscard('They belong to the profile that is active now.'))) return;
+    if (isDirty() && !(await askToSwitch())) return;
     await run(`Switching to "${p.name}"…`, async () => {
       const res = await activateProfile(p.id);
       advanced.discard();
@@ -348,10 +321,8 @@ export async function mount(view, ctx) {
 
   async function exportProfile(p) {
     await run('Fetching the profile…', async () => {
-      const [profile, mapping] = await Promise.all([readJsonFile(p.id, 'profile.json'), readJsonFile(p.id, 'mapping.json')]);
-      const dbcBytes = profile.source ? await readBytesFile(p.id, 'source.dbc') : null;
-      const doc = makeExport({ profile, mapping, dbcBytes, exportedAt: nowIso() });
-      saveFile(exportFileName(profile), `${JSON.stringify(doc, null, 2)}\n`);
+      const doc = await exportOf(p.id);
+      saveFile(exportFileName(doc.profile), toJsonText(doc));
       toast('Saved as a file. Import it on this page to get the profile back, on this dashboard or another one.', 'ok', 5000);
     });
   }

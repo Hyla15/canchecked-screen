@@ -8,6 +8,7 @@
 #include "gauge.h"
 #include "screen_config.h"
 #include "value_catalog.h"
+#include "value_table.h"
 #include "viewport.h"
 
 // Screen layouts. A layout only decides geometry: where each slot goes on a given screen.
@@ -104,7 +105,7 @@ struct AssignedValue {
 //  - Explicit (page.assign): the listed keys, in slot order.
 //  - Automatic: first every slot gets its preferred channel if available, then the
 //    remaining slots are filled with the remaining enabled values in list order.
-// Disabled values and values the profile cannot decode are skipped in automatic mode.
+// A disabled value is never shown; automatic mode also skips what the profile cannot decode.
 std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig& page,
                                         const ScreenConfig& screen, const ValueCatalog& catalog);
 
@@ -117,8 +118,8 @@ struct PagePlan {
 PagePlan planPage(const Layout& layout, const PageConfig& page, const ScreenConfig& screen,
                   const ValueCatalog& catalog, const Viewport& vp);
 
-// Values of a custom page, one per item; a status item, or a value the profile does not
-// know, gets slot -1.
+// Values of a custom page, one per item; a status item, or a value that is disabled or that
+// the profile does not know, gets slot -1.
 std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const ScreenConfig& screen,
                                         const ValueCatalog& catalog);
 
@@ -128,11 +129,29 @@ struct ValueDisplay {
     uint8_t decimals = 0;
     std::string sample;  // widest text the widget must fit, e.g. "-188" or "88.8"
     GaugeScale scale;    // of its gauges
+    Conversion shown;    // from the value's own unit to `unit`
+
+    // A reading, and a number of display.json (the ends of a bar), as they show.
+    ValueReading reading(ValueReading r) const {
+        r.value = number(r.value);
+        return r;
+    }
+    float number(float own) const { return float(shown.apply(own)); }
 };
 
 // Label, unit, decimals and gauge scale for an assigned value: catalog defaults with the
-// screen config's overrides applied.
+// screen config's overrides applied. The unit: the one chosen for this value, or for the whole
+// dashboard. A text typed as its unit is only a text: nothing is converted then.
 ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
                         const ValueCatalog& catalog);
+
+// A reading as the screen writes it, in at most kMaxValueText characters: "--" when it is not
+// fresh, and never "-0".
+constexpr size_t kMaxValueText = 15;
+std::string valueText(const ValueReading& reading, uint8_t decimals);
+
+// Where an alert of a value that is not on the page shows: a strip across the screen, over the
+// lowest values and above the status line. On a round screen its ends are cut off.
+Rect alertStripRect(const Viewport& vp);
 
 }  // namespace dash
