@@ -1566,16 +1566,36 @@ void test_old_files_unchanged() {
     TEST_ASSERT_TRUE(text.find("\"schema\": 1") != std::string::npos);
 }
 
-// The animation holds still while driving, when asked: by the speed, or the RPM without one.
+// The animation holds still while driving, unless that was turned off: by the speed, or the RPM
+// without one.
 void test_still_while_driving() {
     StillWhileDriving s;
-    TEST_ASSERT_FALSE(backgroundStill(s, true, 100, true, 6000));  // off by default
+    TEST_ASSERT_TRUE(backgroundStill(s, true, 100, true, 6000));   // on by default
+    s.enabled = false;
+    TEST_ASSERT_FALSE(backgroundStill(s, true, 100, true, 6000));
     s.enabled = true;
     TEST_ASSERT_TRUE(backgroundStill(s, true, 11, true, 900));      // above the speed
     TEST_ASSERT_FALSE(backgroundStill(s, true, 10, true, 6000));    // the speed decides
     TEST_ASSERT_TRUE(backgroundStill(s, false, 0, true, 2600));     // no speed: the RPM
     TEST_ASSERT_FALSE(backgroundStill(s, false, 0, true, 2500));
     TEST_ASSERT_FALSE(backgroundStill(s, false, 0, false, 0));      // nothing known: moves
+
+    // A file without it: on, and written without it. Turned off: stays off, also when read again.
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    const char* off = R"({"schema":1,"pages":[{"layout":"grid6"}],"stillWhileDriving":{"enabled":false,"speed":10,"rpm":2500}})";
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(off, std::strlen(off), cfg, warnings, err), err.c_str());
+    TEST_ASSERT_FALSE(cfg.stillWhileDriving.enabled);
+    const std::string text = serializeScreenConfig(cfg);
+    ScreenConfig back;
+    TEST_ASSERT_TRUE(parseScreenConfig(text.c_str(), text.size(), back, warnings, err));
+    TEST_ASSERT_FALSE(back.stillWhileDriving.enabled);
+    const char* none = R"({"schema":1,"pages":[{"layout":"grid6"}]})";
+    ScreenConfig plain;
+    TEST_ASSERT_TRUE(parseScreenConfig(none, std::strlen(none), plain, warnings, err));
+    TEST_ASSERT_TRUE(plain.stillWhileDriving.enabled);
+    TEST_ASSERT_EQUAL(std::string::npos, serializeScreenConfig(plain).find("stillWhileDriving"));
 }
 
 // --- Page plans, alerts and the parser's error paths --------------------------------------

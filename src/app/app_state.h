@@ -60,6 +60,7 @@ struct Status {
     std::atomic<uint32_t> bgBytes{0};       // PSRAM of the page background (0: a plain colour)
     std::atomic<uint32_t> gifFrames{0};     // frames of its GIF shown
     std::atomic<uint32_t> gifSkipped{0};    // and left out, to keep the GIF's pace
+    std::atomic<uint32_t> gifWaits{0};      // times it waited for a frame that was not read yet
     std::atomic<uint32_t> animalSteps{0};   // moves of its animal
 };
 
@@ -71,6 +72,7 @@ struct Requests {
     std::atomic<int8_t> rotation{-1};     // >=0: quarter turns to use now, then reset to -1
     std::atomic<uint32_t> restartAtMs{0}; // !=0: restart at this millis() (requestRestart)
     std::atomic<uint32_t> backgrounds{0}; // counts changes to the background files (reload them)
+    std::atomic<bool> failPieceRead{false};  // test (`test readfail`): the next piece read fails
 };
 
 extern dash::ValueTable values;

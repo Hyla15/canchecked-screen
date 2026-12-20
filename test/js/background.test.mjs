@@ -34,7 +34,7 @@ test('the limits and names are the firmware\'s', () => {
   assert.match(header, /enum class BackgroundType : uint8_t \{ Theme, Picture, Gif \};/);
   for (const t of BACKGROUND_TYPES) assert.match(source, new RegExp(`return "${t.value}";`));
   for (const a of ANIMALS.slice(1)) assert.match(source, new RegExp(`return "${a.value}";`));
-  assert.match(header, /bool enabled = false;\s+uint16_t speed = 10;\s+uint16_t rpm = 2500;/);
+  assert.match(header, /bool enabled = true;\s+uint16_t speed = 10;\s+uint16_t rpm = 2500;/);
   // The animal sizes: as many, the same default, the same scales.
   assert.equal(ANIMAL_SIZES.length, constant('kCritterSizes'));
   assert.equal(SIZE_SCALES.length, constant('kCritterSizes'));

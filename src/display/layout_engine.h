@@ -93,6 +93,7 @@ private:
     bool built_ = false;
     dash::Compositor compositor_;
     Backdrop backdrop_;
+    bool backdropIn_ = false;      // its first frame came in late: the page is built again
     dash::Behind page_;            // the backdrop, as the alerts see it
     uint16_t seeThrough_ = 0;      // what the widgets are filled with where the background shows
     std::vector<std::unique_ptr<Item>> items_;

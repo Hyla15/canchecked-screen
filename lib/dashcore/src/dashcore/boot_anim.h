@@ -61,8 +61,28 @@ struct BootAnim {
     uint16_t palette[kBootAnimMaxPalette] = {};
 };
 
+// The most that the header, the palette and the frame table take: what parseBootAnim() reads.
+constexpr size_t kBootAnimMaxHeadBytes =
+    kBootAnimHeaderBytes + size_t(kBootAnimMaxPalette) * 2 + (size_t(kBootAnimMaxFrames) + 1) * 4;
+
 // Checks the header, the palette and the frame table. False with `err` for a broken file.
+// `size` is that of the whole file, but only its first kBootAnimMaxHeadBytes (or all of a
+// smaller one) have to be there yet: a large file is shown while the rest is read.
 bool parseBootAnim(const uint8_t* data, size_t size, BootAnim& out, std::string& err);
+
+// Where frame `index` ends in the file. A frame uses its own bytes only, so it can be unpacked
+// once that much of the file has been read. 0 for a frame that is not there.
+size_t bootAnimFrameEnd(const BootAnim& anim, uint16_t index);
+
+// The frame to show `steps` frames after `frame`, of `count` that go round, while only the first
+// `ready` have been read: it waits at the last of those, and goes round once all are there.
+uint16_t nextBootAnimFrame(uint16_t frame, uint32_t steps, uint16_t count, uint16_t ready);
+
+// A file of the first frame only, for the web page's small previews (GET /api/background/<id>
+// ?first=1): returns its head (the header with one frame, the palette, a table of two entries);
+// the bytes [from, to) of the file of `anim` follow it as they are. Only the head of that file
+// has to be there. web/js/model/boot_anim.js firstFrameFile() is the same.
+std::vector<uint8_t> bootAnimFirstFrameHead(const BootAnim& anim, size_t& from, size_t& to);
 
 // One horizontal run of one colour within a row of the animation.
 using BootAnimRun = void (*)(uint16_t x, uint16_t y, uint16_t len, uint16_t rgb565, void* ctx);

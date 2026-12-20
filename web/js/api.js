@@ -69,16 +69,23 @@ async function jsonOf(res) {
 }
 
 // fetch() and reading its answer with `read(res)`, both within `timeout`: a connection can also
-// stall halfway the answer.
+// stall halfway the answer. `init.signal` stops it sooner.
 async function request(path, init, timeout, read) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeout);
+  const stop = () => ctrl.abort();
+  const timer = setTimeout(stop, timeout);
+  const { signal } = init;
+  if (signal) {
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+  }
   try {
     const res = await reach(() => fetch(path, { ...init, signal: ctrl.signal }));
     if (!res.ok) throw refused(await jsonOf(res), res.status);
     return await read(res);
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', stop);
   }
 }
 
@@ -133,8 +140,8 @@ export function upload(path, file, onProgress, { method = 'POST', answerMs = 3 *
 }
 
 // Fetches a file as bytes (or text). Throws ApiError like api().
-export function download(path, { as = 'bytes', timeout = 20000 } = {}) {
-  return request(path, requestInit('GET'), timeout, (res) => reach(async () => (
+export function download(path, { as = 'bytes', timeout = 20000, signal = null } = {}) {
+  return request(path, { ...requestInit('GET'), signal }, timeout, (res) => reach(async () => (
     as === 'text' ? res.text() : new Uint8Array(await res.arrayBuffer()))));
 }
 

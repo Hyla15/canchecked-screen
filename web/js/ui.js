@@ -92,6 +92,27 @@ export function keyboardOnlyByTap(doc) {
   });
 }
 
+// Safari on an iPhone changes the safe area at the bottom of the screen
+// (env(safe-area-inset-bottom)) as its toolbar comes and goes. The room under the page followed
+// it, so at the end of the page the page got shorter and longer by turns, Safari's toolbar came
+// and went with it, and the page bounced a few times. The room follows the largest safe area seen
+// instead (--safe-bottom-most, app.css): it only ever grows, once. Returns the check, for tests.
+export function keepRoomForSafeArea(doc, win) {
+  const probe = h('div', { class: 'safe-probe', 'aria-hidden': 'true' });
+  doc.body.append(probe);
+  let most = 0;
+  const check = () => {
+    const now = Math.ceil(probe.getBoundingClientRect().height);
+    if (now <= most) return;
+    most = now;
+    doc.documentElement.style.setProperty('--safe-bottom-most', `${now}px`);
+  };
+  check();
+  win.addEventListener('resize', check);
+  if (win.visualViewport) win.visualViewport.addEventListener('resize', check);
+  return check;
+}
+
 // Dialogs name themselves by their title, so a screen reader reads it when one opens.
 let dialogCount = 0;
 function dialog(title, ...children) {

@@ -1,5 +1,9 @@
 #include "layout_engine.h"
 
+#include <Arduino.h>
+
+#include <utility>
+
 #include "app/app_state.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
@@ -21,6 +25,10 @@ constexpr uint16_t kBlue = 0x3D9F;
 constexpr uint32_t kShiftIntervalMs = 3 * 60 * 1000;
 constexpr int8_t kShifts[][2] = {{0, 0},  {2, 0},   {2, 2},   {0, 2}, {-2, 2},
                                  {-2, 0}, {-2, -2}, {0, -2}, {2, -2}};
+
+// A large background is read on after an update until this long after its start: what is left of
+// the period, but for the rest of the display task's loop and the CAN task, which can come first.
+constexpr uint32_t kReadUntilUs = (LayoutEngine::kPeriodMs - 4) * 1000;
 
 ValueWidget::Style styleFor(dash::WidgetKind kind, const Rect& r, const dash::Theme& theme) {
     ValueWidget::Style s;
@@ -251,7 +259,9 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
 }
 
 void LayoutEngine::update(uint32_t nowMs) {
-    if (needsRebuild(nowMs) || backdrop_.loadMore()) rebuild();
+    const uint32_t fromUs = micros();
+    const bool backdropIn = std::exchange(backdropIn_, false);
+    if (needsRebuild(nowMs) || backdropIn) rebuild();
     if (!rt_) return;  // nothing loaded yet
 
     // Alerts react to the raw readings, not to the averaged ones.
@@ -266,6 +276,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     updateShiftLights(nowMs);
     updateBackground(nowMs, animationWaits);
     compositor_.flush();
+    backdropIn_ = backdrop_.loadMore(fromUs + kReadUntilUs);
 }
 
 // Puts the colour of an alert over the whole screen in the place of the page's background: one

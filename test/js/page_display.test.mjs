@@ -10,6 +10,7 @@ import { makeGif } from './gif_maker.mjs';
 import { pageBench, startDashboard } from './mock_dashboard.mjs';
 import * as display from '../../web/js/pages/display.js';
 import { builtSummary } from '../../web/js/pages/picture_upload.js';
+import { decodeAnimation, encodeAnimation } from '../../web/js/model/boot_anim.js';
 
 let dash;
 let bench;
@@ -853,13 +854,36 @@ test('an animal walks over the page, in a size, and does what is asked', async (
   assert.equal(background(0), undefined);
 });
 
-test('still while driving is asked when something moves', async () => {
+test('still while driving: on unless turned off, which is asked first, and then stays off', async () => {
   await open(['Background and colours']);
   assert.ok(!hasText(look(), 'h3', 'While driving'));
   press(look(), 'Monkey');
   const still = () => draft().stillWhileDriving;
-  control(look(), 'Still while driving').click();
-  assert.deepEqual(still(), { enabled: true, speed: 10, rpm: 2500 });
+  const toggle = () => control(look(), 'Still while driving');
+  assert.equal(toggle().checked, true, 'on by default');
+  assert.equal(still(), undefined, 'as the firmware has it without a setting');
+
+  // Turning it off asks first: whoever does it takes the responsibility.
+  toggle().click();
+  let dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'p', /entirely at your own risk and responsibility/));
+  press(dialog, 'Keep it on');
+  await until(() => !document.body.querySelector('.overlay'), 'the question to close');
+  assert.equal(toggle().checked, true);
+  assert.equal(still(), undefined);
+  toggle().click();
+  dialog = await bench.dialog();
+  press(dialog, 'I accept');
+  await until(() => still(), 'it to be off');
+  assert.deepEqual(still(), { enabled: false, speed: 10, rpm: 2500 }, 'saved as off, so it stays off');
+  assert.equal(toggle().checked, false);
+  assert.ok(!hasText(look(), 'span', 'RPM'), 'no limits while it is off');
+  assert.deepEqual((await save()).stillWhileDriving, { enabled: false, speed: 10, rpm: 2500 });
+
+  // Back on: no question, and nothing to store.
+  toggle().click();
+  assert.equal(document.body.querySelector('.overlay'), null);
+  assert.equal(still(), undefined);
   enter(control(look(), 'Speed (km/h)'), '400');
   enter(control(look(), 'RPM'), '3000.4');
   assert.deepEqual(still(), { enabled: true, speed: 300, rpm: 3000 });
@@ -867,7 +891,6 @@ test('still while driving is asked when something moves', async () => {
   assert.equal(control(look(), 'RPM').value, '3000');
   enter(control(look(), 'RPM'), '2500');
   enter(control(look(), 'Speed (km/h)'), '10');
-  control(look(), 'Still while driving').click();
   assert.equal(still(), undefined, 'as the firmware has it by default');
 });
 
@@ -919,6 +942,86 @@ test('a GIF or picture as background: upload, darken, share and remove', async (
   press(picture(), 'Remove');
   press(await bench.dialog(), 'Remove');
   await until(() => !picture());
+});
+
+test('pictures and GIFs are lists to look at; the small previews get the first frame only', async () => {
+  const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
+  const put = (id, bytes) => fetch(`/api/background/${id}`, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'application/octet-stream' } });
+  await put('1', anim([0xF800, 0x07E0, 0x001F]));  // a GIF
+  await put('2', anim([0xFFFF]));                  // a picture
+  // Saved as a GIF before Picture and GIF were lists: it opens with the pictures, where its file is.
+  await changeElsewhere({ pages: [{ ...original.pages[0], background: { type: 'gif', file: '2' } }, ...original.pages.slice(1)] });
+  await open(['Background and colours']);
+  const tiles = () => [...look().querySelectorAll('.bg-file')].map((f) => {
+    const pick = f.querySelector('.bg-pick');
+    return [pick.textContent.trim(), pick.getAttribute('aria-pressed')];
+  });
+  await until(() => tiles().length === 1, 'the pictures');
+  assert.deepEqual(tiles(), [['Picture 2', 'true']]);
+  assert.equal(byText(look(), 'button', 'Picture').getAttribute('aria-pressed'), 'true');
+
+  press(look(), 'GIF');
+  await until(() => hasText(look(), 'button', 'Choose a GIF'));
+  assert.deepEqual(tiles(), [['GIF 1', 'false']], 'only the GIFs, and none is chosen');
+  press(look(), 'Picture');
+  press(look(), 'GIF');
+  assert.equal(savebar().hidden, true, 'looking at a list changes nothing');
+
+  // The small previews: the first frame only. The whole file of the page (to move) after the list
+  // and the first frames of the small previews that are there.
+  await until(() => dash.asked('GET /api/background/2').some((r) => !r.path.includes('?')), 'the whole file of the page');
+  const paths = dash.requests.map((r) => r.path).filter((p) => p.startsWith('/api/background'));
+  assert.ok(paths.includes('/api/background/1?first=1') && paths.includes('/api/background/2?first=1'), paths.join(' '));
+  assert.ok(!paths.includes('/api/background/1'), 'no whole GIF for a small preview');
+  const whole = paths.indexOf('/api/background/2');
+  assert.ok(whole > paths.indexOf('/api/background') && whole > paths.indexOf('/api/background/2?first=1'), paths.join(' '));
+  const first = await (await fetch('/api/background/1?first=1')).arrayBuffer();
+  assert.equal(decodeAnimation(new Uint8Array(first)).frameCount, 1);
+
+  // Choosing in a list changes the page, with the kind of what was chosen.
+  files1().click();
+  assert.deepEqual(background(), { type: 'gif', file: '1' });
+  assert.equal(savebar().hidden, false);
+  press(look(), 'Colour');
+  assert.equal(background(), undefined);
+  press(look(), 'Picture');
+  assert.equal(background(), undefined, 'still the colour');
+  assert.equal(byText(look(), 'button', 'Picture').getAttribute('aria-pressed'), 'true');
+  press(look(), 'Colour');
+  assert.equal(background(), undefined);
+});
+const files1 = () => [...look().querySelectorAll('.bg-pick')].find((b) => b.textContent.trim() === 'GIF 1');
+
+test('another page: the small previews at once, and a whole GIF no longer needed is stopped', async () => {
+  const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
+  const put = (id, bytes) => fetch(`/api/background/${id}`, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'application/octet-stream' } });
+  // Places 3 and 4: the previews keep what other tests loaded in 1 and 2.
+  await put('3', anim([0xF800, 0x07E0]));
+  await put('4', anim([0x001F, 0xFFFF]));
+  const { background: _, ...plain } = original.pages[0];
+  const gifPage = (file) => ({ ...plain, background: { type: 'gif', file } });
+  await changeElsewhere({ pages: [plain, gifPage('3'), gifPage('4')] });
+  // A whole file takes seconds on the dashboard: here until `release`.
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  dash.answers['GET /api/background/3'] = (r) => (r.path.includes('?') ? undefined : gate.then(() => undefined));
+  try {
+    await open(['Background and colours']);
+    const tilesDrawn = () => [...look().querySelectorAll('canvas.bg-thumb')].every((c) => drawn(c) > 0);
+    const pageButton = (n) => byText(look().querySelector('[data-keep="bg-page"]'), 'button', `Page ${n}`);
+    pageButton(2).click();
+    await until(() => dash.requests.some((r) => r.path === '/api/background/3'), 'the whole GIF of page 2');
+    await until(() => look().querySelectorAll('canvas.bg-thumb').length >= 2 && tilesDrawn(), 'the small previews while it comes');
+
+    pageButton(3).click();
+    await until(() => look().querySelectorAll('canvas.bg-thumb').length >= 2 && tilesDrawn(), 'the small previews of page 3');
+    const whole3 = dash.requests.find((r) => r.path === '/api/background/3');
+    assert.equal(whole3.signal.aborted, true, 'page 2 is not shown any more');
+    await until(() => dash.requests.some((r) => r.path === '/api/background/4'), 'the whole GIF of page 3');
+  } finally {
+    release();
+    delete dash.answers['GET /api/background/3'];
+  }
 });
 
 test('no free place for another picture; a list that cannot be read', async () => {

@@ -403,6 +403,71 @@ Decided without the user, the most careful choice each time:
 - **The DBC from a forum is gone** from the repository (it had no licence); it stays in the git
   history.
 
+## A GIF with its page (asked 2026-12-20)
+
+- **Asked:** after a change of page its GIF came only when the whole file was read (up to 2 s), with
+  the page's colour until then. Faster and smooth, at 30 updates a second or more; a smaller GIF
+  was not wanted.
+- **The first frame at once:** a frame of the file format uses its own bytes only. The page reads
+  the head of the file and its first frame when it is built (as a file up to 192 KB already was
+  read whole), so the GIF comes with the page.
+- **Frames play as they come in.** One that is not read yet is waited for at the last one that is;
+  `stats` counts those waits.
+- **The rest is read after each update, in the time left of it** (8 to 48 KB), instead of 24 KB
+  before drawing: an update that draws much reads less.
+- **Not done:** keeping the GIF of the page before in PSRAM (up to 2 MB more, and the change back is
+  as fast now).
+- **Measured on the board,** v0.9.0 against this, the same switches 8 times each way between page 1
+  (a GIF of 774 KB and the cat) and page 2 (a GIF of 1321 KB, 20 frames/s):
+
+  | | v0.9.0 | now |
+  |---|---|---|
+  | Page 1: the page, its GIF | 0.10 s, 1.23 s | 0.15 s, 0.15 s |
+  | Page 2: the page, its GIF | 0.10 s, 2.06 s | 0.10 s, 0.10 s |
+  | Updates a second during the test | 30.3 | 30.3 |
+  | The whole file read, page 1 / page 2 | 1.1 s / 2.0 s | 0.8 s / 2.3 s, while it plays |
+
+  During the 2.3 s of page 2 its GIF played 20 frames a second and waited once, for one update.
+  Page 1 has more updates of over 33 ms also when nothing is read (a third, up to 40 ms: its GIF and
+  the cat), and those now begin with the page. Built again twice while its GIF was read, and left
+  halfway: both went on as they should.
+- **The other cases, on the board** with test files on a fourth page (put back afterwards): a picture
+  of 4 KB is read at once and comes with the page, as before. A GIF of 4 frames of noise at full
+  sharpness (about 420 KB a frame, 1690 KB) shows the page's colour first; after 0.45 s its first
+  frame is in, the page is built once more, and it plays; all of it is read after 1.5 s. Such a GIF
+  asks 2.1 MB a second, more than is read, so it waited 3 to 4 times while it was read. A read that
+  goes wrong halfway (`test readfail`, new): the GIF stands still on its frame, the numbers go on, and
+  the next time the page is shown its file is read again.
+- **The previews on the Display tab** (asked the same evening): the small pictures under "Background
+  and colours" took long, Picture and GIF were mixed up, and switching between them asked to save.
+  Each small preview fetched its whole file (up to 1.7 MB, one file after the other from the
+  dashboard) and turned every frame into a picture. Now `GET /api/background/<id>?first=1` sends
+  only the first frame, as a file of one frame; the page asks for whole files (for the preview that
+  moves) only after the small ones, and turns a frame into a picture when it is first drawn.
+  Picture and GIF are lists to look at: looking changes nothing, choosing in one changes the page,
+  with the kind of the file chosen; each list shows only its own kind. On the board, the GIF list of
+  three files: shown after 0.11 to 0.27 s (17 to 37 KB each) instead of 1.5 to 6.9 s (0.8 to 1.7 MB
+  each); the large preview shows its first frame at once and moves once its whole file is there.
+  Found by the user the next day: after choosing another page, the small previews stayed black for
+  seconds, because they took the whole file once one was asked for. Now they never wait for one,
+  and a whole file is stopped when no preview shows its page any more, so the dashboard is free for
+  the next. On the board: the small previews 25 ms after another page; whole files that were no
+  longer needed stopped after about 20 ms.
+
+## Still while driving, and CAN before the car test (2026-12-21)
+
+- **Still while driving on by default** (asked 2026-12-21): a background or animal that moves while
+  driving can draw the eyes from the road. It is on unless it was turned off; turned off, it is
+  stored as such, so it stays off, also after an update. Before it goes off the Display tab asks,
+  saying that whoever turns it off does so at their own risk and responsibility ("I accept" or
+  "Keep it on"). A dashboard that never had the setting has it on after this update. On the board
+  with `demo on` (speed 20 km/h or more): 11 GIF frames in 8 s instead of about 240.
+- **CAN before the car test** (2026-12-21): since v0.9.0 nothing of the CAN driver, the decoder,
+  the profiles or the check against the bus changed; the GIF reading shares no lock with the CAN
+  task, which has the higher priority. On the board with the simulator on the bus (ME442, 250
+  kbit/s, 9 IDs), switching GIF pages: 0 frames dropped, 0 bus errors, the CAN task's longest pause
+  26 ms. The check of the active profile against the bus: 16 channels, all on the bus, all plausible.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

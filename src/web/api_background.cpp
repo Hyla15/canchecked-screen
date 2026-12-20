@@ -3,7 +3,8 @@
 // them, for the previews of the web page.
 //
 //   GET    /api/background         the stored files: id, size, width, height, frames, frameMs
-//   GET    /api/background/<id>    a file ("DBA1", see dashcore/boot_anim.h)
+//   GET    /api/background/<id>    a file ("DBA1", see dashcore/boot_anim.h); ?first=1: its first
+//                                  frame only, as a file of one frame (the small previews)
 //   PUT    /api/background/<id>    stores one, converted by the Display tab like the startup
 //                                  picture; checked completely before it replaces the old one
 //   DELETE /api/background/<id>    removes one; a page that still shows it gets its colour
@@ -12,7 +13,9 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "animation_upload.h"
 #include "app/app_state.h"
@@ -64,10 +67,29 @@ esp_err_t getBackgroundList(httpd_req_t* req) {
     return sendJson(req, doc);
 }
 
+// With "?first=1" only its first frame, as a file of one frame: what the small previews of the web
+// page need, at a fraction of a GIF's bytes.
 esp_err_t getBackgroundFile(httpd_req_t* req) {
+    constexpr const char* kMissing = "No picture has been uploaded here.";
     uint8_t id = 0;
     if (!readId(req, id)) return ESP_OK;
-    return sendFile(req, backdrop::filePath(id).c_str(), "application/octet-stream", "No picture has been uploaded here.");
+    const std::string path = backdrop::filePath(id);
+    std::string first;
+    if (!queryValue(req, "first", first) || first != "1") {
+        return sendFile(req, path.c_str(), "application/octet-stream", kMissing);
+    }
+    File f = LittleFS.open(path.c_str(), "r");
+    if (!f || f.isDirectory()) return sendError(req, "404 Not Found", kMissing);
+    const size_t size = f.size();
+    std::vector<uint8_t> head(std::min(size, dash::kBootAnimMaxHeadBytes));
+    dash::BootAnim anim;
+    std::string err;
+    if (f.read(head.data(), head.size()) != head.size() || !dash::parseBootAnim(head.data(), size, anim, err)) {
+        return sendError(req, "500 Internal Server Error", "The picture on the dashboard is broken.");
+    }
+    size_t from = 0, to = 0;
+    const std::vector<uint8_t> before = dash::bootAnimFirstFrameHead(anim, from, to);
+    return sendFilePart(req, f, from, to, "application/octet-stream", before);
 }
 
 // Checked as the startup picture is (animation_upload.h); the dashboard only stores it.

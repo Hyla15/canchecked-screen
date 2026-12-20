@@ -14,7 +14,11 @@ import { h } from '../ui.js';
 
 const sheets = new Map();  // animal -> promise of { frames: [canvas], boxes }
 let carPreview = null;     // carMood() to try in the previews, or null
-const files = new Map();   // "<id>@<version>" -> promise of { width, height, frameMs, frames: [canvas] }
+// A background file as the previews use it: { width, height, frameMs, count, frame(i) -> canvas }.
+const files = new Map();   // "<id>@<version>" -> { promise of all of it, users, stop }, while it comes
+const wholes = new Map();  // "<id>@<version>" -> all of it, once it is there
+const firsts = new Map();  // "<id>@<version>" -> promise of its first frame only (count 1)
+const pendingFirsts = new Set();
 
 // One frame (RGB565 pixels) as a canvas; `transparentBlack`: colour 0 is see-through.
 export function frameCanvas(px, w, h, transparentBlack = false) {
@@ -34,48 +38,116 @@ export function frameCanvas(px, w, h, transparentBlack = false) {
 }
 
 // Up to 2 MB, which takes a while on a weak Wi-Fi.
-const fetchBytes = (url) => download(url, { timeout: 120000 });
+const fetchBytes = (url, signal = null) => download(url, { timeout: 120000, signal });
 
 export function loadCritterSheet(animal) {
-  if (!sheets.has(animal)) {
-    sheets.set(animal, fetchBytes(`/api/critters/${animal}`).then((bytes) => {
-      const anim = decodeAnimation(bytes);
-      const frames = [];
-      const boxes = [];
-      for (let i = 0; i < anim.frameCount; i++) {
-        const px = anim.frame(i);
-        boxes.push(spriteBox(px));
-        frames.push(frameCanvas(px, anim.width, anim.height, true));
-      }
-      return { frames, boxes };
-    }).catch((e) => {
-      sheets.delete(animal);
-      throw e;
-    }));
-  }
-  return sheets.get(animal);
+  return cached(sheets, animal, () => fetchBytes(`/api/critters/${animal}`).then((bytes) => {
+    const anim = decodeAnimation(bytes);
+    const frames = [];
+    const boxes = [];
+    for (let i = 0; i < anim.frameCount; i++) {
+      const px = anim.frame(i);
+      boxes.push(spriteBox(px));
+      frames.push(frameCanvas(px, anim.width, anim.height, true));
+    }
+    return { frames, boxes };
+  }));
 }
 
-// `version` changes when a file is uploaded again, so the preview fetches the new one.
-export function loadBackgroundFile(id, version = 0) {
-  const key = `${id}@${version}`;
-  if (!files.has(key)) {
-    files.set(key, fetchBytes(`/api/background/${id}`).then((bytes) => {
-      const anim = decodeAnimation(bytes);
-      const frames = [];
-      for (let i = 0; i < anim.frameCount; i++) frames.push(frameCanvas(anim.frame(i), anim.width, anim.height, false));
-      return { width: anim.width, height: anim.height, frameMs: anim.frameMs, frames };
-    }).catch((e) => {
-      files.delete(key);
+// A file's frames become canvases when they are first drawn: a GIF of 50 frames would keep the
+// page busy for a while before its first one shows.
+function pictureOf(bytes) {
+  const anim = decodeAnimation(bytes);
+  const canvases = [];
+  return {
+    width: anim.width, height: anim.height, frameMs: anim.frameMs, count: anim.frameCount,
+    frame(i) {
+      if (!canvases[i]) canvases[i] = frameCanvas(anim.frame(i), anim.width, anim.height, false);
+      return canvases[i];
+    },
+  };
+}
+
+function cached(map, key, load) {
+  if (!map.has(key)) {
+    map.set(key, load().catch((e) => {
+      map.delete(key);
       throw e;
     }));
   }
-  return files.get(key);
+  return map.get(key);
+}
+
+// The first frame of a background file, for the small previews and to show at once: the dashboard
+// sends only that (?first=1), a fraction of a GIF. Never the whole file while that is still on its
+// way: behind its megabytes the small previews stayed black. `version` changes when a file is
+// uploaded again, so the previews fetch the new one.
+export function loadFirstFrame(id, version = 0) {
+  const key = `${id}@${version}`;
+  if (wholes.has(key)) return Promise.resolve(wholes.get(key));
+  return cached(firsts, key, () => {
+    const p = fetchBytes(`/api/background/${id}?first=1`).then(pictureOf);
+    pendingFirsts.add(p);
+    p.finally(() => pendingFirsts.delete(p)).catch(() => {});
+    return p;
+  });
+}
+
+let wholeFilesAfter = Promise.resolve();
+
+// Whole files wait for `promise` too: the list of the files on the dashboard, after which the
+// small previews ask for their first frames.
+export function holdWholeFiles(promise) {
+  wholeFilesAfter = Promise.allSettled([wholeFilesAfter, promise]);
+}
+
+// All of a background file, for a preview that moves. The dashboard sends one file at a time, so
+// it is asked for once the first frames have come (and the list they wait for, holdWholeFiles):
+// the small previews do not wait for megabytes. `signal`: the caller no longer needs it. Once no
+// caller does, a file that is still coming is stopped, so the dashboard is free for the next one;
+// without a signal it is always needed.
+export function loadBackgroundFile(id, version = 0, signal = null) {
+  const key = `${id}@${version}`;
+  if (wholes.has(key)) return Promise.resolve(wholes.get(key));
+  let f = files.get(key);
+  if (!f) {
+    const stop = new AbortController();
+    f = { users: 0, stop };
+    f.promise = new Promise((r) => setTimeout(r, 0))
+      .then(() => wholeFilesAfter)
+      .then(() => Promise.allSettled([...pendingFirsts]))
+      .then(() => {
+        if (stop.signal.aborted) throw new Error('No longer needed.');
+        return fetchBytes(`/api/background/${id}`, stop.signal);
+      })
+      .then(pictureOf)
+      .then((p) => {
+        if (files.get(key) === f) wholes.set(key, p);
+        return p;
+      })
+      .finally(() => {
+        if (files.get(key) === f) files.delete(key);
+      });
+    files.set(key, f);
+  }
+  if (!signal) {
+    f.users = Infinity;
+  } else if (!signal.aborted) {
+    f.users++;
+    signal.addEventListener('abort', () => {
+      if (--f.users > 0 || files.get(key) !== f) return;
+      files.delete(key);
+      f.stop.abort();
+    }, { once: true });
+  }
+  return f.promise;
 }
 
 // For a page that changed its picture: forget the old one.
 export function forgetBackgroundFile(id) {
-  for (const key of [...files.keys()]) if (key.startsWith(`${id}@`)) files.delete(key);
+  for (const map of [files, wholes, firsts]) {
+    for (const key of [...map.keys()]) if (key.startsWith(`${id}@`)) map.delete(key);
+  }
 }
 
 const VINE_RGB = new Map();
@@ -98,6 +170,8 @@ export function createBackgroundView() {
   let timer = 0;
   let started = 0;
   let loading = '';
+  let whole = null;     // stops the whole file that is coming for this view
+  let watch = 0;
 
   function key(s) {
     const b = normalizeBackground(s.background);
@@ -137,24 +211,46 @@ export function createBackgroundView() {
     }
     const fileKey = usesFile(b) ? `${b.file}@${spec.version || 0}` : '';
     if (fileKey !== loading) {
+      stopWhole();
       loading = fileKey;
       picture = null;
       if (fileKey) {
-        loadBackgroundFile(b.file, spec.version || 0).then((p) => {
-          if (loading !== fileKey) return;
+        // Its first frame at once, then all of it to move.
+        const show = (p) => {
+          if (loading !== fileKey || (picture && picture.count >= p.count)) return;
           picture = p;
           started = performance.now();
           draw();
           run();
-        }).catch(() => {});
+        };
+        loadFirstFrame(b.file, spec.version || 0).then(show).catch(() => {});
+        const stop = new AbortController();
+        whole = stop;
+        loadBackgroundFile(b.file, spec.version || 0, stop.signal).then(show).catch(() => {}).finally(() => {
+          if (whole === stop) stopWhole();
+        });
+        // A preview taken off the page (another page chosen, another tab) needs it no longer.
+        watch = setInterval(() => {
+          if (!canvas.isConnected) {
+            stopWhole();
+            loading = '';
+          }
+        }, 500);
       }
     }
     draw();
     run();
   }
 
+  function stopWhole() {
+    clearInterval(watch);
+    watch = 0;
+    if (whole) whole.abort();
+    whole = null;
+  }
+
   function animated() {
-    return !!critter || (picture && picture.frames.length > 1);
+    return !!critter || (picture && picture.count > 1);
   }
 
   function run() {
@@ -179,12 +275,12 @@ export function createBackgroundView() {
     ctx.fillStyle = baseColor(spec.theme);
     ctx.fillRect(0, 0, w, hgt);
     if (picture && usesFile(b)) {
-      const n = picture.frames.length;
+      const n = picture.count;
       const i = n > 1 ? Math.floor((performance.now() - started) / picture.frameMs) % n : 0;
       const k = Math.max(1, Math.floor(Math.min(w / picture.width, hgt / picture.height)));
       const pw = picture.width * k;
       const ph = picture.height * k;
-      ctx.drawImage(picture.frames[i], Math.floor((w - pw) / 2), Math.floor((hgt - ph) / 2), pw, ph);
+      ctx.drawImage(picture.frame(i), Math.floor((w - pw) / 2), Math.floor((hgt - ph) / 2), pw, ph);
       if (b.darken) {
         ctx.fillStyle = `rgba(0,0,0,${b.darken / 100})`;
         ctx.fillRect(0, 0, w, hgt);

@@ -154,6 +154,7 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
 | `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
 | `test crash` | test: crash now; three in a row start safe mode |
+| `test readfail` | test: the next piece of a page background that is read fails, as when its file is gone; what it shows stays, still |
 
 When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
 after 1, 2 and 4 s, then every 10 s. After 30 s it restarts itself once; if CAN still does not

@@ -6,7 +6,8 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { byText, control, enter, installBrowser, press } from './fake_browser.mjs';
 import { clearDraft, loadDraft, saveDraft } from '../../web/js/store.js';
 import {
-  ask, askText, clear, createSaveBar, debounce, field, fmtBytes, fmtDuration, fmtValue, h, icon, keyboardOnlyByTap, modal, passwordInput,
+  ask, askText, clear, createSaveBar, debounce, field, fmtBytes, fmtDuration, fmtValue, h, icon, keepRoomForSafeArea, keyboardOnlyByTap, modal,
+  passwordInput,
   replace, segmented, svg, switchRow, toast,
 } from '../../web/js/ui.js';
 
@@ -16,6 +17,20 @@ afterEach(() => browser.uninstall());
 
 const overlay = () => document.body.querySelector('.overlay');
 const key = (name) => document.activeElement.fire('keydown', { key: name });
+
+// Safari's toolbar changes the safe area at the bottom; the room under the page must not follow it
+// down, or the page bounces at its end.
+test('the room for the safe area at the bottom only grows', () => {
+  keepRoomForSafeArea(document, window);
+  const probe = document.body.querySelector('.safe-probe');
+  const room = (height) => {
+    probe.rect = { left: 0, top: 0, width: 0, height };
+    window.fire('resize');
+    return document.documentElement.style.getPropertyValue('--safe-bottom-most');
+  };
+  // The fake browser starts every element at 466 px high.
+  assert.deepEqual([0, 34, 600, 0, 34, 599.2, 600.4].map(room), ['466px', '466px', '600px', '600px', '600px', '600px', '601px']);
+});
 
 test('h sets properties, attributes, styles and listeners, and skips what is not there', () => {
   const clicks = [];
