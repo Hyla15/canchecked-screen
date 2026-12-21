@@ -269,6 +269,26 @@ async function choose(file) {
   if (file) await until(() => hasText(install(), 'div', file.name));
 }
 
+test('Install a file says where firmware.bin is: the releases of the repository the firmware names', async () => {
+  state.online.repo = 'Hyla15/canchecked-screen';
+  await bench.open(update);
+  await until(() => hasText(install(), 'a', 'Releases on GitHub'));
+  const link = byText(install(), 'a', 'Releases on GitHub');
+  assert.equal(link.href, 'https://github.com/Hyla15/canchecked-screen/releases/latest');
+  assert.equal(link.target, '_blank');
+  assert.equal(link.rel, 'noopener noreferrer');
+  assert.ok(hasText(install(), 'p', /github\.com\/Hyla15\/canchecked-screen\/releases\./));
+  // Without a repository, or with something that is none, there is no link.
+  for (const repo of [undefined, 'javascript:alert(1)//x', 'a/b/c']) {
+    state.online.repo = repo;
+    const looked = dash.asked('GET /api/update').length;
+    await until(() => dash.asked('GET /api/update').length > looked + 1);
+    await until(() => !hasText(install(), 'a', 'Releases on GitHub'), `no link for ${repo}`);
+    assert.ok(!hasText(install(), 'p', /github\.com/));
+    assert.ok(hasText(install(), 'button', 'Choose file'));
+  }
+});
+
 test('a file is checked before it can be installed', async () => {
   await bench.open(update);
   await choose(null);
