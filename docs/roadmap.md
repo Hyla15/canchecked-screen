@@ -328,6 +328,10 @@ Decided without the user, the most careful choice each time:
   not while a phone is on the dashboard's own Wi-Fi, as looking for networks can interrupt it.
 - **The switch and the page's password count for all of them.** One network without a Wi-Fi
   password on the list keeps the page closed on every one.
+- **"Password" beside a saved network** (asked 2026-12-21): after a wrong password it had to be
+  removed and added again. Now it gets another one in its place, on the dashboard's own Wi-Fi only,
+  and the dashboard tries it at once. An empty field makes it an open network, as for a new one, but
+  only after a question. On a phone the buttons go onto a line below the name, which stays whole.
 
 ## Backup (asked 2026-12-16)
 
