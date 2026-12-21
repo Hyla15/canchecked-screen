@@ -1,9 +1,11 @@
 #include "page_password.h"
 
 #include <esp_random.h>
+#include <mbedtls/md.h>
 #include <mbedtls/pkcs5.h>
 
 #include "dashcore/request_guard.h"
+#include "dashcore/text_util.h"
 
 namespace net {
 namespace {
@@ -55,8 +57,20 @@ bool setPagePassword(const std::string& password, dash::PageAccess& out) {
     return true;
 }
 
-bool isPagePassword(const std::string& password, const dash::PageAccess& page) {
-    return page.hasPassword() && dash::sameSecret(hashOf(password, page.salt, page.rounds), page.hash);
+bool isLoginAnswer(const std::string& challenge, const std::string& answer, const dash::PageAccess& page) {
+    if (!page.hasPassword() || page.hash.size() != kHashBytes * 2 || challenge.empty()) return false;
+    uint8_t key[kHashBytes];
+    for (size_t i = 0; i < kHashBytes; ++i) {
+        const int hi = dash::hexDigit(page.hash[2 * i]), lo = dash::hexDigit(page.hash[2 * i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        key[i] = uint8_t(hi << 4 | lo);
+    }
+    uint8_t mac[32];
+    if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, sizeof key,
+                        reinterpret_cast<const unsigned char*>(challenge.data()), challenge.size(), mac) != 0) {
+        return false;
+    }
+    return dash::sameSecret(answer, toHex(mac, sizeof mac));
 }
 
 }  // namespace net

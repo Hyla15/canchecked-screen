@@ -509,44 +509,29 @@ test('Network: from the home network to another one', async () => {
   await toasted('The dashboard connects to Garage now.');
   assert.deepEqual(dash.asked('POST /api/wifi/join')[0].body, { ssid: 'Garage' });
 
-  press(home, 'Add a network');
-  enter(control(home, 'Network name'), 'Phone');
-  enter(control(home, 'Password'), 'hunter22');
-  press(home, 'Save and connect');
-  let dialog = await bench.dialog();
-  assert.ok(hasText(dialog, 'h2', 'Connect to Phone?'));
-  press(dialog, 'Cancel');
-  await wait(10);
-  assert.equal(dash.asked('PUT /api/wifi').length, 0);
-  press(home, 'Save and connect');
-  press(await bench.dialog(), 'Connect');
-  await until(() => dash.asked('POST /api/wifi/join').length === 2);
-  assert.deepEqual(dash.asked('PUT /api/wifi')[0].body.sta.networks, [{ ssid: 'Home' }, { ssid: 'Garage' }, { ssid: 'Phone', password: 'hunter22' }]);
+  // A network with its password only on the dashboard's own Wi-Fi: no Wi-Fi password crosses this one.
+  assert.equal(byText(home, 'button', 'Add a network').hidden, true);
+  assert.equal(byText(home, 'p', "To add a network, connect to the dashboard's own Wi-Fi (MX5-Dash) and open http://192.168.4.1/: no Wi-Fi password crosses this network.").hidden, false);
 
   const use = () => control(home, 'Use a home network or hotspot');
-  await until(() => !hasText(home, 'button', 'Save and connect'));
   use().click();
-  dialog = await bench.dialog();
+  let dialog = await bench.dialog();
   assert.ok(hasText(dialog, 'h2', 'Leave Home?'));
   press(dialog, 'Cancel');
   await until(() => use().checked, 'still on');
   use().click();
   press(await bench.dialog(), 'Leave');
-  await until(() => dash.asked('PUT /api/wifi').length === 2);
-  assert.deepEqual(dash.asked('PUT /api/wifi')[1].body, { sta: { enabled: false } });
+  await until(() => dash.asked('PUT /api/wifi').length === 1);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[0].body, { sta: { enabled: false } });
 });
 
-test('Network: from the home network, the Wi-Fi of the dashboard needs the password once more', async () => {
+test('Network: from the home network, the Wi-Fi of the dashboard is only shown', async () => {
   await openElsewhere();
   const ap = card('Dashboard Wi-Fi');
-  enter(control(ap, 'New password'), 'long enough');
-  press(ap, 'Save');
-  assert.deepEqual(bench.toasts.at(-1), ['Enter the password for this page.', 'bad']);
-  enter(control(ap, 'Password for this page'), 'garage door');
-  press(ap, 'Save');
-  await toasted('Saved.');
-  const { body } = dash.asked('PUT /api/wifi')[0];
-  assert.deepEqual([body.ap.password, body.pagePassword, body.page], ['long enough', 'garage door', undefined]);
+  assert.equal(ap.querySelectorAll('input').length, 0);
+  assert.ok(!hasText(ap, 'button', 'Save'));
+  assert.ok(hasText(ap, 'p', "Its name, password and the rest only change on that Wi-Fi: connect to the dashboard's own Wi-Fi (MX5-Dash) and open http://192.168.4.1/."));
+  assert.deepEqual([...ap.querySelectorAll('dd')].map((d) => d.textContent), ['MX5-Dash', 'Always', 'mx5dash']);
 });
 
 test('Network: a field you are in is not drawn again, until you save', async () => {

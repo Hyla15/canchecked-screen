@@ -22,6 +22,10 @@
 //    opened with a password of its own; after that every request needs the key that logging in
 //    gives, in a header. A browser never adds that header by itself, so it stops other websites
 //    too, and the names a router gives the dashboard (mx5dash.fritz.box) can work.
+//    That network has no encryption the dashboard can count on, and anybody on it can listen in:
+//    logging in answers a one-time challenge instead of sending the password (LoginChallenges),
+//    and what a key that was overheard must not open is left to the dashboard's own Wi-Fi: a
+//    firmware file, and every password.
 namespace dash {
 
 // The dashboard's own network: 192.168.4.1 with leases in the same 192.168.4.x.
@@ -69,17 +73,20 @@ enum class Verdict : uint8_t {
     WrongType,   // a change with a content type another website can send
     Closed,      // other network: the page is not open there
     NeedsLogin,  // other network: no key, or not the right one
+    OwnWifiOnly, // other network: installing a firmware file (POST /api/update)
 };
+
+// The routes that answer on another network without the key: logging in.
+constexpr const char* kLoginRoute = "/api/login";
+constexpr const char* kChallengeRoute = "/api/login/challenge";
 
 Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi);
 
-// What a change of the Wi-Fi settings (applyWifiChange) needs from another network, on top of
-// the key. The network to join: nothing. The dashboard's own Wi-Fi and its name: the page's
-// password once more ("pagePassword"), because that Wi-Fi is the way back in, and a phone that
-// was left unlocked has the key but not the password. Who may open the page: not from there.
-enum class ElsewhereNeeds : uint8_t { Nothing, PagePassword, OwnWifi };
-
-ElsewhereNeeds wifiChangeNeeds(const char* json, size_t len);
+// True when a change of the Wi-Fi settings (applyWifiChange) may only come from the dashboard's
+// own Wi-Fi: who may open the page; the dashboard's own Wi-Fi and its name, because that Wi-Fi is
+// the way back in; and a network with its password, so no Wi-Fi password crosses another
+// network. From there a device can still choose the network to join, turn it off or forget one.
+bool wifiChangeNeedsOwnWifi(const char* json, size_t len);
 
 // Slows down guessing the page's password: after five wrong ones in a row every try is refused
 // for a minute, also a right one. Only for other networks, so nobody can lock out the
@@ -97,6 +104,31 @@ public:
 private:
     uint32_t wrong_ = 0;
     uint32_t lastMs_ = 0;  // of the last wrong one
+};
+
+// Logging in from another network without sending the password. The dashboard gives out a
+// random challenge (POST /api/login/challenge) with the salt and rounds of the page's password;
+// the page answers with HMAC-SHA256 of the challenge's hex text, keyed with the PBKDF2 hash of
+// the password that the dashboard keeps (net::isLoginAnswer, web/js/profile/sha256.js). Whoever
+// listens in learns neither the password nor an answer that works again: every challenge counts
+// once, and only for a short while.
+class LoginChallenges {
+public:
+    static constexpr size_t kSlots = 4;  // a few devices at once; one more pushes out the oldest
+    static constexpr uint32_t kLifeMs = 30000;
+
+    void add(const std::string& challenge, uint32_t nowMs);
+    // True when `challenge` was given out less than kLifeMs ago and was not taken before. Either
+    // way it is gone afterwards.
+    bool take(const std::string& challenge, uint32_t nowMs);
+
+private:
+    struct Slot {
+        std::string text;  // "" when free
+        uint32_t atMs = 0;
+    };
+    Slot slots_[kSlots];
+    size_t next_ = 0;
 };
 
 }  // namespace dash

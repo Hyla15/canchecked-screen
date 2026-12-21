@@ -346,6 +346,11 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
         case dash::Verdict::NeedsLogin:
             sendLocked(req, "401 Unauthorized", "login", "Log in first.");
             break;
+        case dash::Verdict::OwnWifiOnly:
+            sendError(req, "403 Forbidden",
+                      "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the internet "
+                      "works from here.");
+            break;
     }
     return false;
 }

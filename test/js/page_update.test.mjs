@@ -289,6 +289,22 @@ test('Install a file says where firmware.bin is: the releases of the repository 
   }
 });
 
+test('Install a file: on another network only the way to the dashboard\'s own Wi-Fi', async () => {
+  state.ownWifi = false;
+  state.online.repo = 'Hyla15/canchecked-screen';
+  state.previous = { version: '0.7.0' };
+  await bench.open(update);
+  await until(() => hasText(install(), 'p', /^A file can only be installed on the dashboard's own Wi-Fi/));
+  assert.ok(hasText(install(), 'p', /open http:\/\/192\.168\.4\.1\/\. Installing from the internet, above, works from here\.$/));
+  assert.ok(!hasText(install(), 'button', 'Choose file'));
+  assert.ok(hasText(install(), 'a', 'Releases on GitHub'), 'to download it, for later');
+  assert.ok(hasText(install(), 'button', 'Go back to 0.7.0'), 'the firmware that is on it already');
+  // Back on the own Wi-Fi.
+  state.ownWifi = true;
+  await until(() => hasText(install(), 'button', 'Choose file'));
+  assert.ok(hasText(install(), 'p', /^No internet in the car\?/));
+});
+
 test('a file is checked before it can be installed', async () => {
   await bench.open(update);
   await choose(null);

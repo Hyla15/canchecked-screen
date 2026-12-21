@@ -11,8 +11,10 @@ namespace net {
 // A dash::SetPagePassword: new salt, hash and key. Takes a moment, on purpose.
 bool setPagePassword(const std::string& password, dash::PageAccess& out);
 
-// True when `password` is the one `page` was made with. As slow.
-bool isPagePassword(const std::string& password, const dash::PageAccess& page);
+// True when `answer` (hex) is HMAC-SHA256 of `challenge`'s text, keyed with the hash `page`
+// keeps: the page made it from the right password (dash::LoginChallenges). Quick: the slow part,
+// PBKDF2, is done by the phone.
+bool isLoginAnswer(const std::string& challenge, const std::string& answer, const dash::PageAccess& page);
 
 // `bytes` random bytes as hex.
 std::string randomHex(size_t bytes);

@@ -14,7 +14,7 @@
 // a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
 // dependencies.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
@@ -200,10 +200,11 @@ const state = {
   wifi: {
     ap: { ssid: 'MX5-Dash', password: 'mockpassword', mode: 'always', minutes: 10 },
     sta: { enabled: false, networks: [], joined: '' }, hostname: 'mx5dash',
-    page: { open: false, password: '', key: '' },
+    page: { open: false, salt: '', hash: '', rounds: 0, key: '' },  // as dash::PageAccess
   },
   liveKey: randomBytes(16).toString('hex'),
   wrongLogins: 0, wrongLoginAt: 0,
+  challenges: [],  // as dash::LoginChallenges: { text, at }, the newest last
   scan: { running: false, at: 0, networks: [] },
   update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null, running: 'app0' },
   // Online update: a release "on GitHub", reachable once the mock has internet (Network tab:
@@ -539,19 +540,37 @@ function refusal(req, path) {
     return error(415, 'The dashboard only accepts changes sent by its own page (as application/json or application/octet-stream).');
   }
   if (elsewhere) {
-    if (change && path === '/api/login') return null;
-    if (req.headers['x-dash-key'] !== w.page.key) return error(401, 'Log in first.', { lock: 'login' });
+    if (change && (path === '/api/login' || path === '/api/login/challenge')) return null;
+    if (!w.page.key || req.headers['x-dash-key'] !== w.page.key) return error(401, 'Log in first.', { lock: 'login' });
+    if (change && path === '/api/update') {
+      return error(403, "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the internet works from here.");
+    }
   }
   return null;
 }
 
-// The answer to a wrong password for the page, or null when it is right. As isPagePassword in
-// src/web/api_system.cpp: five wrong ones, then a minute's pause.
-function wrongPassword(password) {
+// The page's password as src/net/page_password.cpp keeps it: a salted PBKDF2 hash (the salt
+// goes in as its hex text), and a new key.
+function pageAccess(password) {
+  const salt = randomBytes(16).toString('hex');
+  return { salt, hash: pbkdf2Sync(password, salt, 10000, 32, 'sha256').toString('hex'), rounds: 10000, key: randomBytes(32).toString('hex') };
+}
+
+// The answer to a login that is refused, or null when it is right. As postLogin in
+// src/web/api_system.cpp: every challenge counts once and for 30 s; five wrong answers, then a
+// minute's pause.
+function refusedLogin({ challenge, answer } = {}) {
+  if (typeof challenge !== 'string' || typeof answer !== 'string' || !challenge || !answer) {
+    return [400, { ok: false, error: "This page is older than the dashboard's software: reload it." }];
+  }
   const wait = state.wrongLogins >= 5 ? state.wrongLoginAt + 60000 - Date.now() : 0;
   if (wait > 0) return [429, { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.` }];
   if (state.wrongLogins >= 5) state.wrongLogins = 0;
-  if (password !== state.wifi.page.password) {
+  const given = state.challenges.find((c) => c.text === challenge);
+  state.challenges = state.challenges.filter((c) => c !== given);
+  if (!given || Date.now() - given.at >= 30000) return [409, { ok: false, error: 'Logging in took too long. Try again.' }];
+  const { hash } = state.wifi.page;
+  if (answer !== createHmac('sha256', Buffer.from(hash, 'hex')).update(challenge).digest('hex')) {
     state.wrongLogins++;
     state.wrongLoginAt = Date.now();
     return [403, { ok: false, error: 'That is not the password.' }];
@@ -896,10 +915,16 @@ const routes = {
     },
     demo: state.demo, live: state.liveKey, wifi: wifiStatus(),
   }),
+  'POST /api/login/challenge': () => {
+    const { page } = state.wifi;
+    if (!page.hash) return [409, { ok: false, error: 'The page has no password yet.' }];
+    const text = randomBytes(32).toString('hex');
+    state.challenges = [...state.challenges.slice(-3), { text, at: Date.now() }];
+    return { ok: true, challenge: text, salt: page.salt, rounds: page.rounds };
+  },
   'POST /api/login': async (req) => {
     if (!elsewhere) return { ok: true };
-    const { password } = await json(req);
-    return wrongPassword(password) || { ok: true, key: state.wifi.page.key };
+    return refusedLogin(await json(req)) || { ok: true, key: state.wifi.page.key };
   },
   // Mock only: the device moves to another network, or back to the dashboard's own Wi-Fi.
   'POST /__elsewhere': async (req) => {
@@ -910,17 +935,18 @@ const routes = {
     settings: {
       ap: { ssid: state.wifi.ap.ssid, mode: state.wifi.ap.mode, minutes: state.wifi.ap.minutes },
       sta: { enabled: state.wifi.sta.enabled, networks: state.wifi.sta.networks.map((n) => ({ ssid: n.ssid, hasPassword: !!n.password })) },
-      page: { open: state.wifi.page.open, hasPassword: !!state.wifi.page.password },
+      page: { open: state.wifi.page.open, hasPassword: !!state.wifi.page.hash },
       hostname: state.wifi.hostname,
     },
     ownWifi: !elsewhere, status: wifiStatus(),
   }),
   'PUT /api/wifi': async (req) => {
     const p = await json(req);
-    if (elsewhere) {  // as dash::wifiChangeNeeds
-      if (p.page) return [403, { ok: false, error: "Who may open this page can only be changed on the dashboard's own Wi-Fi." }];
-      const no = p.ap || p.hostname ? wrongPassword(p.pagePassword) : null;
-      if (no) return no;
+    // As dash::wifiChangeNeedsOwnWifi.
+    const needsOwnWifi = (p.page != null || p.ap != null || p.hostname != null ||
+      (Array.isArray(p.sta && p.sta.networks) && p.sta.networks.some((n) => n && n.password != null)));
+    if (elsewhere && needsOwnWifi) {
+      return [403, { ok: false, error: "Passwords, the dashboard's own Wi-Fi, its name and who may open this page can only be changed on the dashboard's own Wi-Fi." }];
     }
     const w = structuredClone(state.wifi);
     if (p.ap) {
@@ -950,11 +976,10 @@ const routes = {
       if (p.page.open !== undefined) w.page.open = !!p.page.open;
       if (p.page.password) {
         if (p.page.password.length < 8 || p.page.password.length > 64) return [400, { ok: false, error: 'The password for the page must be 8 to 64 characters.' }];
-        w.page.password = p.page.password;
-        w.page.key = randomBytes(32).toString('hex');
+        Object.assign(w.page, pageAccess(p.page.password));
       }
     }
-    if (w.page.open && !w.page.password) return [400, { ok: false, error: 'Choose a password for the page before you open it on another network.' }];
+    if (w.page.open && !w.page.hash) return [400, { ok: false, error: 'Choose a password for the page before you open it on another network.' }];
     if (w.page.open && w.sta.enabled && w.sta.networks.some((n) => !n.password)) return [400, { ok: false, error: 'The page cannot be open on a network without a Wi-Fi password: anybody can join it.' }];
     if (JSON.stringify(w.page) !== JSON.stringify(state.wifi.page)) newLiveKey();
     state.wifi = w;
@@ -979,7 +1004,7 @@ const routes = {
   'GET /api/wifi/scan': () => ({ running: state.scan.running, ageS: Math.floor((Date.now() - state.scan.at) / 1000), networks: state.scan.networks }),
   'GET /api/crash': () => state.crash || [404, { ok: false, error: 'There is no crash report.' }],
   'DELETE /api/crash': () => { state.crash = null; return { ok: true }; },
-  'GET /api/update': () => updateState(),
+  'GET /api/update': () => ({ ...updateState(), ownWifi: !elsewhere }),
   'DELETE /api/update/last': () => { state.update.last = null; return { ok: true }; },
   'POST /api/update/check': () => {
     if (!hasInternet()) return [409, { ok: false, error: 'The dashboard has no internet. Connect it to a home network or a phone hotspot on the Network tab.' }];

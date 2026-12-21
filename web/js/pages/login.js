@@ -1,8 +1,18 @@
 // What shows instead of the page when the dashboard keeps it locked: this device is not on the
 // dashboard's own Wi-Fi. Either the password for the page is asked, or it is closed here.
+// Logging in answers a one-time challenge of the dashboard: the password itself is not sent
+// (dash::LoginChallenges).
 
 import { api, setKey } from '../api.js';
+import { loginAnswer } from '../profile/sha256.js';
 import { field, focusOn, h, passwordInput } from '../ui.js';
+
+// The key for the page, after answering a challenge of the dashboard with `password`.
+export async function logIn(password) {
+  const challenge = await api('POST', '/api/login/challenge');
+  const answer = loginAnswer(password, challenge);
+  return (await api('POST', '/api/login', { challenge: challenge.challenge, answer })).key;
+}
 
 const OWN_WIFI = 'On the dashboard\'s own Wi-Fi the page opens without a password.';
 
@@ -25,7 +35,7 @@ export function lockCard(lock, onOpen) {
     button.disabled = true;
     message.hidden = true;
     try {
-      const { key } = await api('POST', '/api/login', { password: pw.input.value });
+      const key = await logIn(pw.input.value);
       if (key) setKey(key);
       onOpen();
     } catch (e) {

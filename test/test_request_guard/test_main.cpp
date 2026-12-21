@@ -161,27 +161,82 @@ void test_another_network_needs_the_key() {
     VERDICT(Allow, withKey(get("/api/info", false), "the key"), cfg);
     VERDICT(Allow, withKey(put("/api/screen", false), "the key"), cfg);
     VERDICT(Allow, put("/api/login", false), cfg);
+    VERDICT(Allow, put("/api/login/challenge", false), cfg);
     VERDICT(NeedsLogin, get("/api/login", false), cfg);
+    VERDICT(NeedsLogin, get("/api/login/challenge", false), cfg);
     VERDICT(NeedsLogin, put("/api/login/x", false), cfg);
-    ApiRequest form = put("/api/login", false);
-    form.contentType = "text/plain";
-    VERDICT(WrongType, form, cfg);
+    for (const char* route : {"/api/login", "/api/login/challenge"}) {
+        ApiRequest form = put(route, false);
+        form.contentType = "text/plain";
+        VERDICT(WrongType, form, cfg);
+    }
     WifiConfig noKey = cfg;
     noKey.page.key.clear();
     VERDICT(NeedsLogin, get("/api/info", false), noKey);
 }
 
-ElsewhereNeeds needs(const std::string& json) { return wifiChangeNeeds(json.data(), json.size()); }
+void test_a_firmware_file_only_on_the_own_wifi() {
+    const WifiConfig cfg = wifi(true);
+    VERDICT(OwnWifiOnly, withKey(put("/api/update", false), "the key"), cfg);
+    VERDICT(NeedsLogin, put("/api/update", false), cfg);  // the key first: says nothing more
+    VERDICT(Allow, withKey(get("/api/update", false), "the key"), cfg);
+    // From the internet, and back to the firmware that is on it already: from anywhere.
+    VERDICT(Allow, withKey(put("/api/update/check", false), "the key"), cfg);
+    VERDICT(Allow, withKey(put("/api/update/install", false), "the key"), cfg);
+    VERDICT(Allow, withKey(put("/api/update/previous", false), "the key"), cfg);
+    VERDICT(Allow, put("/api/update", true), cfg);
+}
 
-void test_the_locks_need_more_on_another_network() {
-    const auto nothing = ElsewhereNeeds::Nothing, password = ElsewhereNeeds::PagePassword, own = ElsewhereNeeds::OwnWifi;
-    TEST_ASSERT_TRUE(needs(R"({"sta":{"enabled":true,"networks":[{"ssid":"Phone","password":"12345678"}]}})") == nothing);
-    TEST_ASSERT_TRUE(needs(R"({"ap":{"password":"12345678"}})") == password);
-    TEST_ASSERT_TRUE(needs(R"({"ap":{},"sta":{"enabled":false}})") == password);
-    TEST_ASSERT_TRUE(needs(R"({"hostname":"other"})") == password);
-    TEST_ASSERT_TRUE(needs(R"({"page":{"open":false}})") == own);
-    TEST_ASSERT_TRUE(needs(R"({"pagePassword":"right","ap":{"password":"12345678"},"page":{}})") == own);
-    for (const char* none : {"", "[]", "{", "5", R"({"page":null,"ap":null})"}) TEST_ASSERT_TRUE(needs(none) == nothing);
+bool needs(const std::string& json) { return wifiChangeNeedsOwnWifi(json.data(), json.size()); }
+
+void test_passwords_and_the_way_back_in_only_on_the_own_wifi() {
+    TEST_ASSERT_TRUE(needs(R"({"sta":{"enabled":true,"networks":[{"ssid":"Phone","password":"12345678"}]}})"));
+    TEST_ASSERT_TRUE(needs(R"({"sta":{"networks":[{"ssid":"Home"},{"ssid":"Phone","password":""}]}})"));
+    TEST_ASSERT_TRUE(needs(R"({"ap":{"password":"12345678"}})"));
+    TEST_ASSERT_TRUE(needs(R"({"ap":{"minutes":20}})"));
+    TEST_ASSERT_TRUE(needs(R"({"ap":{},"sta":{"enabled":false}})"));
+    TEST_ASSERT_TRUE(needs(R"({"hostname":"other"})"));
+    TEST_ASSERT_TRUE(needs(R"({"page":{"open":false}})"));
+    TEST_ASSERT_TRUE(needs(R"({"pagePassword":"right","ap":{"password":"12345678"},"page":{}})"));
+    // Choosing, turning off and forgetting networks that are saved already.
+    TEST_ASSERT_FALSE(needs(R"({"sta":{"enabled":false}})"));
+    TEST_ASSERT_FALSE(needs(R"({"sta":{"enabled":true,"networks":[{"ssid":"Home"},{"ssid":"Garage"}]}})"));
+    TEST_ASSERT_FALSE(needs(R"({"sta":{"networks":[]}})"));
+    TEST_ASSERT_FALSE(needs(R"({"sta":{"networks":[{"ssid":"Home","password":null},5,"x"]}})"));
+    for (const char* none : {"", "[]", "{", "5", R"({"page":null,"ap":null,"hostname":null})"}) TEST_ASSERT_FALSE(needs(none));
+}
+
+void test_a_challenge_counts_once() {
+    LoginChallenges c;
+    c.add("aa", 1000);
+    c.add("bb", 1000);
+    TEST_ASSERT_TRUE(c.take("bb", 2000));
+    TEST_ASSERT_FALSE(c.take("bb", 2000));  // an answer that was overheard does not work again
+    TEST_ASSERT_TRUE(c.take("aa", 2000));
+    TEST_ASSERT_FALSE(c.take("cc", 2000));
+    TEST_ASSERT_FALSE(c.take("", 2000));
+    TEST_ASSERT_FALSE(c.take("a", 2000));
+}
+
+void test_a_challenge_lasts_half_a_minute() {
+    for (const uint32_t start : {0u, 5000u, 0xFFFFF000u}) {  // also across the wrap of millis()
+        LoginChallenges c;
+        c.add("late", start);
+        c.add("just", start);
+        TEST_ASSERT_TRUE(c.take("just", start + LoginChallenges::kLifeMs - 1));
+        TEST_ASSERT_FALSE(c.take("late", start + LoginChallenges::kLifeMs));
+        TEST_ASSERT_FALSE(c.take("late", start + 1));  // gone, also when it was too late
+    }
+}
+
+void test_more_challenges_push_out_the_oldest() {
+    LoginChallenges c;
+    const char* names[] = {"1", "2", "3", "4", "5"};
+    for (const char* n : names) c.add(n, 100);
+    TEST_ASSERT_FALSE(c.take("1", 200));
+    for (size_t i = 1; i < 5; ++i) TEST_ASSERT_TRUE(c.take(names[i], 200));
+    c.add("6", 300);  // in a free place again
+    TEST_ASSERT_TRUE(c.take("6", 300));
 }
 
 void test_the_wifi_settings_on_another_network() {
@@ -232,9 +287,13 @@ int main(int, char**) {
     RUN_TEST(test_own_wifi_refuses_other_websites);
     RUN_TEST(test_another_network_is_closed_until_opened);
     RUN_TEST(test_another_network_needs_the_key);
-    RUN_TEST(test_the_locks_need_more_on_another_network);
+    RUN_TEST(test_a_firmware_file_only_on_the_own_wifi);
+    RUN_TEST(test_passwords_and_the_way_back_in_only_on_the_own_wifi);
     RUN_TEST(test_the_wifi_settings_on_another_network);
     RUN_TEST(test_five_wrong_passwords_pause_for_a_minute);
     RUN_TEST(test_a_right_password_starts_the_count_again);
+    RUN_TEST(test_a_challenge_counts_once);
+    RUN_TEST(test_a_challenge_lasts_half_a_minute);
+    RUN_TEST(test_more_challenges_push_out_the_oldest);
     return UNITY_END();
 }

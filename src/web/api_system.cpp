@@ -113,60 +113,73 @@ esp_err_t getWifi(httpd_req_t* req) {
     return sendJson(req, doc);
 }
 
-// True when `password` is the one for the page. False: the answer has been sent. Wrong ones count
-// for the login and for the settings together.
-bool isPagePassword(httpd_req_t* req, const std::string& password) {
-    static dash::LoginLimit limit;  // server task only
-    const uint32_t wait = limit.waitMs(millis());
-    if (wait > 0) {
-        sendError(req, "429 Too Many Requests",
-                  "Too many wrong passwords. Try again in " + std::to_string((wait + 999) / 1000) + " s.");
-        return false;
-    }
-    if (!net::isPagePassword(password, net::config().page)) {
-        limit.wrong(millis());
-        app::logf("[web] wrong password for the page");
-        sendError(req, "403 Forbidden", "That is not the password.");
-        return false;
-    }
-    limit.right();
-    return true;
+// The challenges for logging in (dash::LoginChallenges) and the count of wrong answers: server
+// task only.
+dash::LoginChallenges challenges;
+dash::LoginLimit loginLimit;
+
+// POST /api/login/challenge: a one-time challenge for logging in, with what the page needs to
+// answer it without sending the password (web/js/profile/sha256.js, loginAnswer). The salt is no
+// secret: without the password it is of no use.
+esp_err_t postLoginChallenge(httpd_req_t* req) {
+    const dash::PageAccess page = net::config().page;
+    if (!page.hasPassword()) return sendError(req, "409 Conflict", "The page has no password yet.");
+    const std::string challenge = net::randomHex(32);
+    challenges.add(challenge, millis());
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["challenge"] = challenge;
+    doc["salt"] = page.salt;
+    doc["rounds"] = page.rounds;
+    return sendJson(req, doc);
 }
 
-// On another network than the dashboard's own, some changes need more than the key: see
-// dash::wifiChangeNeeds.
-esp_err_t putWifi(httpd_req_t* req) {
-    std::string body;
-    if (!readBody(req, body, 2048)) return ESP_OK;
-    if (!onOwnWifi(req)) {
-        switch (dash::wifiChangeNeeds(body.data(), body.size())) {
-            case dash::ElsewhereNeeds::Nothing: break;
-            case dash::ElsewhereNeeds::OwnWifi:
-                return sendError(req, "403 Forbidden",
-                                 "Who may open this page can only be changed on the dashboard's own Wi-Fi.");
-            case dash::ElsewhereNeeds::PagePassword: {
-                JsonDocument doc;
-                deserializeJson(doc, body);
-                if (!isPagePassword(req, doc["pagePassword"] | "")) return ESP_OK;
-            }
-        }
-    }
-    std::string err;
-    if (!net::change(body.data(), body.size(), err)) return sendError(req, "400 Bad Request", err);
-    return sendOk(req);
-}
-
-// POST /api/login {"password":"..."}: the key for a device on another network than the
-// dashboard's own. On the own Wi-Fi nobody needs one, and nothing is checked or counted.
+// POST /api/login {"challenge":"...","answer":"..."}: the key for a device on another network
+// than the dashboard's own. On the own Wi-Fi nobody needs one, and nothing is checked or counted.
+// Wrong answers count: after five in a row every try is refused for a minute.
 esp_err_t postLogin(httpd_req_t* req) {
     if (onOwnWifi(req)) return sendOk(req);
     JsonDocument body;
     if (!readJson(req, body, 512)) return ESP_OK;
-    if (!isPagePassword(req, body["password"] | "")) return ESP_OK;
+    const std::string challenge = body["challenge"] | "";
+    const std::string answer = body["answer"] | "";
+    if (challenge.empty() || answer.empty()) {
+        // A page from before the challenges, which sends the password itself.
+        return sendError(req, "400 Bad Request", "This page is older than the dashboard's software: reload it.");
+    }
+    const uint32_t wait = loginLimit.waitMs(millis());
+    if (wait > 0) {
+        return sendError(req, "429 Too Many Requests",
+                         "Too many wrong passwords. Try again in " + std::to_string((wait + 999) / 1000) + " s.");
+    }
+    if (!challenges.take(challenge, millis())) {
+        return sendError(req, "409 Conflict", "Logging in took too long. Try again.");
+    }
+    if (!net::isLoginAnswer(challenge, answer, net::config().page)) {
+        loginLimit.wrong(millis());
+        app::logf("[web] wrong password for the page");
+        return sendError(req, "403 Forbidden", "That is not the password.");
+    }
+    loginLimit.right();
     JsonDocument doc;
     doc["ok"] = true;
     doc["key"] = net::config().page.key;
     return sendJson(req, doc);
+}
+
+// On another network than the dashboard's own, a change with a password, of the dashboard's own
+// Wi-Fi or of who may open the page is refused: see dash::wifiChangeNeedsOwnWifi.
+esp_err_t putWifi(httpd_req_t* req) {
+    std::string body;
+    if (!readBody(req, body, 2048)) return ESP_OK;
+    if (!onOwnWifi(req) && dash::wifiChangeNeedsOwnWifi(body.data(), body.size())) {
+        return sendError(req, "403 Forbidden",
+                         "Passwords, the dashboard's own Wi-Fi, its name and who may open this page can only be "
+                         "changed on the dashboard's own Wi-Fi.");
+    }
+    std::string err;
+    if (!net::change(body.data(), body.size(), err)) return sendError(req, "400 Bad Request", err);
+    return sendOk(req);
 }
 
 // POST /api/wifi/join {"ssid":"..."}: to this network of the list now.
@@ -204,6 +217,7 @@ esp_err_t getUpdate(httpd_req_t* req) {
     JsonDocument doc;
     ota::describe(doc.to<JsonObject>());
     online::describe(doc["online"].to<JsonObject>());
+    doc["ownWifi"] = onOwnWifi(req);  // a file is only installed from there (dash::checkRequest)
     return sendJson(req, doc);
 }
 
@@ -299,6 +313,7 @@ esp_err_t postRestart(httpd_req_t* req) {
 void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/info", HTTP_GET, getInfo);
     route(s, "/api/login", HTTP_POST, postLogin);
+    route(s, "/api/login/challenge", HTTP_POST, postLoginChallenge);
     route(s, "/api/wifi", HTTP_GET, getWifi);
     route(s, "/api/wifi", HTTP_PUT, putWifi);
     route(s, "/api/wifi/join", HTTP_POST, postJoin);

@@ -394,17 +394,22 @@ export async function mount(view, ctx) {
   function renderInstall() {
     const input = h('input', { type: 'file', accept: '.bin,application/octet-stream', class: 'hidden', onchange: () => choose(input.files[0]) });
     const repo = releaseRepo();
+    // On another network than the dashboard's own, a file is refused (dash::checkRequest): anybody
+    // there could listen in and send one too.
+    const elsewhere = !!state && state.ownWifi === false;
     const parts = [
       h('h2', null, 'Install a file'),
-      h('p', { class: 'small muted' }, 'No internet in the car? Download firmware.bin of a newer version on your phone, then choose it here. The file is checked before it is sent.'),
+      elsewhere
+        ? h('p', { class: 'small muted' }, 'A file can only be installed on the dashboard\'s own Wi-Fi: on this network anybody could send one. Connect this phone to the dashboard\'s Wi-Fi and open http://192.168.4.1/. Installing from the internet, above, works from here.')
+        : h('p', { class: 'small muted' }, 'No internet in the car? Download firmware.bin of a newer version on your phone, then choose it here. The file is checked before it is sent.'),
       repo && h('p', { class: 'small muted' }, `Every version is on GitHub, with its firmware.bin under Assets: github.com/${repo}/releases. While the phone is on the dashboard's Wi-Fi it needs mobile data for that.`),
       input,
       h('div', { class: 'row' },
-        h('button', { onclick: () => input.click(), disabled: state && state.uploading }, chosen ? 'Choose another file' : 'Choose file'),
+        elsewhere ? null : h('button', { onclick: () => input.click(), disabled: state && state.uploading }, chosen ? 'Choose another file' : 'Choose file'),
         repo && h('a', { class: 'btn', href: `https://github.com/${repo}/releases/latest`, target: '_blank', rel: 'noopener noreferrer' }, 'Releases on GitHub')),
     ];
     if (state && state.uploading) parts.push(h('p', { class: 'small muted' }, 'Another update is running right now.'));
-    if (chosen) {
+    if (chosen && !elsewhere) {
       const c = chosen.check;
       parts.push(h('div', { class: 'item', style: { marginTop: '12px', borderRadius: '12px' } },
         h('div', { class: 'title' }, chosen.file.name),
