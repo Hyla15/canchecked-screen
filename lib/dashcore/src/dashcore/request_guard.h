@@ -73,12 +73,19 @@ enum class Verdict : uint8_t {
     WrongType,   // a change with a content type another website can send
     Closed,      // other network: the page is not open there
     NeedsLogin,  // other network: no key, or not the right one
-    OwnWifiOnly, // other network: installing a firmware file (POST /api/update)
+    OwnWifiOnly, // other network: what only the own Wi-Fi may do (onlyOnOwnWifi)
 };
 
 // The routes that answer on another network without the key: logging in.
 constexpr const char* kLoginRoute = "/api/login";
 constexpr const char* kChallengeRoute = "/api/login/challenge";
+constexpr const char* kFirmwareRoute = "/api/update";      // POST: a firmware file
+constexpr const char* kLogOutRoute = "/api/wifi/logout";   // POST: every device logs in again
+
+// True for a change (not a GET) that another network may not make, also with the key: what a key
+// that was overheard must not open. A firmware file; logging every device out (or whoever has the
+// key could keep doing it).
+bool onlyOnOwnWifi(const std::string& route);
 
 Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi);
 

@@ -16,6 +16,9 @@ bool setPagePassword(const std::string& password, dash::PageAccess& out);
 // PBKDF2, is done by the phone.
 bool isLoginAnswer(const std::string& challenge, const std::string& answer, const dash::PageAccess& page);
 
+// A new key for the page (dash::PageAccess::key): every device that had the old one logs in again.
+std::string newPageKey();
+
 // `bytes` random bytes as hex.
 std::string randomHex(size_t bytes);
 

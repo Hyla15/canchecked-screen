@@ -558,6 +558,19 @@ bool join(const std::string& ssid, std::string& err) {
     return true;
 }
 
+bool logOutEveryDevice(std::string& err) {
+    return changeSettings(
+        [](dash::WifiConfig& cfg, std::string& problem) {
+            if (!cfg.page.hasPassword()) {
+                problem = "The page has no password yet.";
+                return false;
+            }
+            cfg.page.key = newPageKey();
+            return true;
+        },
+        err);
+}
+
 bool resetToDefaults(std::string& err) {
     return changeSettings(
         [](dash::WifiConfig& cfg, std::string&) {

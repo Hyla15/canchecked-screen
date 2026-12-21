@@ -322,7 +322,20 @@ export async function mount(view, ctx) {
       f.pageOpen ? field('Password for the page', pw.el, 'Not your Wi-Fi password. A new one logs every device out. Only use this on networks you trust: the page has no encryption of its own.') : null,
       h('div', { class: 'row end', style: { marginTop: '12px' } },
         h('button', { onclick: reset }, 'Reset'),
-        h('button', { class: 'primary', onclick: savePage }, 'Save'))));
+        h('button', { class: 'primary', onclick: savePage }, 'Save')),
+      saved.hasPassword ? h('div', { class: 'row between', style: { marginTop: '12px' } },
+        h('span', { class: 'small muted' }, 'Lost a phone, or lent one? Every device has to log in again; the password stays.'),
+        h('button', { class: 'small', onclick: logOutEveryDevice }, 'Log out every device')) : null));
+  }
+
+  // A new key for the page (POST /api/wifi/logout), only here on the dashboard's own Wi-Fi.
+  async function logOutEveryDevice() {
+    const ok = await ask({
+      title: 'Log out every device?',
+      body: 'Every phone and computer that opened this page on your home network or hotspot has to enter the password for the page again. The password stays the same.',
+      ok: 'Log out',
+    });
+    if (ok) await send(() => api('POST', '/api/wifi/logout'), 'Every device is logged out.');
   }
 
   async function savePage() {

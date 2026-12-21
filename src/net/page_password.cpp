@@ -53,9 +53,11 @@ bool setPagePassword(const std::string& password, dash::PageAccess& out) {
     out.salt = salt;
     out.hash = hash;
     out.rounds = kRounds;
-    out.key = randomHex(kKeyBytes);
+    out.key = newPageKey();
     return true;
 }
+
+std::string newPageKey() { return randomHex(kKeyBytes); }
 
 bool isLoginAnswer(const std::string& challenge, const std::string& answer, const dash::PageAccess& page) {
     if (!page.hasPassword() || page.hash.size() != kHashBytes * 2 || challenge.empty()) return false;

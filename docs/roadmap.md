@@ -297,7 +297,8 @@ Decided without the user, the most careful choice each time:
 - **A device stays logged in** until the page gets a new password (kept so on 2026-12-20, after a
   browser opened `http://mx5dash.local/` without asking while the address asked). A browser keeps the
   key per address, so the name and the address each ask once. Not added: a button to log out, a
-  choice not to be remembered, and logging every device out without a new password.
+  choice not to be remembered, and logging every device out without a new password (that last one
+  added on 2026-12-21, [below](#no-password-over-another-network-2026-12-21)).
 - **Choosing the network also works from another network** (asked 2026-12-16, after trying it: at
   first all network settings needed the dashboard's own Wi-Fi). Changing the dashboard's own Wi-Fi
   from there took the page's password once more, until 2026-12-21 ([below](#no-password-over-another-network-2026-12-21));
@@ -528,8 +529,13 @@ Decided without the user, the most careful choice each time:
   to the firmware that is on the dashboard already.
 - **What is left:** the key still travels in plain text, so whoever overhears it can change the
   settings that are open there (pages, values, brightness, profiles) until the page gets a new
-  password. Not done: signing every request, a key that expires, a longer minimum for the page's
-  password (asked about; left for later).
+  password or every device is logged out.
+- **Log out every device** (asked the same day), on the Network tab, only on the dashboard's own
+  Wi-Fi: a new key, the same password. Chosen over keys that expire, one key per device and a list
+  of devices, as a website with a login has: those need the date (the dashboard only knows it with
+  internet, a phone or the RTC's battery) and keys kept in flash, as the dashboard starts again with
+  every drive, and they still do not stop whoever listens while the page is used. Not done either:
+  signing every request, a longer minimum for the page's password.
 
 ## Later
 

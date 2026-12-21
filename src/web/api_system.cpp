@@ -182,6 +182,15 @@ esp_err_t putWifi(httpd_req_t* req) {
     return sendOk(req);
 }
 
+// POST /api/wifi/logout: every device on another network logs in again; the page's password
+// stays. Only on the dashboard's own Wi-Fi (dash::onlyOnOwnWifi).
+esp_err_t postLogOut(httpd_req_t* req) {
+    std::string err;
+    if (!net::logOutEveryDevice(err)) return sendError(req, "409 Conflict", err);
+    app::logf("[web] every device logged out of the page");
+    return sendOk(req);
+}
+
 // POST /api/wifi/join {"ssid":"..."}: to this network of the list now.
 esp_err_t postJoin(httpd_req_t* req) {
     JsonDocument body;
@@ -317,6 +326,7 @@ void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/wifi", HTTP_GET, getWifi);
     route(s, "/api/wifi", HTTP_PUT, putWifi);
     route(s, "/api/wifi/join", HTTP_POST, postJoin);
+    route(s, dash::kLogOutRoute, HTTP_POST, postLogOut);
     route(s, "/api/wifi/scan", HTTP_POST, postScan);
     route(s, "/api/wifi/scan", HTTP_GET, getScan);
     route(s, "/api/update", HTTP_GET, getUpdate);

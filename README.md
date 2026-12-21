@@ -42,7 +42,8 @@ From your home network or a phone's hotspot the page is closed, because anybody 
 could change the dashboard. Turn on "Open the page from these networks too" on the Network tab (on
 the dashboard's own Wi-Fi) and choose a password; each device then logs in once. Logging in does not
 send the password over that network, but the rest has no encryption: passwords, the dashboard's own
-Wi-Fi and installing a firmware file only change on the dashboard's own Wi-Fi.
+Wi-Fi and installing a firmware file only change on the dashboard's own Wi-Fi. Lost a phone? "Log
+out every device" on the Network tab, there too, asks every device for the password again.
 
 | Tab | What it does |
 |---|---|

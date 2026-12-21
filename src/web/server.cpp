@@ -348,8 +348,10 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
             break;
         case dash::Verdict::OwnWifiOnly:
             sendError(req, "403 Forbidden",
-                      "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the internet "
-                      "works from here.");
+                      uri == dash::kFirmwareRoute
+                          ? "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the "
+                            "internet works from here."
+                          : "This can only be done on the dashboard's own Wi-Fi.");
             break;
     }
     return false;
@@ -438,7 +440,7 @@ bool start() {
     registerCanApi(server);
     registerProfilesApi(server);
     registerBackgroundApi(server);
-    route(server, "/api/update", HTTP_POST, ota::handleUpload);
+    route(server, dash::kFirmwareRoute, HTTP_POST, ota::handleUpload);
     route(server, "/api/update/previous", HTTP_POST, ota::handlePrevious);
     route(server, "/*", HTTP_GET, handleStatic);  // last: everything else
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handleNotFound);

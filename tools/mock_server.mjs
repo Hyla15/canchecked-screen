@@ -542,9 +542,11 @@ function refusal(req, path) {
   if (elsewhere) {
     if (change && (path === '/api/login' || path === '/api/login/challenge')) return null;
     if (!w.page.key || req.headers['x-dash-key'] !== w.page.key) return error(401, 'Log in first.', { lock: 'login' });
+    // As dash::onlyOnOwnWifi.
     if (change && path === '/api/update') {
       return error(403, "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the internet works from here.");
     }
+    if (change && path === '/api/wifi/logout') return error(403, "This can only be done on the dashboard's own Wi-Fi.");
   }
   return null;
 }
@@ -983,6 +985,13 @@ const routes = {
     if (w.page.open && w.sta.enabled && w.sta.networks.some((n) => !n.password)) return [400, { ok: false, error: 'The page cannot be open on a network without a Wi-Fi password: anybody can join it.' }];
     if (JSON.stringify(w.page) !== JSON.stringify(state.wifi.page)) newLiveKey();
     state.wifi = w;
+    return { ok: true };
+  },
+  'POST /api/wifi/logout': () => {
+    const { page } = state.wifi;
+    if (!page.hash) return [409, { ok: false, error: 'The page has no password yet.' }];
+    page.key = randomBytes(32).toString('hex');
+    newLiveKey();
     return { ok: true };
   },
   'POST /api/wifi/join': async (req) => {

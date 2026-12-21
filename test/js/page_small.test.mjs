@@ -488,6 +488,28 @@ test('Network: open the page from the home network too', async () => {
 });
 
 // As a phone on the home network sees it, after logging in.
+test('Network: log out every device, with the password as it is', async () => {
+  dash.answers['GET /api/wifi'] = wifi({ ...listOf('Home'), page: { open: false, hasPassword: false } });
+  dash.answers['POST /api/wifi/logout'] = { json: { ok: true } };
+  await open(networkPage);
+  const page = card('This page on your networks');
+  assert.ok(!hasText(page, 'button', 'Log out every device'), 'without a password nobody is logged in');
+  dash.answers['GET /api/wifi'] = wifi({ ...listOf('Home'), page: { open: true, hasPassword: true } });
+  await until(() => hasText(page, 'button', 'Log out every device'));
+  assert.ok(hasText(page, 'span', 'Lost a phone, or lent one? Every device has to log in again; the password stays.'));
+  press(page, 'Log out every device');
+  const dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'h2', 'Log out every device?'));
+  press(dialog, 'Cancel');
+  await wait(10);
+  assert.equal(dash.asked('POST /api/wifi/logout').length, 0);
+  press(page, 'Log out every device');
+  press(await bench.dialog(), 'Log out');
+  await toasted('Every device is logged out.');
+  assert.equal(dash.asked('POST /api/wifi/logout').length, 1);
+  assert.equal(dash.asked('PUT /api/wifi').length, 0, 'nothing else changes');
+});
+
 async function openElsewhere(...names) {
   const answer = wifi({ ...listOf('Home', ...names), page: { open: true, hasPassword: true } }, onNetwork('Home'));
   answer.json.ownWifi = false;
@@ -531,6 +553,7 @@ test('Network: from the home network, the Wi-Fi of the dashboard is only shown',
   assert.equal(ap.querySelectorAll('input').length, 0);
   assert.ok(!hasText(ap, 'button', 'Save'));
   assert.ok(hasText(ap, 'p', "Its name, password and the rest only change on that Wi-Fi: connect to the dashboard's own Wi-Fi (MX5-Dash) and open http://192.168.4.1/."));
+  assert.ok(!hasText(view, 'button', 'Log out every device'), 'only on the own Wi-Fi');
   assert.deepEqual([...ap.querySelectorAll('dd')].map((d) => d.textContent), ['MX5-Dash', 'Always', 'mx5dash']);
 });
 

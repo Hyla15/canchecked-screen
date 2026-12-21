@@ -139,6 +139,26 @@ test('an answer counts once, and an older page that sends the password gets no k
   assert.equal((await ask('POST', '/api/login', { challenge: 'made up', answer: body.answer })).status, 409);
 });
 
+test('logging every device out: only on the own Wi-Fi, and the password stays', async () => {
+  const key = { 'X-Dash-Key': localStorage.getItem('dash.key') };
+  const here = await ask('POST', '/api/wifi/logout', undefined, key);
+  assert.equal(here.status, 403);
+  assert.deepEqual(await here.json(), { ok: false, error: "This can only be done on the dashboard's own Wi-Fi." });
+  assert.equal((await ask('GET', '/api/info', undefined, key)).status, 200, 'still logged in');
+  await elsewhere(false);
+  assert.equal((await ask('POST', '/api/wifi/logout')).status, 200);
+  await elsewhere(true);
+  assert.equal((await ask('GET', '/api/info', undefined, key)).status, 401, 'the old key is no use');
+  window.fire('online');
+  FakeWebSocket.last.open();
+  await until(() => title() === 'Log in');
+  await logIn('garage door');
+  await until(() => hasText(el('view'), 'h2', 'Values'), 'the same password');
+  assert.notEqual(localStorage.getItem('dash.key'), key['X-Dash-Key']);
+  FakeWebSocket.last.open();
+  await until(() => FakeWebSocket.last.sent.length, 'the live key');
+});
+
 test('a new password locks the page that is open', async () => {
   await atHome({ page: { password: 'another door' } });
   window.fire('online');  // the dashboard closed the live connection; the page connects again

@@ -68,10 +68,12 @@ Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi) {
     if (!req.ownWifi) {
         if (req.change && (req.route == kLoginRoute || req.route == kChallengeRoute)) return Verdict::Allow;
         if (!sameSecret(req.key, wifi.page.key)) return Verdict::NeedsLogin;
-        if (req.change && req.route == "/api/update") return Verdict::OwnWifiOnly;
+        if (req.change && onlyOnOwnWifi(req.route)) return Verdict::OwnWifiOnly;
     }
     return Verdict::Allow;
 }
+
+bool onlyOnOwnWifi(const std::string& route) { return route == kFirmwareRoute || route == kLogOutRoute; }
 
 bool wifiChangeNeedsOwnWifi(const char* json, size_t len) {
     JsonDocument doc;

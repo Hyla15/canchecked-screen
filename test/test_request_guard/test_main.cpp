@@ -187,6 +187,18 @@ void test_a_firmware_file_only_on_the_own_wifi() {
     VERDICT(Allow, put("/api/update", true), cfg);
 }
 
+void test_logging_every_device_out_only_on_the_own_wifi() {
+    const WifiConfig cfg = wifi(true);
+    VERDICT(OwnWifiOnly, withKey(put("/api/wifi/logout", false), "the key"), cfg);
+    VERDICT(NeedsLogin, put("/api/wifi/logout", false), cfg);
+    VERDICT(Allow, put("/api/wifi/logout", true), cfg);
+    TEST_ASSERT_TRUE(onlyOnOwnWifi(kLogOutRoute));
+    TEST_ASSERT_TRUE(onlyOnOwnWifi(kFirmwareRoute));
+    for (const char* route : {"/api/wifi", "/api/wifi/join", "/api/update/install", "/api/login", "/api/wifi/logout/x"}) {
+        TEST_ASSERT_FALSE(onlyOnOwnWifi(route));
+    }
+}
+
 bool needs(const std::string& json) { return wifiChangeNeedsOwnWifi(json.data(), json.size()); }
 
 void test_passwords_and_the_way_back_in_only_on_the_own_wifi() {
@@ -288,6 +300,7 @@ int main(int, char**) {
     RUN_TEST(test_another_network_is_closed_until_opened);
     RUN_TEST(test_another_network_needs_the_key);
     RUN_TEST(test_a_firmware_file_only_on_the_own_wifi);
+    RUN_TEST(test_logging_every_device_out_only_on_the_own_wifi);
     RUN_TEST(test_passwords_and_the_way_back_in_only_on_the_own_wifi);
     RUN_TEST(test_the_wifi_settings_on_another_network);
     RUN_TEST(test_five_wrong_passwords_pause_for_a_minute);
