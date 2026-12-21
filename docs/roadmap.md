@@ -562,6 +562,18 @@ Decided without the user, the most careful choice each time:
   those are not on the grid (a page copied from a fixed layout), and as long as there is room.
 - **The web page works out the lights itself** (`web/js/model/shift_light.js`, a pair with
   `shift_light.h`, tied by `test/fixtures/shift_lights.json`); before, the preview asked the dashboard.
+- **Measured on the board** (2026-12-21), `secure-login` against this, the simulator's `sweep` and
+  the user's own pages, with the row of dots as it was: on the heaviest page (a GIF and five items)
+  38.2 ms an update before and 37.6 ms after, the mean of four runs of 40 to 60 s each, in turns; two
+  other pages the same within the noise (one run each). A first pair of runs came out at 26 and 31 ms
+  and was left out: what the simulator sent then was not checked, in the last two pairs it was. 0
+  frames dropped and 0 bus errors in every run.
+- **The larger shapes on that heaviest page** (one run of 20 s each; the row of dots 37 to 39 ms):
+  a ring of dots 38 ms, half a solid ring 40 ms, a full solid ring 42 ms. At the shift RPM, all
+  flashing: 16 ms for the row, 18 ms for a ring of dots, 17 ms for half a solid ring, 25 ms for a full one.
+- **Checked on the board** by copying what was sent to the panel (a temporary build): the rings, lines
+  and labels are where they should be, and after the RPM went up, flashed and came down, the half and
+  the full ring, as dots and solid, were the same to the pixel as drawn at once. Not seen by eye yet.
 
 ## Later
 
