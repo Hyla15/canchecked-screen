@@ -30,4 +30,21 @@ inline bool widgetStyleFromName(const char* name, WidgetStyle& out) {
 
 inline bool hasDial(WidgetStyle s) { return s != WidgetStyle::Number; }
 
+// Where the label of a number goes, in the row above it (a page's "labelAligns" per slot, a
+// custom item's "labelAlign"). The number itself stays in the middle.
+enum class LabelAlign : uint8_t { Center, Left, Right };
+
+inline const char* labelAlignName(LabelAlign a) {
+    switch (a) {
+        case LabelAlign::Left: return "left";
+        case LabelAlign::Right: return "right";
+        case LabelAlign::Center: break;
+    }
+    return "center";
+}
+
+inline bool labelAlignFromName(const char* name, LabelAlign& out) {
+    return enumFromName(name, labelAlignName, 0, size_t(LabelAlign::Right) + 1, out);
+}
+
 }  // namespace dash

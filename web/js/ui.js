@@ -281,14 +281,16 @@ export function passwordInput(props) {
   return { el: h('div', { class: 'pw' }, input, btn), input };
 }
 
-// Choices side by side, `current` pressed. `wrap`: onto more lines on a narrow screen.
-export function segmented(options, current, onpick, { wrap = false } = {}) {
-  const group = h('div', { class: wrap ? 'segmented wrap' : 'segmented', role: 'group' });
+// Choices side by side, `current` pressed. `wrap`: onto more lines on a narrow screen. `icons`:
+// small, with the icon of each choice; then `label` says what is chosen.
+export function segmented(options, current, onpick, { wrap = false, icons = false, label } = {}) {
+  const group = h('div', { class: `segmented${wrap ? ' wrap' : ''}${icons ? ' icons' : ''}`, role: 'group', 'aria-label': label });
   for (const o of options) {
     group.append(h('button', {
       type: 'button', class: o.value === current ? 'on' : '', 'aria-pressed': String(o.value === current),
+      'aria-label': icons ? o.label : null, title: icons ? o.label : null,
       onclick: () => onpick(o.value),
-    }, o.label));
+    }, icons ? icon(o.icon) : o.label));
   }
   return group;
 }
@@ -332,6 +334,9 @@ const ICON_PATHS = {
   can: 'M4 6h16M4 12h16M4 18h16M8 4v4M14 10v4M10 16v4',
   update: 'M12 3v12M7 10l5 5 5-5M4 21h16',
   profiles: 'M4 5h16v4H4zM4 11h16v4H4zM4 17h10v2H4z',
+  alignLeft: 'M4 6h16M4 12h9M4 18h13',
+  alignCenter: 'M4 6h16M7.5 12h9M5.5 18h13',
+  alignRight: 'M4 6h16M11 12h9M7 18h13',
 };
 
 export function icon(name) {

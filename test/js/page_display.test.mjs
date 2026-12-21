@@ -196,7 +196,24 @@ test('a layout of your own starts as a copy of the page', async () => {
   editorSvg().fire('pointerup', finger);
   assert.ok(editorSvg().querySelector('.shift-dot'));
 
+  const chip = byText(view, 'button', '+ Vertical line');
+  chip.fire('keydown', { key: 'Enter' });
+  await until(() => hasText(view, 'h3', 'Vertical line'), 'the line');
+  assert.ok(byText(view, 'div', /^Your own · \d values, 1 line/));
+  // Holding still on the slider: it stays the same one, nothing is drawn again under the finger.
+  const slider = control(view, 'Thickness of the line');
+  dash.requests.length = 0;
+  slider.value = '12';
+  slider.fire('input');
+  await wait(400);
+  assert.equal(control(view, 'Thickness of the line') === slider, true);
+  assert.deepEqual(dash.asked('POST /api/preview'), []);
+  slider.fire('change');
+  assert.equal(draft().pages[0].custom.items.at(-1).w, 12);
+
   tapItem('RPM');
+  press(control(view, 'Place of the label'), 'Left');
+  assert.equal(draft().pages[0].custom.items[0].labelAlign, 'left');
   press(view, 'Gauge');
   byText(view, 'button', /Ring$/).click();
   press(view, 'Make this the default look');
@@ -655,20 +672,75 @@ test('no bit alerts on a value of more than 24 bits', async () => {
 
 // ---- shift lights and startup screen ----------------------------------------------------------------
 
+test('the label of a number: left, in the middle or right, for the page or one place', async () => {
+  await open();
+  const label = () => view.querySelectorAll('.page-preview text').find((t) => t.textContent === 'RPM');
+  const all = () => control(view, 'Labels of the numbers');
+  const of = (name) => control(view, `Label of ${name}`);
+  const pressed = (group) => group.querySelector('.on')?.textContent;
+  assert.equal(pressed(all()), 'Middle');
+  assert.match(label().getAttribute('style'), /text-anchor:middle/);
+  press(all(), 'Left');
+  assert.deepEqual(draft().pages[0].labelAligns, ['left', 'left', 'left', 'left', 'left']);
+  assert.match(label().getAttribute('style'), /text-anchor:start/);
+  control(of('Main value'), 'Right').click();
+  assert.equal(draft().pages[0].labelAligns[0], 'right');
+  assert.match(label().getAttribute('style'), /text-anchor:end/);
+  assert.equal(pressed(all()), undefined, 'they differ now');
+
+  // A gauge has its label in the dial; the number that comes back has it where it was.
+  enter(control(view, 'How Main value shows its value'), 'gauge');
+  assert.throws(() => of('Main value'), /No control/);
+  assert.equal(pressed(all()), 'Left', 'the rest is the same');
+  press(view, 'Gauges');
+  assert.throws(all, /No control/);
+  press(view, 'Numbers');
+  assert.deepEqual((await save()).pages[0].labelAligns, ['right', 'left', 'left', 'left', 'left']);
+  press(all(), 'Middle');
+  assert.equal((await save()).pages[0].labelAligns, undefined);
+});
+
 test('shift lights: on, and the RPM to shift at', async () => {
   await open(['Shift lights']);
   const c = () => card('Shift lights');
   control(c(), 'Shift lights').click();
   assert.deepEqual(draft().shiftLight, { enabled: true, rpm: 6500 });
-  assert.equal(c().querySelectorAll('circle').length, 11);
+  assert.equal(c().querySelector('.layout-card.on').querySelectorAll('.shift-dot').length, 11);
   assert.ok(c().textContent.includes('Green from 5200 · Orange from 5850 · Red from 6283 · All flash at 6500 rpm'));
   for (const [typed, used] of [['7200.4', 7200], ['100', 1000], ['99999', 20000], ['', 6500]]) {
     enter(control(c(), 'Shift at (RPM)'), typed);
     assert.equal(draft().shiftLight.rpm, used);
   }
-  await until(() => view.querySelectorAll('.shift-dot').length === 11, 'the dots in the preview');
+  assert.equal(shownLights().length, 11, 'in the preview');
   assert.ok(!c().textContent.includes('has no RPM'));
   assert.equal(c().querySelector('summary').textContent, 'Shift lights: shift at 6500 rpm');
+});
+
+const shownLights = () => view.querySelector('.page-preview').querySelectorAll('.shift-dot, .shift-band');
+
+test('shift lights: along the top, half a ring or a full one, as dots or as a solid band', async () => {
+  await open(['Shift lights']);
+  const c = () => card('Shift lights');
+  assert.equal(shownLights().length, 0);
+  control(c(), 'Shift lights').click();
+  const names = () => c().querySelectorAll('.layout-card').map((b) => b.querySelector('.name').textContent);
+  assert.deepEqual(names(), ['Top', 'Half ring', 'Full ring']);
+  pick('Half ring');
+  assert.deepEqual(draft().shiftLight, { enabled: true, rpm: 6500, shape: 'half' });
+  assert.equal(shownLights().length, 23);
+  press(c(), 'Solid');
+  assert.deepEqual(draft().shiftLight, { enabled: true, rpm: 6500, shape: 'half', style: 'solid' });
+  assert.equal(view.querySelector('.page-preview').querySelectorAll('.shift-band').length, 23);
+  pick('Full ring');
+  assert.equal(shownLights().length, 45);
+  assert.ok(c().textContent.includes('Green from 5200'));
+  assert.deepEqual((await save()).shiftLight, { enabled: true, rpm: 6500, shape: 'ring', style: 'solid' });
+  assert.equal(savebar().hidden, true, 'the dashboard stores what the page has');
+
+  // Back to how it was: nothing of it stays in the settings.
+  pick('Top');
+  press(c(), 'Dots');
+  assert.deepEqual((await save()).shiftLight, { enabled: true, rpm: 6500 });
 });
 
 test('shift lights without an RPM in the profile say so', async () => {

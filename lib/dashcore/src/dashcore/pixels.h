@@ -69,6 +69,18 @@ void enlargePixels(const PixelBlock& dst, const EnlargedPicture& picture);
 // A filled circle: every pixel with its middle within `r` of (cx, cy).
 void discPixels(const PixelBlock& dst, float cx, float cy, float r, uint16_t color);
 
+// A piece of a ring: what lies between `inner` and `outer` from (cx, cy), a place between the
+// pixels, clockwise from the direction (fromX, fromY) up to (toX, toY), less than half a turn.
+// Pieces that meet in the same direction leave no gap between them, and share no pixel.
+struct RingPiece {
+    float cx = 0, cy = 0, inner = 0, outer = 0;
+    float fromX = 0, fromY = 0, toX = 0, toY = 0;
+
+    Rect area() const;  // the smallest rectangle around it
+};
+// Every pixel with its middle in it.
+void ringPixels(const PixelBlock& dst, const RingPiece& piece, uint16_t color);
+
 // Where the middle of a pixel of the panel lies in a picture that is turned, enlarged or
 // mirrored: (u, v) for pixel (0, 0), and the step for a pixel to the right and for one down.
 struct PixelMap {

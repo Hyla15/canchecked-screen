@@ -537,6 +537,32 @@ Decided without the user, the most careful choice each time:
   every drive, and they still do not stop whoever listens while the page is used. Not done either:
   signing every request, a longer minimum for the page's password.
 
+## Shift light rings, label places and dividing lines (asked 2026-12-21)
+
+- **Asked:** more choice for the shift lights (a ring around the whole screen, one from halfway, as
+  dots or filled), the label of a number left, in the middle or right, and more to drag onto a page
+  of your own, such as a dividing line in a thickness and colour. What there was had to stay, and
+  nothing may get slower.
+- **Shift lights:** `top` with dots is what it was, to the pixel and the RPM. "From halfway" is taken
+  as the upper half of the ring: from halfway up both sides over the top. All shapes start at 80 % of
+  the shift RPM and have the same three colours in the same proportion; a larger one has more, smaller
+  steps. There is no setting for the colours or where they start: one number to set, as before.
+- **A ring costs no more while the RPM rises:** the screen only sends the pair that changes, about 3 %
+  of a full screen for every shape. The flash sends all of them: about 13 % of a full screen for the
+  top, 21 to 24 % for half a ring and 43 to 50 % for a full one (counted on the PC, in what goes to
+  the panel), ten times a second.
+- **The dots move with the pixel shift, a solid band does not:** it lies against the edge, and is
+  only on for moments.
+- **Labels:** per place, or for the whole page at once; default the middle. The number stays in the
+  middle, so digits do not move when the label does.
+- **Lines are items without a value:** drawn once, in an own sprite of their size, and counted apart
+  (12 besides the 12 items), so that a line never takes the place of a value. The animals and the
+  page's background take no notice of them.
+- **In Easy mode a line finds the gap:** halfway between two items that are close together, also when
+  those are not on the grid (a page copied from a fixed layout), and as long as there is room.
+- **The web page works out the lights itself** (`web/js/model/shift_light.js`, a pair with
+  `shift_light.h`, tied by `test/fixtures/shift_lights.json`); before, the preview asked the dashboard.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

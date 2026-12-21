@@ -1,6 +1,7 @@
 #include "compositor.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace dash {
 namespace {
@@ -8,6 +9,14 @@ namespace {
 // What a strip costs on top of its pixels, as a number of pixels: its commands take as long as
 // painting and sending these.
 constexpr size_t kStripCost = 2500;
+
+// The direction on the panel of an angle on the screen (LightShape). The same angle gives the
+// same direction, so that pieces of a ring that meet in it do so to the pixel.
+void directionOnPanel(float angle, uint8_t rotation, float& x, float& y) {
+    const float a = (angle + 90.0f * float(rotation & 3)) * 3.14159265f / 180.0f;
+    x = std::sin(a);
+    y = -std::cos(a);
+}
 
 }  // namespace
 
@@ -29,9 +38,37 @@ size_t Compositor::addLayer(const PixelBlock& layer) {
     return layers_.size() - 1;
 }
 
-void Compositor::addLight(int16_t x, int16_t y, int16_t r, uint16_t color) {
-    const int16_t size = int16_t(2 * r + 1);
-    lights_.push_back(Light{toPanel(Rect{int16_t(x - r), int16_t(y - r), size, size}), panelColor(color), false});
+void Compositor::addLight(const LightShape& shape, uint16_t color) {
+    Light l;
+    l.kind = shape.kind;
+    l.color = panelColor(color);
+    if (shape.kind == LightShape::Kind::Arc) {
+        rotatePlaceToPanel(shape.cx, shape.cy, rotation_, panel_.width(), panel_.height(), l.ring.cx, l.ring.cy);
+        l.ring.inner = shape.inner;
+        l.ring.outer = shape.outer;
+        directionOnPanel(shape.from, rotation_, l.ring.fromX, l.ring.fromY);
+        directionOnPanel(shape.to, rotation_, l.ring.toX, l.ring.toY);
+        l.area = l.ring.area();
+    } else {
+        l.area = toPanel(shape.box);
+    }
+    lights_.push_back(l);
+}
+
+void Compositor::Light::paint(const PixelBlock& strip) const {
+    switch (kind) {
+        case LightShape::Kind::Disc: {
+            const float r = float(area.w) / 2;
+            discPixels(strip, float(area.x) + r, float(area.y) + r, r, color);
+            break;
+        }
+        case LightShape::Kind::Box: {
+            const Rect part = intersection(strip.area, area);
+            for (int y = part.y; y < part.bottom(); ++y) std::fill_n(strip.at(part.x, y), part.w, color);
+            break;
+        }
+        case LightShape::Kind::Arc: ringPixels(strip, ring, color); break;
+    }
 }
 
 void Compositor::setLight(size_t index, bool on) {
@@ -86,9 +123,7 @@ void Compositor::paint(const PixelBlock& strip) const {
     }
     for (const SparseBlock& l : layers_) l.layOver(strip);
     for (const Light& l : lights_) {
-        if (!l.on || !intersects(l.area, strip.area)) continue;
-        const float r = float(l.area.w) / 2;
-        discPixels(strip, float(l.area.x) + r, float(l.area.y) + r, r, l.color);
+        if (l.on && intersects(l.area, strip.area)) l.paint(strip);
     }
 }
 

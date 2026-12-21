@@ -35,9 +35,34 @@ std::string colorText(uint32_t rgb) {
 // The whole number nearest to `v`, within `lo` to `hi`.
 long clampRound(double v, double lo, double hi) { return std::lround(std::fmax(lo, std::fmin(hi, v))); }
 
-constexpr size_t kMaxSlotStyles = 16;
+constexpr size_t kMaxSlotChoices = 16;
 
-// "assign", "settings" and "styles" of a page or of a saved layout, into an empty state.
+// A list with a choice for each slot of a layout ("styles", "labelAligns"), by name. A choice
+// this firmware does not know (a newer one's) is the default, the first of the enum; the defaults
+// at the end are left out.
+template <class E>
+void readSlotChoices(JsonArrayConst names, bool (*fromName)(const char*, E&), std::vector<E>& out) {
+    for (JsonVariantConst name : names) {
+        if (out.size() >= kMaxSlotChoices) break;
+        E choice{};
+        fromName(name.as<const char*>(), choice);
+        out.push_back(choice);
+    }
+    while (!out.empty() && out.back() == E{}) out.pop_back();
+}
+
+// Written only when a slot has another choice than the default.
+template <class E>
+void writeSlotChoices(JsonObject o, const char* key, const char* (*nameOf)(E), const std::vector<E>& choices) {
+    size_t n = choices.size();
+    while (n > 0 && choices[n - 1] == E{}) --n;
+    if (n == 0) return;
+    JsonArray a = o[key].to<JsonArray>();
+    for (size_t i = 0; i < n; ++i) a.add(nameOf(choices[i]));
+}
+
+// "assign", "settings", "styles" and "labelAligns" of a page or of a saved layout, into an empty
+// state.
 void readLayoutState(JsonObjectConst o, LayoutState& out) {
     JsonVariantConst a = o["assign"];
     if (a.is<JsonArrayConst>()) {
@@ -54,14 +79,8 @@ void readLayoutState(JsonObjectConst o, LayoutState& out) {
             out.settings.set(kv.key().c_str(), jsonNumber(v, 0));
         }
     }
-    // A style this firmware does not know (a newer one's) draws as a number.
-    for (JsonVariantConst st : o["styles"].as<JsonArrayConst>()) {
-        if (out.styles.size() >= kMaxSlotStyles) break;
-        WidgetStyle style = WidgetStyle::Number;
-        widgetStyleFromName(st.as<const char*>(), style);
-        out.styles.push_back(style);
-    }
-    while (!out.styles.empty() && out.styles.back() == WidgetStyle::Number) out.styles.pop_back();
+    readSlotChoices(o["styles"], widgetStyleFromName, out.styles);
+    readSlotChoices(o["labelAligns"], labelAlignFromName, out.labelAligns);
 }
 
 // true/false, or a number (0 is false), as the web UI reads it.
@@ -206,6 +225,8 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
     }
     bool status = false;
     bool clock = false;
+    size_t lines = 0;
+    bool full = false;  // said once
     size_t dropped = 0;
     for (JsonObjectConst it : o["items"].as<JsonArrayConst>()) {
         CustomItem item;
@@ -219,10 +240,14 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         } else if (std::strcmp(type, "value") == 0) {
             item.key = it["key"] | "";
             widgetStyleFromName(it["style"] | "number", item.style);  // unknown: a number
+            labelAlignFromName(it["labelAlign"] | "center", item.labelAlign);
             if (it["look"].is<JsonObjectConst>()) {
                 item.hasLook = true;
                 readLook(it["look"].as<JsonObjectConst>(), item.look);
             }
+        } else if (std::strcmp(type, "line") == 0) {
+            item.type = CustomItemType::Line;
+            parseHexColor(it["color"].as<const char*>(), item.color);
         } else {
             ++dropped;  // a kind of a newer firmware
             continue;
@@ -236,7 +261,10 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         item.bar = jsonFlag(it["bar"], false);
         item.barMin = float(jsonNumber(it["barMin"], 0));
         item.barMax = float(jsonNumber(it["barMax"], 7500));
-        const bool tooSmall = item.rect.w < kCustomMinSide || item.rect.h < kCustomMinSide;
+        const bool line = item.type == CustomItemType::Line;
+        if (line) item.rect = lineRect(item.rect);
+        const bool tooSmall = line ? std::max(item.rect.w, item.rect.h) < kCustomMinSide
+                                   : item.rect.w < kCustomMinSide || item.rect.h < kCustomMinSide;
         const bool noValue = item.type == CustomItemType::Value && item.key.empty();
         const bool second = (item.type == CustomItemType::Status && status) ||
                             (item.type == CustomItemType::Clock && clock);
@@ -244,11 +272,15 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
             ++dropped;
             continue;
         }
-        if (out.items.size() >= kMaxCustomItems) {
-            warnings.push_back("display.json: " + where + " has more than " + std::to_string(kMaxCustomItems) +
-                               " items, the rest is ignored");
-            break;
+        if (line ? lines >= kMaxCustomLines : out.items.size() - lines >= kMaxCustomItems) {
+            if (!full) {
+                warnings.push_back("display.json: " + where + " has more than " + std::to_string(kMaxCustomItems) +
+                                   " items or " + std::to_string(kMaxCustomLines) + " lines, the rest is ignored");
+            }
+            full = true;
+            continue;
         }
+        lines += line;
         status = status || item.type == CustomItemType::Status;
         clock = clock || item.type == CustomItemType::Clock;
         out.items.push_back(item);
@@ -259,6 +291,16 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
     }
 }
 
+const char* itemTypeName(CustomItemType t) {
+    switch (t) {
+        case CustomItemType::Status: return "status";
+        case CustomItemType::Clock: return "clock";
+        case CustomItemType::Line: return "line";
+        case CustomItemType::Value: break;
+    }
+    return "value";
+}
+
 void writeCustomLayout(JsonObject o, const CustomLayout& c) {
     o["mode"] = c.freeMode ? "free" : "easy";
     o["w"] = c.width;
@@ -266,8 +308,7 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
     JsonArray items = o["items"].to<JsonArray>();
     for (const CustomItem& item : c.items) {
         JsonObject it = items.add<JsonObject>();
-        it["type"] = item.type == CustomItemType::Status ? "status"
-                     : item.type == CustomItemType::Clock ? "clock" : "value";
+        it["type"] = itemTypeName(item.type);
         if (item.type == CustomItemType::Value) it["key"] = item.key;
         it["x"] = item.rect.x;
         it["y"] = item.rect.y;
@@ -275,6 +316,7 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
         it["h"] = item.rect.h;
         if (item.type == CustomItemType::Value) {
             if (item.style != WidgetStyle::Number) it["style"] = widgetStyleName(item.style);
+            if (item.labelAlign != LabelAlign::Center) it["labelAlign"] = labelAlignName(item.labelAlign);
             if (item.hasLook) writeLook(it["look"].to<JsonObject>(), item.look);
             it["big"] = item.big;
             it["bar"] = item.bar;
@@ -283,6 +325,8 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
         } else if (item.type == CustomItemType::Clock) {
             it["seconds"] = item.seconds;
             it["hour12"] = item.hour12;
+        } else if (item.type == CustomItemType::Line) {
+            it["color"] = colorText(item.color);
         }
     }
 }
@@ -296,12 +340,8 @@ void writeLayoutState(JsonObject o, const LayoutState& state) {
     }
     JsonObject s = o["settings"].to<JsonObject>();
     for (const auto& kv : state.settings.items()) s[kv.first] = kv.second;
-    size_t n = state.styles.size();
-    while (n > 0 && state.styles[n - 1] == WidgetStyle::Number) --n;
-    if (n > 0) {
-        JsonArray a = o["styles"].to<JsonArray>();
-        for (size_t i = 0; i < n; ++i) a.add(widgetStyleName(state.styles[i]));
-    }
+    writeSlotChoices(o, "styles", widgetStyleName, state.styles);
+    writeSlotChoices(o, "labelAligns", labelAlignName, state.labelAligns);
 }
 
 }  // namespace
@@ -550,6 +590,14 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                                std::to_string(kShiftRpmMax));
         }
         cfg.shiftLight.rpm = int(std::lround(clamped));
+        const char* shape = shift["shape"] | shiftShapeName(ShiftShape::Top);
+        const char* style = shift["style"] | shiftStyleName(ShiftStyle::Dots);
+        if (!shiftShapeFromName(shape, cfg.shiftLight.shape)) {
+            warnings.push_back(std::string("display.json: unknown shiftLight.shape \"") + shape + "\"");
+        }
+        if (!shiftStyleFromName(style, cfg.shiftLight.style)) {
+            warnings.push_back(std::string("display.json: unknown shiftLight.style \"") + style + "\"");
+        }
     }
 
     JsonObjectConst startup = root["startup"];
@@ -699,6 +747,8 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     JsonObject shift = doc["shiftLight"].to<JsonObject>();
     shift["enabled"] = cfg.shiftLight.enabled;
     shift["rpm"] = cfg.shiftLight.rpm;
+    if (cfg.shiftLight.shape != ShiftShape::Top) shift["shape"] = shiftShapeName(cfg.shiftLight.shape);
+    if (cfg.shiftLight.style != ShiftStyle::Dots) shift["style"] = shiftStyleName(cfg.shiftLight.style);
     JsonObject startup = doc["startup"].to<JsonObject>();
     startup["animation"] = startupAnimationName(cfg.startup.animation);
     startup["seconds"] = cfg.startup.seconds;

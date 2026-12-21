@@ -1,9 +1,12 @@
 // Native tests for the shift lights: the steps and their colours, following the RPM (with
-// hysteresis and flashing), where the dots go on different screens, and display.json.
-// test/js/shift_light.test.mjs checks the same numbers for the web page's copy.
+// hysteresis and flashing), where the lights go on different screens, and display.json.
+// test/fixtures/shift_lights.json (tools/shift_light_trace.mjs) holds what the web page's copy
+// computes; the results here must be the same.
 
+#include <ArduinoJson.h>
 #include <unity.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -12,7 +15,10 @@
 #include <dashcore/screen_config.h>
 #include <dashcore/shift_light.h>
 
+#include "../support/repo_file.h"
+
 using namespace dash;
+using testsupport::readRepoFile;
 
 void setUp() {}
 void tearDown() {}
@@ -26,28 +32,64 @@ ValueReading fresh(float v) {
     return r;
 }
 
-ShiftLight lightAt(int rpm) {
-    ShiftLight s;
+constexpr ShiftShape kShapes[] = {ShiftShape::Top, ShiftShape::Half, ShiftShape::Ring};
+constexpr ShiftStyle kStyles[] = {ShiftStyle::Dots, ShiftStyle::Solid};
+
+ShiftLightConfig lights(ShiftShape shape, ShiftStyle style, int rpm = 6500) {
     ShiftLightConfig cfg;
     cfg.enabled = true;
     cfg.rpm = rpm;
-    s.configure(cfg);
+    cfg.shape = shape;
+    cfg.style = style;
+    return cfg;
+}
+
+ShiftLight lightAt(int rpm, ShiftShape shape = ShiftShape::Top) {
+    ShiftLight s;
+    s.configure(lights(shape, ShiftStyle::Dots, rpm));
     return s;
 }
+
+// The dots of the shape at the top, which has been there from the start.
+constexpr int kDots = shiftLightCount(ShiftShape::Top);
+constexpr int kSteps = shiftSteps(ShiftShape::Top);
 
 }  // namespace
 
 void test_steps_and_colours() {
     const float expected[] = {5200.0f, 5416.667f, 5633.333f, 5850.0f, 6066.667f, 6283.333f, 6500.0f};
-    for (int step = 1; step <= kShiftSteps + 1; ++step) {
-        TEST_ASSERT_FLOAT_WITHIN(0.01f, expected[step - 1], shiftStepRpm(6500, step));
+    for (int step = 1; step <= kSteps + 1; ++step) {
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, expected[step - 1], shiftStepRpm(6500, step, kSteps));
     }
-    const int steps[kShiftDots] = {1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1};
+    const int steps[kDots] = {1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1};
     const uint32_t g = 0x00FF00, o = 0xFF8C00, r = 0xFF0000;
-    const uint32_t colours[kShiftDots] = {g, g, g, o, o, r, o, o, g, g, g};
-    for (int i = 0; i < kShiftDots; ++i) {
-        TEST_ASSERT_EQUAL_INT(steps[i], shiftDotStep(i));
-        TEST_ASSERT_EQUAL_HEX32(colours[i], shiftDotColor(i));
+    const uint32_t colours[kDots] = {g, g, g, o, o, r, o, o, g, g, g};
+    for (int i = 0; i < kDots; ++i) {
+        TEST_ASSERT_EQUAL_INT(steps[i], shiftLightStep(i, kDots));
+        TEST_ASSERT_EQUAL_HEX32(colours[i], shiftStepColor(steps[i], kSteps));
+    }
+}
+
+// More lights, the same colours at the same RPM: green from 80 %, orange from 90 % and red from
+// about 97 % of the shift RPM (the first step past it).
+void test_every_shape_has_the_colours_at_the_same_rpm() {
+    for (const ShiftShape shape : kShapes) {
+        const int count = shiftLightCount(shape), steps = shiftSteps(shape);
+        TEST_ASSERT_EQUAL_INT(1, count % 2);  // one in the middle
+        TEST_ASSERT_EQUAL_INT(steps, shiftLightStep(count / 2, count));
+        TEST_ASSERT_EQUAL_INT(1, shiftLightStep(0, count));
+        TEST_ASSERT_EQUAL_INT(1, shiftLightStep(count - 1, count));
+        const float oneStep = 1300.0f / float(steps);
+        uint32_t before = 0;
+        for (int step = 1; step <= steps; ++step) {
+            const float rpm = shiftStepRpm(6500, step, steps);
+            const uint32_t color = shiftStepColor(step, steps);
+            const float from = color == 0x00FF00 ? 5200 : (color == 0xFF8C00 ? 5850 : 6283.3f);
+            if (color != before) TEST_ASSERT_TRUE(rpm > from - 0.1f && rpm < from + oneStep);
+            before = color;
+        }
+        TEST_ASSERT_EQUAL_HEX32(0xFF0000, before);
+        TEST_ASSERT_EQUAL_FLOAT(6500, shiftStepRpm(6500, steps + 1, steps));
     }
 }
 
@@ -75,6 +117,33 @@ void test_follows_the_rpm() {
     s.update(fresh(7000), 0);  // a jump lights everything at once
     TEST_ASSERT_EQUAL_INT(7, s.level());
     s.update(fresh(3000), 0);  // and a drop puts everything out at once
+    TEST_ASSERT_EQUAL_INT(0, s.level());
+}
+
+// All of them follow the RPM like that, step by step and back, without flicker.
+void test_longer_shapes_follow_the_rpm() {
+    for (const ShiftShape shape : {ShiftShape::Half, ShiftShape::Ring}) {
+        ShiftLight s = lightAt(6500, shape);
+        TEST_ASSERT_EQUAL_INT(shiftSteps(shape), s.steps());
+        int last = 0;
+        for (float rpm = 5000; rpm <= 6600; rpm += 5) {
+            s.update(fresh(rpm), 0);
+            TEST_ASSERT_TRUE(s.level() == last || s.level() == last + 1);
+            last = s.level();
+            s.update(fresh(rpm - 50), 0);  // a needle that trembles
+            TEST_ASSERT_EQUAL_INT(last, s.level());
+        }
+        TEST_ASSERT_TRUE(s.flashing());
+        s.update(fresh(5140), 0);
+        TEST_ASSERT_EQUAL_INT(0, s.level());
+        s.update(fresh(6499), 0);
+        TEST_ASSERT_FALSE(s.flashing());
+        for (int i = 0; i < shiftLightCount(shape); ++i) TEST_ASSERT_TRUE(s.lit(i));
+    }
+    // Another shape or style starts from scratch.
+    ShiftLight s = lightAt(6500);
+    s.update(fresh(7000), 0);
+    s.configure(lights(ShiftShape::Ring, ShiftStyle::Dots));
     TEST_ASSERT_EQUAL_INT(0, s.level());
 }
 
@@ -110,10 +179,10 @@ void test_off_without_data() {
 
 void test_which_dots_are_lit() {
     ShiftLight s = lightAt(6500);
-    for (int step = 0; step <= kShiftSteps; ++step) {
-        s.update(fresh(step == 0 ? 1000 : shiftStepRpm(6500, step) + 1), 0);
+    for (int step = 0; step <= kSteps; ++step) {
+        s.update(fresh(step == 0 ? 1000 : shiftStepRpm(6500, step, kSteps) + 1), 0);
         TEST_ASSERT_FALSE(s.flashing());
-        for (int i = 0; i < kShiftDots; ++i) TEST_ASSERT_EQUAL(shiftDotStep(i) <= step, s.lit(i));
+        for (int i = 0; i < kDots; ++i) TEST_ASSERT_EQUAL(shiftLightStep(i, kDots) <= step, s.lit(i));
     }
 }
 
@@ -126,7 +195,7 @@ void test_flash_starts_with_the_dots_on() {
         for (uint32_t ms = 0; ms < 500; ms += 33) {
             s.update(fresh(6600), start + ms);
             TEST_ASSERT_TRUE(s.flashing());
-            for (int i = 0; i < kShiftDots; ++i) TEST_ASSERT_EQUAL(ms / 100 % 2 == 0, s.lit(i));
+            for (int i = 0; i < kDots; ++i) TEST_ASSERT_EQUAL(ms / 100 % 2 == 0, s.lit(i));
         }
         s.update(fresh(6400), start + 550);  // shifted too early: everything on, no flash
         TEST_ASSERT_FALSE(s.flashing());
@@ -138,35 +207,65 @@ void test_flash_starts_with_the_dots_on() {
     }
 }
 
+namespace {
+
+struct Dot {
+    int x, y, r;
+};
+// The dots, left to right.
+std::vector<Dot> dotsOn(const Viewport& vp, ShiftShape shape) {
+    std::vector<Dot> out;
+    for (const ShiftLamp& l : shiftLamps(lights(shape, ShiftStyle::Dots), vp)) {
+        TEST_ASSERT_EQUAL_INT(int(out.size()), l.light);
+        TEST_ASSERT_TRUE(l.shape.kind == LightShape::Kind::Disc);
+        TEST_ASSERT_EQUAL_INT(l.shape.box.w, l.shape.box.h);
+        const int r = l.shape.box.w / 2;
+        out.push_back(Dot{l.shape.box.x + r, l.shape.box.y + r, r});
+    }
+    return out;
+}
+
+const Viewport kScreens[] = {Viewport(466, 466, true),  Viewport(240, 240, true),  Viewport(480, 320, false),
+                             Viewport(320, 480, false), Viewport(800, 480, false), Viewport(240, 240, false)};
+
+}  // namespace
+
 void test_dots_on_screens() {
-    const Viewport screens[] = {Viewport(466, 466, true),  Viewport(240, 240, true),  Viewport(480, 320, false),
-                                Viewport(320, 480, false), Viewport(800, 480, false), Viewport(240, 240, false)};
-    for (const Viewport& vp : screens) {
-        const std::vector<ShiftDot> dots = shiftLightDots(vp);
-        TEST_ASSERT_EQUAL_UINT(size_t(kShiftDots), dots.size());
-        const ShiftDot& middle = dots[kShiftDots / 2];
-        TEST_ASSERT_EQUAL_INT(vp.cx(), middle.x);
-        for (int i = 0; i < kShiftDots; ++i) {
-            const ShiftDot& d = dots[size_t(i)];
-            const ShiftDot& mirror = dots[size_t(kShiftDots - 1 - i)];
-            TEST_ASSERT_EQUAL_INT(2 * vp.cx(), d.x + mirror.x);
-            TEST_ASSERT_EQUAL_INT(d.y, mirror.y);
-            TEST_ASSERT_TRUE(d.r >= 4 && d.r <= 16);
-            TEST_ASSERT_TRUE(d.y >= middle.y);  // the middle one is the highest
-            if (i > 0) {
-                const ShiftDot& prev = dots[size_t(i - 1)];
-                TEST_ASSERT_TRUE_MESSAGE(std::hypot(d.x - prev.x, d.y - prev.y) > d.r + prev.r + 2, "dots touch");
+    for (const Viewport& vp : kScreens) {
+        for (const ShiftShape shape : kShapes) {
+            const std::vector<Dot> dots = dotsOn(vp, shape);
+            const int count = shiftLightCount(shape);
+            TEST_ASSERT_EQUAL_UINT(size_t(count), dots.size());
+            const Dot& middle = dots[size_t(count / 2)];
+            TEST_ASSERT_EQUAL_INT(vp.cx(), middle.x);
+            int lowest = 0;
+            for (int i = 0; i < count; ++i) {
+                const Dot& d = dots[size_t(i)];
+                const Dot& mirror = dots[size_t(count - 1 - i)];
+                TEST_ASSERT_EQUAL_INT(2 * vp.cx(), d.x + mirror.x);
+                TEST_ASSERT_EQUAL_INT(d.y, mirror.y);
+                TEST_ASSERT_TRUE(d.r >= 4 && d.r <= 16);
+                TEST_ASSERT_TRUE(d.y >= middle.y);  // the middle one is the highest
+                lowest = std::max(lowest, d.y);
+                const Dot& next = dots[size_t((i + 1) % count)];  // of the ring also from the last to the first
+                if (i + 1 < count || shape == ShiftShape::Ring) {
+                    TEST_ASSERT_TRUE_MESSAGE(std::hypot(d.x - next.x, d.y - next.y) > d.r + next.r + 1, "dots touch");
+                }
+                // The whole dot is visible, also after the pixel shift.
+                if (vp.round()) {
+                    TEST_ASSERT_TRUE(std::hypot(d.x - vp.cx(), d.y - vp.cy()) + d.r + 2 <= vp.radius());
+                } else {
+                    TEST_ASSERT_TRUE(d.x - d.r - 2 >= 0 && d.x + d.r + 2 < vp.width() && d.y - d.r - 2 >= 0 &&
+                                     d.y + d.r + 2 < vp.height());
+                }
             }
-            // The whole dot is visible, also after the pixel shift.
-            if (vp.round()) {
-                TEST_ASSERT_TRUE(std::hypot(d.x - vp.cx(), d.y - vp.cy()) + d.r + 2 <= vp.radius());
-            } else {
-                TEST_ASSERT_TRUE(d.x - d.r - 2 >= 0 && d.x + d.r + 2 < vp.width() && d.y - d.r - 2 >= 0);
-            }
+            // How far down they go: to about halfway, or to the bottom.
+            if (shape == ShiftShape::Half) TEST_ASSERT_INT_WITHIN(vp.height() / 12, vp.cy(), lowest);
+            if (shape == ShiftShape::Ring) TEST_ASSERT_TRUE(lowest > vp.height() * 9 / 10);
         }
     }
-    // The 466 px round screen of the Waveshare board, as test/js/shift_light.test.mjs.
-    const std::vector<ShiftDot> d = shiftLightDots(Viewport(466, 466, true));
+    // The 466 px round screen of the Waveshare board, as before there were other shapes.
+    const std::vector<Dot> d = dotsOn(Viewport(466, 466, true), ShiftShape::Top);
     TEST_ASSERT_EQUAL_INT(12, d[0].r);
     TEST_ASSERT_EQUAL_INT(95, d[0].x);
     TEST_ASSERT_EQUAL_INT(68, d[0].y);
@@ -175,6 +274,96 @@ void test_dots_on_screens() {
     TEST_ASSERT_EQUAL_INT(233, d[5].x);
     TEST_ASSERT_EQUAL_INT(18, d[5].y);
     TEST_ASSERT_EQUAL_INT(371, d[10].x);
+}
+
+// A solid band: against the edge, without gaps, the same on both sides.
+void test_solid_band_on_screens() {
+    for (const Viewport& vp : kScreens) {
+        for (const ShiftShape shape : kShapes) {
+            const std::vector<ShiftLamp> lamps = shiftLamps(lights(shape, ShiftStyle::Solid), vp);
+            const int count = shiftLightCount(shape);
+            std::vector<int> pieces(size_t(count), 0);
+            for (const ShiftLamp& l : lamps) {
+                TEST_ASSERT_TRUE(l.light >= 0 && l.light < count);
+                ++pieces[size_t(l.light)];
+            }
+            for (int n : pieces) TEST_ASSERT_TRUE(n >= 1 && n <= 2);
+            if (vp.round()) {
+                TEST_ASSERT_EQUAL_UINT(size_t(count), lamps.size());
+                for (size_t i = 0; i < lamps.size(); ++i) {
+                    const LightShape& s = lamps[i].shape;
+                    TEST_ASSERT_TRUE(s.kind == LightShape::Kind::Arc);
+                    TEST_ASSERT_EQUAL_FLOAT(vp.radius(), s.outer);
+                    TEST_ASSERT_TRUE(s.inner < s.outer - 5 && s.inner > s.outer * 0.9f);
+                    TEST_ASSERT_EQUAL_FLOAT(-lamps[lamps.size() - 1 - i].shape.to, s.from);
+                    if (i > 0) TEST_ASSERT_TRUE(s.from == lamps[i - 1].shape.to);  // to the bit: no gap
+                }
+                const float ends = shape == ShiftShape::Top ? 44 : (shape == ShiftShape::Half ? 90 : 180);
+                TEST_ASSERT_EQUAL_FLOAT(ends, lamps.back().shape.to);
+                continue;
+            }
+            // Along the edge of a rectangular screen every pixel is in one of them, as far as they go.
+            const auto covered = [&](int x, int y) {
+                int n = 0;
+                for (const ShiftLamp& l : lamps) {
+                    TEST_ASSERT_TRUE(l.shape.kind == LightShape::Kind::Box);
+                    const Rect& b = l.shape.box;
+                    TEST_ASSERT_TRUE(b.x >= 0 && b.y >= 0 && b.right() <= vp.width() && b.bottom() <= vp.height());
+                    n += x >= b.x && x < b.right() && y >= b.y && y < b.bottom();
+                }
+                return n;
+            };
+            for (int y = 0; y < vp.height(); ++y) {
+                const bool wanted = shape == ShiftShape::Ring || (shape == ShiftShape::Half && y < vp.cy() - 1);
+                const bool none = shape == ShiftShape::Top ? y > 20 : (shape == ShiftShape::Half && y > vp.cy() + 1);
+                if (wanted) TEST_ASSERT_TRUE(covered(0, y) > 0 && covered(vp.width() - 1, y) > 0);
+                if (none) TEST_ASSERT_TRUE(covered(0, y) == 0 && covered(vp.width() - 1, y) == 0);
+            }
+            for (int x = 0; x < vp.width(); ++x) {
+                if (shape != ShiftShape::Top) TEST_ASSERT_TRUE(covered(x, 0) > 0);
+                TEST_ASSERT_EQUAL(shape == ShiftShape::Ring, covered(x, vp.height() - 1) > 0);
+            }
+        }
+    }
+}
+
+// The web page's previews put every light in the same place (tools/shift_light_trace.mjs).
+void test_same_as_the_web_page() {
+    JsonDocument doc;
+    TEST_ASSERT_TRUE(deserializeJson(doc, readRepoFile("test/fixtures/shift_lights.json")) == DeserializationError::Ok);
+    size_t cases = 0;
+    for (JsonObjectConst c : doc["cases"].as<JsonArrayConst>()) {
+        ShiftLightConfig cfg = lights(ShiftShape::Top, ShiftStyle::Dots, c["rpm"]);
+        TEST_ASSERT_TRUE(shiftShapeFromName(c["shape"], cfg.shape));
+        TEST_ASSERT_TRUE(shiftStyleFromName(c["style"], cfg.style));
+        const Viewport vp(c["w"], c["h"], c["round"]);
+        const std::vector<ShiftLamp> lamps = shiftLamps(cfg, vp);
+        JsonArrayConst want = c["lamps"];
+        TEST_ASSERT_EQUAL_UINT(want.size(), lamps.size());
+        const int count = shiftLightCount(cfg.shape), steps = shiftSteps(cfg.shape);
+        for (size_t i = 0; i < lamps.size(); ++i) {
+            const LightShape& s = lamps[i].shape;
+            JsonArrayConst w = want[i];
+            TEST_ASSERT_EQUAL_INT(w[0].as<int>(), lamps[i].light);
+            const int step = shiftLightStep(lamps[i].light, count);
+            uint32_t rgb = 0;
+            TEST_ASSERT_TRUE(parseHexColor(w[1], rgb));
+            TEST_ASSERT_EQUAL_HEX32(rgb, shiftStepColor(step, steps));
+            TEST_ASSERT_FLOAT_WITHIN(0.01f, w[2].as<float>(), shiftStepRpm(cfg.rpm, step, steps));
+            const std::string kind = w[3];
+            if (kind == "arc") {
+                TEST_ASSERT_TRUE(s.kind == LightShape::Kind::Arc);
+                const float got[] = {s.cx, s.cy, s.inner, s.outer, s.from, s.to};
+                for (size_t k = 0; k < 6; ++k) TEST_ASSERT_FLOAT_WITHIN(0.001f, w[4 + k].as<float>(), got[k]);
+            } else {
+                TEST_ASSERT_TRUE(s.kind == (kind == "disc" ? LightShape::Kind::Disc : LightShape::Kind::Box));
+                const int got[] = {s.box.x, s.box.y, s.box.w, s.box.h};
+                for (size_t k = 0; k < 4; ++k) TEST_ASSERT_EQUAL_INT(w[4 + k].as<int>(), got[k]);
+            }
+        }
+        ++cases;
+    }
+    TEST_ASSERT_EQUAL_UINT(3 * 2 * 4, cases);
 }
 
 void test_display_json() {
@@ -209,16 +398,38 @@ void test_display_json() {
     TEST_ASSERT_FALSE(cfg.shiftLight.enabled);
     TEST_ASSERT_EQUAL_INT(7000, cfg.shiftLight.rpm);
     TEST_ASSERT_TRUE(warnings.empty());
+
+    // The shape and the style are only written when they are not the first of their kind, so the
+    // file of a dashboard that does not use them stays as it was.
+    TEST_ASSERT_TRUE(cfg.shiftLight.shape == ShiftShape::Top && cfg.shiftLight.style == ShiftStyle::Dots);
+    TEST_ASSERT_EQUAL(std::string::npos, serializeScreenConfig(cfg).find("\"shape\""));
+    for (const ShiftShape shape : kShapes) {
+        for (const ShiftStyle style : kStyles) {
+            cfg.shiftLight = lights(shape, style, 7100);
+            const std::string written = serializeScreenConfig(cfg);
+            TEST_ASSERT_TRUE(parseScreenConfig(written.data(), written.size(), back, warnings, err));
+            TEST_ASSERT_TRUE(back.shiftLight == cfg.shiftLight);
+        }
+    }
+    TEST_ASSERT_TRUE(warnings.empty());
+    const std::string newer = R"({"schema":1,"shiftLight":{"enabled":true,"shape":"spiral","style":3}})";
+    TEST_ASSERT_TRUE(parseScreenConfig(newer.data(), newer.size(), cfg, warnings, err));
+    TEST_ASSERT_TRUE(cfg.shiftLight == lights(ShiftShape::Top, ShiftStyle::Dots));
+    TEST_ASSERT_EQUAL_UINT(1, warnings.size());  // a style that is not a text is none
 }
 
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_steps_and_colours);
+    RUN_TEST(test_every_shape_has_the_colours_at_the_same_rpm);
     RUN_TEST(test_follows_the_rpm);
+    RUN_TEST(test_longer_shapes_follow_the_rpm);
     RUN_TEST(test_off_without_data);
     RUN_TEST(test_which_dots_are_lit);
     RUN_TEST(test_flash_starts_with_the_dots_on);
     RUN_TEST(test_dots_on_screens);
+    RUN_TEST(test_solid_band_on_screens);
+    RUN_TEST(test_same_as_the_web_page);
     RUN_TEST(test_display_json);
     return UNITY_END();
 }

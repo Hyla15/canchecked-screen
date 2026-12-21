@@ -36,10 +36,10 @@ This file adds what is easy to get wrong.
   with the screen), `pixels.h` (blocks of pixels as the panel takes them), `anim_clock.h` (the
   pace of an animation), `wifi_join.h` (which network to join, and when), `fast_code.h` (include it last in a file with loops per pixel).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
-  gauge designs, the animals and the units a person can choose (`shown_unit.h`,
+  gauge designs, the shift lights, the animals and the units a person can choose (`shown_unit.h`,
   `profile/units.js`; examples in `test/fixtures/shown_units.json`); also the encoder (the simulator in C++, the mock server in
   JS). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
-  `node tools/critter_trace.mjs`) and run both test suites.
+  `node tools/shift_light_trace.mjs`, `node tools/critter_trace.mjs`) and run both test suites.
 - The bench simulator (`env:sim`, `src/sim/`, docs/simulator.md) is a second, classic ESP32.
   Its ECU tables in `src/sim/generated/` come from `node tools/make_sim_ecus.mjs` and are
   committed. Always flash it with `--upload-port`, so the dashboard never gets its firmware.
@@ -64,7 +64,7 @@ This file adds what is easy to get wrong.
     `test/js/mock_dashboard.mjs` the mock server behind it (`pageBench` opens one tab).
 - The scripts in `tools/` share `tools/cli.mjs` (`root`, `isMain`).
 - Firmware: the screen is put together by `dash::Compositor` (`compositor.h`): background,
-  widgets, shift lights. Widgets derive from `CanvasWidget`
+  widgets, shift lights (each a `LightShape`). Widgets derive from `CanvasWidget`
   (`src/display/widgets/canvas_widget.h`), draw in their own sprite and call `drawn()` after
   it; nothing but the compositor writes to the panel while a page is shown. HTTP handlers use
   `src/web/http.h`, picture and animation uploads `src/web/animation_upload.h`. Take a mutex

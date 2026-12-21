@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  GRID, MAX_ITEMS, clampFree, defaultRect, emptyCustom, fitsEasy, freeSpot, fromPreview, gridLines,
-  hasClock, hasProblems, itemSummary, lower, minSize, moved, nearestFit, normalizeCustom, overlaps, problems,
-  raise, resized, tidyForEasy, visible,
+  GRID, MAX_ITEMS, MAX_LINES, clampFree, defaultRect, emptyCustom, endedAt, fitsEasy, freeSpot, fromPreview, gridLines,
+  handlesOf, hasClock, hasProblems, inTheWay, isFull, isVertical, itemSummary, lower, minSize, moved, nearestFit, newLine,
+  normalizeCustom, normalizeItem, overlaps, problems, raise, resized, thicknessOf, tidyForEasy, visible, withThickness,
 } from '../../web/js/model/custom_layout.js';
 
 const ROUND = { w: 466, h: 466, round: true };
@@ -200,4 +200,171 @@ test('the clock: one per page, its options kept, sized like the firmware expects
   assert.deepEqual(minSize('easy', { type: 'clock' }), { w: 60, h: 24 });
   const spot = freeSpot(c, size, true, { type: 'clock' });
   assert.ok(spot && fitsEasy(c, -1, spot, true, { type: 'clock' }));
+});
+
+test('where the label of a number goes: kept when it is not the middle, and copied with a layout', () => {
+  const stored = (labelAlign) => normalizeItem({ ...value('rpm', 0, 0, 60, 60), labelAlign });
+  assert.equal(stored('left').labelAlign, 'left');
+  assert.equal(stored('right').labelAlign, 'right');
+  for (const align of ['center', undefined, 'top', 3]) assert.ok(!('labelAlign' in stored(align)), `${align}`);
+  const c = fromPreview(BIG1SMALL4, { labelAligns: ['center', 'left', 'right'] }, ROUND);
+  assert.deepEqual(c.items.map((it) => it.labelAlign), [undefined, 'left', 'right', undefined, undefined]);
+});
+
+// ---- dividing lines ----------------------------------------------------------------------------------
+
+const line = (x, y, w, h, color = '#808080') => ({ type: 'line', x, y, w, h, color });
+
+test('a line as the firmware stores it: an even thickness from 2 to 20 along its longer side', () => {
+  assert.deepEqual(normalizeItem({ type: 'line', x: 10.4, y: 20, w: 200, h: 5, color: '#ff8c00', key: 'rpm' }), line(10, 20, 200, 6, '#FF8C00'));
+  assert.deepEqual(normalizeItem({ type: 'line', x: 0, y: 0, w: 1, h: 100, color: 'red' }), line(0, 0, 2, 100));
+  assert.deepEqual(normalizeItem(line(0, 0, 40, 300)), line(0, 0, 20, 300));
+  assert.equal(isVertical(line(0, 0, 4, 100)), true);
+  assert.equal(isVertical(line(0, 0, 100, 4)), false);
+  assert.equal(thicknessOf(line(0, 0, 100, 4)), 4);
+});
+
+test('lines are counted apart from the other items, and too short ones are left out', () => {
+  const lines = Array.from({ length: MAX_LINES + 2 }, (_, i) => line(0, i * 20, 100, 4));
+  const values = Array.from({ length: MAX_ITEMS + 2 }, () => value('rpm', 0, 0, 40, 40));
+  const c = normalizeCustom({ items: [line(0, 0, 12, 4), ...lines, ...values] }, ROUND);
+  assert.equal(c.items.filter((it) => it.type === 'line').length, MAX_LINES);
+  assert.equal(c.items.filter((it) => it.type === 'value').length, MAX_ITEMS);
+  assert.equal(isFull(c, { type: 'line' }), true);
+  assert.equal(isFull(c, { type: 'clock' }), true);
+  c.items.shift();
+  assert.equal(isFull(c, { type: 'line' }), false);
+  assert.equal(isFull(c, { type: 'value' }), true);
+  assert.equal(itemSummary({ items: [value('a', 0, 0, 9, 9), line(0, 0, 90, 4)] }), '1 value and 1 line');
+  assert.equal(itemSummary({ items: [line(0, 0, 90, 4), line(0, 0, 90, 4), { type: 'clock' }] }), '0 values, 2 lines and the clock');
+});
+
+test('a new line is half the screen long, and as the last one on the page', () => {
+  const empty = withItems([]);
+  assert.deepEqual(newLine(empty, false).color, '#808080');
+  for (const vertical of [false, true]) {
+    const item = newLine(withItems([line(100, 100, 100, 8, '#FF0000')]), vertical);
+    const size = defaultRect(empty, item);
+    assert.deepEqual([size.w, size.h], vertical ? [8, 234] : [234, 8]);
+    assert.equal(item.color, '#FF0000');
+  }
+  assert.equal(thicknessOf(newLine(empty, true)), 4);
+  const spot = freeSpot(empty, defaultRect(empty, newLine(empty, false)), true, newLine(empty, false));
+  assert.ok(Math.abs(spot.x + spot.w / 2 - 233) <= 20 && Math.abs(spot.y + 2 - 233) <= 10, 'in the middle');
+});
+
+test('easy mode: a line lies on the grid with its middle, between items that touch', () => {
+  const xs = gridLines(466);
+  const c = withItems([value('a', xs[4], xs[8], xs[12] - xs[4], xs[4]), value('b', xs[12], xs[8], xs[20] - xs[12], xs[4])]);
+  const start = { x: 100, y: 200, w: 4, h: 78 };
+  const item = line(100, 200, 4, 78);
+  const r = moved(start, xs[12] - 100 + 5, xs[8] - 200 - 3, c, 'easy', item);
+  assert.equal(r.x + 2, xs[12], 'its middle on the edge of both');
+  assert.equal(r.y, xs[8]);
+  assert.equal(fitsEasy(c, -1, r, true, item), true);
+  assert.equal(fitsEasy(c, -1, { ...r, x: xs[14] }, true, item), false, 'not through an item');
+  // The same place for every thickness: the middle at most one pixel off.
+  for (let t = 2; t <= 20; t += 2) {
+    const thick = withThickness({ ...item, ...r }, t, c);
+    assert.equal(thicknessOf(thick), t);
+    assert.ok(Math.abs(thick.x + t / 2 - xs[12]) <= 1, `${t}: ${thick.x}`);
+    assert.equal(thick.x % 2, 0);
+    assert.equal(fitsEasy(c, -1, thick, true, item), true);
+    assert.deepEqual(withThickness(thick, 4, c), { ...item, ...r }, 'and back where it was');
+  }
+});
+
+test('easy mode: a line goes halfway between two items, also when they are not on the grid', () => {
+  const c = fromPreview(BIG1SMALL4, {}, ROUND);  // rows with 8 to 10 pixels between them
+  const item = line(116, 100, 234, 4);
+  for (const [finger, middle] of [[233, 235], [312, 318], [322, 318]]) {
+    const r = moved(item, 0, finger - 102, c, 'easy', item);
+    assert.ok(Math.abs(r.y + 2 - middle) <= 1, `${finger}: ${r.y}`);
+    assert.equal(r.y % 2, 0);
+    assert.equal(fitsEasy(c, -1, r, true, item), true);
+  }
+});
+
+test('easy mode: a line that does not fit gets shorter rather than going somewhere else', () => {
+  const c = fromPreview(BIG1SMALL4, {}, ROUND);
+  // Between CLT and AFR, below RPM and above the CAN status: tapped, dropped and dragged there.
+  const item = newLine(c, true);
+  const spot = freeSpot(c, defaultRect(c, item), true, item);
+  assert.deepEqual(spot, { x: 230, y: 234, w: 4, h: 154 });
+  assert.deepEqual(nearestFit(c, -1, { x: 230, y: 214, w: 4, h: 234 }, true, item), { x: 230, y: 234, w: 4, h: 154 });
+  // As long as asked where that fits, around the place asked for.
+  const flat = newLine(c, false);
+  const across = freeSpot(c, defaultRect(c, flat), true, flat);
+  assert.deepEqual([across.x, across.w], [116, 234]);
+  // The next ones take other places, until there are none.
+  const all = { ...c, items: c.items.slice() };
+  for (let i = 0; i < 6; i++) {
+    const r = freeSpot(all, defaultRect(all, flat), true, flat);
+    assert.ok(r && fitsEasy(all, -1, r, true, flat), `line ${i + 1}`);
+    all.items.push({ ...flat, ...r });
+  }
+  assert.equal(hasProblems(all, true), false);
+  const full = withItems([value('a', 0, 0, 466, 466)]);
+  assert.equal(freeSpot(full, defaultRect(full, flat), true, flat), null);
+  assert.equal(nearestFit(full, -1, line(100, 230, 200, 4), true, flat), null);
+});
+
+test('easy mode: an end of a line stops at an item', () => {
+  const c = fromPreview(BIG1SMALL4, {}, ROUND);
+  c.items.push(line(232, 272, 4, 58));
+  const i = c.items.length - 1;
+  const drag = (end, dy) => endedAt(c, i, resized(c.items[i], end, 0, dy, c, 'easy', c.items[i]), end, true, c.items[i]);
+  assert.deepEqual(drag('s', 400), { x: 232, y: 272, w: 4, h: 116 }, 'at the CAN status');
+  assert.deepEqual(drag('n', -200), { x: 232, y: 234, w: 4, h: 96 }, 'at RPM');
+  assert.deepEqual(drag('s', 20), { x: 232, y: 272, w: 4, h: 78 }, 'and free before that');
+  const inside = withItems([value('a', 78, 78, 310, 310), line(100, 230, 200, 4)]);
+  assert.equal(endedAt(inside, 1, line(100, 230, 250, 4), 'e', true, inside.items[1]), null);
+});
+
+test('lines may cross, but not lie on each other', () => {
+  assert.equal(inTheWay(line(0, 100, 200, 4), line(100, 0, 4, 200)), false);
+  assert.equal(inTheWay(line(0, 100, 200, 4), line(50, 100, 200, 2)), true);
+  assert.equal(inTheWay(line(50, 100, 200, 2), line(0, 100, 200, 4)), true, 'the same the other way round');
+  assert.equal(inTheWay(line(0, 100, 200, 4), line(200, 100, 200, 4)), false, 'end to end');
+  const [a, b] = gridLines(466).slice(10, 12);
+  assert.equal(inTheWay(line(0, a - 10, 200, 20), line(0, b - 10, 200, 20)), false, 'the thickest on two grid lines');
+  const through = value('a', 50, 50, 100, 100);
+  assert.equal(inTheWay(line(0, 100, 200, 4), through), true);
+  assert.equal(inTheWay(through, line(0, 100, 200, 4)), true);
+  assert.equal(inTheWay(through, line(0, 40, 200, 20)), false, 'along its edge');
+});
+
+test('a line may stick out of the round screen, which cuts it off, but not be beside it', () => {
+  const c = emptyCustom(ROUND);
+  assert.equal(visible(line(0, 60, 466, 4), c, true), true);
+  assert.equal(visible(line(0, 0, 100, 4), c, true), false, 'in a corner');
+  assert.equal(visible(line(0, 0, 100, 4), c, false), true);
+  assert.equal(visible(line(400, 60, 100, 4), c, true), false, 'outside the square');
+});
+
+test('a line is made longer at its ends, and keeps its thickness and direction', () => {
+  assert.deepEqual(handlesOf(line(0, 0, 100, 4)), ['w', 'e']);
+  assert.deepEqual(handlesOf(line(0, 0, 4, 100)), ['n', 's']);
+  assert.deepEqual(handlesOf(value('a', 0, 0, 100, 100)), ['nw', 'ne', 'sw', 'se']);
+  const c = emptyCustom(ROUND);
+  const item = line(116, 230, 234, 6);
+  for (const mode of ['easy', 'free']) {
+    const longer = resized(item, 'e', 60, 90, c, mode, item);
+    assert.ok(longer.w > 234 && longer.x === 116, mode);
+    assert.deepEqual([longer.y, longer.h], [230, 6]);
+    const short = resized(item, 'w', 900, 0, c, mode, item);
+    assert.equal(short.w, 24, 'never so short that it turns');
+    assert.equal(short.x + short.w, 350);
+  }
+  assert.deepEqual(clampFree({ x: -50, y: 464, w: 900, h: 6 }, c, item), { x: 0, y: 460, w: 466, h: 6 });
+});
+
+test('tidy up: a line through a value moves, the value stays', () => {
+  const c = withItems([value('a', 116, 116, 234, 116), line(100, 170, 200, 4)], 'free');
+  assert.deepEqual(problems(c, true).map((p) => p.overlap), [[1], [0]]);
+  const t = tidyForEasy(c, true);
+  assert.deepEqual(t.failed, []);
+  assert.deepEqual(t.moved, [1]);
+  assert.equal(hasProblems(t.custom, true), false);
+  assert.equal(thicknessOf(t.custom.items[1]), 4);
 });

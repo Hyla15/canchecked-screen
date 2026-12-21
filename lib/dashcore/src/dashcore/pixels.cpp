@@ -61,6 +61,31 @@ bool hasOther(const uint16_t* s, int count, uint16_t color) {
     return false;
 }
 
+// Which side of a direction from the origin a place lies on: 0 or more is clockwise of it, up to
+// half a turn (y points down).
+float clockwiseOf(float dirX, float dirY, float x, float y) { return dirX * y - dirY * x; }
+
+// Cuts the pixels [x0, x1) of a row to those clockwise of a direction from (cx, ...), or to the
+// others. `y`: the middle of the row, from the origin.
+void cutRow(int& x0, int& x1, float cx, float y, float dirX, float dirY, bool clockwise) {
+    if (dirY == 0) {  // along the row: all of it, or nothing
+        if ((clockwiseOf(dirX, dirY, 0, y) >= 0) != clockwise) x1 = x0;
+        return;
+    }
+    // Where the direction crosses the row, as a pixel; far beside the screen when nearly level.
+    constexpr float kFar = 8192;
+    const float at = std::max(-kFar, std::min(kFar, dirX * y / dirY)) + cx - 0.5f;
+    if (dirY < 0) {
+        const int first = int(std::ceil(at));
+        if (clockwise) x0 = std::max(x0, first);
+        else x1 = std::min(x1, first);
+    } else {
+        const int end = int(std::floor(at)) + 1;
+        if (clockwise) x1 = std::min(x1, end);
+        else x0 = std::max(x0, end);
+    }
+}
+
 }  // namespace
 
 void fillPixels(const PixelBlock& dst, uint16_t color) {
@@ -147,6 +172,49 @@ void discPixels(const PixelBlock& dst, float cx, float cy, float r, uint16_t col
         const int x0 = std::max<int>(dst.area.x, int(std::ceil(cx - half - 0.5f)));
         const int x1 = std::min<int>(dst.area.right(), int(std::floor(cx + half - 0.5f)) + 1);
         if (x1 > x0) std::fill(dst.at(x0, y), dst.at(x0, y) + (x1 - x0), color);
+    }
+}
+
+Rect RingPiece::area() const {
+    float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
+    const auto add = [&](float dirX, float dirY, float r) {
+        left = std::min(left, cx + dirX * r);
+        right = std::max(right, cx + dirX * r);
+        top = std::min(top, cy + dirY * r);
+        bottom = std::max(bottom, cy + dirY * r);
+    };
+    for (const float r : {inner, outer}) {
+        add(fromX, fromY, r);
+        add(toX, toY, r);
+    }
+    // It reaches further where it passes straight above, beside or below the middle.
+    constexpr float kStraight[][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+    for (const auto& d : kStraight) {
+        if (clockwiseOf(fromX, fromY, d[0], d[1]) >= 0 && clockwiseOf(toX, toY, d[0], d[1]) <= 0) add(d[0], d[1], outer);
+    }
+    const int x = int(std::floor(left)), y = int(std::floor(top));
+    return Rect{int16_t(x), int16_t(y), int16_t(int(std::ceil(right)) - x), int16_t(int(std::ceil(bottom)) - y)};
+}
+
+void ringPixels(const PixelBlock& dst, const RingPiece& p, uint16_t color) {
+    const int top = std::max<int>(dst.area.y, int(std::floor(p.cy - p.outer)));
+    const int bottom = std::min<int>(dst.area.bottom(), int(std::ceil(p.cy + p.outer)));
+    for (int y = top; y < bottom; ++y) {
+        const float dy = float(y) + 0.5f - p.cy;
+        const float reach = p.outer * p.outer - dy * dy, hole = p.inner * p.inner - dy * dy;
+        if (reach < 0) continue;
+        int x0 = dst.area.x, x1 = dst.area.right();
+        cutRow(x0, x1, p.cx, dy, p.fromX, p.fromY, true);
+        cutRow(x0, x1, p.cx, dy, p.toX, p.toY, false);
+        if (x1 <= x0) continue;
+        // On both sides of the hole: the pixels with their middle in [from, to).
+        const auto fill = [&](float from, float to) {
+            const int a = std::max(x0, int(std::ceil(from - 0.5f))), b = std::min(x1, int(std::ceil(to - 0.5f)));
+            if (b > a) std::fill(dst.at(a, y), dst.at(a, y) + (b - a), color);
+        };
+        const float outer = std::sqrt(reach), inner = hole > 0 ? std::sqrt(hole) : 0;
+        fill(p.cx - outer, p.cx - inner);
+        fill(p.cx + inner, p.cx + outer);
     }
 }
 

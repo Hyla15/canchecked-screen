@@ -10,7 +10,8 @@ import {
   gaugeTickLabels, gaugeTickText, gaugeTicks, gaugeZones, hasDial, normalizeStyle,
 } from '../../web/js/model/gauge.js';
 import {
-  commonStyle, sameConfig, setAllStyles, setSlotStyle, setValueOverride, slotStyle, switchLayout, trimStyles,
+  commonAlign, commonStyle, sameConfig, setAllAligns, setAllStyles, setSlotAlign, setSlotStyle, setValueOverride, slotAlign,
+  slotStyle, switchLayout, trimStyles,
 } from '../../web/js/model/screen.js';
 import { fromPreview, normalizeItem } from '../../web/js/model/custom_layout.js';
 import { CHANNELS } from '../../web/js/profile/channels.js';
@@ -173,6 +174,26 @@ test('page styles: per slot, trimmed as the firmware writes them, kept per layou
   setAllStyles(page, 'number', 5);
   switchLayout(page, 'grid6');
   assert.deepEqual(page.saved.big1small4, { assign: 'auto', settings: {} });  // no empty "styles"
+});
+
+test('where the labels go: per slot, kept per layout, and only of the slots with a number', () => {
+  const page = { layout: 'big1small4', assign: 'auto', settings: {} };
+  assert.equal(slotAlign(page, 3), 'center');
+  setSlotAlign(page, 1, 'left');
+  setSlotAlign(page, 3, 'right');
+  assert.deepEqual(page.labelAligns, ['center', 'left', 'center', 'right']);
+  assert.equal(commonAlign(page, 5), null);
+  assert.equal(commonAlign(page, 5, (i) => i === 1), 'left', 'the others show a gauge');
+  assert.equal(commonAlign(page, 5, () => false), null);
+  switchLayout(page, 'grid6');
+  assert.equal(page.labelAligns, undefined);
+  assert.deepEqual(page.saved.big1small4, { assign: 'auto', settings: {}, labelAligns: ['center', 'left', 'center', 'right'] });
+  setAllAligns(page, 'right', 6);
+  assert.equal(commonAlign(page, 6), 'right');
+  switchLayout(page, 'big1small4');
+  assert.deepEqual(page.labelAligns, ['center', 'left', 'center', 'right']);
+  setAllAligns(page, 'center', 5);
+  assert.equal(page.labelAligns, undefined, 'all in the middle: no "labelAligns"');
 });
 
 test('gauge scale overrides in the value list', () => {

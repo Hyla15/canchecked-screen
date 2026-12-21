@@ -7,9 +7,35 @@ namespace dash {
 
 namespace {
 
+constexpr int kSmallest = 8;  // of what is left of an item on the screen
+
 int16_t scaled(int v, float s) { return int16_t(std::lround(float(v) * s)); }
 
+// Where a line `thickness` pixels thick starts to have its middle on `middle`: an even place, at
+// most one pixel off, and the same middle again for every thickness (as web/js/model/custom_layout.js).
+int lineStart(int middle, int thickness) { return (middle & ~1) - thickness / 4 * 2; }
+
+// Where a line goes on the screen: `r` is its rect scaled to it, `thickness` what it has on every
+// screen. Its ends are cut off at the margin. Empty when it lies beside the screen.
+Rect arrangeLine(const Rect& r, bool vertical, int thickness, const Viewport& vp, int margin) {
+    const int length = vertical ? vp.height() : vp.width(), width = vertical ? vp.width() : vp.height();
+    const int from = (std::max<int>(margin, vertical ? r.y : r.x) + 1) & ~1;
+    const int to = std::min<int>(length - margin, vertical ? r.bottom() : r.right()) & ~1;
+    const int middle = (vertical ? r.x + r.right() : r.y + r.bottom()) / 2;
+    if (to - from < kSmallest || middle < 0 || middle > width) return Rect{};
+    const int start = std::max(margin, std::min((width - margin - thickness) & ~1, lineStart(middle, thickness)));
+    return vertical ? Rect{int16_t(start), int16_t(from), int16_t(thickness), int16_t(to - from)}
+                    : Rect{int16_t(from), int16_t(start), int16_t(to - from), int16_t(thickness)};
+}
+
 }  // namespace
+
+Rect lineRect(Rect r) {
+    const bool vertical = lineIsVertical(r);
+    int16_t& thickness = vertical ? r.w : r.h;
+    thickness = std::max<int16_t>(kLineMinThickness, std::min<int16_t>(kLineMaxThickness, int16_t((thickness + 1) & ~1)));
+    return r;
+}
 
 std::vector<Rect> arrangeCustom(const CustomLayout& layout, const Viewport& vp, int16_t margin) {
     std::vector<Rect> out;
@@ -19,13 +45,22 @@ std::vector<Rect> arrangeCustom(const CustomLayout& layout, const Viewport& vp, 
     const int left = margin, top = margin;
     const int right = vp.width() - margin, bottom = vp.height() - margin;
     for (const CustomItem& item : layout.items) {
-        const int x0 = std::max<int>(left, scaled(item.rect.x, sx));
-        const int y0 = std::max<int>(top, scaled(item.rect.y, sy));
-        const int x1 = std::min<int>(right, scaled(item.rect.x + item.rect.w, sx));
-        const int y1 = std::min<int>(bottom, scaled(item.rect.y + item.rect.h, sy));
+        const Rect from = item.type == CustomItemType::Line ? lineRect(item.rect) : item.rect;
+        const int16_t fromX = scaled(from.x, sx), fromY = scaled(from.y, sy);
+        const int16_t toX = scaled(from.x + from.w, sx), toY = scaled(from.y + from.h, sy);
+        if (item.type == CustomItemType::Line) {
+            const bool vertical = lineIsVertical(from);
+            out.push_back(arrangeLine(Rect{fromX, fromY, int16_t(toX - fromX), int16_t(toY - fromY)}, vertical,
+                                      vertical ? from.w : from.h, vp, margin));
+            continue;
+        }
+        const int x0 = std::max<int>(left, fromX);
+        const int y0 = std::max<int>(top, fromY);
+        const int x1 = std::min<int>(right, toX);
+        const int y1 = std::min<int>(bottom, toY);
         Rect r;
         if (x1 > x0 && y1 > y0) r = alignEvenInward(Rect{int16_t(x0), int16_t(y0), int16_t(x1 - x0), int16_t(y1 - y0)});
-        if (r.w < 8 || r.h < 8) r = Rect{};
+        if (r.w < kSmallest || r.h < kSmallest) r = Rect{};
         out.push_back(r);
     }
     return out;

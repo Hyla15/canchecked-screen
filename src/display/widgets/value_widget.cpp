@@ -219,6 +219,7 @@ Rect ValueWidget::changedDigits(const Rect& place) {
 }
 
 // The label, or an alert's text in the number's colour; behind the label the room for a peak.
+// Together they go to the left, in the middle or to the right of the row (Style::labelAlign).
 void ValueWidget::drawLabelRow(int16_t height) {
     lgfx::LGFX_Sprite& s = sprite_;
     const int16_t w = area_.w;
@@ -237,10 +238,14 @@ void ValueWidget::drawLabelRow(int16_t height) {
     }
     const int16_t labelW = int16_t(s.textWidth(label));
     const int16_t peakW = peak ? int16_t(s.textWidth(widest.c_str())) : int16_t(0);
+    const int side = int(w - room) / 2;
+    int middle2 = w - peakW;  // twice the middle of the label
+    if (style_.labelAlign == dash::LabelAlign::Left) middle2 = 2 * side + labelW;
+    if (style_.labelAlign == dash::LabelAlign::Right) middle2 = 2 * (w - side - peakW) - labelW;
     s.setTextColor(alertText ? style_.valueColor : readable(style_.labelColor));
     s.setTextDatum(lgfx::textdatum_t::middle_center);
-    s.drawString(label, (w - peakW) / 2, height / 2);
-    peakBox_ = Rect{int16_t((w - peakW + labelW) / 2), 0, peakW, height};
+    s.drawString(label, middle2 / 2, height / 2);
+    peakBox_ = Rect{int16_t((middle2 + labelW) / 2), 0, peakW, height};
 }
 
 // The highest or lowest value, in its room behind the label.
@@ -254,8 +259,10 @@ void ValueWidget::drawPeak() {
     const int32_t w = s.textWidth(text.c_str());
     if (w > peakBox_.w) s.setTextSize(peakScale_ * float(peakBox_.w) / float(w));
     s.setTextColor(readable(style_.unitColor));
-    s.setTextDatum(lgfx::textdatum_t::middle_left);
-    s.drawString(text.c_str(), peakBox_.x, peakBox_.h / 2);
+    // On the right the row ends where the number does, however long it is.
+    const bool right = style_.labelAlign == dash::LabelAlign::Right;
+    s.setTextDatum(right ? lgfx::textdatum_t::middle_right : lgfx::textdatum_t::middle_left);
+    s.drawString(text.c_str(), right ? peakBox_.right() : peakBox_.x, peakBox_.h / 2);
     drawn(peakBox_);
 }
 
