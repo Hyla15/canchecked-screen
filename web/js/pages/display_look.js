@@ -58,7 +58,8 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
   let bgFiles = null;           // GET /api/background, or a promise of it
   const bgPick = createPictureUpload(() => keepPlace(render));  // a picture or GIF for a page background
   let bgView = null;            // the background preview in "Background and colours"
-  let bgKind = null;            // 'picture' or 'gif': that list is looked at, the page unchanged
+  const colorThumb = h('span', { class: 'bg-thumb', 'aria-hidden': 'true' });  // the background colour, to choose
+  let looked = null;            // { page, kind }: the tab looked at, while that page is shown; it changes nothing
 
   // What a background view shows for page `index`, the animal finding room between `occupied`.
   function backgroundSpec(index, occupied) {
@@ -153,16 +154,27 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
   function setBgView() {
     const other = backdrops.get(st.bgPage);
     bgView.set(backgroundSpec(st.bgPage, (other && other.occupied) || []));
+    colorThumb.style.background = themeOf(st.draft).background;
   }
 
-  // What "Background" shows for a page with background `b`: 'theme', or the list of pictures or
-  // GIFs, of its own file's kind unless the other list is looked at. Picture and GIF are lists to
-  // choose from: looking at one changes nothing, choosing in it does.
+  // The tab of "Background" that is open for a page with background `b`: the one looked at, else
+  // that of its own background. Colour, Picture and GIF are tabs to choose in: looking at one
+  // changes nothing, choosing in it does (chooseBackground).
   function shownKind(b) {
-    if (bgKind) return bgKind;
+    return looked ? looked.kind : ownKind(b);
+  }
+
+  // What background `b` is: 'theme', or the kind of its file.
+  function ownKind(b) {
     if (b.type === 'theme') return 'theme';
     const f = bgFiles && !bgFiles.then && bgFiles.files.find((x) => x.id === b.file);
     return f ? kindOf(f) : b.type;
+  }
+
+  // Page `index` gets what was chosen in a tab, or was uploaded: `next` is its type and file.
+  function chooseBackground(index, next) {
+    looked = null;
+    setBackground(index, next);
   }
 
   // Everything about the background of one page: colour, picture or GIF, and the animal.
@@ -176,7 +188,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     if (d.pages.length > 1) {
       parts.push(h('div', { 'data-keep': 'bg-page' }, field('Page', segmented(
         d.pages.map((_, j) => ({ value: j, label: `Page ${j + 1}` })), index,
-        (j) => { st.bgPage = j; bgKind = null; bgPick.clear(); keepPlace(render); }, { wrap: true }))));
+        (j) => { st.bgPage = j; bgPick.clear(); keepPlace(render); }, { wrap: true }))));
     }
     parts.push(h('div', { class: 'bg-preview' },
       h('div', { class: 'page-preview screen-stack' }, bgView.el, screenPreview(screenInfo()))));
@@ -191,12 +203,16 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     const kind = shownKind(b);
     parts.push(h('div', { 'data-keep': 'bg-type' }, field('Background', segmented(BACKGROUND_TYPES, kind, (type) => {
       bgPick.clear();
-      bgKind = type === 'theme' ? null : type;
-      if (type === 'theme' && b.type !== 'theme') setBackground(index, { type });
-      else keepPlace(render);
+      looked = { page: index, kind: type };
+      keepPlace(render);
     }, { wrap: true }))));
     if (kind === 'theme') {
-      parts.push(h('p', { class: 'small muted' }, 'The page shows the background colour above.'));
+      const on = !usesFile(b);
+      parts.push(
+        h('div', { class: 'bg-files', 'data-keep': 'bg-files' },
+          bgTile(on, colorThumb, 'Colour', () => chooseBackground(index, { type: 'theme' }))),
+        h('p', { class: 'small muted' }, on ? 'The page shows the background colour above.'
+          : `The page shows a ${ownKind(b) === 'gif' ? 'GIF' : 'picture'}. Tap the colour to show the background colour above instead.`));
     } else {
       parts.push(...fileParts(index, b, kind === 'gif'));
     }
@@ -331,6 +347,14 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     return parts;
   }
 
+  // One thing to choose as the background: its small picture and name, `more` under it.
+  function bgTile(on, pic, name, onclick, more = null) {
+    return h('div', { class: `bg-file${on ? ' on' : ''}` },
+      h('button', { type: 'button', class: 'bg-pick', 'aria-pressed': String(on), onclick },
+        pic, h('span', { class: 'small' }, name)),
+      more);
+  }
+
   function bgFileTile(i, f, on) {
     const pic = h('canvas', { class: 'bg-thumb', width: 64, height: 64, 'aria-hidden': 'true' });
     loadFirstFrame(f.id, bgVersions.get(f.id) || 0).then((p) => {
@@ -339,13 +363,8 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
       const k = Math.min(64 / p.width, 64 / p.height);
       c.drawImage(p.frame(0), (64 - p.width * k) / 2, (64 - p.height * k) / 2, p.width * k, p.height * k);
     }).catch(() => {});
-    const pick = () => {
-      bgKind = null;
-      setBackground(i, { type: kindOf(f), file: f.id });
-    };
-    return h('div', { class: `bg-file${on ? ' on' : ''}` },
-      h('button', { type: 'button', class: 'bg-pick', 'aria-pressed': String(on), onclick: pick },
-        pic, h('span', { class: 'small' }, kindOf(f) === 'gif' ? `GIF ${f.id}` : `Picture ${f.id}`)),
+    return bgTile(on, pic, kindOf(f) === 'gif' ? `GIF ${f.id}` : `Picture ${f.id}`,
+      () => chooseBackground(i, { type: kindOf(f), file: f.id }),
       h('button', { type: 'button', class: 'ghost small', onclick: () => removeBackground(f) }, 'Remove'));
   }
 
@@ -376,8 +395,10 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
       return;
     }
     // The list that was looked at stays, also when the page shown here lost its file.
-    const kind = shownKind(normalizeBackground(d.pages[st.bgPage] && d.pages[st.bgPage].background));
-    if (kind !== 'theme') bgKind = kind;
+    looked = {
+      page: st.bgPage,
+      kind: shownKind(normalizeBackground(d.pages[st.bgPage] && d.pages[st.bgPage].background)),
+    };
     const base = clone(st.base);
     if (dropFile(base, f.id)) {
       try {
@@ -421,8 +442,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     forgetBackgroundFile(id);
     bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
     await loadBgFiles(true);
-    bgKind = null;
-    setBackground(index, { type, file: id });
+    chooseBackground(index, { type, file: id });
     toast('Uploaded. Save to show it on the screen.', 'ok');
   }
 
@@ -437,6 +457,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     drawnFor = backgroundsKey();
     const theme = themeOf(d);
     st.bgPage = Math.max(0, Math.min(st.bgPage, d.pages.length - 1));
+    if (looked && looked.page !== st.bgPage) looked = null;  // another page opens with its own background
     const colorInputs = THEME_FIELDS.map(([key, label]) => {
       const input = h('input', {
         type: 'color', value: theme[key].toLowerCase(), 'aria-label': label,

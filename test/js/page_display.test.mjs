@@ -1052,7 +1052,7 @@ test('a GIF that pages use can be removed too: those pages get their colour, sav
   assert.ok(!hasText(view, 'p', /changed somewhere else/) && !hasText(view, 'div', /changed somewhere else/), 'no question about a change elsewhere');
 });
 
-test('pictures and GIFs are lists to look at; the small previews get the first frame only', async () => {
+test('colour, pictures and GIFs are tabs to look at; the small previews get the first frame only', async () => {
   for (const id of ['1', '2']) forgetBackgroundFile(id);  // what other tests had the previews load
   const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
   const put = (id, bytes) => fetch(`/api/background/${id}`, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'application/octet-stream' } });
@@ -1072,9 +1072,12 @@ test('pictures and GIFs are lists to look at; the small previews get the first f
   press(look(), 'GIF');
   await until(() => hasText(look(), 'button', 'Choose a GIF'));
   assert.deepEqual(tiles(), [['GIF 1', 'false']], 'only the GIFs, and none is chosen');
+  press(look(), 'Colour');
+  assert.deepEqual(tiles(), [['Colour', 'false']], 'the colour, not chosen');
+  assert.ok(hasText(look(), 'p', /^The page shows a picture\./));
   press(look(), 'Picture');
   press(look(), 'GIF');
-  assert.equal(savebar().hidden, true, 'looking at a list changes nothing');
+  assert.equal(savebar().hidden, true, 'looking at a tab changes nothing');
 
   // The small previews: the first frame only. The whole file of the page (to move) after the list
   // and the first frames of the small previews that are there.
@@ -1092,12 +1095,51 @@ test('pictures and GIFs are lists to look at; the small previews get the first f
   assert.deepEqual(background(), { type: 'gif', file: '1' });
   assert.equal(savebar().hidden, false);
   press(look(), 'Colour');
+  assert.deepEqual(background(), { type: 'gif', file: '1' }, 'still the GIF');
+  assert.ok(hasText(look(), 'p', /^The page shows a GIF\./));
+  look().querySelector('.bg-pick').click();
   assert.equal(background(), undefined);
+  assert.deepEqual(tiles(), [['Colour', 'true']]);
   press(look(), 'Picture');
   assert.equal(background(), undefined, 'still the colour');
   assert.equal(byText(look(), 'button', 'Picture').getAttribute('aria-pressed'), 'true');
   press(look(), 'Colour');
   assert.equal(background(), undefined);
+});
+
+test('the tab that is looked at is that of one page; the colour to choose follows the theme', async () => {
+  forgetBackgroundFile('1');
+  await fetch('/api/background/1', {
+    method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' },
+    body: encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: [new Array(16).fill(0xF800), new Array(16).fill(0x001F)] }),
+  });
+  const { background: _, ...plain } = original.pages[0];
+  const gif = { ...plain, background: { type: 'gif', file: '1', darken: 20, animal: 'cat' } };
+  await changeElsewhere({ pages: [gif, gif] });
+  await open(['Background and colours']);
+  const tab = () => look().querySelector('[data-keep="bg-type"]').querySelector('[aria-pressed="true"]').textContent.trim();
+  assert.equal(tab(), 'GIF');
+  press(look(), 'Colour');
+  assert.equal(tab(), 'Colour');
+
+  // Another page, chosen in the list of pages: it opens with its own background. So does the first
+  // one when it is shown again, also when chosen in this card.
+  const pick = (i) => [...card('Pages').querySelectorAll('.item')][i].querySelector('button').click();
+  pick(1);
+  assert.equal(tab(), 'GIF');
+  pick(0);
+  assert.equal(tab(), 'GIF');
+  press(look(), 'Colour');
+  press(look(), 'Page 2');
+  assert.equal(tab(), 'GIF');
+  assert.equal(savebar().hidden, true, 'nothing to save');
+
+  press(look(), 'Colour');
+  enter(control(look(), 'Background'), '#123456');
+  assert.equal(look().querySelector('.bg-thumb').style.background, '#123456');
+  look().querySelector('.bg-pick').click();
+  assert.deepEqual(draft().pages[1].background, { animal: 'cat' }, 'the animal stays');
+  assert.deepEqual(draft().pages[0].background, gif.background, 'the other page too');
 });
 const files1 = () => [...look().querySelectorAll('.bg-pick')].find((b) => b.textContent.trim() === 'GIF 1');
 

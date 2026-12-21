@@ -574,6 +574,10 @@ Decided without the user, the most careful choice each time:
 - **Checked on the board** by copying what was sent to the panel (a temporary build): the rings, lines
   and labels are where they should be, and after the RPM went up, flashed and came down, the half and
   the full ring, as dots and solid, were the same to the pixel as drawn at once. Not seen by eye yet.
+- **Colour is a tab to look at, as Picture and GIF** (asked the same day): opening it gave the page
+  its colour at once, so it asked to save. Now it shows the background colour as something to tap, and
+  only that changes the page. The tab that is looked at belongs to one page: another page, also one
+  chosen in the list of pages, opens with its own background.
 
 ## Later
 
