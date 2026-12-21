@@ -20,11 +20,11 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { frameKey } from '../web/js/dbc/can_id.js';
 import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
-import { CUSTOM_ID, normalizeCustom } from '../web/js/model/custom_layout.js';
+import { CUSTOM_ID, isLine, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { GAUGE_DEFAULTS, normalizeStyle } from '../web/js/model/gauge.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { valueDisplay } from '../web/js/model/screen.js';
-import { dotColor, normalizeShiftLight, shiftLightDots } from '../web/js/model/shift_light.js';
+import { storedShiftLight } from '../web/js/model/shift_light.js';
 import { decodeAnimation, firstFrameFile } from '../web/js/model/boot_anim.js';
 import { BACKGROUND_FILES } from '../web/js/model/background.js';
 import { ANIMAL_IDS as CRITTERS } from '../web/js/model/critter_frames.js';
@@ -262,7 +262,7 @@ function assign(layout, page) {
   return keys;
 }
 
-// A custom page as the firmware previews it: the items, clipped to the screen.
+// A custom page as the firmware previews it: the items, clipped to the screen, without the lines.
 function customPreview(cfg, page) {
   const sc = screenInfo();
   const c = normalizeCustom(page.custom, sc);
@@ -274,6 +274,7 @@ function customPreview(cfg, page) {
   };
   const out = { screen: sc, fallback: false, layout: CUSTOM_ID, slots: [] };
   c.items.forEach((it, i) => {
+    if (isLine(it)) return;
     const r = clip(it);
     if (it.type === 'status' || it.type === 'clock') {
       if (r) out[it.type] = r;
@@ -291,15 +292,9 @@ function customPreview(cfg, page) {
   return out;
 }
 
-// The shift-light dots, when they are on (as the firmware's preview).
-function shiftLights(cfg) {
-  if (!normalizeShiftLight(cfg.shiftLight).enabled) return undefined;
-  return shiftLightDots(screenInfo()).map((d, i) => ({ ...d, color: dotColor(i) }));
-}
-
 function preview(cfg, index) {
   const page = cfg.pages[index];
-  if (page.layout === CUSTOM_ID) return { ...customPreview(cfg, page), shiftLights: shiftLights(cfg) };
+  if (page.layout === CUSTOM_ID) return customPreview(cfg, page);
   const layout = LAYOUTS.find((l) => l.id === page.layout) || LAYOUTS[0];
   const saved = state.screen;
   state.screen = cfg;  // assign() reads the value list of the config being previewed
@@ -307,7 +302,7 @@ function preview(cfg, index) {
   state.screen = saved;
   const cat = catalog();
   return {
-    screen: screenInfo(), fallback: layout.id !== page.layout, layout: layout.id, shiftLights: shiftLights(cfg),
+    screen: screenInfo(), fallback: layout.id !== page.layout, layout: layout.id,
     slots: layout.slots.map(([name, kind], i) => {
       const o = { name, kind, style: normalizeStyle((page.styles || [])[i]) };
       if (keys[i]) {
@@ -857,7 +852,7 @@ const routes = {
     // As the firmware: without one of these the default applies, not what was there before.
     const { units, gaugeLook, stillWhileDriving, ...kept } = state.screen;
     state.screen = { ...kept, ...cfg, schema: 1 };
-    state.screen.shiftLight = normalizeShiftLight(state.screen.shiftLight);
+    state.screen.shiftLight = storedShiftLight(state.screen.shiftLight);
     state.screen.startup = normalizeStartup(state.screen.startup);
     // As the firmware: a custom page is stored normalized (unknown items dropped).
     for (const page of state.screen.pages) {

@@ -33,7 +33,7 @@ beforeEach(() => {
   changes = 0;
   defaultLook = { design: 'classic' };
   backdrops = [];
-  shift = null;
+  shift = [];
   time = async () => ({ valid: false, rtc: false });
   editor = createLayoutEditor({
     screen: SCREEN,
@@ -229,6 +229,103 @@ test('drag something onto the screen to add it there', async () => {
   dragChip('Clock', [230, 130]);  // on RPM: where there is room
   await until(() => custom.items.length === 4);
   assert.ok(custom.items[3].y >= 194 || custom.items[3].y + custom.items[3].h <= 78);
+});
+
+// ---- dividing lines -----------------------------------------------------------------------------------
+
+async function addLine(name) {
+  const n = custom.items.length;
+  chip(name).fire('keydown', { key: 'Enter' });
+  await until(() => custom.items.length === n + 1, 'the line');
+  return n;
+}
+
+test('a dividing line: added, moved between two items, made longer and removed', async () => {
+  edit([
+    { type: 'value', key: 'rpm', x: 78, y: 116, w: 156, h: 116, big: false, bar: false },
+    { type: 'value', key: 'clt', x: 234, y: 116, w: 154, h: 116, big: false, bar: false },
+  ]);
+  const i = await addLine('Vertical line');
+  assert.ok(hasText(panel(), 'h3', 'Vertical line'), 'without a question');
+  assert.equal(custom.items[i].w, 4);
+  assert.deepEqual(svgEl().querySelectorAll('.handle').map((g) => g.dataset.corner), ['n', 's']);
+  const middle = () => custom.items[i].x + 2;
+  drag(itemEl(i), [middle(), custom.items[i].y + 50], [235, custom.items[i].y + 50]);
+  assert.equal(middle(), 234, 'on the edge of both');
+  const [x, y, w, height] = rect(i);
+  drag(corner('s'), [234, y + height], [234, y + height - 60]);
+  assert.deepEqual([rect(i)[0], rect(i)[1], rect(i)[2]], [x, y, w]);
+  assert.ok(rect(i)[3] < height);
+  drag(itemEl(i), [234, y], [234, 600]);
+  assert.equal(custom.items.length, 2);
+  assert.deepEqual(toasts, ['The line removed. Undo brings it back.']);
+});
+
+test('the colour and thickness of a line follow the finger, as one step to undo', async () => {
+  const i = await addLine('Horizontal line');
+  const before = { ...custom.items[i] };
+  const color = control(panel(), 'Colour of the line');
+  for (const c of ['#111111', '#ff8c00']) {
+    color.value = c;
+    color.fire('input');
+    assert.equal(svgEl().querySelector('.line-item').getAttribute('fill'), c.toUpperCase());
+  }
+  color.fire('change');
+  assert.equal(custom.items[i].color, '#FF8C00');
+  press(editor.el, 'Undo');
+  assert.deepEqual(custom.items[i], before);
+
+  tapLine(i);
+  const slider = control(panel(), 'Thickness of the line');
+  assert.deepEqual([slider.min, slider.max, slider.step].map(Number), [2, 20, 2]);
+  for (const t of ['10', '16']) {
+    slider.value = t;
+    slider.fire('input');
+    assert.ok(hasText(panel(), 'span', `Thickness: ${t} pixels`));
+  }
+  slider.fire('change');
+  assert.equal(custom.items[i].h, 16);
+  assert.ok(Math.abs(custom.items[i].y + 8 - (before.y + before.h / 2)) <= 1, 'around the same middle');
+  // The next one is the same.
+  const next = await addLine('Vertical line');
+  assert.deepEqual([custom.items[next].w, custom.items[next].color], [16, before.color]);
+  press(editor.el, 'Undo');
+  press(editor.el, 'Undo');
+  assert.deepEqual(custom.items[i], before);
+});
+const tapLine = (i) => drag(itemEl(i), [0, 0], [1, 1]);
+
+test('Advanced: a line has a length, and may lie anywhere', async () => {
+  press(editor.el, 'Advanced');
+  const i = await addLine('Horizontal line');
+  assert.throws(() => control(panel(), 'Height'), /No control/);
+  enter(control(panel(), 'Length'), '300');
+  enter(control(panel(), 'X'), '40');
+  enter(control(panel(), 'Y'), '101');
+  assert.deepEqual(rect(i), [40, 102, 300, 4]);
+  enter(control(panel(), 'Length'), '4');
+  assert.deepEqual(rect(i), [40, 102, 24, 4], 'it stays horizontal');
+});
+
+test('the most lines a page holds, apart from the other items', () => {
+  edit(Array.from({ length: 12 }, (_, i) => ({ type: 'line', x: 100, y: 60 + i * 20, w: 200, h: 4, color: '#808080' })));
+  assert.equal(chip('Horizontal line').disabled, true);
+  assert.equal(chip('Clock').disabled, false);
+  assert.ok(hasText(editor.el, 'p', 'A page holds at most 12 lines.'));
+});
+
+test('where the label of a number goes', () => {
+  tap(1);
+  const group = () => control(panel(), 'Place of the label');
+  assert.equal(group().querySelector('.on').textContent, 'Middle');
+  press(group(), 'Right');
+  assert.equal(custom.items[1].labelAlign, 'right');
+  const label = () => itemEl(1).querySelectorAll('text').find((t) => t.textContent === 'CLT');
+  assert.match(label().getAttribute('style'), /text-anchor:end/);
+  press(group(), 'Middle');
+  assert.ok(!('labelAlign' in custom.items[1]), 'as the dashboard stores it');
+  press(panel(), 'Gauge');
+  assert.throws(group, /No control/, 'a dial has its label inside');
 });
 
 test('a full page, a page without room, and nothing left to add', async () => {
@@ -436,11 +533,12 @@ test('the colours and options of a gauge; a colour picked is one step to undo', 
 // ---- around the items --------------------------------------------------------------------------------
 
 test('the shift lights are drawn over the items, and the background hears where they are', () => {
-  shift = [{ x: 233, y: 20, r: 8 }];
-  custom = { mode: 'easy', w: 233, h: 233, items: [{ type: 'status', x: 60, y: 100, w: 100, h: 20 }] };
+  shift = [{ kind: 'disc', x: 233, y: 20, r: 8, color: '#00FF00' }];
+  custom = { mode: 'easy', w: 233, h: 233, items: [{ type: 'status', x: 60, y: 100, w: 100, h: 20 }, { type: 'line', x: 60, y: 90, w: 100, h: 4, color: '#808080' }] };
   editor.setCustom(custom, true);
   const dot = svgEl().querySelector('.shift-dot');
-  assert.deepEqual(['cx', 'cy', 'r'].map((k) => Number(dot.getAttribute(k))), [116.5, 10, 4], 'in the pixels of the page');
+  assert.deepEqual(['cx', 'cy', 'r'].map((k) => Number(dot.getAttribute(k))), [233, 20, 8]);
+  assert.equal(svgEl().querySelector('.shift-guide').getAttribute('transform'), 'scale(0.5 0.5)', 'in the pixels of the page');
   assert.deepEqual(backdrops.at(-1), [{ x: 120, y: 200, w: 200, h: 40 }], 'in the pixels of the screen');
 });
 

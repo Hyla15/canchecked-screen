@@ -2,13 +2,15 @@
 // with node (test/js/screen_model.test.mjs). The rules mirror lib/dashcore/screen_config.
 //
 // A page in JSON: { layout, assign: "auto" | [key|""...], settings: {}, styles: ["gauge", ...],
-//                   saved: { id: {assign, settings, styles} } }
-// "styles" (how each slot draws its value: "number", "gauge" or "both") is left out when every
-// slot shows a number, as the firmware writes it.
+//                   labelAligns: ["left", ...], saved: { id: {assign, settings, styles, labelAligns} } }
+// "styles" (how each slot draws its value: "number", "gauge" or "both") and "labelAligns" (where
+// the label of a number goes: "left", "center" or "right") are left out when every slot has the
+// default, a number with its label in the middle, as the firmware writes them.
 
 import { frameKey } from '../dbc/can_id.js';
 import { ownNumber, shownDecimals } from '../profile/units.js';
 import { normalizeStyle } from './gauge.js';
+import { normalizeAlign } from './label_align.js';
 import { shownUnit } from './shown_unit.js';
 
 export const REFRESH_MS = [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0];
@@ -63,59 +65,64 @@ export function refreshText(level) {
 export function switchLayout(page, id) {
   if (page.layout === id) return page;
   const saved = { ...(page.saved || {}) };
-  saved[page.layout] = withStyles({ assign: page.assign ?? 'auto', settings: page.settings || {} }, page.styles);
+  const now = { assign: page.assign ?? 'auto', settings: page.settings || {} };
+  for (const choices of SLOT_CHOICES) choices.copy(page, now);
+  saved[page.layout] = now;
   const next = saved[id] || { assign: 'auto', settings: {} };
   delete saved[id];
   page.layout = id;
   page.assign = next.assign ?? 'auto';
   page.settings = next.settings || {};
-  setStyles(page, next.styles);
+  for (const choices of SLOT_CHOICES) choices.copy(next, page);
   page.saved = saved;
   return page;
 }
 
-// Styles without the numbers at the end (as the firmware writes them); null when none is left.
-export function trimStyles(styles) {
-  const out = (styles || []).map(normalizeStyle);
-  while (out.length && out[out.length - 1] === 'number') out.pop();
-  return out.length ? out : null;
+// A choice per slot of a page, in its list `key`. `normalize` gives the choice for what
+// display.json says, and the default for nothing or for something unknown.
+function slotChoices(key, normalize) {
+  const none = normalize(undefined);
+  const list = {
+    // Without the defaults at the end (as the firmware writes it); null when nothing is left.
+    trim(choices) {
+      const out = (choices || []).map(normalize);
+      while (out.length && out[out.length - 1] === none) out.pop();
+      return out.length ? out : null;
+    },
+    store(page, choices) {
+      const t = list.trim(choices);
+      if (t) page[key] = t;
+      else delete page[key];
+    },
+    copy: (from, to) => list.store(to, from[key]),
+    of: (page, slot) => normalize((page[key] || [])[slot]),
+    set(page, slot, choice) {
+      const choices = (page[key] || []).slice();
+      while (choices.length <= slot) choices.push(none);
+      choices[slot] = choice;
+      list.store(page, choices);
+    },
+    // Every one of the `slotCount` slots the same.
+    setAll: (page, choice, slotCount) => list.store(page, new Array(slotCount).fill(choice)),
+    // The choice that all `slotCount` slots share (only those that `counts(slot)`), or null when
+    // they differ.
+    common(page, slotCount, counts = () => true) {
+      const found = new Set();
+      for (let i = 0; i < slotCount; i++) if (counts(i)) found.add(list.of(page, i));
+      return found.size === 1 ? [...found][0] : null;
+    },
+  };
+  return list;
 }
 
-function withStyles(state, styles) {
-  const t = trimStyles(styles);
-  if (t) state.styles = t;
-  return state;
-}
+const styles = slotChoices('styles', normalizeStyle);
+const labelAligns = slotChoices('labelAligns', normalizeAlign);
+const SLOT_CHOICES = [styles, labelAligns];
 
-function setStyles(page, styles) {
-  const t = trimStyles(styles);
-  if (t) page.styles = t;
-  else delete page.styles;
-}
-
-// How slot `slot` draws its value; "number" when the page says nothing.
-export function slotStyle(page, slot) {
-  return normalizeStyle((page.styles || [])[slot]);
-}
-
-export function setSlotStyle(page, slot, style) {
-  const styles = (page.styles || []).slice();
-  while (styles.length <= slot) styles.push('number');
-  styles[slot] = normalizeStyle(style);
-  setStyles(page, styles);
-}
-
-// Every one of the `slotCount` slots in the same style.
-export function setAllStyles(page, style, slotCount) {
-  setStyles(page, new Array(slotCount).fill(normalizeStyle(style)));
-}
-
-// The style all `slotCount` slots share, or null when they differ.
-export function commonStyle(page, slotCount) {
-  const first = slotStyle(page, 0);
-  for (let i = 1; i < slotCount; i++) if (slotStyle(page, i) !== first) return null;
-  return first;
-}
+// How a slot draws its value.
+export const { trim: trimStyles, of: slotStyle, set: setSlotStyle, setAll: setAllStyles, common: commonStyle } = styles;
+// Where the label of its number goes.
+export const { of: slotAlign, set: setSlotAlign, setAll: setAllAligns, common: commonAlign } = labelAligns;
 
 export function newPage(layoutId) {
   return { layout: layoutId, assign: 'auto', settings: {} };

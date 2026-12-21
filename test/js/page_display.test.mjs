@@ -196,7 +196,24 @@ test('a layout of your own starts as a copy of the page', async () => {
   editorSvg().fire('pointerup', finger);
   assert.ok(editorSvg().querySelector('.shift-dot'));
 
+  const chip = byText(view, 'button', '+ Vertical line');
+  chip.fire('keydown', { key: 'Enter' });
+  await until(() => hasText(view, 'h3', 'Vertical line'), 'the line');
+  assert.ok(byText(view, 'div', /^Your own · \d values, 1 line/));
+  // Holding still on the slider: it stays the same one, nothing is drawn again under the finger.
+  const slider = control(view, 'Thickness of the line');
+  dash.requests.length = 0;
+  slider.value = '12';
+  slider.fire('input');
+  await wait(400);
+  assert.equal(control(view, 'Thickness of the line') === slider, true);
+  assert.deepEqual(dash.asked('POST /api/preview'), []);
+  slider.fire('change');
+  assert.equal(draft().pages[0].custom.items.at(-1).w, 12);
+
   tapItem('RPM');
+  press(control(view, 'Place of the label'), 'Left');
+  assert.equal(draft().pages[0].custom.items[0].labelAlign, 'left');
   press(view, 'Gauge');
   byText(view, 'button', /Ring$/).click();
   press(view, 'Make this the default look');
@@ -655,20 +672,75 @@ test('no bit alerts on a value of more than 24 bits', async () => {
 
 // ---- shift lights and startup screen ----------------------------------------------------------------
 
+test('the label of a number: left, in the middle or right, for the page or one place', async () => {
+  await open();
+  const label = () => view.querySelectorAll('.page-preview text').find((t) => t.textContent === 'RPM');
+  const all = () => control(view, 'Labels of the numbers');
+  const of = (name) => control(view, `Label of ${name}`);
+  const pressed = (group) => group.querySelector('.on')?.textContent;
+  assert.equal(pressed(all()), 'Middle');
+  assert.match(label().getAttribute('style'), /text-anchor:middle/);
+  press(all(), 'Left');
+  assert.deepEqual(draft().pages[0].labelAligns, ['left', 'left', 'left', 'left', 'left']);
+  assert.match(label().getAttribute('style'), /text-anchor:start/);
+  control(of('Main value'), 'Right').click();
+  assert.equal(draft().pages[0].labelAligns[0], 'right');
+  assert.match(label().getAttribute('style'), /text-anchor:end/);
+  assert.equal(pressed(all()), undefined, 'they differ now');
+
+  // A gauge has its label in the dial; the number that comes back has it where it was.
+  enter(control(view, 'How Main value shows its value'), 'gauge');
+  assert.throws(() => of('Main value'), /No control/);
+  assert.equal(pressed(all()), 'Left', 'the rest is the same');
+  press(view, 'Gauges');
+  assert.throws(all, /No control/);
+  press(view, 'Numbers');
+  assert.deepEqual((await save()).pages[0].labelAligns, ['right', 'left', 'left', 'left', 'left']);
+  press(all(), 'Middle');
+  assert.equal((await save()).pages[0].labelAligns, undefined);
+});
+
 test('shift lights: on, and the RPM to shift at', async () => {
   await open(['Shift lights']);
   const c = () => card('Shift lights');
   control(c(), 'Shift lights').click();
   assert.deepEqual(draft().shiftLight, { enabled: true, rpm: 6500 });
-  assert.equal(c().querySelectorAll('circle').length, 11);
+  assert.equal(c().querySelector('.layout-card.on').querySelectorAll('.shift-dot').length, 11);
   assert.ok(c().textContent.includes('Green from 5200 · Orange from 5850 · Red from 6283 · All flash at 6500 rpm'));
   for (const [typed, used] of [['7200.4', 7200], ['100', 1000], ['99999', 20000], ['', 6500]]) {
     enter(control(c(), 'Shift at (RPM)'), typed);
     assert.equal(draft().shiftLight.rpm, used);
   }
-  await until(() => view.querySelectorAll('.shift-dot').length === 11, 'the dots in the preview');
+  assert.equal(shownLights().length, 11, 'in the preview');
   assert.ok(!c().textContent.includes('has no RPM'));
   assert.equal(c().querySelector('summary').textContent, 'Shift lights: shift at 6500 rpm');
+});
+
+const shownLights = () => view.querySelector('.page-preview').querySelectorAll('.shift-dot, .shift-band');
+
+test('shift lights: along the top, half a ring or a full one, as dots or as a solid band', async () => {
+  await open(['Shift lights']);
+  const c = () => card('Shift lights');
+  assert.equal(shownLights().length, 0);
+  control(c(), 'Shift lights').click();
+  const names = () => c().querySelectorAll('.layout-card').map((b) => b.querySelector('.name').textContent);
+  assert.deepEqual(names(), ['Top', 'Half ring', 'Full ring']);
+  pick('Half ring');
+  assert.deepEqual(draft().shiftLight, { enabled: true, rpm: 6500, shape: 'half' });
+  assert.equal(shownLights().length, 23);
+  press(c(), 'Solid');
+  assert.deepEqual(draft().shiftLight, { enabled: true, rpm: 6500, shape: 'half', style: 'solid' });
+  assert.equal(view.querySelector('.page-preview').querySelectorAll('.shift-band').length, 23);
+  pick('Full ring');
+  assert.equal(shownLights().length, 45);
+  assert.ok(c().textContent.includes('Green from 5200'));
+  assert.deepEqual((await save()).shiftLight, { enabled: true, rpm: 6500, shape: 'ring', style: 'solid' });
+  assert.equal(savebar().hidden, true, 'the dashboard stores what the page has');
+
+  // Back to how it was: nothing of it stays in the settings.
+  pick('Top');
+  press(c(), 'Dots');
+  assert.deepEqual((await save()).shiftLight, { enabled: true, rpm: 6500 });
 });
 
 test('shift lights without an RPM in the profile say so', async () => {
@@ -980,7 +1052,7 @@ test('a GIF that pages use can be removed too: those pages get their colour, sav
   assert.ok(!hasText(view, 'p', /changed somewhere else/) && !hasText(view, 'div', /changed somewhere else/), 'no question about a change elsewhere');
 });
 
-test('pictures and GIFs are lists to look at; the small previews get the first frame only', async () => {
+test('colour, pictures and GIFs are tabs to look at; the small previews get the first frame only', async () => {
   for (const id of ['1', '2']) forgetBackgroundFile(id);  // what other tests had the previews load
   const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
   const put = (id, bytes) => fetch(`/api/background/${id}`, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'application/octet-stream' } });
@@ -1000,9 +1072,12 @@ test('pictures and GIFs are lists to look at; the small previews get the first f
   press(look(), 'GIF');
   await until(() => hasText(look(), 'button', 'Choose a GIF'));
   assert.deepEqual(tiles(), [['GIF 1', 'false']], 'only the GIFs, and none is chosen');
+  press(look(), 'Colour');
+  assert.deepEqual(tiles(), [['Colour', 'false']], 'the colour, not chosen');
+  assert.ok(hasText(look(), 'p', /^The page shows a picture\./));
   press(look(), 'Picture');
   press(look(), 'GIF');
-  assert.equal(savebar().hidden, true, 'looking at a list changes nothing');
+  assert.equal(savebar().hidden, true, 'looking at a tab changes nothing');
 
   // The small previews: the first frame only. The whole file of the page (to move) after the list
   // and the first frames of the small previews that are there.
@@ -1020,12 +1095,51 @@ test('pictures and GIFs are lists to look at; the small previews get the first f
   assert.deepEqual(background(), { type: 'gif', file: '1' });
   assert.equal(savebar().hidden, false);
   press(look(), 'Colour');
+  assert.deepEqual(background(), { type: 'gif', file: '1' }, 'still the GIF');
+  assert.ok(hasText(look(), 'p', /^The page shows a GIF\./));
+  look().querySelector('.bg-pick').click();
   assert.equal(background(), undefined);
+  assert.deepEqual(tiles(), [['Colour', 'true']]);
   press(look(), 'Picture');
   assert.equal(background(), undefined, 'still the colour');
   assert.equal(byText(look(), 'button', 'Picture').getAttribute('aria-pressed'), 'true');
   press(look(), 'Colour');
   assert.equal(background(), undefined);
+});
+
+test('the tab that is looked at is that of one page; the colour to choose follows the theme', async () => {
+  forgetBackgroundFile('1');
+  await fetch('/api/background/1', {
+    method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' },
+    body: encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: [new Array(16).fill(0xF800), new Array(16).fill(0x001F)] }),
+  });
+  const { background: _, ...plain } = original.pages[0];
+  const gif = { ...plain, background: { type: 'gif', file: '1', darken: 20, animal: 'cat' } };
+  await changeElsewhere({ pages: [gif, gif] });
+  await open(['Background and colours']);
+  const tab = () => look().querySelector('[data-keep="bg-type"]').querySelector('[aria-pressed="true"]').textContent.trim();
+  assert.equal(tab(), 'GIF');
+  press(look(), 'Colour');
+  assert.equal(tab(), 'Colour');
+
+  // Another page, chosen in the list of pages: it opens with its own background. So does the first
+  // one when it is shown again, also when chosen in this card.
+  const pick = (i) => [...card('Pages').querySelectorAll('.item')][i].querySelector('button').click();
+  pick(1);
+  assert.equal(tab(), 'GIF');
+  pick(0);
+  assert.equal(tab(), 'GIF');
+  press(look(), 'Colour');
+  press(look(), 'Page 2');
+  assert.equal(tab(), 'GIF');
+  assert.equal(savebar().hidden, true, 'nothing to save');
+
+  press(look(), 'Colour');
+  enter(control(look(), 'Background'), '#123456');
+  assert.equal(look().querySelector('.bg-thumb').style.background, '#123456');
+  look().querySelector('.bg-pick').click();
+  assert.deepEqual(draft().pages[1].background, { animal: 'cat' }, 'the animal stays');
+  assert.deepEqual(draft().pages[0].background, gif.background, 'the other page too');
 });
 const files1 = () => [...look().querySelectorAll('.bg-pick')].find((b) => b.textContent.trim() === 'GIF 1');
 

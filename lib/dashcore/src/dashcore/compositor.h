@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "light_shape.h"
 #include "pixels.h"
 #include "viewport.h"
 
@@ -53,8 +54,8 @@ public:
     // Adds a layer over the earlier ones, and returns its number. The pixels must stay where
     // they are; they show after changedLayer().
     size_t addLayer(const PixelBlock& layer);
-    // Adds a light, off: a filled circle on the screen.
-    void addLight(int16_t x, int16_t y, int16_t r, uint16_t color);
+    // Adds a light, off.
+    void addLight(const LightShape& shape, uint16_t color);
     void setLight(size_t index, bool on);
     // One colour instead of the background (the screen flashes), and the background again.
     void showColor(uint16_t color);
@@ -70,9 +71,13 @@ public:
 
 private:
     struct Light {
-        Rect area;  // on the panel
+        LightShape::Kind kind = LightShape::Kind::Disc;
+        Rect area;       // on the panel, as the rest
+        RingPiece ring;  // of an Arc
         uint16_t color = 0;
         bool on = false;
+
+        void paint(const PixelBlock& strip) const;
     };
 
     Rect toPanel(const Rect& area) const { return rotateToPanel(area, rotation_, panel_.width(), panel_.height()); }

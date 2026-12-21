@@ -1,29 +1,29 @@
 // Editor of a custom page (Display tab, layout "Your own"): the screen with its items.
-//  - Drag an item to move it, a corner of the selected item to resize it.
-//  - Drag a value (or the CAN status or the clock) from the list below onto the screen to
-//    add it (or tap it), and an item off the screen to remove it.
+//  - Drag an item to move it, a corner of the selected item (an end of a line) to resize it.
+//  - Drag a value (or the CAN status, the clock or a line) from the list below onto the screen
+//    to add it (or tap it), and an item off the screen to remove it.
 //  - A value added is asked "Show as": the number or one of the five gauge designs (the last
 //    choice is preselected; tapping beside the question gives the number).
 //  - Easy mode snaps to a grid and keeps items apart and on the screen; Advanced places
 //    freely and lets items overlap (later ones on top).
 // It edits `custom` (a page's "custom" in the draft) in place and calls onChange().
 
-import { ask, field, h, modal, replace, segmented, svg, switchRow } from '../ui.js';
+import { ask, field, focusOn, h, modal, replace, segmented, svg, switchRow } from '../ui.js';
 import { designTiles, lookPanel } from './look_editor.js';
 import { DESIGNS, normalizeLook, sameLook } from '../model/gauge_design.js';
 import { clockText } from '../model/clock.js';
-import { dotColor } from '../model/shift_light.js';
 import { STYLES, hasDial } from '../model/gauge.js';
-import { labelWithPeak, unofferedLabel } from '../model/screen.js';
+import { LABEL_ALIGNS, normalizeAlign } from '../model/label_align.js';
+import { unofferedLabel } from '../model/screen.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
 import { gaugeSvg } from './gauge_svg.js';
-import { screenShape } from './screen_svg.js';
+import { lampsSvg, numberSvg, screenShape } from './screen_svg.js';
 import {
-  MAX_ITEMS, clampFree, cell, defaultRect, fitsEasy, freeSpot, gridLines, hasClock, hasProblems, hasStatus,
-  lower, minSize, moved, nearestFit, normalizeItem, problems, raise, resized, tidyForEasy,
+  LINE_THICKNESS, MAX_ITEMS, MAX_LINES, clampFree, cell, defaultRect, endedAt, fitsEasy, freeSpot, gridLines, handlesOf, hasClock,
+  hasProblems, hasStatus, isFull, isLine, isVertical, lower, minSize, moved, nearestFit, newLine, normalizeItem, problems,
+  raise, resized, thicknessOf, tidyForEasy, withThickness,
 } from '../model/custom_layout.js';
 
-const CORNERS = ['nw', 'ne', 'sw', 'se'];
 const CHOICE_KEY = 'canchecked.showAs';  // the last "Show as" choice for a value added
 
 function lastChoice() {
@@ -43,15 +43,17 @@ function rememberChoice(v) {
   }
 }
 const TAP_PX = 4;      // canvas pixels a pointer may move and still count as a tap
+const LINE_GRIP = 32;  // canvas pixels across a line that take hold of it
 const UNDO_MAX = 30;
 
 // `clockStatus()`: a promise of GET /api/time, for the clock's panel. `gauge(key, look)`: the
-// scale, zones, theme and look of a value's dial. `backdrop(occupied)`: the page's background
+// scale, zones, theme and look of a value's dial. `shiftLights()`: the lights on the screen
+// (shiftLamps). `backdrop(occupied)`: the page's background
 // (an element to put behind the items; occupied: where the items are, in screen pixels).
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
 // every gauge without a look of its own, on every page.
 export function createLayoutEditor({
-  screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => null, gauge = () => null,
+  screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
@@ -65,7 +67,7 @@ export function createLayoutEditor({
   let undo = [];
   let afterDrag = null;   // a render the page asked for during a drag
   let lookOpen = false;   // the colours and options of the selected gauge are shown
-  let picking = false;    // a colour is being picked (one undo step for the whole pick)
+  let picking = false;    // a colour is being picked or a slider dragged (one undo step for all of it)
 
   const svgEl = svg('svg', { class: 'preview editor', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Your page: drag to move, drag a corner to resize' });
   const outsideNote = h('div', { class: 'drop-out', hidden: true }, 'Release to remove');
@@ -86,8 +88,28 @@ export function createLayoutEditor({
   }
 
   function commit() {
+    picking = false;
     onChange();
     renderAll();
+  }
+
+  // An edit with the panel of the selected item: done at once, or live while a colour is being
+  // picked or a slider dragged, where only the picture follows; edit() ends that.
+  function edit(fn) {
+    if (!picking) remember();
+    fn();
+    commit();
+  }
+
+  function live(fn) {
+    if (!picking) {
+      remember();
+      renderToolbar();  // Undo
+    }
+    picking = true;
+    fn();
+    onChange();
+    renderSvg();
   }
 
   function setMode(mode) {
@@ -125,8 +147,8 @@ export function createLayoutEditor({
   }
 
   function addItem(item, rect) {
-    if (custom.items.length >= MAX_ITEMS) {
-      toast(`A page holds at most ${MAX_ITEMS} items.`, 'bad');
+    if (isFull(custom, item)) {
+      toast(fullText(item), 'bad');
       return;
     }
     remember();
@@ -134,6 +156,9 @@ export function createLayoutEditor({
     selected = custom.items.length - 1;
     commit();
   }
+
+  const fullText = (item) => (isLine(item)
+    ? `A page holds at most ${MAX_LINES} lines.` : `A page holds at most ${MAX_ITEMS} items.`);
 
   // Where a new item goes when tapped, or dropped where it does not fit.
   function placeFor(item, near) {
@@ -157,6 +182,15 @@ export function createLayoutEditor({
   function itemName(it, start = true) {
     if (it.type === 'status') return start ? 'The CAN status' : 'the CAN status';
     if (it.type === 'clock') return start ? 'The clock' : 'the clock';
+    if (isLine(it)) return start ? 'The line' : 'a line';
+    return describe(it.key).label;
+  }
+
+  // Above the panel of the selected item.
+  function titleOf(it) {
+    if (it.type === 'status') return 'CAN status line';
+    if (it.type === 'clock') return 'Clock';
+    if (isLine(it)) return isVertical(it) ? 'Vertical line' : 'Horizontal line';
     return describe(it.key).label;
   }
 
@@ -209,13 +243,20 @@ export function createLayoutEditor({
     const dy = p.y - drag.p0.y;
     if (!drag.moved && Math.hypot(dx, dy) < TAP_PX) return;
     drag.moved = true;
-    drag.rect = drag.kind === 'move'
+    drag.rect = lineRoom(drag.index, drag.kind === 'move'
       ? moved(drag.start, dx, dy, custom, custom.mode, drag.item)
-      : resized(drag.start, drag.corner, dx, dy, custom, custom.mode, drag.item);
+      : resized(drag.start, drag.corner, dx, dy, custom, custom.mode, drag.item), drag.item, drag.corner);
     drag.outside = drag.kind === 'move' && !p.inside;
     drag.valid = custom.mode === 'free' || fitsEasy(custom, drag.index, drag.rect, round, drag.item);
     renderSoon();
   });
+
+  // A line being dragged shows how it will lie: in Easy mode it gets shorter where something is in
+  // its way. `corner`: the end that is dragged. Other items stay as they are.
+  function lineRoom(index, rect, item, corner) {
+    if (custom.mode === 'free' || !isLine(item)) return rect;
+    return (corner ? endedAt(custom, index, rect, corner, round, item) : nearestFit(custom, index, rect, round, item)) || rect;
+  }
 
   function endDrag(e, cancelled) {
     if (!drag || drag.kind === 'new' || e.pointerId !== drag.pointerId) return;
@@ -264,7 +305,7 @@ export function createLayoutEditor({
     if (p.inside) {
       const size = defaultRect(custom, drag.item);
       const start = { x: p.x - size.w / 2, y: p.y - size.h / 2, w: size.w, h: size.h };
-      drag.rect = custom.mode === 'free' ? clampFree(start, custom, drag.item) : moved(start, 0, 0, custom, 'easy', drag.item);
+      drag.rect = lineRoom(-1, moved(start, 0, 0, custom, custom.mode, drag.item), drag.item);
       drag.valid = custom.mode === 'free' || fitsEasy(custom, -1, drag.rect, round, drag.item);
     } else {
       drag.rect = null;
@@ -359,7 +400,7 @@ export function createLayoutEditor({
       }, 'Undo'));
     help.textContent = custom.mode === 'free'
       ? 'Place and size freely. Items may overlap: the later one is drawn on top and its background is see-through. Forward and Backward change the order.'
-      : 'Drag to move, drag a corner of the selected item to resize. Everything snaps to a grid, nothing overlaps and all stays on the screen. Drag an item off the screen to remove it.';
+      : 'Drag to move, drag a corner of the selected item (or an end of a line) to resize. Everything snaps to a grid, nothing overlaps and all stays on the screen. Drag an item off the screen to remove it.';
   }
 
   function textSize(r, big) {
@@ -382,6 +423,11 @@ export function createLayoutEditor({
       const widest = it.hour12 ? (it.seconds ? 11 : 8) : (it.seconds ? 8 : 5);
       const size = Math.max(10, Math.min(r.h * 0.75, (r.w * 0.92) / (widest * 0.62)));
       kids.push(svg('text', { class: 'clock-text', 'data-clock': i, x: r.x + r.w / 2, y: r.y + r.h / 2, style: `font-size:${size}px` }, text));
+    } else if (isLine(it)) {
+      const around = (n) => ({ x: r.x - n, y: r.y - n, width: r.w + 2 * n, height: r.h + 2 * n });
+      kids.push(svg('rect', { class: 'line-grip', ...around(Math.max(0, (LINE_GRIP - thicknessOf(r)) / 2)) }));
+      kids.push(svg('rect', { class: `line-item${cls.includes('ghost-src') ? ' ghost-src' : ''}`, ...around(0), fill: it.color, 'clip-path': round ? 'url(#editor-screen)' : null }));
+      if (cls) kids.push(svg('rect', { class: `line-frame ${cls}`, ...around(6) }));
     } else {
       const d = describe(it.key);
       const look = hasDial(it.style) ? gauge(it.key, it.look) : null;
@@ -391,8 +437,7 @@ export function createLayoutEditor({
       const size = textSize(r, big);
       const barH = it.bar ? Math.max(6, r.h * 0.1) : 0;
       const cy = r.y + (r.h - barH) / 2;
-      kids.push(svg('text', { x: r.x + r.w / 2, y: cy - (d.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, labelWithPeak(d)));
-      if (d.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: cy + size * 0.75, style: `font-size:${size * 0.75}px` }, d.unit));
+      kids.push(...numberSvg(r, cy, size, d, normalizeAlign(it.labelAlign)));
       if (barH) kids.push(svg('rect', { class: 'bar', x: r.x + r.w * 0.06, y: r.y + r.h - barH - 2, width: r.w * 0.88, height: barH }));
     }
     return svg('g', { 'data-item': i, class: 'item' }, kids);
@@ -400,10 +445,12 @@ export function createLayoutEditor({
 
   function handlesSvg(i, r) {
     const size = Math.max(14, Math.min(W, H) * 0.035);
-    const pos = { nw: [r.x, r.y], ne: [r.x + r.w, r.y], sw: [r.x, r.y + r.h], se: [r.x + r.w, r.y + r.h] };
-    return CORNERS.map((c) => svg('g', { 'data-corner': c, 'data-item': i, class: 'handle' },
-      svg('circle', { class: 'hit', cx: pos[c][0], cy: pos[c][1], r: size * 2 }),
-      svg('circle', { cx: pos[c][0], cy: pos[c][1], r: size * 0.7 })));
+    return handlesOf(r).map((c) => {
+      const cx = r.x + (c.includes('w') ? 0 : c.includes('e') ? r.w : r.w / 2);
+      const cy = r.y + (c.includes('n') ? 0 : c.includes('s') ? r.h : r.h / 2);
+      return svg('g', { 'data-corner': c, 'data-item': i, class: 'handle' },
+        svg('circle', { class: 'hit', cx, cy, r: size * 2 }), svg('circle', { cx, cy, r: size * 0.7 }));
+    });
   }
 
   // The clock on the screen keeps time while the editor is on the page.
@@ -425,6 +472,8 @@ export function createLayoutEditor({
     if (!ticker && hasClock(custom)) ticker = setInterval(tick, 1000);
     const kids = [];
     kids.push(screenShape(W, H, round));
+    // The round screen cuts off a line that sticks out of it.
+    if (round) kids.push(svg('clipPath', { id: 'editor-screen' }, svg('circle', { cx: W / 2, cy: H / 2, r: Math.min(W, H) / 2 })));
     if (drag && drag.moved && custom.mode === 'easy') {
       const lines = [];
       gridLines(W).forEach((x, i) => { if (i % 2 === 0) lines.push(svg('line', { x1: x, y1: 0, x2: x, y2: H })); });
@@ -449,23 +498,20 @@ export function createLayoutEditor({
     }
     // The shift lights (when on) are drawn over the items, as on the screen. In screen
     // pixels; the canvas may be another size.
-    const dots = shiftLights();
-    if (dots && dots.length) {
-      const sx = W / screen.w;
-      const sy = H / screen.h;
-      kids.push(svg('g', { class: 'shift-guide' }, dots.map((d, i) => svg('circle', {
-        class: 'shift-dot', cx: d.x * sx, cy: d.y * sy, r: d.r * Math.min(sx, sy), fill: dotColor(i),
-      }))));
+    const lamps = shiftLights();
+    if (lamps.length) {
+      kids.push(svg('g', { class: 'shift-guide', transform: `scale(${W / screen.w} ${H / screen.h})` }, lampsSvg(lamps)));
     }
     if (selected >= 0 && selected < custom.items.length && !(drag && drag.moved)) {
       kids.push(...handlesSvg(selected, custom.items[selected]));
     }
     replace(svgEl, ...kids);
     outsideNote.hidden = !(drag && drag.outside);
-    // The page's background behind it all, with the items as the places to keep clear.
+    // The page's background behind it all, with the items as the places to keep clear (as the
+    // screen, a line needs no room of its own).
     const sx = screen.w / W;
     const sy = screen.h / H;
-    const bd = backdrop(custom.items.map((it) => ({ x: it.x * sx, y: it.y * sy, w: it.w * sx, h: it.h * sy })));
+    const bd = backdrop(custom.items.filter((it) => !isLine(it)).map((it) => ({ x: it.x * sx, y: it.y * sy, w: it.w * sx, h: it.h * sy })));
     for (const c of [...stage.children]) if (c.classList.contains('screen-bg') && c !== bd) c.remove();
     if (bd && stage.firstChild !== bd) stage.prepend(bd);
     stage.classList.toggle('screen-stack', !!bd);
@@ -489,23 +535,21 @@ export function createLayoutEditor({
 
   function renderPalette() {
     const on = new Set(custom.items.filter((it) => it.type === 'value').map((it) => it.key));
-    const items = values().filter((v) => !on.has(v.key)).map((v) => ({ type: 'value', key: v.key, label: v.label }));
-    if (!hasStatus(custom)) items.push({ type: 'status', label: 'CAN status' });
-    if (!hasClock(custom)) items.push({ type: 'clock', label: 'Clock' });
-    const full = custom.items.length >= MAX_ITEMS;
-    if (!items.length) {
-      replace(palette, h('p', { class: 'small muted' }, 'Every value of the value list is on this page. Add more values to the list below.'));
-      return;
-    }
+    const left = values().filter((v) => !on.has(v.key));
+    const chips = left.map((v) => [v.label, { type: 'value', key: v.key, big: false, bar: false }]);
+    if (!hasStatus(custom)) chips.push(['CAN status', { type: 'status' }]);
+    if (!hasClock(custom)) chips.push(['Clock', { type: 'clock', seconds: false, hour12: false }]);
+    chips.push(['Horizontal line', newLine(custom, false)], ['Vertical line', newLine(custom, true)]);
+    const full = [{ type: 'value' }, { type: 'line' }].filter((item) => isFull(custom, item)).map(fullText);
+    const how = left.length
+      ? 'Drag a value onto the screen, or tap it to put it where there is room. Values come from the value list below.'
+      : 'Every value of the value list is on this page. Add more values to the list below.';
     replace(palette,
-      h('div', { class: 'chips' }, items.map((it) => {
+      h('div', { class: 'chips' }, chips.map(([label, item]) => {
         const chip = h('button', {
-          type: 'button', class: `chip${it.type === 'value' ? '' : ' extra'}`, disabled: full,
+          type: 'button', class: `chip${item.type === 'value' ? '' : ' extra'}`, disabled: isFull(custom, item),
           title: 'Drag onto the screen, or tap to add',
-        }, `+ ${it.label}`);
-        const item = it.type === 'status' ? { type: 'status' }
-          : it.type === 'clock' ? { type: 'clock', seconds: false, hour12: false }
-            : { type: 'value', key: it.key, big: false, bar: false };
+        }, `+ ${label}`);
         chip.addEventListener('pointerdown', (e) => startNew(e, item, chip));
         chip.addEventListener('pointermove', moveNew);
         chip.addEventListener('pointerup', (e) => endNew(e, false));
@@ -517,9 +561,7 @@ export function createLayoutEditor({
         });
         return chip;
       })),
-      h('p', { class: 'small muted' }, full
-        ? `A page holds at most ${MAX_ITEMS} items.`
-        : 'Drag a value onto the screen, or tap it to put it where there is room. Values come from the value list below.'));
+      h('p', { class: 'small muted' }, full.length ? full.join(' ') : how));
   }
 
   function numberInput(label, value, onset, step = 2) {
@@ -561,29 +603,19 @@ export function createLayoutEditor({
   }
 
   // The design and look of gauge `it`: its own look, or the default look.
-  function lookParts(it, edit) {
+  function lookParts(it) {
     const own = !!it.look;
     const look = own ? it.look : defaultLook();
     const sample = sampleOf(it.key);
     const design = normalizeLook(look).design;
-    const setLook = (next) => edit(() => {
-      it.look = next;
-      picking = false;
-    });
-    const live = (next) => {
-      if (!picking) remember();
-      picking = true;
-      it.look = next;
-      onChange();
-      renderSvg();
-    };
+    const setLook = (next) => edit(() => { it.look = next; });
     const tiles = designTiles(design, sample, (v) => {
       if (v === design) return;
       setLook({ design: v });
     }, { style: it.style });
     const details = h('details', { class: 'look-details' },
       h('summary', null, 'Colours and options'),
-      lookPanel(look, sample.theme || {}, { onInput: live, onChange: setLook }));
+      lookPanel(look, sample.theme || {}, { onInput: (next) => live(() => { it.look = next; }), onChange: setLook }));
     details.open = lookOpen;
     details.addEventListener('toggle', () => { lookOpen = details.open; });
     const usesDefault = !own || sameLook(it.look, defaultLook());
@@ -620,15 +652,42 @@ export function createLayoutEditor({
     ];
   }
 
+  // The colour and the thickness of a line.
+  function lineParts(it) {
+    const color = h('input', {
+      type: 'color', value: it.color.toLowerCase(), 'aria-label': 'Colour of the line',
+      oninput: () => live(() => { it.color = color.value.toUpperCase(); }),
+      onchange: () => edit(() => { it.color = color.value.toUpperCase(); }),
+    });
+    const text = () => `Thickness: ${thicknessOf(it)} pixels`;
+    const label = h('span', null, text());
+    const setThickness = () => Object.assign(it, withThickness(it, Number(slider.value), custom));
+    const slider = h('input', {
+      type: 'range', ...LINE_THICKNESS, step: 2, value: String(thicknessOf(it)), 'aria-label': 'Thickness of the line',
+      oninput: () => {
+        live(setThickness);
+        label.textContent = text();
+      },
+      onchange: () => {
+        const focused = document.activeElement === slider;
+        edit(setThickness);
+        if (focused) focusOn(panel.querySelector('input[type="range"]'));  // it was drawn again
+      },
+    });
+    return [
+      h('label', { class: 'row look-color' }, color, h('span', { class: 'grow' }, 'Colour')),
+      h('label', { class: 'field' }, label, slider),
+    ];
+  }
+
   function renderPanel() {
     if (selected < 0 || selected >= custom.items.length) {
       replace(panel, custom.items.length ? h('p', { class: 'small muted' }, 'Tap an item on the screen to change it.') : null);
       return;
     }
     const it = custom.items[selected];
-    const edit = (fn) => { remember(); fn(); commit(); };
-    const title = it.type === 'status' ? 'CAN status line' : (it.type === 'clock' ? 'Clock' : describe(it.key).label);
-    const parts = [h('h3', null, title)];
+    const parts = [h('h3', null, titleOf(it))];
+    if (isLine(it)) parts.push(...lineParts(it));
     if (it.type === 'clock') {
       parts.push(switchRow('Seconds', it.seconds, (on) => edit(() => { it.seconds = on; }), 'Shows 14:05:09 instead of 14:05.'));
       parts.push(switchRow('12-hour clock', it.hour12, (on) => edit(() => { it.hour12 = on; }), 'Shows 2:05 PM instead of 14:05.'));
@@ -647,11 +706,13 @@ export function createLayoutEditor({
         segmented(STYLES, style, (v) => edit(() => { if (v === 'number') delete it.style; else it.style = v; })),
         hasDial(style) ? h('div', { class: 'small muted', style: { marginTop: '4px' } },
           `A gauge${style === 'both' ? ' with the number in it' : ''}. Its scale is set per value in the value list below; alert limits colour it. Too small for a dial, the screen shows the number.`) : null));
-      if (hasDial(style)) parts.push(...lookParts(it, edit));
+      if (hasDial(style)) parts.push(...lookParts(it));
       if (style !== 'gauge') {
         parts.push(switchRow('Big number', it.big, (on) => edit(() => { it.big = on; }), 'Larger digits, never slowed down by the refresh speed.'));
       }
       if (style === 'number') {
+        parts.push(h('div', { class: 'field' }, h('span', null, 'Label'),
+          segmented(LABEL_ALIGNS, normalizeAlign(it.labelAlign), (align) => edit(() => { if (align === 'center') delete it.labelAlign; else it.labelAlign = align; }), { label: 'Place of the label' })));
         parts.push(switchRow('Bar', it.bar, (on) => edit(() => { it.bar = on; }), 'A bar along the bottom that fills from start to end.'));
       }
       if (it.bar && style === 'number') {
@@ -663,16 +724,20 @@ export function createLayoutEditor({
     }
     if (custom.mode === 'free') {
       const set = (k) => (v) => edit(() => { Object.assign(it, clampFree({ ...it, [k]: v }, custom, it)); });
+      const length = isVertical(it) ? 'h' : 'w';
       parts.push(h('div', { class: 'grid2' },
         numberInput('X', it.x, set('x')), numberInput('Y', it.y, set('y')),
-        numberInput('Width', it.w, set('w')), numberInput('Height', it.h, set('h'))));
+        isLine(it) ? numberInput('Length', it[length], set(length))
+          : [numberInput('Width', it.w, set('w')), numberInput('Height', it.h, set('h'))]));
       parts.push(h('div', { class: 'row' },
         h('button', { class: 'small', disabled: selected >= custom.items.length - 1, onclick: () => edit(() => { selected = raise(custom, selected); }) }, 'Forward'),
         h('button', { class: 'small', disabled: selected <= 0, onclick: () => edit(() => { selected = lower(custom, selected); }) }, 'Backward')));
     } else {
       const c = cell(custom);
       const min = minSize('easy', it);
-      parts.push(h('p', { class: 'small muted' }, `${it.w} × ${it.h} pixels; the grid is ${Math.round(c.w)} pixels, the smallest size ${min.w} × ${min.h}.`));
+      const size = isLine(it) ? `${Math.max(it.w, it.h)} pixels long; the grid is ${Math.round(c.w)} pixels.`
+        : `${it.w} × ${it.h} pixels; the grid is ${Math.round(c.w)} pixels, the smallest size ${min.w} × ${min.h}.`;
+      parts.push(h('p', { class: 'small muted' }, size));
     }
     parts.push(h('div', { class: 'row' }, h('button', { class: 'small danger', onclick: () => removeItem(selected) }, 'Remove')));
     replace(panel, ...parts);

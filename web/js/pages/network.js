@@ -31,14 +31,14 @@ export async function mount(view, ctx) {
   let data = null;
   let form = null;       // edited settings
   let editing = false;
-  let addForm = null;    // the form for another network, while it is open
+  let netForm = null;    // the form below the list, while it is open (createNetworkForm)
   let timer = null;
   let drawn = '';        // what the forms were drawn from
 
   const statusHost = h('section', { class: 'card' });
   const listHost = h('div', { class: 'stack' });
   const addHost = h('div');
-  const addBtn = h('button', { class: 'small', onclick: openAddForm }, 'Add a network');
+  const addBtn = h('button', { class: 'small', onclick: () => openForm() }, 'Add a network');
   const fullNote = h('p', { class: 'small muted' }, 'Three networks are saved. Remove one to add another.');
   const ownOnlyNote = h('p', { class: 'small muted' });
   const homeHost = h('section', { class: 'card stack' }, listHost, addBtn, fullNote, ownOnlyNote, addHost);
@@ -135,18 +135,34 @@ export async function mount(view, ctx) {
     let text = n.hasPassword ? 'Saved' : 'Saved, without a password';
     if (joined) text = `Connected, ${signal(sta.rssi).toLowerCase()} signal`;
     else if (here && sta.state === 'connecting') text = STA_TEXT.connecting;
-    return h('div', { class: 'item' }, h('div', { class: 'row' },
+    return h('div', { class: 'item' }, h('div', { class: 'row network' },
       h('div', { class: 'grow' }, h('div', { class: 'title' }, n.ssid, joined ? h('span', { class: 'badge on' }, 'in use') : null),
         h('div', { class: 'sub' }, text)),
-      joined ? null : h('button', { class: 'small', 'aria-label': `Connect to ${n.ssid}`, onclick: () => connect(n) }, 'Connect'),
-      h('button', { class: 'small ghost', 'aria-label': `Remove ${n.ssid}`, onclick: () => remove(n) }, 'Remove')));
+      h('div', { class: 'actions' },
+        joined ? null : h('button', { class: 'small', 'aria-label': `Connect to ${n.ssid}`, onclick: () => connect(n) }, 'Connect'),
+        elsewhere() ? null : h('button', { class: 'small', 'aria-label': `New password for ${n.ssid}`, onclick: () => openForm(n.ssid) }, 'Password'),
+        h('button', { class: 'small ghost', 'aria-label': `Remove ${n.ssid}`, onclick: () => remove(n) }, 'Remove'))));
   }
 
-  // The form for a network that is not on the list yet. It is made once, and stays as it is while
-  // the list beside it is drawn again.
-  function createAddForm() {
-    const ssid = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, maxLength: 32 });
+  // The form for a network that is not on the list yet (`saved` ''), or for another password of
+  // one that is: { el, ssid, pw }. It is made once, and stays as it is while the list beside it is
+  // drawn again.
+  function createNetworkForm(saved) {
     const pw = passwordInput({ maxLength: 64, placeholder: 'Empty for an open network' });
+    const buttons = (onsave) => h('div', { class: 'row end', style: { marginTop: '12px' } },
+      h('button', { onclick: closeForm }, 'Cancel'),
+      h('button', { class: 'primary', onclick: onsave }, 'Save and connect'));
+    if (saved) {
+      return {
+        ssid: saved, pw,
+        el: h('div', { class: 'stack' },
+          h('h3', null, `New password for ${saved}`),
+          field('Password', pw.el, 'It replaces the saved one, and the dashboard connects with it.'),
+          buttons(() => newPassword(saved, pw.input.value))),
+      };
+    }
+
+    const ssid = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, maxLength: 32 });
     const found = h('div');
     const searchBtn = h('button', { class: 'small', onclick: search }, 'Search for networks');
 
@@ -184,7 +200,7 @@ export async function mount(view, ctx) {
       }
     }
 
-    return h('div', { class: 'stack' },
+    return { ssid: '', pw, el: h('div', { class: 'stack' },
       h('h3', null, 'Add a network'),
       field('Network name', ssid, 'Exactly as the network shows it, capitals and spaces too.'),
       h('div', { class: 'row' }, searchBtn),
@@ -196,18 +212,18 @@ export async function mount(view, ctx) {
           h('li', null, 'The dashboard only has 2.4 GHz. On an iPhone, turn on "Maximize Compatibility" under Personal Hotspot; on Android, choose 2.4 GHz in the hotspot settings.'),
           h('li', null, 'Is it this phone? Save the network here first, then turn the hotspot on and keep its screen open. The dashboard tries again every 20 seconds once your phone has left its Wi-Fi.'),
           h('li', null, `Then open http://${data.status.hostname}.local/ on the phone. The address with numbers is here under Status, as long as the dashboard is on that network.`))),
-      h('div', { class: 'row end', style: { marginTop: '12px' } },
-        h('button', { onclick: closeAddForm }, 'Cancel'),
-        h('button', { class: 'primary', onclick: () => add(ssid.value, pw.input.value) }, 'Save and connect')));
+      buttons(() => add(ssid.value, pw.input.value))) };
   }
 
-  function openAddForm() {
-    addForm = createAddForm();
+  // `saved`: the network that gets another password; '' for a new one.
+  function openForm(saved = '') {
+    netForm = createNetworkForm(saved);
     renderHome();
+    if (saved) focusOn(netForm.pw.input);
   }
 
-  function closeAddForm() {
-    addForm = null;
+  function closeForm() {
+    netForm = null;
     renderHome();
   }
 
@@ -230,14 +246,16 @@ export async function mount(view, ctx) {
     // Put there again only when it is something else: that would take the cursor out of it.
     const full = networks.length >= MAX_NETWORKS;
     const off = networks.length > 0 && !enabled;
-    if (full || off || elsewhere()) addForm = null;
-    addBtn.hidden = full || off || elsewhere() || !!addForm;
+    const gone = netForm && (netForm.ssid ? !networks.some((n) => n.ssid === netForm.ssid) : full);
+    if (gone || off || elsewhere()) netForm = null;
+    addBtn.hidden = full || off || elsewhere() || !!netForm;
     fullNote.hidden = !full || off;
-    ownOnlyNote.hidden = full || off || !elsewhere();
-    const ownOnly = `To add a network, ${toOwnWifi()}: no Wi-Fi password crosses this network.`;
+    ownOnlyNote.hidden = off || !elsewhere();
+    const ownOnly = `To add a network or change a password, ${toOwnWifi()}: no Wi-Fi password crosses this network.`;
     if (ownOnlyNote.textContent !== ownOnly) ownOnlyNote.textContent = ownOnly;
-    addHost.hidden = !addForm;
-    if (addHost.firstChild !== addForm) replace(addHost, addForm);
+    const el = netForm ? netForm.el : null;
+    addHost.hidden = !el;
+    if (addHost.firstChild !== el) replace(addHost, el);
   }
 
   // On another network, this page is on the connection that goes away. `to`: the network the
@@ -286,14 +304,25 @@ export async function mount(view, ctx) {
       return;
     }
     if (!await mayLeave(ssid)) return;
-    // One that is on the list already gets this password.
-    const list = networks.filter((n) => n.ssid !== ssid).map((n) => ({ ssid: n.ssid }));
-    list.push({ ssid, password });
+    // One that is on the list already gets this password, in its place; the others keep theirs.
+    const list = networks.map((n) => (n.ssid === ssid ? { ssid, password } : { ssid: n.ssid }));
+    if (!networks.some((n) => n.ssid === ssid)) list.push({ ssid, password });
     await send(async () => {
       await api('PUT', '/api/wifi', { sta: { enabled: true, networks: list } });
       await join(ssid);
-      addForm = null;
+      netForm = null;
     }, `Saved. The dashboard connects to ${ssid} now.`);
+  }
+
+  // An empty field takes the password away, as for a new network: not by mistake.
+  async function newPassword(ssid, password) {
+    const n = data.settings.sta.networks.find((o) => o.ssid === ssid);
+    const ok = password || !n || !n.hasPassword || await ask({
+      title: `${ssid} without a password?`,
+      body: `The field is empty, so the dashboard saves ${ssid} as an open network and forgets its password.`,
+      ok: 'Save',
+    });
+    if (ok) await add(ssid, password);
   }
 
   // ---- this page on those networks ---------------------------------------------------------

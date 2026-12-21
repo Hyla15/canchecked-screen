@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <random>
 #include <vector>
 
@@ -95,7 +96,9 @@ struct Widget {
 // touch it, but lay inside the rectangle of that canvas, and were wiped whenever it was sent.
 void test_lights_stay_on_top() {
     const Viewport vp(466, 466, true);
-    const std::vector<ShiftDot> dots = shiftLightDots(vp);
+    const std::vector<ShiftLamp> dots = shiftLamps(ShiftLightConfig{}, vp);
+    const int count = int(dots.size()), steps = shiftSteps(ShiftShape::Top);
+    const auto colorOf = [&](int i) { return uint16_t(uint16_t(shiftStepColor(shiftLightStep(i, count), steps)) | 0x0800); };
     const Rect places[] = {{98, 58, 252, 156}, {0, 0, 380, 248}, {156, 44, 156, 58}, {0, 0, 466, 466}};
     for (uint8_t rotation = 0; rotation < 4; ++rotation) {
         for (const Rect& place : places) {
@@ -104,26 +107,23 @@ void test_lights_stay_on_top() {
             Widget value(place, rotation, panel);
             Compositor c;
             c.begin(panel, vp, rotation, background, kSeeThrough);
-            for (int i = 0; i < kShiftDots; ++i) {
-                c.addLight(dots[size_t(i)].x, dots[size_t(i)].y, dots[size_t(i)].r, uint16_t(shiftDotColor(i)) | 0x0800);
-            }
+            for (int i = 0; i < count; ++i) c.addLight(dots[size_t(i)].shape, colorOf(i));
             c.addLayer(value.block);  // also when it comes later
             c.flush();
             const auto checkLights = [&](int level) {
-                for (int i = 0; i < kShiftDots; ++i) {
-                    const ShiftDot& d = dots[size_t(i)];
-                    const bool on = shiftDotStep(i) <= level;
-                    const uint16_t color = uint16_t(shiftDotColor(i)) | 0x0800;
-                    for (const int dx : {-d.r + 1, 0, d.r - 1}) {
-                        TEST_ASSERT_EQUAL(on, panel.colorAt(d.x + dx, d.y, rotation) == color);
+                for (int i = 0; i < count; ++i) {
+                    const Rect& d = dots[size_t(i)].shape.box;
+                    const bool on = shiftLightStep(i, count) <= level;
+                    for (const int dx : {1, d.w / 2, d.w - 2}) {
+                        TEST_ASSERT_EQUAL(on, panel.colorAt(d.x + dx, d.y + d.h / 2, rotation) == colorOf(i));
                     }
                 }
             };
-            for (int level = 0; level <= kShiftSteps; ++level) {
+            for (int level = 0; level <= steps; ++level) {
                 // A value and the next pair of dots change in the same update, then only the value.
                 value.fill(uint16_t(0x8000 + level));
                 c.changedLayer(0, value.area);
-                for (int i = 0; i < kShiftDots; ++i) c.setLight(size_t(i), shiftDotStep(i) <= level);
+                for (int i = 0; i < count; ++i) c.setLight(size_t(i), shiftLightStep(i, count) <= level);
                 c.flush();
                 checkLights(level);
                 value.fill(uint16_t(0x9000 + level));
@@ -133,6 +133,144 @@ void test_lights_stay_on_top() {
             }
         }
     }
+}
+
+// A piece of a ring, pixel by pixel: the same as asking each pixel, whatever strip it is in, and
+// within its area. Pieces that meet leave no gap and share no pixel.
+void test_ring_pieces() {
+    const auto direction = [](float degrees, float& x, float& y) {
+        const float a = degrees * 3.14159265f / 180.0f;
+        x = std::sin(a);
+        y = -std::cos(a);
+    };
+    const int16_t size = 120;
+    for (const float middle : {60.0f, 60.5f}) {
+        for (const int pieces : {3, 5, 16, 45}) {
+            std::vector<int> times(size_t(size) * size, 0);
+            for (int i = 0; i < pieces; ++i) {
+                RingPiece p;
+                p.cx = p.cy = middle;
+                p.outer = 58;
+                p.inner = 41;
+                direction(-180.0f + 360.0f * float(i) / float(pieces), p.fromX, p.fromY);
+                direction(-180.0f + 360.0f * float(i + 1) / float(pieces), p.toX, p.toY);
+                std::vector<uint16_t> whole(size_t(size) * size, 0), strips = whole;
+                ringPixels(PixelBlock{whole.data(), Rect{0, 0, size, size}}, p, 7);
+                for (int16_t y = 0; y < size; y = int16_t(y + 10)) {
+                    // Halves of a strip, as the compositor only asks for what changed.
+                    std::vector<uint16_t> left(size_t(50) * 10, 0), right(size_t(70) * 10, 0);
+                    const PixelBlock l{left.data(), Rect{0, y, 50, 10}}, r{right.data(), Rect{50, y, 70, 10}};
+                    ringPixels(l, p, 7);
+                    ringPixels(r, p, 7);
+                    const PixelBlock to{strips.data(), Rect{0, 0, size, size}};
+                    copyPixels(to, l, l.area);
+                    copyPixels(to, r, r.area);
+                }
+                TEST_ASSERT_TRUE(whole == strips);
+                const Rect area = p.area();
+                for (int y = 0; y < size; ++y) {
+                    for (int x = 0; x < size; ++x) {
+                        const bool on = whole[size_t(y) * size + size_t(x)] == 7;
+                        times[size_t(y) * size + size_t(x)] += on;
+                        if (on) TEST_ASSERT_TRUE(x >= area.x && y >= area.y && x < area.right() && y < area.bottom());
+                    }
+                }
+            }
+            for (int y = 0; y < size; ++y) {
+                for (int x = 0; x < size; ++x) {
+                    const float r = std::hypot(x + 0.5f - middle, y + 0.5f - middle);
+                    if (std::fabs(r - 58) < 0.01f || std::fabs(r - 41) < 0.01f) continue;  // on the edge itself
+                    if (middle != 60.0f && x == 60 && y > 60) continue;  // on the line where the first and the last meet
+                    TEST_ASSERT_EQUAL(r < 58 && r > 41, times[size_t(y) * size + size_t(x)]);
+                }
+            }
+        }
+    }
+}
+
+// The solid ring on the screen, however it is turned: whole, in its colours, over what lies there,
+// and gone without a trace.
+void test_solid_ring() {
+    const Viewport vp(466, 466, true);
+    ShiftLightConfig cfg;
+    cfg.shape = ShiftShape::Ring;
+    cfg.style = ShiftStyle::Solid;
+    const std::vector<ShiftLamp> lamps = shiftLamps(cfg, vp);
+    const float inner = lamps[0].shape.inner;
+    for (uint8_t rotation = 0; rotation < 4; ++rotation) {
+        FakePanel panel(466, 466);
+        const Pattern background;
+        Widget value(Rect{0, 100, 466, 200}, rotation, panel);
+        value.fill(0x8123);
+        Compositor c;
+        c.begin(panel, vp, rotation, background, kSeeThrough);
+        c.addLayer(value.block);
+        for (const ShiftLamp& l : lamps) c.addLight(l.shape, uint16_t(0xC000 + l.light));
+        c.changedLayer(0, value.area);
+        c.flush();
+        const std::vector<uint16_t> before = panel.shown;
+        for (size_t i = 0; i < lamps.size(); ++i) {
+            c.setLight(i, true);
+            c.flush();
+        }
+        for (int y = 0; y < 466; ++y) {
+            for (int x = 0; x < 466; ++x) {
+                const double dx = x + 0.5 - 233, dy = y + 0.5 - 233, r = std::hypot(dx, dy);
+                if (r > 232.9 || std::fabs(r - inner) < 0.1) continue;
+                const uint16_t color = panel.colorAt(x, y, rotation);
+                TEST_ASSERT_EQUAL(r > inner, color >= 0xC000 && color < 0xC000 + 45);
+                if (r < inner) continue;
+                const double turn = std::atan2(dx, -dy) * 180 / 3.14159265358979;  // 0 at the top, clockwise
+                const double place = turn / 8 + 22.5;                              // in lights
+                if (std::fabs(place - std::round(place)) > 0.01) TEST_ASSERT_EQUAL(int(std::floor(place)), color - 0xC000);
+            }
+        }
+        panel.sent = panel.strips = 0;
+        for (size_t i = 0; i < lamps.size(); ++i) c.setLight(i, false);
+        c.flush();
+        for (int y = 0; y < 466; ++y) {
+            for (int x = 0; x < 466; ++x) {
+                if (std::hypot(x + 0.5 - 233, y + 0.5 - 233) > 233) continue;  // not there; depends on the strips
+                TEST_ASSERT_EQUAL_HEX16(before[size_t(y) * 466 + size_t(x)], panel.shown[size_t(y) * 466 + size_t(x)]);
+            }
+        }
+        // A flash of all of it takes a part of the time of a whole screen (a strip as 2500 pixels).
+        TEST_ASSERT_LESS_THAN(466u * 466 * 3 / 4, panel.sent + size_t(panel.strips) * 2500);
+        std::printf("ring off: %u pixels in %d strips\n", unsigned(panel.sent), panel.strips);
+    }
+}
+
+// A light that is a box (a rectangular screen), with odd sides.
+void test_box_light() {
+    FakePanel panel(480, 320);
+    const Pattern background;
+    for (uint8_t rotation = 0; rotation < 4; ++rotation) {
+        Compositor c;
+        c.begin(panel, Viewport(480, 320, false), rotation, background, kSeeThrough);
+        const Rect box{41, 7, 33, 13};
+        c.addLight(LightShape::filledBox(box), kWhite);
+        c.setLight(0, true);
+        c.flush();
+        for (int y = 0; y < 40; ++y) {
+            for (int x = 30; x < 90; ++x) {
+                const bool in = x >= box.x && x < box.right() && y >= box.y && y < box.bottom();
+                TEST_ASSERT_EQUAL(in, panel.colorAt(x, y, rotation) == kWhite);
+            }
+        }
+    }
+}
+
+// A piece of a band along the right edge of a screen of `w` x `h`.
+LightShape ringPiece(int16_t w, int16_t h) {
+    LightShape s;
+    s.kind = LightShape::Kind::Arc;
+    s.cx = w / 2.0f;
+    s.cy = h / 2.0f;
+    s.outer = float(std::min(w, h)) / 2;
+    s.inner = s.outer - 18;
+    s.from = 52;
+    s.to = 107;
+    return s;
 }
 
 // Whatever changes in whatever order: the panel shows the same as when all of it is sent.
@@ -151,13 +289,15 @@ void test_parts_give_the_same_as_the_whole() {
                 c.begin(out, shape, rotation, background, kSeeThrough);
                 c.addLayer(a.block);
                 c.addLayer(b.block);
-                c.addLight(int16_t(sw / 2), 20, 12, 0xF800);
-                c.addLight(160, 110, 9, 0x07E0);
+                c.addLight(LightShape::disc(int16_t(sw / 2), 20, 12), 0xF800);
+                c.addLight(LightShape::disc(160, 110, 9), 0x07E0);
+                c.addLight(ringPiece(sw, sh), 0x001F);
+                c.addLight(LightShape::filledBox(Rect{33, 170, 51, 9}), 0xFFE0);
             };
             Compositor c;
             setUp(c, panel);
             c.flush();
-            bool lit[2] = {false, false};
+            bool lit[4] = {};
             for (int turn = 0; turn < 12; ++turn) {
                 for (Widget* widget : {&a, &b}) {
                     if (pick(2)) continue;
@@ -171,7 +311,7 @@ void test_parts_give_the_same_as_the_whole() {
                     }
                     c.changedLayer(widget == &a ? 0 : 1, part);
                 }
-                for (size_t i = 0; i < 2; ++i) {
+                for (size_t i = 0; i < 4; ++i) {
                     if (pick(2)) lit[i] = !lit[i];
                     c.setLight(i, lit[i]);
                 }
@@ -184,7 +324,7 @@ void test_parts_give_the_same_as_the_whole() {
                 setUp(all, reference);
                 all.changedLayer(0, a.area);
                 all.changedLayer(1, b.area);
-                for (size_t i = 0; i < 2; ++i) all.setLight(i, lit[i]);
+                for (size_t i = 0; i < 4; ++i) all.setLight(i, lit[i]);
                 if (color == 0) all.showColor(0xA000);
                 all.flush();
                 for (int y = 0; y < sh; ++y) {
@@ -379,6 +519,9 @@ void test_animation_keeps_its_pace() {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_lights_stay_on_top);
+    RUN_TEST(test_ring_pieces);
+    RUN_TEST(test_solid_ring);
+    RUN_TEST(test_box_light);
     RUN_TEST(test_parts_give_the_same_as_the_whole);
     RUN_TEST(test_sends_only_what_changed);
     RUN_TEST(test_shares_strips);

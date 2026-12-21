@@ -11,16 +11,17 @@ import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
 import { createLayoutEditor } from './layout_editor.js';
 import { gaugeSvg } from './gauge_svg.js';
-import { screenPreview } from './screen_svg.js';
+import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
 import { DEFAULT_LOOK, storedLook } from '../model/gauge_design.js';
 import { STYLES, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
-import { normalizeShiftLight, shiftLightDots } from '../model/shift_light.js';
+import { LABEL_ALIGNS } from '../model/label_align.js';
+import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
 import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import {
-  MAX_PAGES, addPage, canonical, clone, commonStyle, labelWithPeak, movePage, removePage, sameConfig, setAllStyles, setAuto,
-  setSlot, setSlotStyle, slotLabel, slotStyle, switchLayout, themeOf, unofferedLabel, valueDisplay,
+  MAX_PAGES, addPage, canonical, clone, commonAlign, commonStyle, movePage, removePage, sameConfig, setAllAligns, setAllStyles,
+  setAuto, setSlot, setSlotAlign, setSlotStyle, slotAlign, slotLabel, slotStyle, switchLayout, themeOf, unofferedLabel, valueDisplay,
 } from '../model/screen.js';
 import { createLookCard } from './display_look.js';
 import { createScreenCard } from './display_screen.js';
@@ -173,8 +174,11 @@ export async function mount(view, ctx) {
     if (Math.abs(dy) >= 1) window.scrollBy(0, dy);
   }
 
+  // Asks the dashboard how a fixed layout looks now. Not for a page of "Your own": its editor draws
+  // that itself, and drawing it again would take a slider or colour picker from under the finger.
   const schedulePreview = debounce(async () => {
     const index = st.selected;
+    if (st.draft.pages[index]?.layout === CUSTOM_ID) return;
     try {
       const p = await api('POST', `/api/preview?page=${index}`, JSON.stringify(st.draft));
       if (index !== st.selected) return;
@@ -332,6 +336,11 @@ export async function mount(view, ctx) {
     return st.layouts?.screen || { w: 466, h: 466, round: true };
   }
 
+  // The shift lights on the screen, all of them on; none when they are switched off.
+  function shownLamps() {
+    return normalizeShiftLight(st.draft.shiftLight).enabled ? shiftLamps(st.draft.shiftLight, screenInfo()) : [];
+  }
+
   // Where a fixed layout's preview has something.
   function occupiedOf(pv) {
     const out = [];
@@ -359,7 +368,7 @@ export async function mount(view, ctx) {
         values: () => st.draft.values.filter((v) => v.enabled !== false)
           .map((v) => ({ key: v.key, label: valueDisplay(v.key, st.draft, st.cat).label })),
         clockStatus: () => api('GET', '/api/time'),
-        shiftLights: () => (normalizeShiftLight(st.draft.shiftLight).enabled ? shiftLightDots(screenInfo()) : null),
+        shiftLights: shownLamps,
       });
     }
     editor.setCustom(page.custom, editorFor !== page.custom);
@@ -524,6 +533,13 @@ export async function mount(view, ctx) {
         segmented(PAGE_STYLES, commonStyle(page, slotCount), (style) => { setAllStyles(page, style, slotCount); changed(); }),
         h('div', { class: 'small muted', style: { marginTop: '4px' } },
           'Numbers as before, analog gauges with a needle, or gauges with the number in them. Each place below can have its own. The gauges have the default look: on a "Your own" page you choose a design and colours for each gauge, and "Make this the default look" there sets it for these.')));
+      const isNumber = (s) => slotStyle(page, s) === 'number';
+      if (lay.slots.some((_, s) => isNumber(s))) {
+        parts.push(h('div', { class: 'field' }, h('span', null, 'Labels of the numbers'),
+          segmented(LABEL_ALIGNS, commonAlign(page, slotCount, isNumber), (align) => { setAllAligns(page, align, slotCount); changed(); },
+            { label: 'Labels of the numbers' }),
+          h('div', { class: 'small muted', style: { marginTop: '4px' } }, 'Where the name goes, above its number. Each place below can have its own.')));
+      }
       const options = d.values.filter((v) => v.enabled !== false).map((v) => ({ key: v.key, label: valueDisplay(v.key, d, st.cat).label }));
       lay.slots.forEach((slot, s) => {
         const key = auto ? (currentKeys[s] || '') : ((page.assign || [])[s] || '');
@@ -540,7 +556,11 @@ export async function mount(view, ctx) {
           class: 'style-select', 'aria-label': `How ${slotLabel(slot.name, slot.kind)} shows its value`,
           onchange: () => { setSlotStyle(page, s, styleSel.value); changed(); },
         }, STYLES.map((o) => h('option', { value: o.value, selected: o.value === cur }, o.label)));
-        parts.push(h('div', { class: 'field' }, h('span', null, slotLabel(slot.name, slot.kind)),
+        const name = slotLabel(slot.name, slot.kind);
+        parts.push(h('div', { class: 'field' },
+          h('div', { class: 'row between slot-head' }, h('span', null, name),
+            isNumber(s) ? segmented(LABEL_ALIGNS, slotAlign(page, s), (align) => { setSlotAlign(page, s, align); changed(); },
+              { icons: true, label: `Label of ${name}` }) : null),
           h('div', { class: 'row slot-row' }, sel, styleSel)));
       });
     }
@@ -624,8 +644,7 @@ export async function mount(view, ctx) {
     const sc = (pv && pv.screen) || screenInfo();
     const kids = [];
     if (pv && pv.status) kids.push(svg('rect', { class: 'status', x: pv.status.x, y: pv.status.y, width: pv.status.w, height: pv.status.h }));
-    const dots = (pv && pv.shiftLights) || [];
-    for (const s of (pv && pv.slots) || []) {
+    for (const [i, s] of ((pv && pv.slots) || []).entries()) {
       if (!s.rect) continue;
       const r = s.rect;
       const dial = s.key && hasDial(s.style) ? gaugeFor(s, r) : null;
@@ -635,13 +654,13 @@ export async function mount(view, ctx) {
       if (dial) {
         kids.push(dial);
       } else if (s.key) {
-        kids.push(svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 - (s.unit ? size * 0.35 : 0), style: `font-size:${size}px` }, labelWithPeak({ label: s.label, peak: valueDisplay(s.key, st.draft, st.cat).peak })));
-        if (s.unit) kids.push(svg('text', { class: 'unit', x: r.x + r.w / 2, y: r.y + r.h / 2 + size * 0.75, style: `font-size:${size * 0.75}px` }, s.unit));
+        const { peak } = valueDisplay(s.key, st.draft, st.cat);
+        kids.push(numberSvg(r, r.y + r.h / 2, size, { label: s.label, peak, unit: s.unit }, slotAlign(st.draft.pages[st.selected], i)));
       }
     }
-    for (const d of dots) kids.push(svg('circle', { class: 'shift-dot', cx: d.x, cy: d.y, r: d.r, fill: d.color }));
+    if (pv) kids.push(lampsSvg(shownLamps()));
     if (!pv && lay) kids.push(svg('text', { x: sc.w / 2, y: sc.h / 2, class: 'unit' }, 'Loading preview…'));
-    return screenPreview(sc, kids, 'Preview of the page');
+    return screenPreview(sc, kids.flat(), 'Preview of the page');
   }
 
   // A slot's dial in the preview, or null when it is too small for one (the screen then

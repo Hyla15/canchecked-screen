@@ -30,13 +30,14 @@ constexpr int8_t kShifts[][2] = {{0, 0},  {2, 0},   {2, 2},   {0, 2}, {-2, 2},
 // the period, but for the rest of the display task's loop and the CAN task, which can come first.
 constexpr uint32_t kReadUntilUs = (LayoutEngine::kPeriodMs - 4) * 1000;
 
-ValueWidget::Style styleFor(dash::WidgetKind kind, const Rect& r, const dash::Theme& theme) {
+ValueWidget::Style styleFor(const dash::CustomItem& how, const Rect& r, const dash::Theme& theme) {
     ValueWidget::Style s;
     s.valueColor = dash::toRgb565(theme.value);
     s.labelColor = dash::toRgb565(theme.label);
     s.unitColor = dash::toRgb565(theme.unit);
     s.barColor = dash::toRgb565(theme.bar);
-    if (kind == dash::WidgetKind::BigValue) {
+    s.labelAlign = how.labelAlign;
+    if (how.big) {
         s.valueFont = &fonts::DejaVu72;
         s.labelFont = &fonts::DejaVu24;
         s.labelHeightFrac = 0.14f;
@@ -48,12 +49,15 @@ ValueWidget::Style styleFor(dash::WidgetKind kind, const Rect& r, const dash::Th
     return s;
 }
 
-// The colours (0xRRGGBB) that texts, alerts and the strip are drawn in.
+// The colours (0xRRGGBB) that texts, lines, alerts and the strip are drawn in.
 std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen) {
     const dash::Theme& t = screen.theme;
     std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
     for (const dash::ScreenValue& v : screen.values) {
         for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
+    }
+    for (const dash::CustomItem& item : screen.page().custom.items) {
+        if (item.type == dash::CustomItemType::Line) out.push_back(item.color);
     }
     return out;
 }
@@ -71,29 +75,27 @@ bool LayoutEngine::begin(DisplayDriver& display) {
     return built_;
 }
 
-void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, dash::WidgetKind kind, bool bar,
-                           float barMin, float barMax, dash::WidgetStyle drawAs, const dash::GaugeLook* look) {
+void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how) {
     const dash::ScreenConfig& screen = rt_->screen;
     auto item = std::make_unique<Item>();
     item->display = dash::displayFor(a, screen, rt_->profile.catalog);
     const dash::ValueDisplay& d = item->display;  // the widget keeps its texts
     item->slot = size_t(a.slot);
     item->screenValue = a.screenValue;
-    const ValueWidget::Style style = styleFor(kind, r, screen.theme);
+    const ValueWidget::Style style = styleFor(how, r, screen.theme);
     item->baseValue = style.valueColor;
     item->widget.setup(display_, r, d.label.c_str(), d.unit.c_str(), d.decimals, d.sample.c_str(), style);
-    const bool big = kind == dash::WidgetKind::BigValue;
-    item->smoother.setInterval(big ? 0 : dash::refreshIntervalMs(screen.refresh));
-    item->widget.setBar(bar, d.number(barMin), d.number(barMax));
+    item->smoother.setInterval(how.big ? 0 : dash::refreshIntervalMs(screen.refresh));
+    item->widget.setBar(how.bar, d.number(how.barMin), d.number(how.barMax));
     if (a.screenValue >= 0) item->widget.setPeak(dash::peakName(screen.values[size_t(a.screenValue)].peak));
-    if (dash::hasDial(drawAs)) {
+    if (dash::hasDial(how.style)) {
         std::vector<dash::GaugeZone> zones;
         if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
             zones = dash::gaugeZones(screen.values[size_t(a.screenValue)].alerts, d.scale, d.shown);
         }
         // Its own look, or the default look of display.json.
-        const dash::GaugeLook& l = look != nullptr ? *look : screen.gaugeLook;
-        item->widget.setGauge(drawAs, d.scale, zones, l, dash::lookColors(l, screen.theme));
+        const dash::GaugeLook& l = how.hasLook ? how.look : screen.gaugeLook;
+        item->widget.setGauge(how.style, d.scale, zones, l, dash::lookColors(l, screen.theme));
     }
     widgets_.push_back(&item->widget);
     items_.push_back(std::move(item));
@@ -111,6 +113,12 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
         const dash::CustomItem& it = custom.items[i];
         if (placed[i].empty()) continue;
         const Rect r = dash::offsetRect(placed[i], dx, dy);
+        if (it.type == dash::CustomItemType::Line) {  // the animal may walk behind it
+            lines_.push_back(std::make_unique<LineWidget>());
+            lines_.back()->setup(display_, r, dash::toRgb565(it.color));
+            widgets_.push_back(lines_.back().get());
+            continue;
+        }
         occupied_.push_back(placed[i]);
         if (it.type == dash::CustomItemType::Status) {
             status_.setup(display_, r, &fonts::DejaVu24);
@@ -122,8 +130,7 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
             widgets_.push_back(&clock_);
         } else {
             if (assigned[i].slot < 0) continue;
-            addItem(assigned[i], r, it.big ? dash::WidgetKind::BigValue : dash::WidgetKind::Value, it.bar,
-                    it.barMin, it.barMax, it.style, it.hasLook ? &it.look : nullptr);
+            addItem(assigned[i], r, it);
         }
     }
 }
@@ -146,11 +153,14 @@ const dash::Layout* LayoutEngine::buildLayout(const dash::PageConfig& page, int1
     const dash::LayoutPlacement& placement = plan.placement;
     for (size_t i = 0; i < assigned.size() && i < placement.slots.size(); ++i) {
         if (assigned[i].slot < 0 || placement.slots[i].empty()) continue;
-        const Rect r = dash::offsetRect(placement.slots[i], dx, dy);
-        const bool big = meta.slots[i].kind == dash::WidgetKind::BigValue;
-        addItem(assigned[i], r, meta.slots[i].kind, big && layout->setting(page.settings, "bigBar") != 0,
-                float(layout->setting(page.settings, "barMin")), float(layout->setting(page.settings, "barMax")),
-                page.styleOf(i));
+        dash::CustomItem how;
+        how.big = meta.slots[i].kind == dash::WidgetKind::BigValue;
+        how.style = page.styleOf(i);
+        how.labelAlign = page.labelAlignOf(i);
+        how.bar = how.big && layout->setting(page.settings, "bigBar") != 0;
+        how.barMin = float(layout->setting(page.settings, "barMin"));
+        how.barMax = float(layout->setting(page.settings, "barMax"));
+        addItem(assigned[i], dash::offsetRect(placement.slots[i], dx, dy), how);
         occupied_.push_back(placement.slots[i]);
     }
     if (!placement.status.empty()) {
@@ -161,21 +171,26 @@ const dash::Layout* LayoutEngine::buildLayout(const dash::PageConfig& page, int1
     return layout;
 }
 
-// The shift lights, when they are on and the profile has an RPM.
+// The shift lights, when they are on and the profile has an RPM. Dots move with the pixel shift;
+// a solid band stays against the edge of the screen.
 void LayoutEngine::addShiftLights(int16_t dx, int16_t dy) {
     const dash::ScreenConfig& screen = rt_->screen;
     shiftLight_.configure(screen.shiftLight);
     rpmSlot_ = -1;
+    lampLights_.clear();
     if (!screen.shiftLight.enabled) return;
     rpmSlot_ = rt_->profile.catalog.findChannel(dash::Channel::Rpm);
     if (rpmSlot_ < 0) {
         app::logf("[display] shift lights: the profile has no RPM");
         return;
     }
-    const std::vector<dash::ShiftDot> dots = dash::shiftLightDots(display_->viewport());
-    for (size_t i = 0; i < dots.size(); ++i) {
-        compositor_.addLight(int16_t(dots[i].x + dx), int16_t(dots[i].y + dy), dots[i].r,
-                             dash::toRgb565(dash::shiftDotColor(int(i))));
+    const bool dots = screen.shiftLight.style == dash::ShiftStyle::Dots;
+    const int count = dash::shiftLightCount(screen.shiftLight.shape);
+    for (dash::ShiftLamp& lamp : dash::shiftLamps(screen.shiftLight, display_->viewport())) {
+        if (dots) lamp.shape.box = dash::offsetRect(lamp.shape.box, dx, dy);
+        const int step = dash::shiftLightStep(lamp.light, count);
+        compositor_.addLight(lamp.shape, dash::toRgb565(dash::shiftStepColor(step, shiftLight_.steps())));
+        lampLights_.push_back(lamp.light);
     }
 }
 
@@ -184,6 +199,7 @@ void LayoutEngine::rebuild() {
     const dash::PageConfig& page = screen.page();
     widgets_.clear();
     items_.clear();
+    lines_.clear();
     occupied_.clear();
     status_.setup(display_, Rect{}, &fonts::DejaVu24);  // a page that has them sets them up
     clock_.setup(display_, Rect{}, "00:00");
@@ -328,7 +344,7 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
 void LayoutEngine::updateShiftLights(uint32_t nowMs) {
     if (rpmSlot_ < 0) return;
     shiftLight_.update(app::values.read(size_t(rpmSlot_), nowMs, app::kStaleAfterMs), nowMs);
-    for (int i = 0; i < dash::kShiftDots; ++i) compositor_.setLight(size_t(i), shiftLight_.lit(i));
+    for (size_t i = 0; i < lampLights_.size(); ++i) compositor_.setLight(i, shiftLight_.lit(lampLights_[i]));
 }
 
 // The background's animation: the GIF's next frame, the animal's next step.

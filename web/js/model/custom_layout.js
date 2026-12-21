@@ -1,17 +1,28 @@
-// A page laid out by hand (layout "custom"): where each value, the CAN status line and the
-// clock go, in screen pixels. Plain data and pure functions; the editor is pages/layout_editor.js.
+// A page laid out by hand (layout "custom"): where each value, the CAN status line, the clock
+// and the dividing lines go, in screen pixels. Plain data and pure functions; the editor is
+// pages/layout_editor.js.
 //
 // Two modes:
 //  - easy: moves and sizes snap to a grid, items never overlap and stay inside the
 //    visible area (inside the circle on a round screen);
 //  - free: any position and size, items may overlap (later items are drawn on top).
 // The firmware draws what is stored either way (lib/dashcore custom_layout.h).
+//
+// A line runs along its longer side; the other side is its thickness. In easy mode its middle lies
+// on a grid line or halfway between two items that are close together, and it is as long as there is
+// room; it may cross other lines and stick out of the round screen, which cuts it off.
 
 import { hasDial, normalizeStyle } from './gauge.js';
 import { storedLook } from './gauge_design.js';
+import { normalizeAlign } from './label_align.js';
 
 export const CUSTOM_ID = 'custom';
-export const MAX_ITEMS = 12;          // as the firmware (kMaxCustomItems)
+export const MAX_ITEMS = 12;          // as the firmware (kMaxCustomItems), without the lines
+export const MAX_LINES = 12;          // kMaxCustomLines
+export const LINE_THICKNESS = { min: 2, max: 20 };  // even
+export const LINE_COLOR = '#808080';
+const LINE_MIN_LENGTH = 24;
+const LINE_CELLS = 12;                // the length of a new line, in grid cells
 export const GRID = 24;               // easy mode: grid lines per side
 export const EDGE = 2;                // kept free at the screen edge (pixel shift)
 export const MIN_SIZE = {
@@ -22,9 +33,43 @@ export const DEFAULT_SIZE = { value: [8, 4], big: [14, 7], gauge: [9, 9], status
 
 // Items of which a page has at most one (as the firmware).
 const SINGLE = new Set(['status', 'clock']);
+const TYPES = new Set(['value', 'status', 'clock', 'line']);
 const sizeKind = (item) => (item.type === 'status' || item.type === 'clock' ? item.type : 'value');
 
 const even = (v) => Math.round(v / 2) * 2;
+
+export const isLine = (item) => item.type === 'line';
+export const isVertical = (line) => line.h > line.w;
+export const thicknessOf = (line) => Math.min(line.w, line.h);
+
+// A line's rect with a thickness it can have (as the firmware's lineRect).
+function lineRect(r, thickness = thicknessOf(r)) {
+  const t = Math.max(LINE_THICKNESS.min, Math.min(LINE_THICKNESS.max, even(thickness)));
+  return isVertical(r) ? { ...r, w: t } : { ...r, h: t };
+}
+
+// Where a line starts that has its middle on `middle`: an even place, at most one pixel off, and
+// the same middle again for every thickness (as the firmware).
+const lineStart = (middle, thickness) => 2 * Math.floor(middle / 2) - 2 * Math.floor(thickness / 4);
+
+// The middle of a line, across it.
+const lineMiddle = (r) => (isVertical(r) ? r.x + r.w / 2 : r.y + r.h / 2);
+
+// `line` in another thickness, its middle where it was (or as near as the screen allows).
+export function withThickness(line, thickness, c) {
+  const r = lineRect(line, thickness);
+  const at = lineStart(lineMiddle(line), thicknessOf(r));
+  const next = isVertical(line) ? { ...r, x: at } : { ...r, y: at };
+  return { ...next, ...clampFree(next, c, next) };
+}
+
+// A line to add: as thick as the last one on the page and in its colour.
+export function newLine(c, vertical) {
+  const last = c.items.filter(isLine).pop();
+  const thickness = last ? thicknessOf(last) : 4;
+  const length = LINE_MIN_LENGTH;  // defaultRect gives it a length on the grid
+  return { type: 'line', w: vertical ? thickness : length, h: vertical ? length : thickness, color: last ? last.color : LINE_COLOR };
+}
 
 export function emptyCustom(screen) {
   return { mode: 'easy', w: screen.w, h: screen.h, items: [] };
@@ -35,13 +80,18 @@ export function normalizeItem(it) {
   const rect = { x: Math.round(Number(it.x) || 0), y: Math.round(Number(it.y) || 0), w: Math.round(Number(it.w) || 0), h: Math.round(Number(it.h) || 0) };
   if (it.type === 'status') return { type: 'status', ...rect };
   if (it.type === 'clock') return { type: 'clock', ...rect, seconds: !!it.seconds, hour12: !!it.hour12 };
+  if (isLine(it)) {
+    return { type: 'line', ...lineRect(rect), color: /^#[0-9a-f]{6}$/i.test(it.color) ? it.color.toUpperCase() : LINE_COLOR };
+  }
   const barMin = Number(it.barMin);
   const barMax = Number(it.barMax);
   const style = normalizeStyle(it.style);
+  const labelAlign = normalizeAlign(it.labelAlign);
   // A gauge's own look (design, colours); none: the default look of the Display tab.
   const look = it.look && typeof it.look === 'object' ? storedLook(it.look) || { design: 'classic' } : null;
   return {
-    type: 'value', key: String(it.key || ''), ...rect, ...(style === 'number' ? {} : { style }), ...(look ? { look } : {}),
+    type: 'value', key: String(it.key || ''), ...rect, ...(style === 'number' ? {} : { style }),
+    ...(labelAlign === 'center' ? {} : { labelAlign }), ...(look ? { look } : {}),
     big: !!it.big, bar: !!it.bar, barMin: Number.isFinite(barMin) ? barMin : 0, barMax: Number.isFinite(barMax) ? barMax : 7500,
   };
 }
@@ -57,16 +107,22 @@ export function normalizeCustom(c, screen) {
   };
   const seen = new Set();
   for (const it of (c && c.items) || []) {
-    if (out.items.length >= MAX_ITEMS) break;
-    if (!SINGLE.has(it.type) && it.type !== 'value' && it.type !== undefined) continue;
+    if (it.type !== undefined && !TYPES.has(it.type)) continue;
+    if (isFull(out, it)) continue;
     const n = normalizeItem(it);
-    if (n.w < 16 || n.h < 16) continue;
+    if (isLine(n) ? Math.max(n.w, n.h) < 16 : n.w < 16 || n.h < 16) continue;
     if (n.type === 'value' && !n.key) continue;
     if (SINGLE.has(n.type) && seen.has(n.type)) continue;
     seen.add(n.type);
     out.items.push(n);
   }
   return out;
+}
+
+// Whether there is no room in the list for another item like `item`: lines are counted apart.
+export function isFull(c, item) {
+  const lines = c.items.filter(isLine).length;
+  return isLine(item) ? lines >= MAX_LINES : c.items.length - lines >= MAX_ITEMS;
 }
 
 // Positions of the grid lines along a side of `size` pixels (even).
@@ -90,8 +146,27 @@ export function overlaps(a, b) {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
-// Fully visible: inside the screen with EDGE to spare, and inside the circle when round.
+// Whether two items are in each other's way. A line only when it runs through an item: along the
+// edge of one is where it belongs, half over it. Lines may cross, but not lie on each other.
+export function inTheWay(a, b) {
+  if (isLine(a) && isLine(b)) {
+    return isVertical(a) === isVertical(b) && overlaps(a, b)
+      && Math.abs(lineMiddle(a) - lineMiddle(b)) * 2 < Math.max(thicknessOf(a), thicknessOf(b));
+  }
+  if (isLine(b)) return inTheWay(b, a);
+  if (!isLine(a)) return overlaps(a, b);
+  const middle = lineMiddle(a);
+  const core = isVertical(a) ? { ...a, x: middle, w: 0 } : { ...a, y: middle, h: 0 };
+  return overlaps(core, { x: b.x + EDGE, y: b.y + EDGE, w: b.w - 2 * EDGE, h: b.h - 2 * EDGE });
+}
+
+// Fully visible: inside the screen with EDGE to spare, and inside the circle when round. A line:
+// at least its middle is, the round screen may cut off its ends.
 export function visible(r, c, round) {
+  if (isLine(r)) {
+    if (r.x < 0 || r.y < 0 || r.x + r.w > c.w || r.y + r.h > c.h) return false;
+    return !round || Math.hypot(r.x + (r.w - c.w) / 2, r.y + (r.h - c.h) / 2) < Math.min(c.w, c.h) / 2 - EDGE;
+  }
   if (r.x < EDGE || r.y < EDGE || r.x + r.w > c.w - EDGE || r.y + r.h > c.h - EDGE) return false;
   if (!round) return true;
   const cx = c.w / 2;
@@ -106,21 +181,26 @@ export function visible(r, c, round) {
 }
 
 export function minSize(mode, item) {
+  if (isLine(item)) {
+    const t = thicknessOf(item);
+    return isVertical(item) ? { w: t, h: LINE_MIN_LENGTH } : { w: LINE_MIN_LENGTH, h: t };
+  }
   return MIN_SIZE[mode === 'free' ? 'free' : 'easy'][sizeKind(item)];
 }
 
 // Whether `rect` is a valid place for item `index` (-1: a new item) in easy mode.
 export function fitsEasy(c, index, rect, round, item) {
-  const min = minSize('easy', item || c.items[index] || {});
+  const it = { ...(item || c.items[index]), ...rect };
+  const min = minSize('easy', it);
   if (rect.w < min.w || rect.h < min.h) return false;
-  if (!visible(rect, c, round)) return false;
-  return c.items.every((other, j) => j === index || !overlaps(rect, other));
+  if (!visible(it, c, round)) return false;
+  return c.items.every((other, j) => j === index || !inTheWay(it, other));
 }
 
 // What is wrong per item: overlapping items, not fully visible, smaller than easy mode allows.
 export function problems(c, round) {
   return c.items.map((it, i) => ({
-    overlap: c.items.map((o, j) => (j !== i && overlaps(it, o) ? j : -1)).filter((j) => j >= 0),
+    overlap: c.items.map((o, j) => (j !== i && inTheWay(it, o) ? j : -1)).filter((j) => j >= 0),
     hidden: !visible(it, c, round),
     small: it.w < minSize('easy', it).w || it.h < minSize('easy', it).h,
   }));
@@ -143,15 +223,47 @@ export function clampFree(rect, c, item) {
   return { x, y, w, h };
 }
 
-// The rect after dragging by (dx, dy) in canvas pixels.
-export function moved(start, dx, dy, c, mode, item) {
-  if (mode === 'free') return clampFree({ ...start, x: start.x + dx, y: start.y + dy }, c, item);
-  const xs = gridLines(c.w);
-  const ys = gridLines(c.h);
-  return { x: snap(start.x + dx, xs), y: snap(start.y + dy, ys), w: start.w, h: start.h };
+// Easy mode: where the middle of a line can be, across it: on the grid lines, and halfway between
+// two items less than a cell apart, instead of the grid lines beside that.
+function lineStops(c, vertical) {
+  const [at, size, side] = vertical ? ['x', 'w', c.w] : ['y', 'h', c.h];
+  const items = c.items.filter((it) => !isLine(it));
+  const between = new Set();
+  for (const a of items) {
+    for (const b of items) {
+      const gap = b[at] - (a[at] + a[size]);
+      if (gap >= 0 && gap < side / GRID) between.add(b[at] - gap / 2);
+    }
+  }
+  const middles = [...between];
+  return [...gridLines(side).filter((g) => middles.every((m) => Math.abs(g - m) >= side / GRID / 2)), ...middles];
 }
 
-// The rect after dragging corner `corner` ('nw', 'ne', 'sw', 'se') by (dx, dy).
+// The rect of a line from `from`, `length` long, with its middle on `middle`.
+function lineAt(from, length, middle, vertical, thickness) {
+  const start = lineStart(middle, thickness);
+  return vertical ? { x: start, y: from, w: thickness, h: length } : { x: from, y: start, w: length, h: thickness };
+}
+
+// The rect after dragging by (dx, dy) in canvas pixels.
+export function moved(start, dx, dy, c, mode, item) {
+  const to = { x: start.x + dx, y: start.y + dy, w: start.w, h: start.h };
+  if (mode === 'free') return clampFree(to, c, item);
+  if (isLine(item)) {
+    const vertical = isVertical(to);
+    const from = vertical ? snap(to.y, gridLines(c.h)) : snap(to.x, gridLines(c.w));
+    return lineAt(from, Math.max(to.w, to.h), snap(lineMiddle(to), lineStops(c, vertical)), vertical, thicknessOf(to));
+  }
+  return { ...to, x: snap(to.x, gridLines(c.w)), y: snap(to.y, gridLines(c.h)) };
+}
+
+// Where an item is dragged to resize it: at its corners, a line at its two ends.
+export function handlesOf(item) {
+  if (!isLine(item)) return ['nw', 'ne', 'sw', 'se'];
+  return isVertical(item) ? ['n', 's'] : ['w', 'e'];
+}
+
+// The rect after dragging the handle `corner` by (dx, dy).
 export function resized(start, corner, dx, dy, c, mode, item) {
   const min = minSize(mode, item);
   let x0 = start.x;
@@ -170,18 +282,66 @@ export function resized(start, corner, dx, dy, c, mode, item) {
   return mode === 'free' ? clampFree(r, c, item) : r;
 }
 
+// Easy mode: line `index` after its end `corner` was dragged to `rect`. It stops where something is
+// in its way; null when there is no room at all.
+export function endedAt(c, index, rect, corner, round, item) {
+  if (fitsEasy(c, index, rect, round, item)) return rect;
+  const vertical = isVertical(item);
+  const [at, size, side] = vertical ? ['y', 'h', c.h] : ['x', 'w', c.w];
+  const from = rect[at];
+  const to = from + rect[size];
+  const first = corner === 'n' || corner === 'w';  // the end that moves
+  const stops = gridLines(side).filter((v) => v > from && v < to);
+  if (!first) stops.reverse();
+  return stops.map((v) => (first ? { ...rect, [at]: v, [size]: to - v } : { ...rect, [size]: v - from }))
+    .find((r) => fitsEasy(c, index, r, round, item)) || null;
+}
+
 // Default size of a new item, in pixels on the grid.
 export function defaultRect(c, item) {
-  const dial = item.type === 'value' && hasDial(normalizeStyle(item.style));
-  const [cw, ch] = DEFAULT_SIZE[dial ? 'gauge' : item.type === 'value' && item.big ? 'big' : sizeKind(item)];
   const xs = gridLines(c.w);
   const ys = gridLines(c.h);
+  if (isLine(item)) {
+    const t = thicknessOf(item);
+    return isVertical(item) ? { x: 0, y: 0, w: t, h: ys[LINE_CELLS] } : { x: 0, y: 0, w: xs[LINE_CELLS], h: t };
+  }
+  const dial = item.type === 'value' && hasDial(normalizeStyle(item.style));
+  const [cw, ch] = DEFAULT_SIZE[dial ? 'gauge' : item.type === 'value' && item.big ? 'big' : sizeKind(item)];
   return { x: 0, y: 0, w: xs[cw] - xs[0], h: ys[ch] - ys[0] };
+}
+
+// Easy mode: the best place for a line of at most `length` near a point: one it passes through or
+// lies close to, rather a bit shorter there than as long as asked somewhere else.
+function lineSpot(c, length, round, item, near) {
+  const vertical = isVertical(item);
+  const [along, across] = vertical ? [near.y, near.x] : [near.x, near.y];
+  const ends = gridLines(vertical ? c.h : c.w);
+  let best = null;
+  let bestCost = Infinity;
+  for (const middle of lineStops(c, vertical)) {
+    const beside = Math.abs(middle - across);
+    if (beside >= bestCost) continue;
+    for (const from of ends) {
+      for (const to of ends) {
+        const n = to - from;
+        if (n < LINE_MIN_LENGTH || n > length + 2) continue;  // the grid lines are 18 to 20 apart
+        const past = Math.max(0, from - along, along - to);
+        const cost = Math.hypot(beside, past) + Math.max(0, length - n) / 4 + Math.abs((from + to) / 2 - along) / 8;
+        if (cost >= bestCost) continue;
+        const r = lineAt(from, n, middle, vertical, thicknessOf(item));
+        if (!fitsEasy(c, -1, r, round, item)) continue;
+        best = r;
+        bestCost = cost;
+      }
+    }
+  }
+  return best;
 }
 
 // Easy mode: the first place on the grid (top to bottom, then left to right, nearest the
 // middle first) where a rect of `size` fits; smaller sizes when it does not fit.
 export function freeSpot(c, size, round, item, near) {
+  if (isLine(item)) return lineSpot(c, Math.max(size.w, size.h), round, item, near || { x: c.w / 2, y: c.h / 2 });
   const xs = gridLines(c.w);
   const ys = gridLines(c.h);
   const min = minSize('easy', item);
@@ -208,12 +368,13 @@ export function freeSpot(c, size, round, item, near) {
   return null;
 }
 
-// Easy mode: the place nearest to `rect` (same size) where it fits, else null.
+// Easy mode: the place nearest to `rect` (same size, but a line may get shorter) where it fits,
+// else null.
 export function nearestFit(c, index, rect, round, item) {
   if (fitsEasy(c, index, rect, round, item)) return rect;
   const others = { ...c, items: c.items.filter((_, j) => j !== index) };
   const spot = freeSpot(others, rect, round, item, { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
-  return spot && spot.w === rect.w && spot.h === rect.h ? spot : null;
+  return spot && (isLine(item) || (spot.w === rect.w && spot.h === rect.h)) ? spot : null;
 }
 
 // A custom layout that looks like the page's current one: its preview (POST /api/preview)
@@ -221,11 +382,11 @@ export function nearestFit(c, index, rect, round, item) {
 export function fromPreview(preview, page, screen) {
   const c = emptyCustom(screen);
   const settings = (page && page.settings) || {};
-  for (const s of (preview && preview.slots) || []) {
+  for (const [i, s] of ((preview && preview.slots) || []).entries()) {
     if (!s.rect || !s.key) continue;
     const big = s.kind === 'big';
     c.items.push(normalizeItem({
-      type: 'value', key: s.key, ...s.rect, big, style: s.style,
+      type: 'value', key: s.key, ...s.rect, big, style: s.style, labelAlign: ((page && page.labelAligns) || [])[i],
       bar: big && (settings.bigBar === undefined ? true : !!settings.bigBar),
       barMin: settings.barMin ?? 0, barMax: settings.barMax ?? 7500,
     }));
@@ -289,10 +450,12 @@ export function hasClock(c) {
   return c.items.some((it) => it.type === 'clock');
 }
 
-// What a custom page shows, for the page list: "5 values, the CAN status and the clock".
+// What a custom page shows, for the page list: "5 values, 2 lines, the CAN status and the clock".
 export function itemSummary(c) {
   const values = c.items.filter((it) => it.type === 'value').length;
+  const lines = c.items.filter(isLine).length;
   const parts = [`${values} value${values === 1 ? '' : 's'}`];
+  if (lines) parts.push(`${lines} line${lines === 1 ? '' : 's'}`);
   if (hasStatus(c)) parts.push('the CAN status');
   if (hasClock(c)) parts.push('the clock');
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;

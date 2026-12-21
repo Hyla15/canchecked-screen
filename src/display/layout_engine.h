@@ -15,6 +15,7 @@
 #include "display_driver.h"
 #include "widgets/alert_strip_widget.h"
 #include "widgets/clock_widget.h"
+#include "widgets/line_widget.h"
 #include "widgets/status_widget.h"
 #include "widgets/value_widget.h"
 
@@ -27,11 +28,12 @@
 // together from the page's background, the widgets in their order and the shift lights, and
 // sends only what changed.
 //
-// A custom page (layout "custom") places its items itself, and may have a clock. Items may
-// overlap: a later one lies on top, and what it does not cover shows the one below.
+// A custom page (layout "custom") places its items itself, and may have a clock and dividing
+// lines. Items may overlap: a later one lies on top, and what it does not cover shows the one
+// below.
 //
-// The shift lights (display.json "shiftLight") are dots along the top edge, on every page,
-// always in front of everything else.
+// The shift lights (display.json "shiftLight") are dots or a band along the edge (or a part of
+// it), on every page, always in front of everything else.
 //
 // An alert of a value that the page does not have shows in a strip over the lowest values
 // (AlertStripWidget), as long as it is on. An alert can also be only for the pages with its value.
@@ -74,8 +76,8 @@ private:
     void rebuild();
     void buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy);
     const dash::Layout* buildLayout(const dash::PageConfig& page, int16_t dx, int16_t dy);
-    void addItem(const dash::AssignedValue& a, const Rect& r, dash::WidgetKind kind, bool bar, float barMin,
-                 float barMax, dash::WidgetStyle drawAs, const dash::GaugeLook* look = nullptr);
+    // Adds a value at `r`, drawn as `how` says (its key and rect are not looked at).
+    void addItem(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how);
     void addShiftLights(int16_t dx, int16_t dy);
     bool needsRebuild(uint32_t nowMs);
     dash::Behind showAlertColor(uint32_t nowMs, bool& animationWaits);
@@ -99,6 +101,7 @@ private:
     std::vector<std::unique_ptr<Item>> items_;
     StatusWidget status_;
     ClockWidget clock_;
+    std::vector<std::unique_ptr<LineWidget>> lines_;
     AlertStripWidget strip_;
     int stripValue_ = -1;          // the value in it, as in display.json "values"; -1: none
     int stripSlot_ = -1;
@@ -110,6 +113,7 @@ private:
     bool clockHour12_ = false;
     uint16_t clockColor_ = 0xFFFF;
     dash::ShiftLight shiftLight_;
+    std::vector<int> lampLights_;  // per light of the compositor: which shift light it is a part of
     int rpmSlot_ = -1;             // catalog slot of the RPM channel, -1: no shift lights
     dash::AlertEvaluator alerts_;
     dash::PeakKeeper peaks_;

@@ -122,6 +122,8 @@ struct LayoutState {
     // How each layout slot draws its value (JSON "styles"), whatever value it gets. Shorter
     // than the slots: the rest are Number.
     std::vector<WidgetStyle> styles;
+    // And where the label of a number goes (JSON "labelAligns"), the same way; the rest are Center.
+    std::vector<LabelAlign> labelAligns;
 };
 
 // A page: the layout it shows now, and what it keeps of the others.
@@ -140,8 +142,11 @@ struct PageConfig : LayoutState {
 
     bool isCustom() const { return layout == kCustomLayoutId; }
     WidgetStyle styleOf(size_t slot) const { return slot < styles.size() ? styles[slot] : WidgetStyle::Number; }
+    LabelAlign labelAlignOf(size_t slot) const {
+        return slot < labelAligns.size() ? labelAligns[slot] : LabelAlign::Center;
+    }
 
-    // Makes `id` the page's layout. The current assignment, settings and styles go to `saved`;
+    // Makes `id` the page's layout. The current assignment, settings, styles and labels go to `saved`;
     // those saved earlier for `id` come back, otherwise it starts with automatic assignment.
     void switchLayout(const std::string& id);
 };

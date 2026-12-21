@@ -3,18 +3,34 @@
 #include <cstdint>
 #include <vector>
 
+#include "light_shape.h"
 #include "value_table.h"
 #include "viewport.h"
 
-// Shift lights: eleven dots along the top edge of the screen. As the RPM rises they come
-// on from the outside in, in pairs: three pairs of green, two pairs of orange, and last the
-// red one in the middle. At the shift RPM all of them flash. Only the shift RPM is set
-// (display.json "shiftLight", see docs/profile-schema.md); the rest follows from it.
+// Shift lights along the edge of the screen. As the RPM rises they come on in pairs from the
+// outside in, the last one at the top: green, then orange, then red. At the shift RPM all of
+// them flash. display.json "shiftLight" has the shift RPM, how much of the edge they take and
+// what they look like (see docs/profile-schema.md); the rest follows from it. The web page has
+// the same rules in web/js/model/shift_light.js: test/fixtures/shift_lights.json ties them.
 
 namespace dash {
 
-constexpr int kShiftDots = 11;
-constexpr int kShiftSteps = 6;                // 3 green pairs, 2 orange pairs, the red one
+// How much of the edge of the screen they take.
+enum class ShiftShape : uint8_t {
+    Top,   // an arc at the top; a row there on a rectangular screen
+    Half,  // the upper half: from halfway down both sides up to the top
+    Ring,  // all of it: from the bottom up along both sides to the top
+};
+const char* shiftShapeName(ShiftShape s);
+bool shiftShapeFromName(const char* name, ShiftShape& out);
+
+enum class ShiftStyle : uint8_t {
+    Dots,
+    Solid,  // a band along the edge, filled without gaps
+};
+const char* shiftStyleName(ShiftStyle s);
+bool shiftStyleFromName(const char* name, ShiftStyle& out);
+
 constexpr float kShiftStartFraction = 0.8f;   // the first pair comes on at 80 % of the shift RPM
 constexpr uint32_t kShiftFlashHalfPeriodMs = 100;  // at the shift RPM: 0.1 s on, 0.1 s off
 constexpr int kShiftRpmMin = 1000;
@@ -24,43 +40,51 @@ constexpr int kShiftRpmDefault = 6500;
 struct ShiftLightConfig {
     bool enabled = false;
     int rpm = kShiftRpmDefault;  // kShiftRpmMin..kShiftRpmMax
+    ShiftShape shape = ShiftShape::Top;
+    ShiftStyle style = ShiftStyle::Dots;
 
-    bool operator==(const ShiftLightConfig& o) const { return enabled == o.enabled && rpm == o.rpm; }
+    bool operator==(const ShiftLightConfig& o) const {
+        return enabled == o.enabled && rpm == o.rpm && shape == o.shape && style == o.style;
+    }
     bool operator!=(const ShiftLightConfig& o) const { return !(*this == o); }
 };
 
-// The RPM at which step `step` comes on: 1 (outer green pair) .. kShiftSteps (red), and
-// kShiftSteps + 1: the shift RPM itself, where everything flashes.
-float shiftStepRpm(int shiftRpm, int step);
+// How many lights there are, from the left end over the top to the right end; one is in the middle.
+constexpr int shiftLightCount(ShiftShape s) { return s == ShiftShape::Ring ? 45 : (s == ShiftShape::Half ? 23 : 11); }
+// The steps they come on in: a pair each, and last the one in the middle.
+constexpr int shiftSteps(ShiftShape s) { return (shiftLightCount(s) + 1) / 2; }
 
-// The step that lights dot `i` (0..kShiftDots-1, left to right).
-int shiftDotStep(int i);
-// Colour of dot `i`, 0xRRGGBB.
-uint32_t shiftDotColor(int i);
+// The RPM at which step `step` of `steps` comes on: 1 (the outer pair) .. `steps` (the middle
+// one), and `steps` + 1: the shift RPM itself, where everything flashes.
+float shiftStepRpm(int shiftRpm, int step, int steps);
+// The step that lights light `i` of `count`.
+int shiftLightStep(int i, int count);
+// The colour of that step, 0xRRGGBB: green for the first half, then orange, red for the last sixth.
+uint32_t shiftStepColor(int step, int steps);
 
-// A dot: centre and radius in logical screen pixels.
-struct ShiftDot {
-    int16_t x = 0;
-    int16_t y = 0;
-    int16_t r = 0;
+// Something to draw for light `light`: one for each, but two for a piece of a solid band around
+// a corner of a rectangular screen, or in the middle of its top.
+struct ShiftLamp {
+    int light = 0;
+    LightShape shape;
 };
+// Where the lights go on a screen. Dots keep two pixels free for the pixel shift; a solid band
+// lies against the edge.
+std::vector<ShiftLamp> shiftLamps(const ShiftLightConfig& cfg, const Viewport& vp);
 
-// Where the dots go, left to right: along the edge at the top of a round screen (the middle
-// one at the top), in a row along the top edge of a rectangular one. Two pixels stay free
-// for the pixel shift.
-std::vector<ShiftDot> shiftLightDots(const Viewport& vp);
-
-// Follows the RPM: which dots are on. A step goes off only when the RPM has dropped a
-// quarter step below where it came on, so a needle on the edge does not make it flicker.
+// Follows the RPM: which lights are on. A step goes off only when the RPM has dropped a while
+// (1/24 of the way from the first step to the shift RPM) below where it came on, so a needle on
+// the edge does not make it flicker.
 class ShiftLight {
 public:
     void configure(const ShiftLightConfig& cfg);
     // Feeds the latest RPM. Missing or stale data, or switched off: everything off.
     void update(const ValueReading& rpm, uint32_t nowMs);
-    // 0: off, 1..kShiftSteps: that many steps on, kShiftSteps + 1: at the shift RPM (flash).
+    // 0: off, 1..steps(): that many steps on, steps() + 1: at the shift RPM (flash).
     int level() const { return level_; }
-    bool flashing() const { return level_ > kShiftSteps; }
-    // Whether dot `i` is on, as of the last update. Every flash starts with all of them on, the
+    int steps() const { return shiftSteps(cfg_.shape); }
+    bool flashing() const { return level_ > steps(); }
+    // Whether light `i` is on, as of the last update. Every flash starts with all of them on, the
     // moment the shift RPM is reached.
     bool lit(int i) const;
 

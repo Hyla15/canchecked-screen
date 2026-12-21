@@ -392,7 +392,7 @@ test('Network: search, pick a network and save it', async () => {
   enter(control(home, 'Password'), 'hunter23');
   press(home, 'Save and connect');
   await until(() => dash.asked('PUT /api/wifi').length === 3);
-  assert.deepEqual(dash.asked('PUT /api/wifi')[2].body.sta.networks, [{ ssid: "Phone's hotspot" }, { ssid: 'Home', password: 'hunter23' }]);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[2].body.sta.networks, [{ ssid: 'Home', password: 'hunter23' }, { ssid: "Phone's hotspot" }], 'in its place');
 
   // Off and on: the list stays.
   await until(() => byText(home, 'button', 'Add a network').hidden === false);
@@ -434,6 +434,60 @@ test('Network: the list of networks', async () => {
   press(await bench.dialog(), 'Remove');
   await until(() => dash.asked('PUT /api/wifi').length === 2);
   assert.deepEqual(dash.asked('PUT /api/wifi')[1].body, { sta: { enabled: false, networks: [] } });
+});
+
+// A wrong password, or one the router got later: the network stays on the list.
+test('Network: another password for a saved network', async () => {
+  dash.answers['GET /api/wifi'] = wifi(listOf('Home', 'Cafe', 'Garage'), {
+    sta: { enabled: true, ssid: 'Garage', state: 'waiting', ip: '', rssi: 0, problem: 'The network refused the login 2 times. Check the password.', retryInS: 20 },
+  });
+  dash.answers['PUT /api/wifi'] = { json: { ok: true } };
+  dash.answers['POST /api/wifi/join'] = { json: { ok: true } };
+  await open(networkPage);
+  const home = card('Home network or hotspot');
+  const newPassword = (ssid) => home.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === `New password for ${ssid}`).click();
+  assert.equal(byText(home, 'button', 'Add a network').hidden, true, 'three are saved');
+  newPassword('Garage');
+  assert.ok(hasText(home, 'h3', 'New password for Garage'));
+  assert.ok(!hasText(home, 'span', 'Network name'), 'the name stays');
+  const field = control(home, 'Password');
+  assert.equal(field.placeholder, 'Empty for an open network', 'as for a new one');
+  press(home, 'Save and connect');
+  const dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'h2', 'Garage without a password?'));
+  press(dialog, 'Cancel');
+  await wait(10);
+  assert.equal(dash.asked('PUT /api/wifi').length, 0);
+
+  // The list is drawn again every few seconds; the form stays, with what was typed.
+  enter(field, 'garage-pass');
+  const looks = dash.asked('GET /api/wifi').length;
+  await until(() => dash.asked('GET /api/wifi').length > looks + 1);
+  assert.equal(control(home, 'Password'), field);
+  assert.equal(field.value, 'garage-pass');
+
+  press(home, 'Save and connect');
+  await toasted('Saved. The dashboard connects to Garage now.');
+  assert.deepEqual(dash.asked('PUT /api/wifi')[0].body, { sta: { enabled: true, networks: [{ ssid: 'Home' }, { ssid: 'Cafe' }, { ssid: 'Garage', password: 'garage-pass' }] } },
+    'the others keep theirs, and the order stays');
+  assert.deepEqual(dash.asked('POST /api/wifi/join')[0].body, { ssid: 'Garage' });
+  assert.ok(!hasText(home, 'h3', 'New password for Garage'), 'the form is closed');
+
+  // An open network gets one, or stays open without a question; Cancel; and a form for a network
+  // that is no longer on the list closes.
+  newPassword('Cafe');
+  assert.ok(hasText(home, 'h3', 'New password for Cafe'));
+  press(home, 'Save and connect');
+  await until(() => dash.asked('PUT /api/wifi').length === 2);
+  assert.deepEqual(dash.asked('PUT /api/wifi')[1].body.sta.networks[1], { ssid: 'Cafe', password: '' });
+  newPassword('Cafe');
+  press(home, 'Cancel');
+  assert.ok(!hasText(home, 'h3', /^New password/));
+  newPassword('Cafe');
+  dash.answers['GET /api/wifi'] = wifi(listOf('Home', 'Garage'));
+  await until(() => !hasText(home, 'h3', /^New password/), 'Cafe is gone');
+  assert.equal(byText(home, 'button', 'Add a network').hidden, false);
+  assert.equal(dash.asked('PUT /api/wifi').length, 2);
 });
 
 test('Network: a search that finds nothing, or fails', async () => {
@@ -532,8 +586,17 @@ test('Network: from the home network to another one', async () => {
   assert.deepEqual(dash.asked('POST /api/wifi/join')[0].body, { ssid: 'Garage' });
 
   // A network with its password only on the dashboard's own Wi-Fi: no Wi-Fi password crosses this one.
+  const ownOnly = "To add a network or change a password, connect to the dashboard's own Wi-Fi (MX5-Dash) and open http://192.168.4.1/: no Wi-Fi password crosses this network.";
   assert.equal(byText(home, 'button', 'Add a network').hidden, true);
-  assert.equal(byText(home, 'p', "To add a network, connect to the dashboard's own Wi-Fi (MX5-Dash) and open http://192.168.4.1/: no Wi-Fi password crosses this network.").hidden, false);
+  assert.ok(!hasText(home, 'button', 'Password'), 'no other password either');
+  assert.equal(byText(home, 'p', ownOnly).hidden, false);
+  const answer = wifi({ ...listOf('Home', 'Garage', 'Cafe'), page: { open: true, hasPassword: true } }, onNetwork('Home'));
+  answer.json.ownWifi = false;
+  dash.answers['GET /api/wifi'] = answer;
+  await until(() => hasText(home, 'div', 'Cafe'));
+  assert.equal(byText(home, 'p', ownOnly).hidden, false, 'also with three saved');
+  dash.answers['GET /api/wifi'] = { ...answer, json: { ...answer.json, settings: { ...answer.json.settings, ...listOf('Home', 'Garage') } } };
+  await until(() => !hasText(home, 'div', 'Cafe'));
 
   const use = () => control(home, 'Use a home network or hotspot');
   use().click();

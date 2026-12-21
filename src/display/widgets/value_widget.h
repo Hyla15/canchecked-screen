@@ -37,6 +37,7 @@ public:
         uint16_t staleColor = 0x4208;
         uint16_t barColor = 0x9CF3;  // bar below 75 %; amber and red above
         float labelHeightFrac = 0.18f;  // share of the widget height for the label row
+        dash::LabelAlign labelAlign = dash::LabelAlign::Center;  // in that row
     };
 
     // `label` and `unit` must outlive the widget (string literals or channel metadata).

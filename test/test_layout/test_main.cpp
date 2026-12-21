@@ -677,6 +677,141 @@ void test_custom_arrange() {
     TEST_ASSERT_EQUAL(42, half[1].y);  // 81 / 2 = 40.5 -> 41, aligned inward
 }
 
+// Dividing lines: along their longer side, as thick as the shorter one.
+void test_custom_lines_round_trip() {
+    const std::string text = R"({"pages":[{"layout":"custom","custom":{"mode":"easy","w":466,"h":466,"items":[
+        {"type":"line","x":40,"y":232,"w":386,"h":2,"color":"#ff8800"},
+        {"type":"line","x":230,"y":60,"w":7,"h":300},
+        {"type":"line","x":10,"y":20,"w":300,"h":90,"color":"red"},
+        {"type":"line","x":10,"y":20,"w":60,"h":-4,"color":"#123456"},
+        {"type":"line","x":10,"y":20,"w":12,"h":4},
+        {"type":"value","key":"rpm","x":0,"y":0,"w":80,"h":80}]}}]})";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(text.data(), text.size(), cfg, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(1, warnings.size());  // the one that is too short
+    const std::vector<CustomItem>& items = cfg.pages[0].custom.items;
+    TEST_ASSERT_EQUAL(5, items.size());
+    const struct {
+        int16_t w, h;
+        uint32_t color;
+    } expected[] = {{386, 2, 0xFF8800}, {8, 300, kLineDefaultColor}, {300, 20, kLineDefaultColor}, {60, 2, 0x123456}};
+    for (size_t i = 0; i < 4; ++i) {
+        TEST_ASSERT_TRUE(items[i].type == CustomItemType::Line);
+        TEST_ASSERT_EQUAL(expected[i].w, items[i].rect.w);
+        TEST_ASSERT_EQUAL(expected[i].h, items[i].rect.h);
+        TEST_ASSERT_EQUAL_HEX32(expected[i].color, items[i].color);
+    }
+    const std::string written = serializeScreenConfig(cfg);
+    TEST_ASSERT_EQUAL(4, countOf(written, "\"line\""));
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, written.find("\"#FF8800\""));
+    ScreenConfig again;
+    warnings.clear();
+    TEST_ASSERT_TRUE(parseScreenConfig(written.data(), written.size(), again, warnings, err));
+    TEST_ASSERT_TRUE(warnings.empty());
+    for (size_t i = 0; i < items.size(); ++i) TEST_ASSERT_TRUE(items[i] == again.pages[0].custom.items[i]);
+    // A line is not a value: it is assigned nothing, and the profile decodes nothing for it.
+    const auto a = assignCustom(cfg.pages[0].custom, cfg, catalogWith({Channel::Rpm}));
+    TEST_ASSERT_EQUAL(5, a.size());
+    TEST_ASSERT_EQUAL(-1, a[0].slot);
+    TEST_ASSERT_TRUE(a[4].slot >= 0);
+}
+
+// Twelve items and twelve lines, whatever order they are in.
+void test_custom_lines_have_room_of_their_own() {
+    std::string items;
+    for (int i = 0; i < 15; ++i) {
+        items += std::string(i ? "," : "") + R"({"type":"line","x":0,"y":10,"w":100,"h":4},)" +
+                 R"({"type":"value","key":"rpm","x":0,"y":0,"w":40,"h":40})";
+    }
+    const std::string text = R"({"pages":[{"layout":"custom","custom":{"w":466,"h":466,"items":[)" + items + "]}}]}";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), cfg, warnings, err));
+    size_t lines = 0;
+    for (const CustomItem& it : cfg.pages[0].custom.items) lines += it.type == CustomItemType::Line;
+    TEST_ASSERT_EQUAL(kMaxCustomLines, lines);
+    TEST_ASSERT_EQUAL(kMaxCustomLines + kMaxCustomItems, cfg.pages[0].custom.items.size());
+    TEST_ASSERT_EQUAL(1, warnings.size());
+}
+
+void test_custom_arrange_lines() {
+    CustomLayout c;
+    c.width = 466;
+    c.height = 466;
+    const auto placed = [&](Rect r, const Viewport& vp, int16_t margin = 2) {
+        CustomItem it;
+        it.type = CustomItemType::Line;
+        it.rect = r;
+        c.items.assign(1, it);
+        return arrangeCustom(c, vp, margin)[0];
+    };
+    const auto check = [](const Rect& want, const Rect& got) {
+        TEST_ASSERT_EQUAL(want.x, got.x);
+        TEST_ASSERT_EQUAL(want.y, got.y);
+        TEST_ASSERT_EQUAL(want.w, got.w);
+        TEST_ASSERT_EQUAL(want.h, got.h);
+    };
+    const Viewport vp(466, 466, true);
+    // Where the editor put it (even places and sizes), of every thickness, either way.
+    for (int16_t t = kLineMinThickness; t <= kLineMaxThickness; t = int16_t(t + 2)) {
+        for (const int16_t at : {100, 102, 232}) {
+            check(Rect{40, at, 386, t}, placed(Rect{40, at, 386, t}, vp));
+            check(Rect{at, 40, t, 386}, placed(Rect{at, 40, t, 386}, vp));
+        }
+    }
+    check(Rect{2, 232, 462, 2}, placed(Rect{0, 232, 466, 2}, vp));       // its ends are cut off for the pixel shift
+    check(Rect{42, 232, 98, 4}, placed(Rect{41, 232, 100, 3}, vp));      // odd: an even place, never too thin
+    check(Rect{40, 2, 100, 2}, placed(Rect{40, 0, 100, 2}, vp));         // on the edge: just within it
+    check(Rect{460, 40, 4, 100}, placed(Rect{464, 40, 4, 100}, vp));
+    TEST_ASSERT_TRUE(placed(Rect{40, 500, 100, 4}, vp).empty());         // beside the screen
+    TEST_ASSERT_TRUE(placed(Rect{-90, 100, 94, 4}, vp).empty());         // nothing left of it
+    // On a screen of another size: as thick as it was.
+    check(Rect{20, 114, 192, 6}, placed(Rect{40, 230, 386, 6}, Viewport(233, 233, true), 0));
+    for (int16_t y = -30; y < 500; ++y) {
+        for (const int16_t t : {2, 4, 5, 20}) {
+            const Rect r = placed(Rect{40, y, 300, t}, vp);
+            if (r.empty()) continue;
+            TEST_ASSERT_TRUE(r.y >= 2 && r.bottom() <= 464 && ((r.x | r.y | r.w | r.h) & 1) == 0);
+        }
+    }
+}
+
+// Where the label of a number goes: per slot of a layout and per item, only written when not in
+// the middle.
+void test_label_aligns_round_trip() {
+    ScreenConfig cfg = defaultScreenConfig();
+    TEST_ASSERT_EQUAL(std::string::npos, serializeScreenConfig(cfg).find("labelAlign"));
+    cfg.pages[0].labelAligns = {LabelAlign::Center, LabelAlign::Left, LabelAlign::Right, LabelAlign::Center};
+    cfg.pages[0].switchLayout("grid6");  // each layout its own
+    TEST_ASSERT_TRUE(cfg.pages[0].labelAligns.empty());
+    cfg.pages[0].labelAligns = {LabelAlign::Right};
+    const std::string text = serializeScreenConfig(cfg);
+    ScreenConfig back;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_TRUE(warnings.empty());
+    TEST_ASSERT_TRUE(back.pages[0].labelAlignOf(0) == LabelAlign::Right);
+    TEST_ASSERT_TRUE(back.pages[0].labelAlignOf(5) == LabelAlign::Center);
+    back.pages[0].switchLayout("big1small4");
+    TEST_ASSERT_EQUAL(3, back.pages[0].labelAligns.size());  // without the default at the end
+    TEST_ASSERT_TRUE(back.pages[0].labelAlignOf(1) == LabelAlign::Left);
+    TEST_ASSERT_TRUE(back.pages[0].labelAlignOf(2) == LabelAlign::Right);
+
+    const std::string custom = R"({"pages":[{"layout":"custom","labelAligns":["top",5,"left"],"custom":{"items":[
+        {"type":"value","key":"rpm","x":0,"y":0,"w":80,"h":80,"labelAlign":"left"},
+        {"type":"value","key":"clt","x":0,"y":0,"w":80,"h":80,"labelAlign":"under"}]}}]})";
+    TEST_ASSERT_TRUE(parseScreenConfig(custom.data(), custom.size(), back, warnings, err));
+    TEST_ASSERT_TRUE(back.pages[0].labelAlignOf(0) == LabelAlign::Center);
+    TEST_ASSERT_TRUE(back.pages[0].labelAlignOf(2) == LabelAlign::Left);
+    TEST_ASSERT_TRUE(back.pages[0].custom.items[0].labelAlign == LabelAlign::Left);
+    TEST_ASSERT_TRUE(back.pages[0].custom.items[1].labelAlign == LabelAlign::Center);
+    TEST_ASSERT_EQUAL(1, countOf(serializeScreenConfig(back), "\"labelAlign\""));
+}
+
 void test_custom_assign() {
     ScreenConfig cfg;
     std::vector<std::string> warnings;
@@ -1838,6 +1973,10 @@ int main(int, char**) {
     RUN_TEST(test_screen_config_new_fields_tolerant);
     RUN_TEST(test_styles_scales_needle_round_trip);
     RUN_TEST(test_custom_page_round_trip);
+    RUN_TEST(test_custom_lines_round_trip);
+    RUN_TEST(test_custom_lines_have_room_of_their_own);
+    RUN_TEST(test_custom_arrange_lines);
+    RUN_TEST(test_label_aligns_round_trip);
     RUN_TEST(test_custom_page_tolerant);
     RUN_TEST(test_custom_arrange);
     RUN_TEST(test_custom_assign);

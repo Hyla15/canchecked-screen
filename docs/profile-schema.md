@@ -335,7 +335,7 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
 A page may also have a `"background"` (see [Page backgrounds](#page-backgrounds)).
 
 A page can also hold `"saved"`, the setup of layouts it used before. It has the same
-`assign`, `settings` and `styles` per layout id, for example
+`assign`, `settings`, `styles` and `labelAligns` per layout id, for example
 `"saved": { "grid6": { "assign": "auto", "settings": {} } }`. Switching back to that
 layout restores it.
 
@@ -355,6 +355,7 @@ dragging; see [Layouts](#your-own-layout).
       { "type": "value", "key": "clt", "x": 78, "y": 240, "w": 150, "h": 150,
         "big": false, "bar": false, "barMin": 0, "barMax": 7500, "style": "both",
         "look": { "design": "ring", "colors": { "fill": "#FF8A1F" } } },
+      { "type": "line", "x": 78, "y": 232, "w": 310, "h": 4, "color": "#808080" },
       { "type": "status", "x": 108, "y": 394, "w": 250, "h": 30 },
       { "type": "clock", "x": 174, "y": 20, "w": 118, "h": 44, "seconds": false, "hour12": false }
     ]
@@ -368,22 +369,29 @@ dragging; see [Layouts](#your-own-layout).
 - **`w`, `h`:** the size of the screen the items were placed on (1–2048). On a screen of
   another size the items are scaled to fit. Missing or out of range: the items are in the
   screen's own pixels.
-- **`items`** (at most 12), in drawing order: a later item is drawn on top of an earlier one.
+- **`items`** (at most 12, and 12 lines besides), in drawing order: a later item is drawn on top
+  of an earlier one.
   - `x`, `y`, `w`, `h`: the item's rectangle. Parts outside the screen (with a 2-pixel
     margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
-  - `type`: `value` (default), `status` (the CAN status line) or `clock` (the time of day).
-    At most one status line and one clock.
+  - `type`: `value` (default), `status` (the CAN status line), `clock` (the time of day) or
+    `line` (a dividing line). At most one status line and one clock.
   - `key`: the value key. A value that is off in `values` is left out: its alerts are off
     too. One that the profile cannot decode shows `--`.
   - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
   - `bar`: a bar along the bottom from `barMin` to `barMax`. Only with the style `number`.
   - `style`: `number` (default), `gauge` or `both`, as in a page's `styles` (see
     [Analog gauges](#analog-gauges)). Unknown: `number`.
+  - `labelAlign`: where the label of a number goes in the row above it: `left`, `center`
+    (default) or `right`, as in a page's `labelAligns`. Only written when it is not `center`.
   - `look` (optional): the gauge's own design and colours (see
     [Gauge designs](#gauge-designs)). Without it the item uses the default look
     `gaugeLook`.
   - `seconds` (clock): `14:05:09` instead of `14:05`. `hour12` (clock): `2:05 PM` instead
     of `14:05`. While the dashboard does not know the time, the clock shows `--:--`.
+  - A line is vertical when `h` is more than `w`, else horizontal. The shorter side is its
+    thickness: an even number from 2 to 20 (another number is rounded up or limited). It is as
+    thick on a screen of another size. A line less than 16 pixels long is ignored. `color`
+    (line): `#RRGGBB`, default `#808080`.
 - Unknown item types, values without a key, items that are too small and a second status
   line or clock are ignored with one warning.
 - `custom` stays when the page switches to another layout, so switching back brings it back.
@@ -399,6 +407,10 @@ Every value on the screen can be a number, an analog gauge or both.
   or `"both"` (a gauge with the number in it). Missing entries, unknown names and slots
   past the end are `number`; at most 16 entries are read. Only written when a slot is not
   `number`. In the layout `custom` each item has its own `style` instead.
+- **`labelAligns`** (page, optional): in the same way where the label of each slot's number
+  goes: `"left"`, `"center"` (default) or `"right"` in the row above it. The highest or lowest
+  value (`peak`) stays behind the label; the number itself stays in the middle, and a gauge has its
+  label in the dial. In the layout `custom` each item has its own `labelAlign` instead.
 - **Scale:** from `gaugeMin` to `gaugeMax` of the value (both optional, finite, at most
   10^9 in size). The defaults per channel:
 
@@ -588,22 +600,30 @@ If the file is missing, the defaults apply.
   `#FF4A1C`) is the needle colour of the Classic design. The web page shows the other
   theme colours under "Background and colours" and a needle's colour with the gauge's
   look (a look's `needle` colour wins), so it is set in one place.
-- **`shiftLight`:** eleven dots along the top edge of the screen, on every page, driven by
-  the `rpm` channel.
+- **`shiftLight`:** lights along the edge of the screen, on every page, driven by the `rpm`
+  channel.
   - `enabled` (default `false`): `true`/`false`, or 1/0.
   - `rpm` (1000–20000, default 6500): the shift RPM. Outside that range it is clamped,
     with a warning.
-  - The dots come on in pairs from the outside in. The first pair (green) comes on at 80 %
-    of `rpm`, and each next step comes one sixth of the rest later: three green pairs,
-    two orange pairs, then the red dot in the middle. For 6500: green from 5200, orange
-    from 5850, red from 6283.
-  - From `rpm` on, all dots flash (0.1 s on, 0.1 s off), starting with all of them on at
+  - `shape`: how much of the edge they take. `top` (default): 11 lights along the top.
+    `half`: 23 lights, half a ring, from halfway up one side over the top to halfway up the
+    other. `ring`: 45 lights, all the way round.
+  - `style`: `dots` (default), or `solid`: a closed band against the edge, in as many pieces as
+    there would be dots.
+  - `shape` and `style` are only written when they are not the default. Unknown: the default,
+    with a warning.
+  - The lights come on in pairs from the outside in (for the full ring: from the bottom up),
+    the last one alone in the middle of the top. The first pair comes on at 80 % of `rpm`, the
+    others in equal steps up to `rpm`: 6, 12 or 23 steps. The first half of the steps is green,
+    the last sixth red, orange in between. For 6500 and `top`: green from 5200, orange from 5850,
+    red from 6283.
+  - From `rpm` on, all lights flash (0.1 s on, 0.1 s off), starting with all of them on at
     the moment `rpm` is reached.
-  - A step goes off only when the RPM is a quarter step below where it came on, so a
-    needle on the edge does not flicker.
-  - Missing or stale RPM, or a profile without `rpm`: all dots off.
-  - Round screen: on a circle along the edge, 8° apart, the red one at the top. Rectangular
-    screen: in a row along the top edge.
+  - A step goes off only when the RPM is a little below where it came on (1/24 of the way from
+    the first pair to `rpm`; 54 for 6500), so a needle on the edge does not flicker.
+  - Missing or stale RPM, or a profile without `rpm`: all lights off.
+  - Round screen: along the circle, the red one at the top. Rectangular screen: along the top, for
+    `half` and `ring` around the corners as well.
   - A dot that is off draws nothing. A dot that is on is always in front of everything else:
     values, gauges, the status line, the clock and the background.
 - **`startup`:** the startup screen, shown once when the dashboard starts, before the
@@ -728,6 +748,9 @@ Temperatures, pressures and the speed can be shown in another unit:
   itself.
 - `units` and `showIn` are optional. Firmware before them shows °C, kPa and km/h, with the same alerts,
   and drops both when it saves the file itself.
+- `shape` and `style` of `shiftLight`, `labelAligns`, `labelAlign` and the item type `line` are
+  optional (since 2026-12-21). Firmware before them shows the dots along the top, the labels in the
+  middle and no lines, and drops them when it saves the file itself.
 - **Compatibility:** `saved`, `refresh`, `theme`, `alerts`, `shiftLight`, `startup`,
   `styles`, `style`, `gaugeMin`, `gaugeMax`, `needle`, `gaugeLook`, `look`, `background`
   and `stillWhileDriving` are optional and the schema stays 1.
@@ -824,8 +847,11 @@ The layout `custom` (format above) has no slots: each item has its own rectangle
   a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24), cannot overlap and stay inside
   the visible area, on a round screen inside the circle. An item dropped where it does
   not fit goes to the nearest place where it does.
+  A line lies with its middle on a grid line, or halfway between two items less than a cell apart.
+  It may cross other lines and stick out of a round screen, which cuts it off, but not run
+  through an item: where something is in its way it gets shorter.
 - **Advanced mode:** placement to the pixel (even numbers), minimum 32 × 24 pixels (status
-  line and clock 32 × 16), overlap allowed. The editor marks items that overlap or stick out.
+  line and clock 32 × 16, a line 24 long), overlap allowed. The editor marks items that overlap or stick out.
 - Switching from Advanced to Easy moves only the items that do not fit, to the nearest
   free place (smaller if needed), after asking.
 - **Drawing:** every item draws in a sprite of its own, only what is different. The screen is

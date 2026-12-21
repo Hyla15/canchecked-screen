@@ -328,6 +328,10 @@ Decided without the user, the most careful choice each time:
   not while a phone is on the dashboard's own Wi-Fi, as looking for networks can interrupt it.
 - **The switch and the page's password count for all of them.** One network without a Wi-Fi
   password on the list keeps the page closed on every one.
+- **"Password" beside a saved network** (asked 2026-12-21): after a wrong password it had to be
+  removed and added again. Now it gets another one in its place, on the dashboard's own Wi-Fi only,
+  and the dashboard tries it at once. An empty field makes it an open network, as for a new one, but
+  only after a question. On a phone the buttons go onto a line below the name, which stays whole.
 
 ## Backup (asked 2026-12-16)
 
@@ -536,6 +540,48 @@ Decided without the user, the most careful choice each time:
   internet, a phone or the RTC's battery) and keys kept in flash, as the dashboard starts again with
   every drive, and they still do not stop whoever listens while the page is used. Not done either:
   signing every request, a longer minimum for the page's password.
+
+## Shift light rings, label places and dividing lines (asked 2026-12-21)
+
+- **Asked:** more choice for the shift lights (a ring around the whole screen, one from halfway, as
+  dots or filled), the label of a number left, in the middle or right, and more to drag onto a page
+  of your own, such as a dividing line in a thickness and colour. What there was had to stay, and
+  nothing may get slower.
+- **Shift lights:** `top` with dots is what it was, to the pixel and the RPM. "From halfway" is taken
+  as the upper half of the ring: from halfway up both sides over the top. All shapes start at 80 % of
+  the shift RPM and have the same three colours in the same proportion; a larger one has more, smaller
+  steps. There is no setting for the colours or where they start: one number to set, as before.
+- **A ring costs no more while the RPM rises:** the screen only sends the pair that changes, about 3 %
+  of a full screen for every shape. The flash sends all of them: about 13 % of a full screen for the
+  top, 21 to 24 % for half a ring and 43 to 50 % for a full one (counted on the PC, in what goes to
+  the panel), ten times a second.
+- **The dots move with the pixel shift, a solid band does not:** it lies against the edge, and is
+  only on for moments.
+- **Labels:** per place, or for the whole page at once; default the middle. The number stays in the
+  middle, so digits do not move when the label does.
+- **Lines are items without a value:** drawn once, in an own sprite of their size, and counted apart
+  (12 besides the 12 items), so that a line never takes the place of a value. The animals and the
+  page's background take no notice of them.
+- **In Easy mode a line finds the gap:** halfway between two items that are close together, also when
+  those are not on the grid (a page copied from a fixed layout), and as long as there is room.
+- **The web page works out the lights itself** (`web/js/model/shift_light.js`, a pair with
+  `shift_light.h`, tied by `test/fixtures/shift_lights.json`); before, the preview asked the dashboard.
+- **Measured on the board** (2026-12-21), `secure-login` against this, the simulator's `sweep` and
+  the user's own pages, with the row of dots as it was: on the heaviest page (a GIF and five items)
+  38.2 ms an update before and 37.6 ms after, the mean of four runs of 40 to 60 s each, in turns; two
+  other pages the same within the noise (one run each). A first pair of runs came out at 26 and 31 ms
+  and was left out: what the simulator sent then was not checked, in the last two pairs it was. 0
+  frames dropped and 0 bus errors in every run.
+- **The larger shapes on that heaviest page** (one run of 20 s each; the row of dots 37 to 39 ms):
+  a ring of dots 38 ms, half a solid ring 40 ms, a full solid ring 42 ms. At the shift RPM, all
+  flashing: 16 ms for the row, 18 ms for a ring of dots, 17 ms for half a solid ring, 25 ms for a full one.
+- **Checked on the board** by copying what was sent to the panel (a temporary build): the rings, lines
+  and labels are where they should be, and after the RPM went up, flashed and came down, the half and
+  the full ring, as dots and solid, were the same to the pixel as drawn at once. Not seen by eye yet.
+- **Colour is a tab to look at, as Picture and GIF** (asked the same day): opening it gave the page
+  its colour at once, so it asked to save. Now it shows the background colour as something to tap, and
+  only that changes the page. The tab that is looked at belongs to one page: another page, also one
+  chosen in the list of pages, opens with its own background.
 
 ## Later
 

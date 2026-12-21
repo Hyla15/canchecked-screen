@@ -15,7 +15,6 @@
 #include "dashcore/gauge.h"
 #include "dashcore/layout.h"
 #include "dashcore/nav.h"
-#include "dashcore/shift_light.h"
 #include "display/boot_screen.h"
 #include "http.h"
 #include "input/nav_input.h"
@@ -51,22 +50,6 @@ void putViewport(JsonDocument& doc, const dash::Viewport& vp) {
     s["w"] = vp.width();
     s["h"] = vp.height();
     s["round"] = vp.round();
-}
-
-// The shift-light dots (when they are on), left to right: centre, radius and colour.
-void putShiftLights(JsonDocument& doc, const dash::ScreenConfig& cfg, const dash::Viewport& vp) {
-    if (!cfg.shiftLight.enabled) return;
-    JsonArray dots = doc["shiftLights"].to<JsonArray>();
-    const std::vector<dash::ShiftDot> placed = dash::shiftLightDots(vp);
-    for (size_t i = 0; i < placed.size(); ++i) {
-        JsonObject o = dots.add<JsonObject>();
-        o["x"] = placed[i].x;
-        o["y"] = placed[i].y;
-        o["r"] = placed[i].r;
-        char color[8];
-        snprintf(color, sizeof color, "#%06lX", static_cast<unsigned long>(dash::shiftDotColor(int(i))));
-        o["color"] = color;
-    }
 }
 
 // What a value in a slot of a preview shows, and whether the profile can decode it.
@@ -190,19 +173,19 @@ esp_err_t putScreen(httpd_req_t* req) {
 }
 
 // Preview of a custom page: its value items as slots (with "item", their index in
-// "custom.items"), the status line as "status".
+// "custom.items"), the status line as "status" and the clock as "clock". Its lines are not in it.
 JsonDocument customPreview(const dash::PageConfig& page, const dash::ScreenConfig& cfg,
                            const dash::Viewport& vp, const app::Runtime& rt) {
     JsonDocument doc;
     putViewport(doc, vp);
     doc["fallback"] = false;
     doc["layout"] = dash::kCustomLayoutId;
-    putShiftLights(doc, cfg, vp);
     const std::vector<dash::Rect> rects = dash::arrangeCustom(page.custom, vp, 2);
     const auto assigned = dash::assignCustom(page.custom, cfg, rt.profile.catalog);
     JsonArray slots = doc["slots"].to<JsonArray>();
     for (size_t i = 0; i < page.custom.items.size(); ++i) {
         const dash::CustomItem& item = page.custom.items[i];
+        if (item.type == dash::CustomItemType::Line) continue;
         if (item.type == dash::CustomItemType::Status) {
             if (!rects[i].empty()) putRect(doc["status"].to<JsonObject>(), rects[i]);
             continue;
@@ -248,7 +231,6 @@ esp_err_t postPreview(httpd_req_t* req) {
     JsonDocument doc;
     putViewport(doc, vp);
     doc["fallback"] = fallback;
-    putShiftLights(doc, cfg, vp);
     if (layout == nullptr) return sendJson(req, doc);
     const dash::LayoutMeta& meta = layout->meta();
     doc["layout"] = meta.id;
