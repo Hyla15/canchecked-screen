@@ -297,10 +297,12 @@ Decided without the user, the most careful choice each time:
 - **A device stays logged in** until the page gets a new password (kept so on 2026-12-20, after a
   browser opened `http://mx5dash.local/` without asking while the address asked). A browser keeps the
   key per address, so the name and the address each ask once. Not added: a button to log out, a
-  choice not to be remembered, and logging every device out without a new password.
+  choice not to be remembered, and logging every device out without a new password (that last one
+  added on 2026-12-21, [below](#no-password-over-another-network-2026-12-21)).
 - **Choosing the network also works from another network** (asked 2026-12-16, after trying it: at
   first all network settings needed the dashboard's own Wi-Fi). Changing the dashboard's own Wi-Fi
-  from there takes the page's password once more; who may open the page stays with the own Wi-Fi.
+  from there took the page's password once more, until 2026-12-21 ([below](#no-password-over-another-network-2026-12-21));
+  who may open the page stays with the own Wi-Fi.
 - **The keyboard of a phone** only opens for a tap on a field (asked 2026-12-16): the page never
   puts the cursor in one by itself there, a tap on the text beside a field does nothing, and when
   the browser does it (Safari did, in the Dashboard Wi-Fi card while that was drawn again every few
@@ -505,6 +507,35 @@ Decided without the user, the most careful choice each time:
   pause 6 ms, each time. The touch task keeps 4 KB
   of its 6 KB stack free. The controller answers; about one reading in 600 gets no answer and is
   left out.
+
+## No password over another network (2026-12-21)
+
+- **Why:** on a home network or hotspot the page has no encryption of its own. Whoever listens in
+  there could read the page's password when logging in, every Wi-Fi password typed there, and the
+  key that every request carries; with that key a firmware file could be installed, one that does
+  send on the CAN bus. HTTPS is no way out: a browser trusts no certificate for a local address, so
+  every phone would warn, and a warning that people learn to wave away protects nothing.
+- **Logging in answers a one-time challenge** instead of sending the password: HMAC-SHA256 of a
+  random challenge, keyed with the PBKDF2 hash that the dashboard already kept, so the passwords
+  set before still work. Each challenge counts once and for 30 s. The phone does the 10,000 rounds
+  of PBKDF2 in plain JavaScript (a browser offers its own crypto only on HTTPS), about 10 ms on a
+  PC. Whoever caught an answer can still try passwords against it at that cost: a long password
+  stops that. The hash itself is now as good as the password for logging in; whoever can read it
+  from the board can read the Wi-Fi passwords there too.
+- **Only on the dashboard's own Wi-Fi:** a network with its password, the dashboard's own Wi-Fi
+  and its name, who may open the page, and installing a firmware file. From another network a
+  device can still choose, turn off and forget a saved network, change everything else, install a
+  release from the internet (only this firmware's own repository, checked over HTTPS) and go back
+  to the firmware that is on the dashboard already.
+- **What is left:** the key still travels in plain text, so whoever overhears it can change the
+  settings that are open there (pages, values, brightness, profiles) until the page gets a new
+  password or every device is logged out.
+- **Log out every device** (asked the same day), on the Network tab, only on the dashboard's own
+  Wi-Fi: a new key, the same password. Chosen over keys that expire, one key per device and a list
+  of devices, as a website with a login has: those need the date (the dashboard only knows it with
+  internet, a phone or the RTC's battery) and keys kept in flash, as the dashboard starts again with
+  every drive, and they still do not stop whoever listens while the page is used. Not done either:
+  signing every request, a longer minimum for the page's password.
 
 ## Later
 

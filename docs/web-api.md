@@ -31,24 +31,42 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
 
 **On another network:**
 
-- `POST /api/login` `{"password": "…"}` answers `{"ok": true, "key": "…"}`, or `403` for a wrong
-  password. After five wrong ones in a row every try gets `429` for a minute. (On the dashboard's
-  own Wi-Fi it answers `{"ok": true}` and looks at nothing.)
+- Logging in does not send the password: whoever listens in on that network must not learn it.
+  `POST /api/login/challenge` (no body) answers `{"ok": true, "challenge": "<64 hex>", "salt": "…",
+  "rounds": 10000}`, or `409` while the page has no password. The page answers with
+  `POST /api/login` `{"challenge": "…", "answer": "<64 hex>"}`: HMAC-SHA256 of the challenge's hex
+  text, keyed with the 32 bytes of PBKDF2-HMAC-SHA256 of the password (the salt's hex text as the
+  salt, `rounds` rounds), which is the hash the dashboard keeps (`net::isLoginAnswer`,
+  `web/js/profile/sha256.js`). That answers `{"ok": true, "key": "…"}`, `403` for a wrong password,
+  `409` for a challenge that is unknown, was used or is older than 30 s (each counts once, so an
+  answer that was overheard does not work again), and `400` for the password itself (a page from
+  before the challenges). After five wrong ones in a row every try gets `429` for a minute. (On the
+  dashboard's own Wi-Fi `POST /api/login` answers `{"ok": true}` and looks at nothing.) Whoever
+  listens in can still try passwords against an answer they caught, each at the cost of PBKDF2:
+  a long password is what stops that.
 - Every other request carries that key in the header **`X-Dash-Key`**. A header and not a cookie:
   a browser adds cookies by itself, also to a request that another website starts. The page keeps
   the key in `localStorage` (so per address: `http://mx5dash.local/` and `http://192.168.1.57/`
-  each log in once). A new password makes a new key, which logs every device out.
+  each log in once). A new password makes a new key, which logs every device out; so does
+  `POST /api/wifi/logout`, which keeps the password.
 - Refused: `401` with `"lock": "login"`, or `403` with `"lock": "closed"` while the page is not
   open there. The page shows the login or the explanation (`web/js/pages/login.js`).
-- `PUT /api/wifi` holds the locks, so the key is not always enough (`dash::wifiChangeNeeds`). The
-  network to join (`sta`): just the key. The dashboard's own Wi-Fi (`ap`) and `hostname`: the
-  page's password once more, as `"pagePassword"`; wrong ones count as for the login. Who may open
-  the page (`page`): refused (`403`), only from the dashboard's own Wi-Fi. So a phone that was left
-  unlocked cannot lock you out.
+- The key travels in plain text, so what a key that was overheard must not open is left to the
+  dashboard's own Wi-Fi (`403` elsewhere):
+  - `POST /api/wifi/logout` (`dash::onlyOnOwnWifi`), or whoever has the key could keep doing it.
+  - `POST /api/update`, a firmware file (`dash::onlyOnOwnWifi`). Installing a release from the
+    internet (`/api/update/check`, `/api/update/install`) and going back to the firmware that is
+    on the dashboard already (`/api/update/previous`) work from anywhere: those only install what
+    is on GitHub under this firmware's repository, checked over HTTPS, or what was installed before.
+  - In `PUT /api/wifi` (`dash::wifiChangeNeedsOwnWifi`): a network with its password, the
+    dashboard's own Wi-Fi (`ap`), its name (`hostname`) and who may open the page (`page`). So no
+    password crosses that network at all, and a phone that was left unlocked cannot lock you out.
+    From there a device can still choose the network to join, turn it off and forget one.
 - Not with a network without a Wi-Fi password on the list, and the dashboard does not stay on a network that
   uses `192.168.4.x` itself: its devices could not be told from phones on the own Wi-Fi.
-- There is no HTTPS: whoever is on the same network and listens in while you log in can learn the
-  password. Use it on your own network or hotspot, not on a shared one.
+- There is no HTTPS, and a browser trusts no certificate for a local address: whoever is on the
+  same network can read the key and change the page while it loads. Use it on your own network or
+  hotspot, not on a shared one.
 
 The page files themselves hold no secrets and are open to all, with
 `Content-Security-Policy: frame-ancestors 'none'`, so no other site can show the page inside its
@@ -172,11 +190,13 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 | `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason`; `crashReport`; memory, storage), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`; `sta`: `enabled`, `networks` (`ssid`, `hasPassword`); `page`: `open`, `hasPassword`; `hostname`), `status`, and `ownWifi`: whether this request came over the dashboard's own Wi-Fi. In `status.sta`: `state` (`off`, `searching`, `connecting`, `connected`, `waiting`), `ssid` (the network it is on, or tried last), `ip`, `rssi`, `problem`, `retryInS`, and `waitsForPhones`: no tries now, as a phone is on the dashboard's own Wi-Fi. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "networks": [{"ssid": "Home"}, {"ssid": "Phone", "password": "..."}]}}`: `networks` is the whole list, three at most. A password that is left out is kept; for a network that was not on the list it means an open one. The dashboard applies the change 0.4 s after the answer, stays on a network that is still on the list, and otherwise tries at once. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. What another network can change: [Security](#security). |
-| `POST /api/login` | `{"password": "..."}`: the key for a device on another network, see [Security](#security). |
+| `POST /api/wifi/logout` | Every device on another network logs in again: the page gets a new key, its password stays. `409` while the page has no password. Only on the dashboard's own Wi-Fi. |
+| `POST /api/login/challenge` | A one-time challenge for logging in, with `salt` and `rounds`, see [Security](#security). |
+| `POST /api/login` | `{"challenge": "...", "answer": "..."}`: the key for a device on another network, see [Security](#security). |
 | `POST /api/wifi/join` | `{"ssid": "Phone"}`: to this network of the list now, also when it is on another one. When that fails, it goes on with the others. 404 when it is not on the list. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
-| `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `previous` (`version` of the firmware in the other slot; absent when there is none to go back to), `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`) and `online` (see below). |
-| `POST /api/update` | Body: the raw `firmware.bin`. See below. |
+| `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `previous` (`version` of the firmware in the other slot; absent when there is none to go back to), `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`), `online` (see below) and `ownWifi`: whether this request came over the dashboard's own Wi-Fi, the only place a file is installed from. |
+| `POST /api/update` | Body: the raw `firmware.bin`. Only on the dashboard's own Wi-Fi. See below. |
 | `POST /api/update/check` | Look for a new release on GitHub now (needs internet). |
 | `POST /api/update/install` | `{"version": "0.4.0"}`: download and install the release that the last check found. |
 | `POST /api/update/previous` | `{"version": "0.8.0"}`: back to the firmware in the other slot, the one `previous` names. Answers like `POST /api/update`. |

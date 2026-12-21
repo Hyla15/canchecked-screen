@@ -66,19 +66,40 @@ Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi) {
     }
     if (req.change && !isApiContentType(req.contentType)) return Verdict::WrongType;
     if (!req.ownWifi) {
-        if (req.change && req.route == "/api/login") return Verdict::Allow;
+        if (req.change && (req.route == kLoginRoute || req.route == kChallengeRoute)) return Verdict::Allow;
         if (!sameSecret(req.key, wifi.page.key)) return Verdict::NeedsLogin;
+        if (req.change && onlyOnOwnWifi(req.route)) return Verdict::OwnWifiOnly;
     }
     return Verdict::Allow;
 }
 
-ElsewhereNeeds wifiChangeNeeds(const char* json, size_t len) {
+bool onlyOnOwnWifi(const std::string& route) { return route == kFirmwareRoute || route == kLogOutRoute; }
+
+bool wifiChangeNeedsOwnWifi(const char* json, size_t len) {
     JsonDocument doc;
-    if (deserializeJson(doc, json, len)) return ElsewhereNeeds::Nothing;  // changes nothing either
+    if (deserializeJson(doc, json, len)) return false;  // changes nothing either
     JsonObjectConst root = doc.as<JsonObjectConst>();
-    if (!root["page"].isNull()) return ElsewhereNeeds::OwnWifi;
-    if (!root["ap"].isNull() || !root["hostname"].isNull()) return ElsewhereNeeds::PagePassword;
-    return ElsewhereNeeds::Nothing;
+    if (!root["page"].isNull() || !root["ap"].isNull() || !root["hostname"].isNull()) return true;
+    for (JsonObjectConst n : root["sta"]["networks"].as<JsonArrayConst>()) {
+        if (!n["password"].isNull()) return true;
+    }
+    return false;
+}
+
+void LoginChallenges::add(const std::string& challenge, uint32_t nowMs) {
+    slots_[next_] = Slot{challenge, nowMs};
+    next_ = (next_ + 1) % kSlots;
+}
+
+bool LoginChallenges::take(const std::string& challenge, uint32_t nowMs) {
+    if (challenge.empty()) return false;
+    for (Slot& s : slots_) {
+        if (s.text != challenge) continue;
+        const bool fresh = msAge(nowMs, s.atMs) < kLifeMs;
+        s = Slot{};
+        return fresh;
+    }
+    return false;
 }
 
 uint32_t LoginLimit::waitMs(uint32_t nowMs) {
