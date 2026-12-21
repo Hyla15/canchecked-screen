@@ -344,6 +344,7 @@ void putDeviceJson(JsonDocument& doc) {
     const DisplayConfig d = app::getConfig().display;
     doc["brightness"] = d.brightness;
     doc["rotation"] = d.rotation;
+    doc["touch"] = d.touch;
     doc["width"] = d.width;
     doc["height"] = d.height;
     doc["round"] = d.round;
@@ -408,6 +409,13 @@ esp_err_t putDevice(httpd_req_t* req) {
             return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
         }
         app::requests.rotation.store(int8_t(quarter));
+    }
+    if (!body["touch"].isNull()) {
+        if (!body["touch"].is<bool>()) return sendError(req, "400 Bad Request", "Touch is true or false.");
+        const bool on = body["touch"].as<bool>();
+        if (!app::updateConfig([&](DeviceConfig& c) { c.display.touch = on; })) {
+            return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
+        }
     }
     JsonDocument doc;
     doc["ok"] = true;

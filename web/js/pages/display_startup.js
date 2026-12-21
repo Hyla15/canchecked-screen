@@ -37,7 +37,7 @@ export function createStartupCard({ st, changed, toast }) {
           : on ? animationView(loadStartup(cur.animation), `The ${chosen.label.toLowerCase()} spinning`, screenOf(st.device)) : null,
         on ? field(`At most ${cur.seconds} ${cur.seconds === 1 ? 'second' : 'seconds'}`, seconds) : null,
         h('p', { class: 'small muted' }, on
-          ? 'Plays when the dashboard is switched on, while it connects to the ECU. A click on the knob (or a button on the Live tab) skips it. After a crash or a voltage dip it is left out, so the values come back at once.'
+          ? 'Plays when the dashboard is switched on, while it connects to the ECU. A click on the knob, a touch gesture on the screen or a button on the Live tab skips it. After a crash or a voltage dip it is left out, so the values come back at once.'
           : 'The dashboard shows its first page as soon as it is switched on.')));
   }
 

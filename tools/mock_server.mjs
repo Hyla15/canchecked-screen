@@ -185,7 +185,7 @@ const state = {
   crash: safeMode ? MOCK_CRASH : null,
   // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
-  device: { brightness: 200, rotation: 0, width: 466, height: 466, round: true, panel: 'co5300' },
+  device: { brightness: 200, rotation: 0, touch: true, width: 466, height: 466, round: true, panel: 'co5300' },
   startupCustom: null,  // your own startup animation, once uploaded
   backgrounds: new Map(),  // page background files: id -> bytes
   screen: {
@@ -881,6 +881,10 @@ const routes = {
     const b = await json(req);
     if (b.brightness !== undefined) state.device.brightness = b.brightness;
     if (b.rotation !== undefined) state.device.rotation = b.rotation;
+    if (b.touch !== undefined && b.touch !== null) {
+      if (typeof b.touch !== 'boolean') return [400, { ok: false, error: 'Touch is true or false.' }];
+      state.device.touch = b.touch;
+    }
     return { ok: true, ...state.device };
   },
   'GET /api/info': () => ({

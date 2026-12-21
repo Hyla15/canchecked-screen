@@ -44,6 +44,17 @@ test('a backup read again gives every file of every profile', () => {
   assert.equal(backupFileName('2026-12-17T08:00:00Z'), 'dashboard-2026-12-17.backup.json');
 });
 
+test('touch is in a backup when the dashboard has it; a backup from before leaves it as it is', () => {
+  const withTouch = (touch) => makeBackup({
+    savedAt: '2026-12-21T08:00:00Z', firmware: '0.9.2', screen,
+    device: { brightness: 120, rotation: 3, touch, width: 466 }, active: 'haltech', profiles: [exported('haltech')],
+  });
+  assert.deepEqual(readDoc(withTouch(false)).device, { brightness: 120, rotation: 3, touch: false });
+  assert.deepEqual(readDoc(withTouch(true)).device, { brightness: 120, rotation: 3, touch: true });
+  assert.deepEqual(readDoc(withTouch('yes')).device, { brightness: 120, rotation: 3 }, 'no touch that is none');
+  assert.deepEqual(readDoc(withTouch(undefined)).device, { brightness: 120, rotation: 3 });
+});
+
 test('a profile without a DBC', () => {
   const b = readDoc(backup({ active: 'own', profiles: [own()] }));
   assert.deepEqual(Object.keys(exportedFiles(b.profiles[0])).sort(), ['mapping.json', 'profile.json', 'signals.json']);

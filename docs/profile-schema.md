@@ -229,13 +229,15 @@ puts it back:
 ```json
 { "format": "canchecked-backup", "schema": 1, "savedAt": "2026-12-17T08:00:00Z",
   "firmware": "0.9.0", "screen": { … display.json … },
-  "device": { "brightness": 200, "rotation": 3 },
+  "device": { "brightness": 200, "rotation": 3, "touch": true },
   "active": "me442", "profiles": [ { … export file … }, … ] }
 ```
 
 - **`profiles`** holds the export file (above) of every profile that is not damaged. Putting a backup
   back replaces the profile with the same id, as it is the same one. Profiles that are not in the
   backup stay.
+- **`device.touch`** (the touch screen on or off) is newer than the format: a backup without it leaves
+  the setting as it is.
 - **Not in it:** the Wi-Fi settings, as the dashboard never gives a password away, and pictures and
   GIFs. The pins and the panel in `device.json` belong to the board and are not in it either.
 - **Checked first:** the page reads the whole file, compares each DBC with the `sha256` in its

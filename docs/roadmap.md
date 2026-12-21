@@ -10,7 +10,8 @@ records those decisions, so the spec stays the original assignment.
   network or phone hotspot can be added on the Network tab; nothing depends on it.
 - The dashboard's own access point stays available when it is connected to another network.
 - **No touch** (decided 2026-12-10): the screen is built into the car's dashboard, out of
-  reach. A rotary/push knob is the only physical input.
+  reach. A rotary/push knob is the only physical input. Changed on 2026-12-21: touch after all,
+  as a spare (see "Touch screen" below).
 
 ## Phase 3A: web interface
 
@@ -478,6 +479,32 @@ Decided without the user, the most careful choice each time:
   than the 8 pages can show, to keep some to choose from. A new upload goes to an empty place, so
   the one it replaces on its page stays in the list until it is removed. The list of files is read
   from the folder, not by opening every place.
+
+## Touch screen (asked 2026-12-21)
+
+- **Asked:** touch after all, in case it is needed. Swipe left or right for another page, up or down
+  for the brightness, and a finger kept on the screen after a swipe up or down goes on. A double tap
+  does what the knob's click does (an alert off the whole screen, or else the highest and lowest
+  values again).
+- **The page follows the finger,** as on a phone: a swipe to the left shows the next page.
+- **Held:** the first step half a second after the swipe, then one every quarter of a second, the
+  knob's steps (32 of 255); from the darkest to the brightest in about 2 s.
+- **What does nothing,** so a touch by accident does as little as possible: one tap, a press without
+  moving, a move shorter than about 5 mm, and anything with two fingers or more (a palm, a cloth).
+- **On by default, a switch on the Display tab** (Screen) and `touch on|off` on the console; it is in
+  a backup. Whether it is on, and how the picture is turned, are read when a finger comes down.
+- **Read 50 times a second by a task of its own** on core 0 over I2C (the FT3168 at 0x38, the bus of
+  the RTC); its interrupt pin is left alone. The CAN and the display task on core 1 never wait for
+  it; the actions go through the same queue as the web page's.
+- **To check on the board:** the directions (the touch controller's axes are taken to be the
+  panel's own, as the vendor demo does); the console logs each gesture with where it was.
+- **Measured on the board** (2026-12-21), main against this, the same page (a GIF and the cat) and
+  the same CAN traffic from the simulator, 2 minutes after 1 minute of settling: 30.77 updates a
+  second each time, of 3692 updates 1220 longer than a frame on main and 1219 with touch (twice),
+  the longest 137 ms and 139 to 140 ms; 0 frames dropped and 0 bus errors, the CAN task's longest
+  pause 6 ms, each time. The touch task keeps 4 KB
+  of its 6 KB stack free. The controller answers; about one reading in 600 gets no answer and is
+  left out.
 
 ## Later
 

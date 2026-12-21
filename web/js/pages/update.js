@@ -385,13 +385,23 @@ export async function mount(view, ctx) {
     await restarts(installHost, 'Firmware', version, (res && res.restartInMs) || 2000);
   }
 
+  // The GitHub repository the firmware takes its releases from ("owner/name"), or null.
+  function releaseRepo() {
+    const repo = state && state.online && state.online.repo;
+    return typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : null;
+  }
+
   function renderInstall() {
     const input = h('input', { type: 'file', accept: '.bin,application/octet-stream', class: 'hidden', onchange: () => choose(input.files[0]) });
+    const repo = releaseRepo();
     const parts = [
       h('h2', null, 'Install a file'),
       h('p', { class: 'small muted' }, 'No internet in the car? Download firmware.bin of a newer version on your phone, then choose it here. The file is checked before it is sent.'),
+      repo && h('p', { class: 'small muted' }, `Every version is on GitHub, with its firmware.bin under Assets: github.com/${repo}/releases. While the phone is on the dashboard's Wi-Fi it needs mobile data for that.`),
       input,
-      h('button', { onclick: () => input.click(), disabled: state && state.uploading }, chosen ? 'Choose another file' : 'Choose file'),
+      h('div', { class: 'row' },
+        h('button', { onclick: () => input.click(), disabled: state && state.uploading }, chosen ? 'Choose another file' : 'Choose file'),
+        repo && h('a', { class: 'btn', href: `https://github.com/${repo}/releases/latest`, target: '_blank', rel: 'noopener noreferrer' }, 'Releases on GitHub')),
     ];
     if (state && state.uploading) parts.push(h('p', { class: 'small muted' }, 'Another update is running right now.'));
     if (chosen) {

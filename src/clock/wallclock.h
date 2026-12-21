@@ -14,9 +14,9 @@
 // Whenever the time is set, it is written to the RTC (in UTC). The time zone comes from
 // the phone and is saved in device.json.
 //
-// Threads: begin() runs before the tasks start; loop() in the net task (the only one that
-// uses I2C afterwards); localNow() only in the display task (the only one that touches TZ);
-// the rest from any task.
+// Threads: begin() runs before the tasks start and starts the I2C bus; loop() in the net task,
+// which shares the bus with the touch task (input/touch_panel.h; Wire locks each transfer);
+// localNow() only in the display task (the only one that touches TZ); the rest from any task.
 namespace wallclock {
 
 enum class Source : uint8_t { None, Rtc, Phone, Internet };
