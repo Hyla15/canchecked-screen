@@ -1108,3 +1108,21 @@ test('brightness and rotation go to the dashboard at once, the rest is saved', a
   control(c(), 'Brightness').fire('input');
   await until(() => busy() === 2);
 });
+
+test('the touch screen is turned off and on at once; a refusal shows the switch as it is', async () => {
+  await open(['Screen']);
+  const c = () => card('Screen');
+  const touch = () => control(c(), 'Touch screen');
+  assert.equal(touch().checked, true);
+  assert.ok(hasText(c(), 'div', /Tap twice for what a click on the knob does/));
+  touch().click();
+  await until(() => dash.asked('PUT /api/device').length);
+  assert.deepEqual(dash.asked('PUT /api/device').map((r) => r.body), [{ touch: false }]);
+  assert.equal(savebar().hidden, true, 'nothing to save');
+  await until(async () => (await (await fetch('/api/device')).json()).touch === false, 'the dashboard to have it');
+
+  dash.answers['PUT /api/device'] = { status: 500, json: { error: 'Busy.' } };
+  touch().click();
+  await bench.toasted('Busy.');
+  await until(() => touch().checked === false);
+});

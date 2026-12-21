@@ -107,6 +107,7 @@ bool load(DeviceConfig& cfg) {
     readField(d, "round", cfg.display.round);
     readField(d, "spiFreq", cfg.display.spiFreq);
     readField(d, "brightness", cfg.display.brightness);
+    readField(d, "touch", cfg.display.touch);
 
     JsonVariantConst clock = root["clock"];
     cfg.clock.tz = clock["tz"] | "";
@@ -144,6 +145,7 @@ bool save(const DeviceConfig& cfg) {
     d["round"] = cfg.display.round;
     d["spiFreq"] = cfg.display.spiFreq;
     d["brightness"] = cfg.display.brightness;
+    d["touch"] = cfg.display.touch;
 
     if (!cfg.clock.tz.empty() || !cfg.clock.zone.empty()) {
         JsonObject clock = doc["clock"].to<JsonObject>();
@@ -164,9 +166,9 @@ void print(const DeviceConfig& cfg, Print& out) {
     char offset[24];
     if (d.offsetX < 0 && d.offsetY < 0) strlcpy(offset, "auto", sizeof offset);
     else snprintf(offset, sizeof offset, "%d,%d", d.offsetX, d.offsetY);
-    out.printf("Display: panel=%s %ux%u%s rotation=%u (%u deg) offset=%s spi=%luHz brightness=%u\n",
+    out.printf("Display: panel=%s %ux%u%s rotation=%u (%u deg) offset=%s spi=%luHz brightness=%u touch=%s\n",
                panelTypeName(d.panel), d.width, d.height, d.round ? " round" : "", d.rotation,
-               d.rotation * 90u, offset, (unsigned long)d.spiFreq, d.brightness);
+               d.rotation * 90u, offset, (unsigned long)d.spiFreq, d.brightness, d.touch ? "on" : "off");
     out.printf("         cs=%d sclk=%d io=%d,%d,%d,%d rst=%d en=%d\n", d.pinCs, d.pinSclk, d.pinIo0,
                d.pinIo1, d.pinIo2, d.pinIo3, d.pinRst, d.pinEnable);
     out.printf("Clock:   time zone %s\n", cfg.clock.zone.empty() ? "not set (UTC)" : cfg.clock.zone.c_str());

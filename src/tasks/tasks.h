@@ -3,6 +3,7 @@
 #include <string>
 
 #include "can/can_driver.h"
+#include "dashcore/touch_gestures.h"
 
 // FreeRTOS tasks. Priorities: CAN highest, so a slow screen update or serial output can
 // never make the firmware miss frames (the RX queue also buffers short stalls).
@@ -11,6 +12,7 @@ namespace tasks {
 constexpr UBaseType_t kCanPriority = 20;
 constexpr UBaseType_t kDisplayPriority = 5;
 constexpr UBaseType_t kNetPriority = 4;
+constexpr UBaseType_t kTouchPriority = 4;
 constexpr UBaseType_t kConsolePriority = 3;
 constexpr UBaseType_t kSerialLogPriority = 2;
 
@@ -18,6 +20,7 @@ constexpr UBaseType_t kSerialLogPriority = 2;
 constexpr BaseType_t kCanCore = 1;
 constexpr BaseType_t kDisplayCore = 1;
 constexpr BaseType_t kNetCore = 0;
+constexpr BaseType_t kTouchCore = 0;
 constexpr BaseType_t kConsoleCore = 0;
 constexpr BaseType_t kSerialLogCore = 0;
 
@@ -26,6 +29,18 @@ void startDisplay();
 void startSerialLog();
 void startConsole();
 void startNet();
+// After wallclock::begin(), which starts the I2C bus.
+void startTouch();
+
+// For the console's "touch": what the touch task has seen since the start.
+struct TouchStatus {
+    bool found = false;         // the controller answered
+    uint32_t gestures = 0;      // actions posted (a held swipe counts each step)
+    uint32_t readFailures = 0;  // readings without an answer
+    dash::Gesture last = dash::Gesture::None;
+    uint32_t lastAgoMs = 0;
+};
+TouchStatus touchStatus();
 
 // Thread-safe snapshot of the CAN driver counters (zeros before the CAN task started).
 CanDriver::Counters canCounters();

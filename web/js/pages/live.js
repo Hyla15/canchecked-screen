@@ -51,7 +51,7 @@ export async function mount(view, ctx) {
     h('div', { style: { height: '14px' } }),
     h('details', { class: 'card' },
       h('summary', null, 'Remote control'),
-      h('p', { class: 'small muted' }, 'These buttons do what the knob will do: left and right change the page, up and down change the brightness, the middle takes an alert that flashes or colours the whole screen off it.'),
+      h('p', { class: 'small muted' }, 'These buttons do what the knob and the touch screen do: left and right change the page, up and down change the brightness, the middle (a double tap on the screen) takes an alert that flashes or colours the whole screen off it, or else starts the highest and lowest values again.'),
       h('div', { class: 'remote' }, NAV.map((n) => h('button', {
         class: n.a, title: n.title, 'aria-label': n.title, onclick: () => nav(n.a),
       }, n.label)))),

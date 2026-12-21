@@ -118,6 +118,7 @@ void setup() {
     tasks::startDisplay();
     tasks::startConsole();
     tasks::startNet();
+    tasks::startTouch();
     Serial.println("Type 'help' for commands.");
 }
 

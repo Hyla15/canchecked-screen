@@ -44,8 +44,8 @@ the dashboard's own Wi-Fi) and choose a password; each device then logs in once.
 
 | Tab | What it does |
 |---|---|
-| **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob, CAN status, demo values. A value that stays outside what its channel can plausibly be is marked: usually a wrong signal or unit in the profile. |
-| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Each place shows its value as a number, an analog gauge with a needle, or a gauge with the number in it; mix them on one page. Gauges come in five designs (Classic, Sport, Ring, Segments, Vintage), each with its own colours and options, chosen per gauge on your own layout; one look is the default for the rest. The gauge scale is set per value, and its alert limits colour the scale. Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. Temperatures in °C or °F, pressures in kPa, bar or psi and the speed in km/h or mph: for the whole dashboard, and any value can differ; alert limits and gauge scales come along. Any value can also show the highest or the lowest it has been: a small number behind the label, or a mark on the scale of a gauge. The value list (on/off, label, unit, decimals, peak, gauge scale, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC), if you want only while another value is above or below a limit too, and only when it lasts; number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click skips it. Background and colours: the colours, and per page a picture or GIF from the phone (darkened if you like) and a pixel-art raccoon, cat or monkey in five sizes that lives between the values and reacts to the car; the values always come first. Screen: brightness, rotation, refresh speed 0–10, pixel shift. Edits stay a draft until Save, also across a reload. |
+| **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob and the touch screen, CAN status, demo values. A value that stays outside what its channel can plausibly be is marked: usually a wrong signal or unit in the profile. |
+| **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Each place shows its value as a number, an analog gauge with a needle, or a gauge with the number in it; mix them on one page. Gauges come in five designs (Classic, Sport, Ring, Segments, Vintage), each with its own colours and options, chosen per gauge on your own layout; one look is the default for the rest. The gauge scale is set per value, and its alert limits colour the scale. Or your own layout: drag values, the CAN status and a clock onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. Temperatures in °C or °F, pressures in kPa, bar or psi and the speed in km/h or mph: for the whole dashboard, and any value can differ; alert limits and gauge scales come along. Any value can also show the highest or the lowest it has been: a small number behind the label, or a mark on the scale of a gauge. The value list (on/off, label, unit, decimals, peak, gauge scale, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC), if you want only while another value is above or below a limit too, and only when it lasts; number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: eleven dots along the top edge (green, orange, red, flashing at the shift RPM you set). A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click or a touch gesture skips it. Background and colours: the colours, and per page a picture or GIF from the phone (darkened if you like) and a pixel-art raccoon, cat or monkey in five sizes that lives between the values and reacts to the car; the values always come first. Screen: brightness, rotation, touch on or off, refresh speed 0–10, pixel shift. Edits stay a draft until Save, also across a reload. |
 | **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete; a deleted built-in profile can be added again. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
 | **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
 | **Network** | Optional: up to three home networks and phone hotspots, for updates from the internet, and whether the page opens there too. Settings of the dashboard's own Wi-Fi. |
@@ -57,9 +57,17 @@ alert has its own choices: how long the value must be wrong before it comes on, 
 stays at least, whether it shows on pages without its value (yes), and whether it stays as long as it
 lasts (yes) or disappears after a number of seconds.
 
-A click on the knob (or the middle button on the Live tab) gives the screen its own background back;
-the value (or the strip) keeps its alert colour until the alert is over. When there is no such alert,
-the click starts the highest and lowest values again.
+A click on the knob (a double tap on the screen, or the middle button on the Live tab) gives the
+screen its own background back; the value (or the strip) keeps its alert colour until the alert is
+over. When there is no such alert, the click starts the highest and lowest values again.
+
+**Touch screen** (on unless it is turned off on the Display tab, under Screen):
+- swipe left or right: the next or the previous page (the page follows the finger, as on a phone);
+- swipe up or down: brighter or darker. Keep the finger on the screen after the swipe and it goes
+  on, a step every quarter of a second, until the finger leaves;
+- tap twice: what a click on the knob does.
+
+One tap, a press without moving, and two fingers or more (a palm, a cloth) do nothing.
 
 **Refresh speed** applies to the small values:
 - 0 shows a new number every 2 s;
@@ -142,6 +150,7 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `demo on\|off` | moving fake values for every channel, for bench tests |
 | `layouts`, `layout <id>`, `page <n>` | list layouts, set the layout of the current page (its previous setup is kept), switch page |
 | `nav left\|right\|up\|down\|click` | same as the knob: page back/forward, brighter/dimmer |
+| `touch [on\|off]` | the touch screen: whether its controller answers, the last gesture / its gestures on or off |
 | `wifi` | Wi-Fi status, with the dashboard Wi-Fi password |
 | `wifi reset` | dashboard Wi-Fi back to MX5-Dash with a new password (on the screen), home network off |
 | `wifi scan` | the networks the dashboard can see (checks the radio and antenna) |
@@ -204,12 +213,13 @@ src/display/    driver of the panel, layout engine, page background
                 (backdrop), startup screen; widgets/: value (number or gauge), clock and
                 status line on one canvas base
 src/storage/    profiles on LittleFS, seed profiles, file helpers
-src/tasks/      FreeRTOS tasks: CAN (high priority), display, serial log, console, net
+src/tasks/      FreeRTOS tasks: CAN (high priority), display, serial log, console, net, touch
 src/config/     device configuration on LittleFS
 src/net/        Wi-Fi: access point with captive DNS, optional home networks, mDNS
 src/web/        HTTP server, WebSocket live data, JSON API, uploads of pictures and animations
 src/ota/        firmware upload with checks, rollback bookkeeping, updates from GitHub
-src/input/      navigation actions (the web page now, a knob later)
+src/input/      navigation actions (the web page, the touch screen, a knob later); the touch
+                controller
 src/hwtest/     display bring-up test (pio run -e disptest)
 src/sim/        bench simulator firmware (pio run -e sim, a second ESP32); generated/: its
                 ECU tables (tools/make_sim_ecus.mjs)

@@ -50,6 +50,9 @@ struct DisplayConfig {
     bool round = true;
     uint32_t spiFreq = 40000000;
     uint8_t brightness = 200;  // 0..255, panel command (no PWM backlight on AMOLED)
+    // The touch screen's gestures: pages, brightness and a double tap as a knob click
+    // (tasks/touch_task.cpp, dashcore/touch_gestures.h).
+    bool touch = true;
 };
 
 // The time zone of the clock, as the phone last sent it (see clock/wallclock.h). The time

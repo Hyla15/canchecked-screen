@@ -1,4 +1,4 @@
-// The backup file (docs/profile-schema.md): the screen settings, brightness and rotation, and
+// The backup file (docs/profile-schema.md): the screen settings, brightness, rotation and touch, and
 // every profile in one JSON file. Made and put back by the page with the dashboard's normal API
 // (pages/backup_card.js). Pure functions, tested with node (test/js/backup.test.mjs).
 //
@@ -8,6 +8,13 @@ import { checkName, readExportDoc, VALID_ID } from './files.js';
 import { sha256Hex } from './sha256.js';
 
 export const BACKUP_FORMAT = 'canchecked-backup';
+
+// What a backup keeps of GET /api/device. Touch came later: a backup without it leaves it as it is.
+function deviceSettings(device) {
+  const out = { brightness: device.brightness, rotation: device.rotation };
+  if (typeof device.touch === 'boolean') out.touch = device.touch;
+  return out;
+}
 
 /**
  * The backup file. `screen`: display.json, `device`: the answer of GET /api/device, `active`: the
@@ -20,7 +27,7 @@ export function makeBackup({ savedAt, firmware, screen, device, active, profiles
     savedAt,
     firmware,
     screen,
-    device: { brightness: device.brightness, rotation: device.rotation },
+    device: deviceSettings(device),
     active,
     profiles,
   };
@@ -82,7 +89,7 @@ export function readBackup(text) {
   if (!ids.includes(doc.active)) throw new Error('The backup is damaged: the profile that was in use is not in it.');
   return {
     savedAt: String(doc.savedAt || ''), firmware: String(doc.firmware || ''), screen,
-    device: { brightness: device.brightness, rotation: device.rotation }, active: doc.active, profiles,
+    device: deviceSettings(device), active: doc.active, profiles,
   };
 }
 

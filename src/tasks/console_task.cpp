@@ -46,9 +46,10 @@ void printHelp() {
         "  layouts                      available layouts\n"
         "  layout <id>                  layout of the current page\n"
         "  page <n>                     show page n\n"
-        "  nav <left|right|up|down|click>  as the knob will: pages, brightness\n"
+        "  nav <left|right|up|down|click>  as the knob and the touch screen: pages, brightness\n"
         "  shift <on|off>               pixel shift against burn-in\n"
         "  bright <0-255>               display brightness\n"
+        "  touch [on|off]               the touch screen: what it saw / its gestures on or off\n"
         "  rotate <0|90|180|270>        turn the picture clockwise (reboots)\n"
         "  panel <auto|co5300|sh8601>   display controller, auto = detect (reboots)\n"
         "  offset <x> <y> | auto        display RAM offset (reboots)\n"
@@ -132,7 +133,7 @@ void printStats() {
     }
     // The least stack each task has had free since the start: a task near 0 needs more.
     Serial.print("Stacks:   least free bytes:");
-    for (const char* name : {"can", "display", "net", "httpd", "console", "serial_log", "update"}) {
+    for (const char* name : {"can", "display", "net", "httpd", "touch", "console", "serial_log", "update"}) {
         const TaskHandle_t t = xTaskGetHandle(name);
         if (t != nullptr) Serial.printf(" %s %u", name, unsigned(uxTaskGetStackHighWaterMark(t)));
     }
@@ -537,6 +538,26 @@ bool cmdBright(char* level, char*) {
     return true;
 }
 
+bool cmdTouch(char* onOff, char*) {
+    if (onOff) {
+        bool on;
+        if (!parseOnOff(onOff, on)) {
+            Serial.println("Use: touch [on|off]");
+            return true;
+        }
+        saved(app::updateConfig([&](DeviceConfig& c) { c.display.touch = on; }));
+        return true;
+    }
+    const TouchStatus t = touchStatus();
+    Serial.printf("Touch:    %s, the controller %s\n", app::getConfig().display.touch ? "on" : "off",
+                  t.found ? "answers" : "does not answer (no touch)");
+    Serial.printf("          %lu actions, %lu readings without an answer", (unsigned long)t.gestures,
+                  (unsigned long)t.readFailures);
+    if (t.gestures > 0) Serial.printf("; the last: %s, %.1f s ago", dash::gestureName(t.last), t.lastAgoMs / 1000.0);
+    Serial.println();
+    return true;
+}
+
 bool cmdPanel(char* name, char*) {
     if (!name) return false;
     PanelType panel;
@@ -621,9 +642,9 @@ const struct {
     {"config", cmdConfig},   {"profile", cmdProfile},  {"values", cmdValues}, {"bitrate", cmdBitrate},
     {"timing", cmdTiming},   {"listen", cmdListen},    {"pins", cmdPins},     {"log", cmdLog},
     {"demo", cmdDemo},       {"layouts", cmdLayouts},  {"layout", cmdLayout}, {"page", cmdPage},
-    {"nav", cmdNav},         {"shift", cmdShift},      {"bright", cmdBright}, {"panel", cmdPanel},
-    {"rotate", cmdRotate},   {"offset", cmdOffset},    {"wifi", cmdWifi},     {"reboot", cmdReboot},
-    {"crash", cmdCrash},     {"test", cmdTest},
+    {"nav", cmdNav},         {"shift", cmdShift},      {"bright", cmdBright}, {"touch", cmdTouch},
+    {"panel", cmdPanel},     {"rotate", cmdRotate},    {"offset", cmdOffset}, {"wifi", cmdWifi},
+    {"reboot", cmdReboot},   {"crash", cmdCrash},      {"test", cmdTest},
 };
 
 void handle(char* line) {

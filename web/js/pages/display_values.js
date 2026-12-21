@@ -76,7 +76,7 @@ export function createValuesCard({ st, changed }) {
           field('Label', label, 'Empty: the name from the profile.'),
           unitField(i),
           field('Decimals', dec),
-          field('Also show', peak, 'A number has it behind its label, a gauge as a mark on its scale. A click on the knob (or the middle button on the Live tab) starts it again.'),
+          field('Also show', peak, 'A number has it behind its label, a gauge as a mark on its scale. A click on the knob, a double tap on the screen or the middle button on the Live tab starts it again.'),
           h('div', null, h('div', { class: 'grid2' },
             field('Gauge from', gaugeEnd('gaugeMin', now.min, scale.min)), field('Gauge to', gaugeEnd('gaugeMax', now.max, scale.max))), scaleNote),
           alertsEditor(i, disp.unit),
@@ -280,7 +280,7 @@ export function createValuesCard({ st, changed }) {
               h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
         }),
         list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
-        list.length ? h('p', { class: 'small muted' }, '"Comes on after" waits until the value has been too high or too low for that long; 0 is at once. "Then stays at least" keeps the alert on that long, also when the value is back sooner; without it an alert stays for one second, so it does not flicker. Missing data never alerts. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). Alerts of one value work together: one can let the screen flash while another colours the number. Of two that colour the same thing, the last one counts. A click on the knob (or the middle button on the Live tab) gives the screen its own background back until the alert is over. The text replaces the label while the alert is on.') : null,
+        list.length ? h('p', { class: 'small muted' }, '"Comes on after" waits until the value has been too high or too low for that long; 0 is at once. "Then stays at least" keeps the alert on that long, also when the value is back sooner; without it an alert stays for one second, so it does not flicker. Missing data never alerts. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). Alerts of one value work together: one can let the screen flash while another colours the number. Of two that colour the same thing, the last one counts. A click on the knob, a double tap on the screen or the middle button on the Live tab gives the screen its own background back until the alert is over. The text replaces the label while the alert is on.') : null,
         v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
     };
     draw();
