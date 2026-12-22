@@ -194,9 +194,34 @@ void test_logging_every_device_out_only_on_the_own_wifi() {
     VERDICT(Allow, put("/api/wifi/logout", true), cfg);
     TEST_ASSERT_TRUE(onlyOnOwnWifi(kLogOutRoute));
     TEST_ASSERT_TRUE(onlyOnOwnWifi(kFirmwareRoute));
+    TEST_ASSERT_TRUE(onlyOnOwnWifi(kEraseRoute));
     for (const char* route : {"/api/wifi", "/api/wifi/join", "/api/update/install", "/api/login", "/api/wifi/logout/x"}) {
         TEST_ASSERT_FALSE(onlyOnOwnWifi(route));
     }
+}
+
+void test_without_a_storage_nothing_is_saved() {
+    const WifiConfig cfg = wifi(true);
+    const auto broken = [](ApiRequest r) {
+        r.storage = false;
+        return r;
+    };
+    for (const char* route : {"/api/screen", "/api/device", "/api/wifi", "/api/wifi/join", "/api/wifi/logout", "/api/profiles",
+                              "/api/profiles/file", "/api/background/*", "/api/startup/custom", "/api/update/install"}) {
+        VERDICT(NoStorage, broken(put(route, true)), cfg);
+        VERDICT(Allow, broken(get(route, true)), cfg);
+        VERDICT(Allow, put(route, true), cfg);
+    }
+    // Older firmware would format it.
+    VERDICT(NoStorage, broken(put("/api/update/previous", true)), cfg);
+    // To put it right, and what saves nothing.
+    for (const char* route : {kEraseRoute, kFirmwareRoute, "/api/restart", "/api/time", "/api/page", "/api/login"}) {
+        VERDICT(Allow, broken(put(route, true)), cfg);
+    }
+    // Who may ask goes first; and another network never erases it.
+    VERDICT(NeedsLogin, broken(put("/api/screen", false)), cfg);
+    VERDICT(OwnWifiOnly, broken(withKey(put(kEraseRoute, false), "the key")), cfg);
+    VERDICT(Closed, broken(put(kEraseRoute, false)), WifiConfig{});  // the settings of such a start
 }
 
 bool needs(const std::string& json) { return wifiChangeNeedsOwnWifi(json.data(), json.size()); }
@@ -317,6 +342,7 @@ int main(int, char**) {
     RUN_TEST(test_another_network_needs_the_key);
     RUN_TEST(test_a_firmware_file_only_on_the_own_wifi);
     RUN_TEST(test_logging_every_device_out_only_on_the_own_wifi);
+    RUN_TEST(test_without_a_storage_nothing_is_saved);
     RUN_TEST(test_passwords_and_the_way_back_in_only_on_the_own_wifi);
     RUN_TEST(test_the_wifi_settings_on_another_network);
     RUN_TEST(test_five_wrong_passwords_pause_for_a_minute);

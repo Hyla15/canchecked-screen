@@ -6,6 +6,7 @@
 #include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/short_starts.h"
+#include "storage/fs_start.h"
 
 namespace app {
 namespace {
@@ -31,7 +32,8 @@ void beginShortStarts() {
     if (p.begin(kSpace, true)) stored = p.getUChar(kKey, 0);
     p.end();
     const uint32_t count = dash::ShortStarts::countAfterReset(resetCause(), stored);
-    offers = dash::ShortStarts::asks(resetCause(), count);
+    // Without a storage every start makes a new password anyway.
+    offers = storage::ready() && dash::ShortStarts::asks(resetCause(), count);
     store(count);
     if (count > 1) logf("[wifi] short start %lu in a row", (unsigned long)count);
 }

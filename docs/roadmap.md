@@ -672,6 +672,29 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
   needed more, except the style of the drawings, which `svg()` now sets through the CSSOM. Not used:
   `require-trusted-types-for`, as the page never makes HTML out of text and not every browser knows it.
 
+### A storage that does not open is not erased
+
+- **Why:** LittleFS was mounted with "format when that fails". One failed start would have deleted every
+  setting, profile and picture, without a word.
+- **Only a new board is formatted** (`dash::storageStart`): LittleFS does not open, neither of its first
+  two blocks has its superblock, and NVS has no note that it ever opened. So a board with factory
+  software on that place starts without any work, and a dashboard from before the note is protected by
+  the superblock. What cannot be read counts as "there was something". The console and the web page say
+  that it was formatted.
+- **Otherwise nothing is erased or written.** The dashboard tries twice (the voltage is low while the
+  engine is started), then runs with the standard settings and says so: a red strip on every page and
+  above the Wi-Fi code on the screen, a banner on the web page, and the console.
+- **What that start may not open up:**
+  - the dashboard's own Wi-Fi gets a new random password every start, never the old common one; it is
+    only on the screen;
+  - no home network is known, so it joins none, and the page is closed elsewhere;
+  - which profile was in use is not known, so no values, rather than those of another ECU;
+  - the bitrate and "listen only" are not known either, so it only listens on the CAN bus.
+- **Erasing is up to the user:** a button with a question on the web page, only on the dashboard's own
+  Wi-Fi, or `storage erase yes`. Both only work on a storage that does not open: this is no factory reset.
+- **No way back to the previous firmware meanwhile:** 0.9.1 and older would format it. For the same reason a
+  new firmware is not rolled back because the storage does not open.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

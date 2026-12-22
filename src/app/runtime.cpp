@@ -8,6 +8,7 @@
 #include "app/lock.h"
 #include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
+#include "storage/fs_start.h"
 #include "storage/fs_util.h"
 #include "storage/profile_store.h"
 
@@ -70,6 +71,7 @@ void reloadLocked() {
             rt->notice = "Profile error: no values";
         }
     }
+    if (!storage::ready()) rt->notice = "Storage error: no values";
     rt->profileGeneration = ++profileGeneration;
 
     for (const std::string& w : rt->screenWarnings) logf("[screen] %s", w.c_str());

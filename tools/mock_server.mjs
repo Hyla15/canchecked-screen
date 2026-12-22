@@ -1,7 +1,7 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
 //   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe[=novalues]]
-//        [--no-profile] [--bad-contact] [--elsewhere]
+//        [--no-profile] [--bad-contact] [--storage=error|new] [--elsewhere]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
 // the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -13,7 +13,8 @@
 // mode (after crashes in a row, with the report of the last one), until a save or a restart;
 // --safe=novalues after more of them, without a profile. --no-profile: it is not known which profile
 // was in use, until one is chosen. --bad-contact: many bus errors between the good frames, so the
-// dashboard only listens. --elsewhere answers as to a device on another network than the
+// dashboard only listens. --storage=error: the storage cannot be opened, so nothing is saved until it
+// is erased; --storage=new: it was empty and has been prepared. --elsewhere answers as to a device on another network than the
 // dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
 // dependencies.
 
@@ -63,6 +64,8 @@ const args = process.argv.slice(2);
 const PORT = Number(args.find((a) => /^\d+$/.test(a)) ?? 8466);
 let safeMode = { '--safe': 'standard', '--safe=novalues': 'novalues' }[args.find((a) => a.startsWith('--safe'))] || '';  // as app::safeStage(): a save or a restart leaves it
 const option = (name, dflt) => (args.find((a) => a.startsWith(`--${name}=`)) || `=${dflt}`).split('=')[1];
+let storage = option('storage', 'ok');  // as dash::storageStartName()
+const NOT_OPEN = 'The storage with your settings, profiles and pictures cannot be opened.';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const FS_TOTAL = 10354688;
 const MAX_FILE = 4 * 1024 * 1024;
@@ -87,7 +90,7 @@ async function seed() {
     store.set(id, new Map(files));
     index.order.push(id);
   }
-  index.active = args.includes('--no-profile') ? '' : SEED_IDS[0];
+  index.active = args.includes('--no-profile') || storage === 'error' ? '' : SEED_IDS[0];
 }
 await seed();
 
@@ -118,6 +121,7 @@ const fsUsed = () => 61440 + [...store.values()].reduce((n, files) => n + [...fi
 
 function profileProblem() {
   if (safeMode === 'novalues') return 'Safe mode: the profile is not read, because the dashboard kept crashing.';
+  if (storage === 'error') return NOT_OPEN;
   return index.active ? '' : 'It is not known which profile was in use.';
 }
 
@@ -418,6 +422,7 @@ function mockFrames() {
 function canStatus(now) {
   const win = Math.min(60, Math.floor((now - state.started) / 1000));
   const can = { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win };
+  if (storage === 'error') return { ...can, state: 'listen-only', lo: true };
   if (!BAD_CONTACT) return can;
   const wait = 300 - Math.floor((now - state.started) / 1000) % 300;
   return { ...can, state: 'errors', lo: true, wait, data: true, err: win * 21, fpm: win * 380 };
@@ -571,10 +576,16 @@ function refusal(req, path) {
     if (change && path === '/api/update') {
       return error(403, "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the internet works from here.");
     }
-    if (change && path === '/api/wifi/logout') return error(403, "This can only be done on the dashboard's own Wi-Fi.");
+    if (change && ['/api/wifi/logout', '/api/storage/erase'].includes(path)) return error(403, "This can only be done on the dashboard's own Wi-Fi.");
   }
+  if (change && storage === 'error' && !WORKS_WITHOUT_STORAGE.has(path)) return error(503, `${NOT_OPEN} Nothing can be saved now.`);
   return null;
 }
+
+// As dash::worksWithoutStorage.
+const WORKS_WITHOUT_STORAGE = new Set(['/api/storage/erase', '/api/update', '/api/login', '/api/login/challenge', '/api/restart',
+  '/api/time', '/api/demo', '/api/page', '/api/nav', '/api/preview', '/api/frames/reset', '/api/wifi/scan', '/api/crash',
+  '/api/update/check']);
 
 // The page's password as src/net/page_password.cpp keeps it: a salted PBKDF2 hash (the salt
 // goes in as its hex text), and a new key.
@@ -762,7 +773,7 @@ const routes = {
       })),
     };
   },
-  'GET /api/profiles': () => ({
+  'GET /api/profiles': () => (storage === 'error' ? [500, { ok: false, error: NOT_OPEN }] : {
     active: index.active, profiles: profileList(), builtins: builtinList(), fsUsed: fsUsed(), fsTotal: FS_TOTAL, maxFile: MAX_FILE,
     gen: state.gen, pg: state.pg, loaded: loadedInfo(),
   }),
@@ -942,7 +953,7 @@ const routes = {
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
     device: {
       chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.bootAt) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
-      psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL, crashesInARow: crashes(), safeMode: !!safeMode,
+      psramFree: 8100000, fsUsed: storage === 'error' ? 0 : fsUsed(), fsTotal: storage === 'error' ? 0 : FS_TOTAL, storage, crashesInARow: crashes(), safeMode: !!safeMode,
       ...(safeMode ? { safeReason: `${crashes()} crashes in a row (the last: a crash)`, safeNoValues: safeMode === 'novalues' } : {}), crashReport: !!state.crash,
     },
     profile: { loaded: !!active().id, fromSeed: false, problem: profileProblem() },
@@ -1073,7 +1084,21 @@ const routes = {
     return restartInto(version);
   },
   'POST /api/demo': async (req) => { state.demo = !!(await json(req)).on; return { ok: true }; },
-  'POST /api/restart': () => { restartIn(1000, 4000); if (safeMode) profileChanged(); return { ok: true }; },
+  'POST /api/restart': () => {
+    restartIn(1000, 4000);
+    if (safeMode) profileChanged();
+    if (storage === 'new') storage = 'ok';
+    return { ok: true };
+  },
+  'POST /api/storage/erase': async (req) => {
+    if ((await json(req)).erase !== true) return [400, { ok: false, error: 'Give erase: true. Everything in the storage is lost.' }];
+    if (storage !== 'error') return [409, { ok: false, error: 'The storage works, so there is no need to erase it.' }];
+    storage = 'new';
+    index.active = SEED_IDS[0];
+    restartIn(1000, 4000);
+    profileChanged();
+    return { ok: true };
+  },
   'GET /api/time': () => timeStatus(),
   'POST /api/time': async (req) => {
     const b = await json(req);

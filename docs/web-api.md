@@ -54,6 +54,7 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
 - The key travels in plain text, so what a key that was overheard must not open is left to the
   dashboard's own Wi-Fi (`403` elsewhere):
   - `POST /api/wifi/logout` (`dash::onlyOnOwnWifi`), or whoever has the key could keep doing it.
+  - `POST /api/storage/erase` (`dash::onlyOnOwnWifi`): it deletes everything.
   - `POST /api/update`, a firmware file (`dash::onlyOnOwnWifi`). Installing a release from the
     internet (`/api/update/check`, `/api/update/install`) and going back to the firmware that is
     on the dashboard already (`/api/update/previous`) work from anywhere: those only install what
@@ -192,7 +193,7 @@ either): never the profile of another ECU. The page then fetches `/api/catalog` 
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason` and `safeNoValues` (after more crashes: the profile and the settings are not read); `crashReport`; memory, storage), `profile` (`loaded`, `fromSeed`, `problem`, as under [Profiles](#profiles); the page asks again when `pg` in the live message changes), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason` and `safeNoValues` (after more crashes: the profile and the settings are not read); `crashReport`; memory; `fsUsed`, `fsTotal` and `storage`: `ok`, `new` (it was empty and has been formatted at this start) or `error` (it [cannot be opened](#a-storage-that-cannot-be-opened))), `profile` (`loaded`, `fromSeed`, `problem`, as under [Profiles](#profiles); the page asks again when `pg` in the live message changes), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`; `sta`: `enabled`, `networks` (`ssid`, `hasPassword`); `page`: `open`, `hasPassword`; `hostname`), `status`, and `ownWifi`: whether this request came over the dashboard's own Wi-Fi. In `status.sta`: `state` (`off`, `searching`, `connecting`, `connected`, `waiting`), `ssid` (the network it is on, or tried last), `ip`, `rssi`, `problem`, `retryInS`, and `waitsForPhones`: no tries now, as a phone is on the dashboard's own Wi-Fi. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "networks": [{"ssid": "Home"}, {"ssid": "Phone", "password": "..."}]}}`: `networks` is the whole list, three at most. A password that is left out is kept; for a network that was not on the list it means an open one. The dashboard applies the change 0.4 s after the answer, stays on a network that is still on the list, and otherwise tries at once. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. What another network can change: [Security](#security). |
 | `POST /api/wifi/logout` | Every device on another network logs in again: the page gets a new key, its password stays. `409` while the page has no password. Only on the dashboard's own Wi-Fi. |
@@ -210,8 +211,18 @@ either): never the profile of another ECU. The page then fetches `/api/catalog` 
 | `DELETE /api/crash` | Delete the report. |
 | `POST /api/demo` | `{"on": true}`: moving test values instead of CAN data. |
 | `POST /api/restart` | Restart in 1 s. |
+| `POST /api/storage/erase` | `{"erase": true}`: format a storage that cannot be opened, and restart in 1 s. Everything in it is lost; the page asks first. Only on the dashboard's own Wi-Fi. `409` when the storage works, `500` when it could not be formatted. |
 | `GET /api/time` | The clock: `valid`, `now` (ms since 1970, UTC; only when valid), `source` (`none`, `rtc`, `phone`, `internet`), `setAgoS`, `zone` (e.g. `Europe/Amsterdam`), `tz` (POSIX), `rtc` (the RTC chip answers), `rtcKept` (it still had the time at start-up). |
 | `POST /api/time` | `{"now": 1796912733077, "tz": "CET-1CEST,M3.5.0,M10.5.0/3", "zone": "Europe/Amsterdam"}`: the phone's clock, sent by the page each time it connects. The time is taken unless the internet set it less than a day ago, and only when it differs by more than a second; the time zone is saved. Answers like `GET`. |
+
+### A storage that cannot be opened
+
+While `device.storage` is `error` the dashboard runs with the standard settings, without a profile. A
+change that needs the storage is refused with `503` (`dash::worksWithoutStorage` lists the ones that
+do not: a restart, a firmware file, erasing the storage, the page on the screen, ...). Going back to
+the previous firmware is refused too, as version 0.9.1 and older format such a storage without asking.
+`GET /api/profiles` answers `500` with the reason. The dashboard's own Wi-Fi has a new password at every start (on the
+screen), and it joins no other network, so the page is only open there.
 
 ## Firmware update
 

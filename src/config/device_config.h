@@ -72,13 +72,11 @@ struct DeviceConfig {
 
 namespace config {
 
-// Mounts LittleFS (formats it on first use). Returns false if the partition is unusable.
-bool mountFs();
-
-// Loads /config/device.json into `cfg`; missing file or fields keep the defaults.
+// Loads /config/device.json into `cfg`; missing file or fields keep the defaults. Without a storage
+// (storage::ready) the defaults, only listening on the CAN bus.
 bool load(DeviceConfig& cfg);
 
-// Saves `cfg` atomically (write to a temp file, then rename).
+// Saves `cfg` atomically (write to a temp file, then rename). False without a storage.
 bool save(const DeviceConfig& cfg);
 
 // Prints the configuration in a readable form.

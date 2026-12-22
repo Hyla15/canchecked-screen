@@ -266,6 +266,14 @@ What the bench showed:
 13. **Safe mode:** with a profile of your own and a flashing alert, `test crash` three times: the
     standard screen, "SAFE", your profile's values, and the alert flashes. Three times more: a red strip
     "Safe mode: no values", nothing decoded. `reboot`: everything as before.
+14. **A storage that cannot be opened:** save a backup first. `test nostorage`: the screen shows a new Wi-Fi
+    password under "Storage error: no values", and the red strip on every page after a click. The web page
+    shows the banner; saving is refused; `stats` says listen-only. `reboot`: everything as before, also
+    the Wi-Fi password.
+    - On a board without anything to lose: `test nostorage`, then erase the storage on the web page. It
+      starts as a new one, and the backup can be put back.
+    - A new board, or one after `pio run -e dash -t erase` (this deletes everything): starts without
+      any work, and the boot report says "a new board".
 
 ## Bench results
 

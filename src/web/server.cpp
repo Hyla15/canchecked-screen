@@ -21,6 +21,7 @@
 #include "net/wifi_manager.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
+#include "storage/fs_start.h"
 
 namespace web {
 namespace {
@@ -332,6 +333,7 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
     r.host = header(req, "Host");
     r.contentType = header(req, "Content-Type");
     r.key = header(req, "X-Dash-Key");
+    r.storage = storage::ready();
     switch (dash::checkRequest(r, wifi)) {
         case dash::Verdict::Allow: return true;
         case dash::Verdict::WrongHost:
@@ -356,6 +358,9 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
                           ? "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the "
                             "internet works from here."
                           : "This can only be done on the dashboard's own Wi-Fi.");
+            break;
+        case dash::Verdict::NoStorage:
+            sendError(req, "503 Service Unavailable", std::string(storage::kNotOpen) + " Nothing can be saved now.");
             break;
     }
     return false;

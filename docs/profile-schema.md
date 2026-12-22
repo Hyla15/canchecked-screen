@@ -29,6 +29,11 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 /profiles/<id>/commit.json     journal of a commit in progress
 ```
 
+The dashboard formats this partition by itself only on a new board: LittleFS does not open, has no
+superblock, and there is no note that it ever did. That note is `storageOpened` in NVS (namespace
+`dash`), so outside this partition. Otherwise a partition that does not open is left alone until the
+user erases it (`src/storage/fs_start.h`).
+
 The firmware has the seed profiles from `profiles/` in the repository built in: ME442,
 ECUMaster EMU Black and Haltech (`profiles/seeds.json`, the first is the default active
 profile). They are written on first start, when `/profiles/index.json` does not exist yet.

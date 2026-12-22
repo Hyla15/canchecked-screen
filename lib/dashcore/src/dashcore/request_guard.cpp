@@ -82,10 +82,22 @@ Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi) {
         if (!sameSecret(req.key, wifi.page.key)) return Verdict::NeedsLogin;
         if (req.change && onlyOnOwnWifi(req.route)) return Verdict::OwnWifiOnly;
     }
+    if (req.change && !req.storage && !worksWithoutStorage(req.route)) return Verdict::NoStorage;
     return Verdict::Allow;
 }
 
-bool onlyOnOwnWifi(const std::string& route) { return route == kFirmwareRoute || route == kLogOutRoute; }
+bool onlyOnOwnWifi(const std::string& route) {
+    return route == kFirmwareRoute || route == kLogOutRoute || route == kEraseRoute;
+}
+
+bool worksWithoutStorage(const std::string& route) {
+    for (const char* r : {kEraseRoute, kFirmwareRoute, kLoginRoute, kChallengeRoute, "/api/restart", "/api/time", "/api/demo",
+                          "/api/page", "/api/nav", "/api/preview", "/api/frames/reset", "/api/wifi/scan", "/api/crash",
+                          "/api/update/check"}) {
+        if (route == r) return true;
+    }
+    return false;
+}
 
 bool wifiChangeNeedsOwnWifi(const char* json, size_t len) {
     JsonDocument doc;

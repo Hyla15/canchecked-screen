@@ -9,6 +9,7 @@
 #include "app/app_state.h"
 #include "dashcore/profile.h"
 #include "dashcore/seed_record.h"
+#include "fs_start.h"
 #include "fs_util.h"
 #include "generated/seed_profiles.h"
 
@@ -486,7 +487,7 @@ bool ensureSeeded(std::string& log) {
 bool readIndex(Index& out, std::string& err) {
     std::string text;
     if (!storage::readFile(kIndexPath, text)) {
-        err = "The profile list (/profiles/index.json) is missing.";
+        err = storage::ready() ? "The profile list (/profiles/index.json) is missing." : storage::kNotOpen;
         return false;
     }
     int schema = 0;

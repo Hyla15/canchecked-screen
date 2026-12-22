@@ -48,6 +48,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["tools/mock_server.mjs", "8473", "--bad-contact"],
       "port": 8473
+    },
+    {
+      "name": "web-mock-no-storage",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/mock_server.mjs", "8474", "--storage=error"],
+      "port": 8474
     }
   ]
 }

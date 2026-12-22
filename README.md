@@ -169,11 +169,13 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `rotate 0\|90\|180\|270` | turn the picture clockwise (reboots); 90 = USB-C at the bottom |
 | `panel auto\|co5300\|sh8601`, `offset <x> <y>\|auto` | display controller and RAM offset (reboots; auto = detect) |
 | `crash [clear]` | the [report](#crash-report) of the last crash / delete it |
+| `storage`, `storage erase yes` | whether the storage works / format one that cannot be opened: all settings, profiles and pictures are lost |
 | `config`, `reboot` | show configuration, restart |
 | `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
 | `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
 | `test crash` | test: crash now; three in a row start safe mode, six start without values |
 | `test readfail` | test: the next piece of a page background that is read fails, as when its file is gone; what it shows stays, still |
+| `test nostorage` | test: restart as if the storage cannot be opened, once; your settings stay |
 
 When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
 after 1, 2 and 4 s, then every 10 s. After 30 s it restarts itself once; if CAN still does not
@@ -199,6 +201,15 @@ page, or restart, to leave safe mode.
 profile when it has one. Otherwise it shows no values, with "Profile error: no values" on the screen
 and why on the web page, until you choose or upload one on the Profiles tab. A wrong value looks as
 real as a right one.
+
+**A storage that cannot be opened** (damaged flash memory, or power lost at a bad moment) is never
+erased by the dashboard itself. It starts with the standard settings: no values and no alerts, only
+listening on the CAN bus, and a new Wi-Fi password at every start, which the screen shows under "Storage
+error: no values". Nothing can be saved then. Restart it first; if that does not help, erase the
+storage with the button on the web page (on the dashboard's own Wi-Fi) or with `storage erase yes`, and
+put your [backup](#web-interface) back. Only a new board, where a dashboard never saved anything, gets
+its storage formatted by itself. Do not go back to version 0.9.1 or older meanwhile: those format it
+without asking.
 
 <a id="crash-report"></a>
 **Crash report.** The first start after a crash makes a short text of it: the firmware, the task, the

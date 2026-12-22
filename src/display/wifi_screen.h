@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 #include "dashcore/wifi_notice.h"
 #include "display_driver.h"
 
 // Shows the dashboard's own Wi-Fi in the place of a page, when dash::WifiNotice says so: the
-// password it made for itself with a QR code, or the countdown to a new one.
+// password it made for itself with a QR code, or the countdown to a new one. What is wrong with the
+// dashboard itself (app::Runtime::notice) stands above the code.
 class WifiScreen {
 public:
     // Starts the countdown to a new password (app::offersNewPassword).
@@ -24,8 +26,9 @@ private:
         dash::WifiNotice::Shows shows = dash::WifiNotice::Shows::Nothing;
         uint32_t number = 0;  // the seconds, or which password
         uint8_t rotation = 0;
+        std::string notice;   // with the password: app::Runtime::notice
         bool operator==(const Drawn& o) const {
-            return shows == o.shows && number == o.number && rotation == o.rotation;
+            return shows == o.shows && number == o.number && rotation == o.rotation && notice == o.notice;
         }
     };
 
