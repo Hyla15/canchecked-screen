@@ -932,7 +932,7 @@ class Load:
             raise IOError("signals.json came back different")
 
     def update_check(self, _):
-        self.dash.call("POST", "/api/update/check", {})
+        self.dash.call("POST", "/api/update/check")
         for _ in range(60):
             time.sleep(1)
             online = self.dash.get("/api/update")["online"]

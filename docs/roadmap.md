@@ -664,9 +664,9 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **100,000 rounds for the page's password**, instead of 10,000: whoever caught a login can try
   passwords ten times slower. A password that was set before keeps its own number until it is set again,
   as the dashboard cannot make another hash of it.
-  - On a PC (Node) logging in takes 11 ms with 10,000 rounds and 68 ms with 100,000. **Still to measure:**
-    the time on a phone (the button says "Logging in…"), and on the dashboard when a password is set:
-    the log says "hashing the page's password took … ms".
+  - On a PC (Node) logging in takes 11 ms with 10,000 rounds and 68 ms with 100,000. On the dashboard, when a
+    password is set, 100,000 rounds take 6.5 s (measured 2026-12-22; its log says so each time). **Still to
+    measure:** the time on a phone (the button says "Logging in…").
   - The dashboard hashes on the web server's task, so the page gets no other answers meanwhile. It does so
     before it takes the lock of the Wi-Fi settings and below the other tasks of that core, so Wi-Fi goes
     on; CAN and the screen run on the other core. The page waits a minute for this one answer.
@@ -764,7 +764,9 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **What it costs** (Chromium on a PC with the mock server, 2026-12-22): 0.01 ms for the code of a request,
   20 ms for the content of a 4 MB file, 4 ms to start a session and ask again, 67 ms for logging in, as
   before. The firmware takes 2 KB more of internal RAM (63.3 KB in use) and 0.5 % more of its flash slot.
-  **Still to measure:** a phone, and the dashboard itself.
+  On the dashboard itself, over the home network: 0.5 ms to check a code, 45 ms for the SHA-256 of 1 MB, and
+  0.13 s for the new session when a tab opens (0.62 s for its first five requests, 0.49 s without). **Still to
+  measure:** a phone.
 - **Not solved:** reading along, and changing the page while it loads. That takes HTTPS, which every device
   would warn about.
 
