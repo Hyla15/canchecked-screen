@@ -132,6 +132,30 @@ bool readCondition(JsonVariantConst v, AlertCondition& out) {
     return true;
 }
 
+// A value's "gradient". What is no point is left out; with fewer than two there is none.
+void readGradient(JsonObjectConst o, const std::string& key, ValueGradient& out, std::vector<std::string>& warnings) {
+    if (o.isNull()) return;
+    gradientOnFromName(o["on"] | "both", out.on);
+    for (JsonVariantConst v : o["points"].as<JsonArrayConst>()) {
+        GradientPoint p;
+        if (!v["at"].is<double>() || !parseHexColor(v["color"].as<const char*>(), p.color)) continue;
+        p.at = float(jsonNumber(v["at"], NAN));
+        out.points.push_back(p);
+    }
+    tidyGradient(out);
+    if (out.empty()) warnings.push_back("display.json: the gradient of " + key + " needs two points or more, each with a colour; it has none now");
+}
+
+void writeGradient(JsonObject o, const ValueGradient& g) {
+    if (g.on != GradientOn::Both) o["on"] = gradientOnName(g.on);
+    JsonArray points = o["points"].to<JsonArray>();
+    for (const GradientPoint& p : g.points) {
+        JsonObject to = points.add<JsonObject>();
+        to["at"] = p.at;
+        to["color"] = colorText(p.color);
+    }
+}
+
 // A gauge's look ("look" of an item, "gaugeLook" of the root). Unknown names fall back to the
 // defaults, as the web page reads them.
 void readLook(JsonObjectConst o, GaugeLook& out) {
@@ -160,6 +184,12 @@ void readLook(JsonObjectConst o, GaugeLook& out) {
             out.setColor(role, rgb);
         }
     }
+    for (JsonPairConst kv : o["opacity"].as<JsonObjectConst>()) {
+        LookRole role;
+        if (lookRoleFromName(kv.key().c_str(), role) && kv.value().is<float>()) {
+            out.setOpacity(role, clampRound(kv.value().as<double>(), 1, 100));
+        }
+    }
 }
 
 // Only what differs from the design's defaults (the design always).
@@ -177,6 +207,42 @@ void writeLook(JsonObject o, const GaugeLook& l) {
             if (!l.hasOwn(r)) continue;
             colors[lookRoleName(r)] = l.colors[i] == kNoColor ? std::string("none") : colorText(l.colors[i]);
         }
+    }
+    for (const LookRole r : {LookRole::Face, LookRole::Track}) {
+        if (l.opacity(r) != designOpacity(l.design, r)) o["opacity"][lookRoleName(r)] = l.opacity(r);
+    }
+}
+
+// How many values the gauge of an item shows.
+size_t valuesOf(const CustomItem& item) { return item.hasLook ? designValues(item.look.design) : 1; }
+
+// "parts" of an item: the values of a gauge with more than one, by their places. Only for a design that
+// has them, and without the empty ones at the end.
+void readParts(JsonArrayConst a, CustomItem& item) {
+    if (valuesOf(item) < 2) return;
+    for (JsonVariantConst o : a) {
+        if (item.parts.size() >= valuesOf(item)) break;
+        const size_t i = item.parts.size();
+        GaugePart part;
+        if (i > 0) part.key = o["key"] | "";
+        part.label = o["label"] | "";
+        uint32_t rgb;
+        if (parseHexColor(o["color"].as<const char*>(), rgb) && rgb != designValueColor(item.look.design, i)) part.color = rgb;
+        part.gaugeMin = float(jsonNumber(o["gaugeMin"], NAN));
+        part.gaugeMax = float(jsonNumber(o["gaugeMax"], NAN));
+        item.parts.push_back(part);
+    }
+    while (!item.parts.empty() && item.parts.back() == GaugePart{}) item.parts.pop_back();
+}
+
+void writeParts(JsonArray a, const std::vector<GaugePart>& parts) {
+    for (const GaugePart& part : parts) {
+        JsonObject o = a.add<JsonObject>();
+        if (!part.key.empty()) o["key"] = part.key;
+        if (!part.label.empty()) o["label"] = part.label;
+        if (part.color != kNoColor) o["color"] = colorText(part.color);
+        if (!std::isnan(part.gaugeMin)) o["gaugeMin"] = part.gaugeMin;
+        if (!std::isnan(part.gaugeMax)) o["gaugeMax"] = part.gaugeMax;
     }
 }
 
@@ -245,6 +311,10 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
                 item.hasLook = true;
                 readLook(it["look"].as<JsonObjectConst>(), item.look);
             }
+            item.zoneLow = float(jsonNumber(it["zoneLow"], NAN));
+            item.zoneHigh = float(jsonNumber(it["zoneHigh"], NAN));
+            item.middle = float(jsonNumber(it["middle"], NAN));
+            readParts(it["parts"].as<JsonArrayConst>(), item);
         } else if (std::strcmp(type, "line") == 0) {
             item.type = CustomItemType::Line;
             parseHexColor(it["color"].as<const char*>(), item.color);
@@ -318,6 +388,10 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
             if (item.style != WidgetStyle::Number) it["style"] = widgetStyleName(item.style);
             if (item.labelAlign != LabelAlign::Center) it["labelAlign"] = labelAlignName(item.labelAlign);
             if (item.hasLook) writeLook(it["look"].to<JsonObject>(), item.look);
+            if (!std::isnan(item.zoneLow)) it["zoneLow"] = item.zoneLow;
+            if (!std::isnan(item.zoneHigh)) it["zoneHigh"] = item.zoneHigh;
+            if (!std::isnan(item.middle)) it["middle"] = item.middle;
+            if (!item.parts.empty()) writeParts(it["parts"].to<JsonArray>(), item.parts);
             it["big"] = item.big;
             it["bar"] = item.bar;
             it["barMin"] = item.barMin;
@@ -437,7 +511,9 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     for (const PageConfig& p : pages) {
         if (p.isCustom()) {
             for (const CustomItem& item : p.custom.items) {
-                if (item.type == CustomItemType::Value) addKey(item.key);
+                if (item.type != CustomItemType::Value) continue;
+                addKey(item.key);
+                for (const GaugePart& part : item.parts) addKey(part.key);
             }
         } else {
             for (const std::string& key : p.assign) addKey(key);  // explicit keys not in the list
@@ -509,6 +585,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 warnings.push_back("display.json: the gauge scale of " + v.key + " must end above its start; the default applies");
                 v.hasGaugeMin = v.hasGaugeMax = false;
             }
+            readGradient(o["gradient"].as<JsonObjectConst>(), v.key, v.gradient, warnings);
             for (JsonObjectConst a : o["alerts"].as<JsonArrayConst>()) {
                 if (v.alerts.size() >= kMaxAlertsPerValue) {
                     warnings.push_back("display.json: " + v.key + " has more than " +
@@ -622,9 +699,12 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                                std::to_string(kStartupSecondsMax));
         }
         cfg.startup.seconds = uint8_t(std::lround(clamped));
+        cfg.startup.sweep = startup["sweep"] | false;
     }
 
     if (root["gaugeLook"].is<JsonObjectConst>()) readLook(root["gaugeLook"].as<JsonObjectConst>(), cfg.gaugeLook);
+    // A design with more values is only for a gauge that says which.
+    if (designValues(cfg.gaugeLook.design) > 1) cfg.gaugeLook = GaugeLook{};
 
     JsonObjectConst still = root["stillWhileDriving"];
     if (!still.isNull()) {
@@ -707,6 +787,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         if (v.peak != PeakKind::None) o["peak"] = peakName(v.peak);
         if (v.hasGaugeMin) o["gaugeMin"] = v.gaugeMin;
         if (v.hasGaugeMax) o["gaugeMax"] = v.gaugeMax;
+        if (!v.gradient.empty()) writeGradient(o["gradient"].to<JsonObject>(), v.gradient);
         if (!v.alerts.empty()) {
             JsonArray alerts = o["alerts"].to<JsonArray>();
             for (const AlertRule& r : v.alerts) {
@@ -763,6 +844,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     JsonObject startup = doc["startup"].to<JsonObject>();
     startup["animation"] = startupAnimationName(cfg.startup.animation);
     startup["seconds"] = cfg.startup.seconds;
+    if (cfg.startup.sweep) startup["sweep"] = true;
     // Newer fields only when they differ from the default, so the file stays as it was.
     if (!(cfg.units == UnitChoice{})) {
         JsonObject units = doc["units"].to<JsonObject>();

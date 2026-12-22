@@ -352,6 +352,7 @@ void test_no_can_data_at_all() {
     b.silence();
     b.run(kStale + 100);
     TEST_ASSERT_TRUE(b.alerts.noData());
+    TEST_ASSERT_TRUE(b.alerts.any());
     uint32_t color = 0;
     TEST_ASSERT_TRUE(b.alerts.flash(color));
     TEST_ASSERT_EQUAL_HEX32(kNoDataColor, color);

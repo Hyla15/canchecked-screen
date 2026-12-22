@@ -68,11 +68,15 @@ template <class Together>
 void mergeRectsIf(std::vector<Rect>& rects, Together together) {
     for (bool merged = true; merged;) {
         merged = false;
-        for (size_t i = 0; i < rects.size() && !merged; ++i) {
-            for (size_t j = i + 1; j < rects.size() && !merged; ++j) {
-                if (!together(rects[i], rects[j])) continue;
+        for (size_t i = 0; i < rects.size(); ++i) {
+            for (size_t j = i + 1; j < rects.size();) {
+                if (!together(rects[i], rects[j])) {
+                    ++j;
+                    continue;
+                }
                 rects[i] = unite(rects[i], rects[j]);
-                rects.erase(rects.begin() + ptrdiff_t(j));
+                rects[j] = rects.back();
+                rects.pop_back();
                 merged = true;
             }
         }

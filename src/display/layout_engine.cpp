@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "app/app_state.h"
@@ -55,6 +57,7 @@ std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen) {
     std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
     for (const dash::ScreenValue& v : screen.values) {
         for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
+        v.gradient.colors(out);
     }
     for (const dash::CustomItem& item : screen.page().custom.items) {
         if (item.type == dash::CustomItemType::Line) out.push_back(item.color);
@@ -75,30 +78,74 @@ bool LayoutEngine::begin(DisplayDriver& display) {
     return built_;
 }
 
+LayoutEngine::Source LayoutEngine::sourceFor(const dash::AssignedValue& a, bool big, const dash::GaugePart* part) const {
+    Source s;
+    s.display = dash::displayFor(a, rt_->screen, rt_->profile.catalog, part);
+    s.slot = size_t(a.slot);
+    s.screenValue = a.screenValue;
+    if (a.screenValue >= 0) s.gradient = rt_->screen.values[size_t(a.screenValue)].gradient.shown(s.display.shown);
+    s.smoother.setInterval(big ? 0 : dash::refreshIntervalMs(rt_->screen.refresh));
+    return s;
+}
+
+// The stretches of its scale that its alerts colour.
+std::vector<dash::GaugeZone> LayoutEngine::zonesOf(const Source& s) const {
+    if (s.screenValue < 0) return {};
+    return dash::gaugeZones(rt_->screen.values[size_t(s.screenValue)].alerts, s.display.scale, s.display.shown);
+}
+
+const char* LayoutEngine::peakWordOf(const Source& s) const {
+    return s.screenValue < 0 ? "" : dash::peakName(rt_->screen.values[size_t(s.screenValue)].peak);
+}
+
 void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how) {
     const dash::ScreenConfig& screen = rt_->screen;
+    // Its own look, or the default look of display.json.
+    const dash::GaugeLook& look = how.hasLook ? how.look : screen.gaugeLook;
+    if (dash::hasDial(how.style) && dash::designHasPlate(look.design) && addPlate(a, r, how, look)) return;
     auto item = std::make_unique<Item>();
-    item->display = dash::displayFor(a, screen, rt_->profile.catalog);
+    static_cast<Source&>(*item) = sourceFor(a, how.big);
     const dash::ValueDisplay& d = item->display;  // the widget keeps its texts
-    item->slot = size_t(a.slot);
-    item->screenValue = a.screenValue;
     const ValueWidget::Style style = styleFor(how, r, screen.theme);
     item->baseValue = style.valueColor;
     item->widget.setup(display_, r, d.label.c_str(), d.unit.c_str(), d.decimals, d.sample.c_str(), style);
-    item->smoother.setInterval(how.big ? 0 : dash::refreshIntervalMs(screen.refresh));
     item->widget.setBar(how.bar, d.number(how.barMin), d.number(how.barMax));
-    if (a.screenValue >= 0) item->widget.setPeak(dash::peakName(screen.values[size_t(a.screenValue)].peak));
-    if (dash::hasDial(how.style)) {
-        std::vector<dash::GaugeZone> zones;
-        if (a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size()) {
-            zones = dash::gaugeZones(screen.values[size_t(a.screenValue)].alerts, d.scale, d.shown);
-        }
-        // Its own look, or the default look of display.json.
-        const dash::GaugeLook& l = how.hasLook ? how.look : screen.gaugeLook;
-        item->widget.setGauge(how.style, d.scale, zones, l, dash::lookColors(l, screen.theme));
-    }
+    item->widget.setPeak(peakWordOf(*item));
+    if (dash::hasDial(how.style)) item->widget.setGauge(how.style, d.scale, zonesOf(*item), look, dash::lookColors(look, screen.theme));
     widgets_.push_back(&item->widget);
     items_.push_back(std::move(item));
+}
+
+// The same as a gauge on a plate. False when there is no room for one.
+bool LayoutEngine::addPlate(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how, const dash::GaugeLook& look) {
+    auto plate = std::make_unique<Plate>();
+    const size_t places = dash::designValues(look.design);
+    std::vector<dash::PlateValue> values(places);
+    for (size_t i = 0; i < places; ++i) {
+        const dash::GaugePart* part = i < how.parts.size() ? &how.parts[i] : nullptr;
+        const dash::AssignedValue of = i == 0 ? a : dash::namedValue(part ? part->key : "", rt_->screen, rt_->profile.catalog);
+        dash::PlateValue& v = values[i];
+        v.gauge.used = of.slot >= 0;  // one that is off, or that the profile does not know, is left out
+        if (!v.gauge.used) continue;
+        PlateSource s;
+        static_cast<Source&>(s) = sourceFor(of, how.big && i == 0, part);
+        s.place = i;
+        v.display = s.display;
+        float middle = how.middle;
+        if (std::isnan(middle)) dash::defaultGaugeMiddle(rt_->profile.catalog.entries()[s.slot].source, middle);
+        v.gauge = dash::placeOnScale(s.display, zonesOf(s), how.zoneLow, how.zoneHigh, middle);
+        v.gauge.fill = part && part->color != dash::kNoColor ? part->color : dash::designValueColor(look.design, i);
+        v.peakWord = peakWordOf(s);
+        v.gradient = s.gradient;
+        if (look.design == dash::GaugeDesign::Middle) s.rest = v.gauge.middle;
+        plate->sources.push_back(std::move(s));
+    }
+    const dash::WidgetStyle style = places > 1 ? dash::WidgetStyle::Both : how.style;
+    if (!plate->widget.setup(display_, r, style, look, rt_->screen.theme, std::move(values))) return false;
+    plate->now.resize(places);
+    widgets_.push_back(&plate->widget);
+    plates_.push_back(std::move(plate));
+    return true;
 }
 
 // The widgets of a custom page, at their places shifted by (dx, dy).
@@ -199,6 +246,7 @@ void LayoutEngine::rebuild() {
     const dash::PageConfig& page = screen.page();
     widgets_.clear();
     items_.clear();
+    plates_.clear();
     lines_.clear();
     occupied_.clear();
     status_.setup(display_, Rect{}, &fonts::DejaVu24);  // a page that has them sets them up
@@ -227,9 +275,13 @@ void LayoutEngine::rebuild() {
         name = "no layout for this screen";  // only the background
     }
     std::vector<size_t> onPage;
-    for (const auto& item : items_) {
-        if (item->screenValue >= 0) onPage.push_back(size_t(item->screenValue));
-    }
+    size_t values = 0;
+    const auto isOnPage = [&](const Source& s) {
+        ++values;
+        if (s.screenValue >= 0) onPage.push_back(size_t(s.screenValue));
+    };
+    for (const auto& item : items_) isOnPage(*item);
+    for (const auto& plate : plates_) std::for_each(plate->sources.begin(), plate->sources.end(), isOnPage);
     alerts_.setPage(onPage);
     strip_.setup(display_);  // over the values
     stripValue_ = -1;
@@ -244,8 +296,11 @@ void LayoutEngine::rebuild() {
     seeThrough_ = dash::unusedNear(backdrop_.averageColor(), usedColors(screen));
     compositor_.begin(*display_, display_->panelShape(), display_->rotation(), backdrop_, seeThrough_);
     bool memoryOk = true;
+    for (CanvasWidget* w : widgets_) w->setBackground(seeThrough_);
+    const std::vector<uint32_t> used = usedColors(screen);
+    for (const auto& item : items_) item->widget.setBehind(page_.color, used);
+    for (const auto& plate : plates_) plate->widget.setBehind(page_.color, used);
     for (CanvasWidget* w : widgets_) {
-        w->setBackground(seeThrough_);
         memoryOk = w->addTo(compositor_) && memoryOk;
     }
     if (!memoryOk) app::logf("[display] not enough memory for all widgets");
@@ -253,7 +308,7 @@ void LayoutEngine::rebuild() {
 
     built_ = true;
     app::logf("[display] page %u: %s, %u values%s", unsigned(screen.activePage + 1), name.c_str(),
-              unsigned(items_.size()), rpmSlot_ >= 0 ? ", shift lights" : "");
+              unsigned(values), rpmSlot_ >= 0 ? ", shift lights" : "");
 }
 
 // Takes over new settings. True when the page has to be built (again): for those, for another
@@ -283,6 +338,8 @@ void LayoutEngine::update(uint32_t nowMs) {
     if (!rt_) return;  // nothing loaded yet
 
     updateAlerts(nowMs);
+    if (alerts_.any() || rt_->screen.activePage != sweepPage_) sweep_.stop();
+    sweepShare_ = sweep_.share(nowMs);
     bool animationWaits = false;
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
     updateValues(nowMs, behind);
@@ -329,20 +386,44 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     if (!switched) peaks_.update(app::values, nowMs, app::kStaleAfterMs);
 }
 
-// The values, over `behind`.
+void LayoutEngine::sweepNeedles() {
+    if (!rt_) return;
+    sweepPage_ = rt_->screen.activePage;
+    sweep_.arm();
+}
+
+// What a value is now, and its alerts; call it once per update.
+dash::PlateReading LayoutEngine::readingOf(Source& s, uint32_t nowMs) {
+    dash::PlateReading now;
+    now.meter = s.display.reading(app::values.read(s.slot, nowMs, app::kStaleAfterMs));
+    s.smoother.feed(now.meter, nowMs);
+    now.number = s.smoother.shown();
+    dash::sweepMeter(now.meter, s.display.scale, sweepShare_, s.rest);
+    if (s.screenValue >= 0) {
+        now.peak = s.display.reading(peaks_.peak(size_t(s.screenValue)));
+        now.alert = alerts_.state(size_t(s.screenValue));
+    }
+    return now;
+}
+
+// The values, over `behind`. A gauge's needle follows the raw reading.
 void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
     for (auto& item : items_) {
-        const dash::AlertState a =
-            item->screenValue >= 0 ? alerts_.state(size_t(item->screenValue)) : dash::AlertState{};
+        const dash::PlateReading now = readingOf(*item, nowMs);
+        const dash::AlertState& a = now.alert;
         item->widget.setColors(dash::valueColors(a, dash::toRgb888(item->baseValue), behind, item->widget.onFace()),
                                seeThrough_);
         item->widget.setAlertText(a.active ? a.text : nullptr);
-        const dash::ValueReading raw = item->display.reading(app::values.read(item->slot, nowMs, app::kStaleAfterMs));
-        item->smoother.feed(raw, nowMs);
-        // A gauge's needle follows the raw reading.
-        const dash::ValueReading peak =
-            item->screenValue >= 0 ? item->display.reading(peaks_.peak(size_t(item->screenValue))) : dash::ValueReading{};
-        item->widget.update(item->smoother.shown(), item->widget.gauge() ? &raw : nullptr, peak);
+        const auto tint = [&](const dash::ValueReading& r, bool meter) {
+            if (r.state != dash::ValueState::Fresh) return dash::kNoColor;
+            return meter ? item->gradient.forMeter(r.value) : item->gradient.forNumber(r.value);
+        };
+        item->widget.setTints(tint(now.number, false), tint(item->widget.gauge() ? now.meter : now.number, true));
+        item->widget.update(now.number, item->widget.gauge() ? &now.meter : nullptr, now.peak);
+    }
+    for (auto& plate : plates_) {
+        for (PlateSource& s : plate->sources) plate->now[s.place] = readingOf(s, nowMs);
+        plate->widget.update(plate->now, behind);
     }
 }
 

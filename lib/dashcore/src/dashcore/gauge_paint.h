@@ -1,0 +1,169 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "gauge_design.h"
+#include "pixels.h"
+#include "viewport.h"
+
+// Draws the designs on a plate (gauge_design.h) into the pixels of a widget, and draws again only
+// what became different. Tested on the host: whatever changes, what is drawn piece by piece is what
+// drawing all of it gives.
+//
+// Every pixel gets its colour from where it lies in a shape, not from what was drawn before it, so
+// any part of the gauge can be drawn on its own. Nothing is kept but the pixels themselves: a part
+// is painted from the plate up, which takes less time than reading a copy of it from PSRAM. That is
+// done a row at a time in internal RAM, so PSRAM gets each pixel once.
+
+namespace dash {
+
+// The pixels of a widget, and where it is on the screen.
+struct PlateCanvas {
+    PixelBlock pixels;  // on the panel
+    Rect area;          // on the screen, turned by `rotation`
+    uint8_t rotation = 0;
+    int16_t panelW = 0, panelH = 0;
+};
+
+// The colours (RGB565) of a plate's pixels that the compositor gives a meaning (LayerVeil).
+struct PlateInks {
+    uint16_t nothing = 0;        // where the gauge has nothing
+    uint16_t face = 0;           // the plate; `nothing` for a gauge without one
+    uint16_t track = 0;          // the empty part of a meter, when `trackVeil`
+    bool faceVeil = false;       // the plate lets something through, or all: it has no soft edges
+    bool trackVeil = false;      // and the track
+};
+
+// A text in its place, from `x` with its baseline at `baseline`; `unit` follows it.
+struct PlacedText {
+    std::string text, unit;
+    float size = 0;              // pixels to the em
+    int16_t x = 0, baseline = 0;
+    int16_t w = 0;               // of all of it
+    uint16_t color = 0, unitColor = 0;  // RGB565
+
+    bool operator==(const PlacedText& o) const;
+    // The pixels it can cover.
+    Rect box() const;
+};
+
+// Draws texts in the widget (LovyanGFX's fonts). A text drawn twice in its place must give the same
+// pixels: no soft edges.
+class TextPainter {
+public:
+    virtual ~TextPainter() = default;
+    // How wide a text is with its unit, in pixels.
+    virtual int width(const std::string& text, const std::string& unit, float size) = 0;
+    virtual void draw(const PlacedText& text, const Rect& clip) = 0;
+};
+
+// Centres a text at `at`, in its size or a smaller one with which `widest` fits in its room, with its
+// unit or, if that is not always the same, with `widestUnit`.
+PlacedText placeText(TextPainter& painter, const GaugeText& at, const std::string& text, const std::string& unit,
+                     const std::string& widest, const std::string& widestUnit = "");
+
+// Paints shapes, row by row.
+class ShapePainter {
+public:
+    void prepare(const PlateCanvas& canvas, const PlateInks& inks, const std::vector<GaugeShape>& shapes);
+    // First the part (of the panel, inside the canvas), then its rows; row[x] is the pixel at (x, y).
+    void begin(const Rect& part);
+    void paintRow(int y, uint16_t* row) const;
+
+private:
+    // How far something is from a circle, in fixed point, from the difference of the squares.
+    struct Edge {
+        int most = 0, per = 0;
+        Edge() = default;
+        explicit Edge(float r);
+        int operator()(int squares) const;
+    };
+    // A shape on the panel. Its edges are where a distance is 0, positive inside.
+    struct Piece {
+        bool wedge = false;       // else a ring or a disc
+        bool hard = false;        // without soft edges
+        bool seam[2] = {};        // a cut where the piece meets the rest of its own arc
+        uint8_t cuts = 0;         // of a ring: straight ones
+        uint16_t color = 0;
+        Rect box;
+        float x = 0, y = 0;       // the middle, or the start of the wedge
+        float outer = 0, inner = 0, innerEnd = 0;  // the inner radius goes to innerEnd
+        float cutX[2] = {}, cutY[2] = {}, cutAt[2] = {};  // inside: cutX * dx + cutY * dy >= cutAt
+        float cutSlope[2] = {};   // slopeOf(cutX)
+        float startX = 0, startY = 0, sweep = 0;   // of the arc it is of, for that
+        float dirX = 0, dirY = 0, length = 0, half0 = 0, half1 = 0;  // of the wedge
+        float slopeX = 0, slopeY = 0;
+        float grow = 0;           // of the inner radius per radian, of the wedge's half per pixel
+        int column = 0;           // the pixel with the middle in it, and how far its own middle is from that
+        float offset = 0;
+        bool round = false;       // both edges are circles, and large enough for these
+        Edge toOuter, toInner;
+        // Squared: from where there is nothing of a ring, up to where all, from where, and where its hole ends.
+        float none2 = 0, all2 = 0, from2 = 0, hole2 = 0;
+    };
+    void addArc(const PlateCanvas& c, const GaugeShape& s, uint16_t color, bool hard);
+    void addDisc(const PlateCanvas& c, const GaugeShape& s, uint16_t color, bool hard);
+    void addWedge(const PlateCanvas& c, const GaugeShape& s, uint16_t color, bool hard);
+    void add(Piece p, float left, float top, float right, float bottom);
+    static void paintRing(const Piece& p, int y, int x0, int x1, uint16_t* row);
+    static void paintWedge(const Piece& p, int y, int x0, int x1, uint16_t* row);
+    static float innerAt(const Piece& p, float dx, float dy);
+
+    Rect canvas_;
+    std::vector<Piece> pieces_;
+    struct Near {
+        const Piece* piece;
+        Rect box;  // within the part
+    };
+    std::vector<Near> near_;
+};
+
+// A set of areas of a widget, kept as the cells of a grid. Adding one takes hardly any time, however
+// many there are.
+class AreaGrid {
+public:
+    void begin(int16_t w, int16_t h);
+    void add(const Rect& area);
+    void add(float left, float top, float right, float bottom);  // with room for soft edges
+    // As few rectangles around all of them as are worth it. Empties it.
+    void take(std::vector<Rect>& out);
+
+private:
+    static constexpr int kCellH = 8;
+    Rect whole_;
+    int cellW_ = 16;
+    std::vector<uint32_t> rows_;
+};
+
+// A gauge on a plate as it is in its widget.
+class PlateScene {
+public:
+    // A widget without anything in it, and the plate that comes in it.
+    void begin(const PlateCanvas& canvas, const PlateInks& inks);
+    void setDial(const std::vector<GaugeShape>& dial);
+    // Draws `moving` over the dial and `texts` over that; of the shapes, texts (the numbers of a
+    // scale that moves) join those. Returns the parts of the widget that are different.
+    const std::vector<Rect>& draw(std::vector<GaugeShape>& moving, std::vector<PlacedText>& texts, TextPainter& painter);
+
+private:
+    void findChanges(const std::vector<GaugeShape>& moving, const std::vector<PlacedText>& texts, TextPainter& painter);
+    void paint(const Rect& part);
+
+    PlateCanvas canvas_;
+    PlateInks inks_;
+    ShapePainter dial_, front_;
+    bool drawn_ = false;
+    std::vector<uint16_t> row_;       // small enough for internal RAM
+    std::vector<GaugeShape> moving_;  // as drawn
+    std::vector<PlacedText> texts_;
+    AreaGrid grid_;
+    std::vector<Rect> changed_;
+};
+
+// Adds the areas of a widget in which `to` looks different from `from`.
+void addShapeChange(AreaGrid& grid, const GaugeShape& from, const GaugeShape& to);
+void addShape(AreaGrid& grid, const GaugeShape& s);
+
+}  // namespace dash

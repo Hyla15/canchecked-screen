@@ -10,7 +10,9 @@
 #include "dashcore/alerts.h"
 #include "dashcore/gauge.h"
 #include "dashcore/gauge_design.h"
+#include "dashcore/gradient.h"
 #include "dashcore/layout.h"
+#include "dashcore/plate_gauge.h"
 #include "dashcore/value_table.h"
 #include "dashcore/widget_style.h"
 
@@ -54,6 +56,9 @@ public:
     // of the scale with a colour. Call before addTo().
     void setGauge(dash::WidgetStyle style, const dash::GaugeScale& scale, const std::vector<dash::GaugeZone>& zones,
                   const dash::GaugeLook& look, const dash::LookColors& colors);
+    // For a gauge whose dial or band lets through what lies behind it: what that is on average, and
+    // the colours that nothing else may be drawn in. Before addTo().
+    void setBehind(uint32_t color, const std::vector<uint32_t>& used);
     // Shows a peak as well: `word` is what it is called ("max", "min"; must outlive the widget).
     // Call before addTo().
     void setPeak(const char* word) { peakWord_ = word; }
@@ -68,6 +73,10 @@ public:
     // changes something, update() draws all of it.
     void setColors(const dash::ValueColors& c, uint16_t seeThrough);
     void setAlertText(const char* text);
+    // The colours that its gradient gives the number and the meter (needle, band or bar) now;
+    // kNoColor: none. An alert's colour for the number comes before them. Only what has such a
+    // colour is drawn again when it changes.
+    void setTints(uint32_t number, uint32_t meter);
 
     // Redraws when the formatted text, its freshness, the bar length or the needle's position
     // changed. A gauge's needle follows `needle` when given (the raw reading, while the digits
@@ -75,6 +84,7 @@ public:
     void update(const dash::ValueReading& reading, const dash::ValueReading* needle, const dash::ValueReading& peak);
 
 private:
+    size_t addLayer(dash::Compositor& screen, const dash::PixelBlock& pixels) override;
     void spriteReady() override;
     // Internal RAM is kept for Wi-Fi and the web server: only tiny value sprites go there. PSRAM
     // is fast enough for drawing digits.
@@ -110,7 +120,10 @@ private:
     void drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& shape);
     void designValueShapes(int16_t position, std::vector<dash::GaugeShape>& out) const;
     uint16_t lookColor(dash::LookRole r) const;
+    uint16_t shapeColor(const dash::GaugeShape& s) const;
     uint16_t readable(uint16_t color) const;
+    uint16_t numberColor(uint16_t own) const;
+    uint16_t meterColor(uint16_t own) const;
     bool setAlertBehind(uint32_t color);
     void needleParts(int16_t position, std::vector<Rect>& parts) const;
     int16_t scalePosition(const dash::ValueReading& reading) const;
@@ -118,7 +131,9 @@ private:
     Rect bandBox(int16_t from, int16_t to) const;
     GaugeChange gaugeChange(bool everything) const;
     float needleFraction(int16_t position) const;
-    bool textChanged() const { return drawnFresh_ != shownFresh_ || std::strcmp(drawnText_, shown_) != 0; }
+    bool textChanged() const {
+        return drawnFresh_ != shownFresh_ || tints_.number != drawnTints_.number || std::strcmp(drawnText_, shown_) != 0;
+    }
     int16_t barHeight() const;
     int16_t barWidth() const;
     int16_t barPixels(const dash::ValueReading& reading) const;
@@ -140,6 +155,10 @@ private:
     bool drawnFresh_ = false;
     std::string alertText_;
     uint32_t alertBehind_ = dash::kNoColor;  // dash::ValueColors
+    struct Tints {
+        uint32_t number = dash::kNoColor, meter = dash::kNoColor;
+    };
+    Tints tints_, drawnTints_;    // setTints(), and in the sprite
     Rect digits_;                 // where the number is in the sprite (Number only)
     const char* peakWord_ = "";   // setPeak()
     Rect peakBox_;                // behind the label (Number only); empty: an alert's text is there
@@ -162,6 +181,8 @@ private:
     dash::GaugeLook look_;
     dash::LookColors colors_;          // 0xRRGGBB per role, kNoColor: none
     dash::LookColors shownColors_;     // as they can be read now, with an alert's colour behind them
+    dash::PlateVeil face_, track_;     // when they let something through; otherwise they are plain colours
+    dash::PlateInks inks_;
     uint16_t baseValueColor_ = 0xFFFF;  // the number's colour without an alert
     const lgfx::IFont* tickFont_ = nullptr;
     float tickScale_ = 1.0f;

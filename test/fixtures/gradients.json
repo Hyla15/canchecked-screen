@@ -1,0 +1,24 @@
+{
+  "about": "What a colour gradient (display.json values[].gradient) gives, for lib/dashcore/src/dashcore/gradient.cpp and web/js/model/gradient.js.",
+  "gradients": [
+    {
+      "gradient": { "points": [{ "at": 40, "color": "#0000FF" }, { "at": 90, "color": "#FFFFFF" }, { "at": 110, "color": "#FF0000" }] },
+      "colors": [[-20, "#0000FF"], [40, "#0000FF"], [41, "#0000FF"], [42, "#1010FF"], [65, "#8080FF"], [89.9, "#FFFFFF"], [90, "#FFFFFF"], [100, "#FF8080"], [110, "#FF0000"], [500, "#FF0000"]]
+    },
+    {
+      "gradient": { "on": "meter", "points": [{ "at": 7000, "color": "#e24b4a" }, { "at": 0, "color": "#378add" }] },
+      "colors": [[0, "#378ADD"], [1750, "#627AB8"], [3500, "#8D6B94"], [5250, "#B75B6F"], [7000, "#E24B4A"]]
+    },
+    {
+      "gradient": { "on": "number", "points": [{ "at": -1, "color": "#000000" }, { "at": -0.5, "color": "#00FF00" }, { "at": 0.25, "color": "#00FF00" }, { "at": 1, "color": "#FFFFFF" }] },
+      "colors": [[-0.75, "#008000"], [0, "#00FF00"], [0.625, "#80FF80"], [1, "#FFFFFF"]]
+    }
+  ],
+  "none": [
+    { "points": [{ "at": 40, "color": "#0000FF" }] },
+    { "points": [{ "at": 40, "color": "#0000FF" }, { "at": 40, "color": "#FF0000" }] },
+    { "points": [{ "at": 40, "color": "blue" }, { "at": "50", "color": "#FF0000" }, { "at": 60, "color": "#FF0000" }] },
+    { "on": "number" },
+    { "points": 7 }
+  ]
+}

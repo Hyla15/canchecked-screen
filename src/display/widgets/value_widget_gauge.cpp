@@ -98,7 +98,27 @@ void ValueWidget::setGauge(dash::WidgetStyle style, const dash::GaugeScale& scal
     if (allocated_) computeFontScale();
 }
 
+void ValueWidget::setBehind(uint32_t color, const std::vector<uint32_t>& used) {
+    if (!gauge_ || (look_.faceOpacity >= 100 && look_.trackOpacity >= 100)) return;
+    dash::lookVeils(look_, colors_, dash::shareOf(look_.faceOpacity), face_, track_);
+    shownColors_ = colors_;
+    if (look_.faceOpacity >= 100) face_ = dash::PlateVeil{};
+    std::vector<uint32_t> taken = used;
+    for (const uint32_t c : colors_.c) {
+        if (c != dash::kNoColor) taken.push_back(c);
+    }
+    inks_ = dash::chooseInks(background_, face_, track_, color, taken);
+    inks_.faceVeil = face_.color != dash::kNoColor;
+}
+
+size_t ValueWidget::addLayer(dash::Compositor& screen, const dash::PixelBlock& pixels) {
+    if (!inks_.faceVeil && !inks_.trackVeil) return screen.addLayer(pixels);
+    const dash::Veil veils[dash::kVeils] = {dash::layerVeil(background_, inks_.face, face_), dash::layerVeil(background_, inks_.track, track_)};
+    return screen.addLayer(pixels, veils);
+}
+
 uint16_t ValueWidget::lookColor(LookRole r) const {
+    if (r == LookRole::Face && inks_.faceVeil) return inks_.face;
     const uint32_t c = shownColors_[r];
     return c == dash::kNoColor ? background_ : to565(c);
 }
@@ -265,9 +285,15 @@ void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s) {
     if (withUnit) drawOwnUnit(s, int16_t(x0 + tw + gap), baseline, lookColor(LookRole::Unit));
 }
 
+uint16_t ValueWidget::shapeColor(const dash::GaugeShape& s) const {
+    if (s.veil == dash::GaugeShape::Veil::Face && inks_.faceVeil) return inks_.face;
+    if (s.veil == dash::GaugeShape::Veil::Track && inks_.trackVeil) return inks_.track;
+    return s.color == dash::kNoColor ? background_ : to565(s.color);
+}
+
 // One shape of dashcore's (widget coordinates).
 void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& sh) {
-    const uint16_t c = sh.color == dash::kNoColor ? background_ : to565(sh.color);
+    const uint16_t c = shapeColor(sh);
     switch (sh.kind) {
         case dash::GaugeShape::Kind::Arc: {
             if (sh.a1 - sh.a0 < 0.05f) break;
@@ -320,6 +346,7 @@ void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& sh) {
 void ValueWidget::designValueShapes(int16_t position, std::vector<dash::GaugeShape>& out) const {
     dash::ValueShapeColors vc;
     if (style_.valueColor != baseValueColor_) vc.alert = dash::toRgb888(style_.valueColor);
+    else vc.alert = tints_.meter;
     vc.stale = dash::toRgb888(readable(style_.staleColor));
     vc.background = dash::toRgb888(background_);
     dash::valueShapes(geo_, look_, shownColors_, zones_, position >= 0, needleFraction(position), vc, out);
@@ -327,8 +354,7 @@ void ValueWidget::designValueShapes(int16_t position, std::vector<dash::GaugeSha
 
 // The digits in the dial (style Both).
 void ValueWidget::drawGaugeDigits() {
-    const bool alert = style_.valueColor != baseValueColor_;
-    drawDigits(placeDigits(geo_.number), !shownFresh_ ? readable(style_.staleColor) : (alert ? style_.valueColor : lookColor(LookRole::Digits)),
+    drawDigits(placeDigits(geo_.number), !shownFresh_ ? readable(style_.staleColor) : numberColor(lookColor(LookRole::Digits)),
                shownFresh_ ? lookColor(LookRole::Unit) : readable(style_.staleColor));
 }
 
@@ -343,8 +369,7 @@ void ValueWidget::drawNeedle() {
         return;
     }
     const bool fresh = shownNeedle_ >= 0;
-    const bool alert = style_.valueColor != baseValueColor_;
-    const uint16_t color = !fresh ? readable(style_.staleColor) : (alert ? style_.valueColor : lookColor(LookRole::Needle));
+    const uint16_t color = !fresh ? readable(style_.staleColor) : meterColor(lookColor(LookRole::Needle));
     const float r = geo_.r;
     const float a = dash::gaugeAngle(geo_, needleFraction(shownNeedle_));
     float tx, ty, bx, by;
@@ -355,7 +380,7 @@ void ValueWidget::drawNeedle() {
     const int32_t hub = std::max<int32_t>(3, px(r * kHub));
     const int32_t cx = px(geo_.cx);
     const int32_t cy = px(geo_.cy);
-    s.fillSmoothCircle(cx, cy, hub, !fresh || alert ? color : lookColor(LookRole::Hub));
+    s.fillSmoothCircle(cx, cy, hub, !fresh ? color : meterColor(lookColor(LookRole::Hub)));
     if (hub >= 6) s.fillSmoothCircle(cx, cy, hub / 3, lookColor(LookRole::Face));
 }
 
@@ -512,16 +537,17 @@ ValueWidget::GaugeChange ValueWidget::gaugeChange(bool everything) const {
         return c;
     }
     const bool band = dash::designHasBand(look_.design);
-    const bool moved = shownNeedle_ != drawnNeedle_;
+    const bool tinted = tints_.meter != drawnTints_.meter;
+    const bool moved = shownNeedle_ != drawnNeedle_ || tinted;
     const bool text = textChanged() && !digits.empty();
     const bool markMoved = shownMark_ != drawnMark_;
     const Rect mark = markBox(shownMark_), oldMark = markBox(drawnMark_);
     if (band) {
         if (moved || markMoved) {
-            c.needle = bandBox(drawnNeedle_, shownNeedle_);
+            c.needle = bandBox(tinted ? int16_t(0) : drawnNeedle_, tinted ? std::max(drawnNeedle_, shownNeedle_) : shownNeedle_);
             if (markMoved || dash::intersects(c.needle, mark)) {  // with all of the mark, and the band up to it
                 const auto ends = std::minmax({drawnNeedle_, shownNeedle_, drawnMark_, shownMark_});
-                c.needle = withBandStart(dash::unite(bandBox(ends.first, ends.second), dash::unite(mark, oldMark)));
+                c.needle = withBandStart(dash::unite(bandBox(tinted ? int16_t(0) : ends.first, ends.second), dash::unite(mark, oldMark)));
             }
             c.parts.push_back(c.needle);
         }

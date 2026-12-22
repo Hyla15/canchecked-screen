@@ -18,6 +18,9 @@
 //  - at the start that offers a new Wi-Fi password (app::offersNewPassword) it is left out
 //    too: the countdown to it comes at once (asked for on 2026-12-20).
 //
+// After it the needles may swing once (StartupConfig::sweep, LayoutEngine::sweepNeedles), under the
+// same conditions.
+//
 // The animals are built in. "custom" is your own picture or GIF: the Display tab converts it
 // and uploads it (PUT /api/startup/custom), and it is kept in kCustomPath.
 namespace bootscreen {

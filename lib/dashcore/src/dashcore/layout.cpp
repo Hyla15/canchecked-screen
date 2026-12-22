@@ -23,8 +23,8 @@ int screenValueOf(const ScreenConfig& screen, const std::string& key) {
     return -1;
 }
 
-// The value `key` of a page that names it itself. Empty when it is off in the value list: its
-// alerts are off then, so it must not show as if somebody watched over it.
+}  // namespace
+
 AssignedValue namedValue(const std::string& key, const ScreenConfig& screen, const ValueCatalog& catalog) {
     AssignedValue out;
     const int listed = screenValueOf(screen, key);
@@ -33,8 +33,6 @@ AssignedValue namedValue(const std::string& key, const ScreenConfig& screen, con
     out.screenValue = listed;
     return out;
 }
-
-}  // namespace
 
 bool Layout::supports(const Viewport& vp) const {
     const LayoutMeta& m = meta();
@@ -204,7 +202,7 @@ const ShownUnitInfo* chosenUnit(const CatalogEntry& e, const ScreenConfig& scree
 }  // namespace
 
 ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
-                        const ValueCatalog& catalog) {
+                        const ValueCatalog& catalog, const GaugePart* part) {
     ValueDisplay d;
     if (a.slot < 0 || size_t(a.slot) >= catalog.size()) return d;
     const CatalogEntry& e = catalog[size_t(a.slot)];
@@ -225,7 +223,19 @@ ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
         if (v->decimals >= 0) d.decimals = uint8_t(v->decimals);
     }
     d.sample = makeSample(e, d.decimals, d.shown);
-    d.scale = gaugeScaleFor(e, v, chosen);
+    if (part == nullptr) {
+        d.scale = gaugeScaleFor(e, v, chosen);
+        return d;
+    }
+    if (!part->label.empty()) d.label = part->label;
+    ScreenValue own;  // only its scale
+    const auto end = [](float mine, bool listed, float theirs, bool& has, float& out) {
+        has = !std::isnan(mine) || listed;
+        out = std::isnan(mine) ? theirs : mine;
+    };
+    end(part->gaugeMin, v != nullptr && v->hasGaugeMin, v != nullptr ? v->gaugeMin : 0, own.hasGaugeMin, own.gaugeMin);
+    end(part->gaugeMax, v != nullptr && v->hasGaugeMax, v != nullptr ? v->gaugeMax : 0, own.hasGaugeMax, own.gaugeMax);
+    d.scale = gaugeScaleFor(e, &own, chosen);
     return d;
 }
 

@@ -396,6 +396,11 @@ dragging; see [Layouts](#your-own-layout).
   - `look` (optional): the gauge's own design and colours (see
     [Gauge designs](#gauge-designs)). Without it the item uses the default look
     `gaugeLook`.
+  - `zoneLow`, `zoneHigh` and `middle` (optional, finite, in the value's own unit): where the
+    design `zones` has its middle zone, and where the arc of `middle` starts (see
+    [Designs on a plate](#designs-on-a-plate)). Kept with any design; only written when set.
+  - `parts` (optional): the values of a design with more than one (see
+    [Designs with more values](#designs-with-more-values)).
   - `seconds` (clock): `14:05:09` instead of `14:05`. `hour12` (clock): `2:05 PM` instead
     of `14:05`. While the dashboard does not know the time, the clock shows `--:--`.
   - A line is vertical when `h` is more than `w`, else horizontal. The shorter side is its
@@ -461,7 +466,7 @@ Every value on the screen can be a number, an analog gauge or both.
 
 ### Gauge designs
 
-A gauge has one of five designs, with colours and options of its own. The root
+A gauge has one of nineteen designs, with colours and options of its own. The root
 `gaugeLook` is the default look: the fixed layouts use it for every gauge, and so does an
 item of `custom` without its own `look`. Both have the same format. On the web page a
 gauge's look is chosen in the item panel of a "Your own" page (Display tab): a design,
@@ -483,34 +488,110 @@ its colours and options, and "Make this the default look" for `gaugeLook`.
     dimmed (`track`). The number of blocks follows the size (10 to 48).
   - `vintage`: cream dial, dark serif numbers, many fine minor ticks, a thin dark needle
     with a counterweight, and a two-tone metal rim.
+  - `zones`, `peak`, `middle`, `picture`, `swell`, `rays`, `level`, `rolling`: see
+    [Designs on a plate](#designs-on-a-plate).
+  - `rings`, `halves`, `gear`, `trio`, `bars`, `quarters`: see
+    [Designs with more values](#designs-with-more-values). Only in an item's `look`; as `gaugeLook` they
+    are Classic.
   - Unknown: `classic`.
 - **`arc`:** `auto` (default: about square gives 270°, clearly wider than high gives a
   half circle), `"270"`, `"240"` or `"180"`. A number is read too.
 - **`scaleNumbers`** (default `true`) and **`minorTicks`** (default on for Classic, Sport
   and Vintage, off for Ring and Segments).
-- **`needle`** (Classic, Sport, Vintage) and **`band`** (the arc or blocks of Ring and
-  Segments): `thin`, `normal` (default) or `thick`.
-- **`colors`:** `#RRGGBB` per part: `face` (the dial; also `"none"`, see-through), `rim`,
-  `track` (empty arc, unlit blocks), `fill` (filled arc, lit blocks), `major` and `minor`
-  (ticks), `numbers` (scale), `needle`, `tip`, `hub`, `digits`, `label`, `unit`. Each
-  design uses some of them; the rest are ignored, as are unknown names and colours that are
+- **`needle`** (Classic, Sport, Vintage, and the pointer of Zones, Rays and Rolling) and
+  **`band`** (the arc or blocks of Ring and Segments, and the arc of the designs on a plate but
+  Level and Rolling): `thin`, `normal` (default) or `thick`.
+- **`colors`:** `#RRGGBB` per part: `face` (the dial), `rim`, `track` (empty arc, unlit
+  blocks), `low` and `high` (the outer zones of Zones), `fill` (filled arc, lit blocks), `major`
+  and `minor` (ticks), `numbers` (scale), `needle`, `tip`, `hub`, `digits`, `label`, `unit`.
+  `"none"` leaves a part out: `face`, `track`, and on a plate the `rim`. Each design uses some of them; the rest are ignored, as are unknown names and colours that are
   not `#RRGGBB`. The defaults of Classic are the theme colours (`needle` for needle and hub,
   `label` and `unit` for rim, ticks and numbers, `value` for the digits); the other designs
   have fixed defaults that read well on black (the table is `kDefaults` in
   `lib/dashcore/src/dashcore/gauge_design.cpp`, the same as `DESIGN_DEFAULTS` in
   `web/js/model/gauge_design.js`).
+- **`opacity`:** how much `face` and `track` hide of what lies behind them, in percent from 1
+  to 100: `{ "face": 60, "track": 45 }`. Default 100, for the track of `picture` 45. The two
+  count together where the track lies on the plate.
 - **Alerts** keep their colours: the alert zones on the scale (and the blocks of Segments
   in a zone) take the colour of the alert rule. An alert that colours the number also
   colours the needle, the filled arc or the lit blocks.
 - **Written:** the design, and only what differs from its defaults. `gaugeLook` is left out
   when it is Classic with every default. An item's `look` is kept even when it equals
   Classic: that item does not follow `gaugeLook`.
-- **Size:** each design has its smallest dial, a radius of 24 pixels (Classic, Ring) or 32
-  pixels (Sport, Segments, Vintage). A smaller place shows the number.
+- **Size:** each design has its smallest dial, a radius of 24 pixels (Classic, Ring), 32
+  pixels (Sport, Segments, Vintage) or 36 pixels (on a plate). A smaller place shows the number.
 - **Drawing:** the dial (with the piece of page background behind it) is drawn once into a
   PSRAM cache. A change redraws only the strip around the old and new needle (Classic,
   Sport, Vintage) or the part of the arc between the old and new value (Ring, Segments),
-  with the needle or value on top.
+  with the needle or value on top. The designs on a plate: see there.
+- **Older firmware** (up to 0.9) does not know the designs on a plate and shows them as Classic with
+  the same value, or the first one of more. It ignores `parts`, `opacity`, `low` and `high`, and a `"none"` for the track, and leaves
+  out what it does not know when it saves the file itself.
+
+#### Designs on a plate
+
+A round black plate with a thin grey rim, a thick flat arc on a dark track, a large white number and
+a small line under it. Their sizes and colours are those of
+[gauge-designs.svg](gauge-designs.svg), which numbers them.
+
+| `design` | In the SVG | What it shows |
+|---|---|---|
+| `zones` | 7 | An arc in three colours (`low`, `fill`, `high`) with a pointer on it. The zones begin and end at `zoneLow` and `zoneHigh` of the item; without them at the limits of the value's alerts, or else at about a quarter and three quarters of the scale. |
+| `peak` | 10 | An arc with a mark (`tip`) at the highest or lowest value, which is also under the number ("max 8120"). It uses the value's own `peak`; the web page turns that on when this design is chosen. |
+| `middle` | 11 | An arc that grows to the left or to the right from the middle: `middle` of the item, otherwise 14.7 for the AFR (and its target), 1 for lambda, and halfway the scale for other values. |
+| `picture` | 12 | A ring without a plate, with a track that is half see-through, for a page with a picture. |
+| `swell` | 13 | An arc that gets thicker to the end of the scale. |
+| `rays` | 14 | 51 rays that light up to the value, and a pointer. |
+| `level` | 15 | A glass that fills with the value. The label is above the number. |
+| `rolling` | 17 | A scale that turns under a fixed pointer, with 42° between two numbers. |
+
+- **`arc`:** `auto` is 270°, and 180° for `middle`; Level and Rolling do not have it. The plate is
+  always a whole circle, as large as its place allows.
+- **The unit** is behind the number when it has one or two characters ("92 °C", "54 %"). A longer one
+  is behind the label ("Oil kPa"), so the number stays large.
+- **Alerts:** one that colours the number also colours the meter. One that colours the background
+  colours the plate. One over the whole screen is seen through the plate for as long as it is on:
+  otherwise a gauge as large as the screen would hide it. In each, what lies on the colour turns black
+  or white where it would be lost.
+- **Without a fresh value:** `--`, an empty meter, and the pointer at the start of the scale.
+- **Drawing:** no cached dial, but every part that changed is painted again from the plate up, by
+  `gauge_paint.h`. The compositor gives the plate and the track their colour and share, so a plate
+  costs no reading of PSRAM where nothing else is on it.
+
+#### Designs with more values
+
+The same plate with two to five values, for an item of the layout `custom`. The item's own `key` is the
+first value. `parts` has one entry for each place, in this order:
+
+| `design` | In the SVG | The places |
+|---|---|---|
+| `rings` | 2 | the outer ring with the large number; the inner ring with the line under it |
+| `halves` | 5 | the large number; the half ring on the left; the one on the right |
+| `gear` | 6 | the blocks around, with the line at the bottom; the large number |
+| `trio` | 8 | the small ring at the top; on the left; on the right |
+| `bars` | 9 | the bars, from left to right |
+| `quarters` | 16 | the number in the middle; the quarters from the top left on, clockwise |
+
+```json
+{ "type": "value", "key": "rpm", "x": 2, "y": 2, "w": 462, "h": 462, "style": "both",
+  "look": { "design": "halves" },
+  "parts": [ { "label": "Engine" }, { "key": "clt", "gaugeMin": 50 }, { "key": "oil_temp", "color": "#F0997B" } ] }
+```
+
+- **`key`:** the value in this place; the first place has none, it is the item's. Without one, or with a
+  value that is off or that the profile does not have, the place stays empty.
+- **`color`** (`#RRGGBB`): of its meter, or of its number where it has no meter. Not kept when it is the
+  design's own (`kValueColors` in `gauge_design.cpp`, `DESIGN_PARTS` in `gauge_design.js`).
+- **`label`:** instead of the value's label, only here.
+- **`gaugeMin`, `gaugeMax`:** the ends of its scale, only here, in the value's own unit. Each on its own;
+  without one that of the value list counts.
+- Everything else is the value's, from the value list: its unit, decimals, alerts and peak. The peak is a
+  mark on its meter, or behind the label where it has none.
+- **Alerts** colour only the part of their own value: its number, text and meter, or the piece of the
+  plate behind them.
+- They always show their numbers; `style` `gauge` is drawn as `both`. Empty entries at the end are left
+  out, and `parts` of a design with one value is not kept.
 
 ### Page backgrounds
 
@@ -588,7 +669,8 @@ If the file is missing, the defaults apply.
   override the defaults, and so does `showIn` (see [Units](#units)). `unit` is only a text behind the
   number. `gaugeMin` and `gaugeMax` set the scale of its gauges
   (see [Analog gauges](#analog-gauges)). `peak` (optional, `"max"` or `"min"`) also shows the highest
-  or the lowest the value has been (see [Highest and lowest value](#highest-and-lowest-value)). A
+  or the lowest the value has been (see [Highest and lowest value](#highest-and-lowest-value)).
+  `gradient` lets its colour go along with it (see [Colour gradients](#colour-gradients)). A
   channel that the active profile does not provide is
   allowed: it is skipped, or shows `--` when it is assigned explicitly.
 - **`assign`:**
@@ -643,6 +725,10 @@ If the file is missing, the defaults apply.
     below); or `"off"`. An unknown name gives a warning and the raccoon.
   - `seconds` (1–5, default 3): how long at most. Outside that range it is clamped, with a
     warning.
+  - `sweep` (default off, only written when `true`): once the first page is up, the needles, arcs, blocks and
+    bars of its gauges go from where they are to the end of their scale and back, in 1.1 s. Numbers keep
+    showing the real values, or `--`. An alert or another page ends it at once. Under the same conditions as
+    the animation, but also with `"off"`; and not in safe mode.
   - It plays while the other tasks start CAN, Wi-Fi and the web server, so it costs little
     extra time. Any knob action (or a button on the Live tab) ends it at once.
   - After a crash, a watchdog reset or a brownout (the voltage dip when the engine cranks)
@@ -748,7 +834,7 @@ Temperatures, pressures and the speed can be shown in another unit:
 - **`showIn`** (per value, optional): the same names, for this value alone. Without it the value
   follows `units`; without either it shows °C, kPa or km/h.
 - **Every number in this file stays in °C, kPa and km/h**, whatever is shown: `gaugeMin` and
-  `gaugeMax`, the `limit` of an alert and of its `if`, `barMin` and `barMax`, and `speed` of
+  `gaugeMax`, `at` of a gradient, the `limit` of an alert and of its `if`, `barMin` and `barMax`, and `speed` of
   `stillWhileDriving`. So are the readings the alerts look at. The web page converts what it shows
   and what is typed.
 - **Decimals:** one in bar (the MAP two), otherwise none; `decimals` of the value wins.
@@ -756,6 +842,26 @@ Temperatures, pressures and the speed can be shown in another unit:
   that already. The web page offers the text only for values without a choice of units, and takes it
   away when a unit is chosen.
 - An unknown name, or one for another kind of value, counts as no choice, with a warning.
+
+### Colour gradients
+
+`gradient` of a value lets its colour go along with it: blue when the engine is cold, white when it is warm,
+red when it gets hot. It works on every page, for numbers and for every gauge design.
+
+```json
+{ "key": "clt", "gradient": { "on": "both",
+  "points": [ { "at": 40, "color": "#378ADD" }, { "at": 90, "color": "#FFFFFF" }, { "at": 110, "color": "#E24B4A" } ] } }
+```
+
+- **`points`:** two to four, each a value (`at`, in the channel's own unit) with its colour (`#RRGGBB`). They are
+  kept from low to high. Below the first and above the last the colour stays the same, and in between there
+  are sixteen tints from one point to the next.
+- **`on`:** what has the colour: `number`, `meter` (the needle, arc, blocks or bar) or `both` (the default, not
+  written). A meter with coloured zones then has one colour.
+- **An alert's colour comes first**, as long as it is active. A stale value is grey. Where an alert's colour
+  behind the value would hide a tint, or the dial's own face, that is black or white.
+- With fewer than two usable points there is no gradient, and saving gives a warning. Older firmware (up to
+  0.9) ignores it, and drops it at the next save from its own settings.
 
 ### Highest and lowest value
 

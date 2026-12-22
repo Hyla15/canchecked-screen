@@ -118,5 +118,7 @@ test('the setting, as the firmware reads it', () => {
   assert.deepEqual(normalizeStartup({ animation: 'custom' }), { animation: 'custom', seconds: SECONDS_DEFAULT });
   assert.deepEqual(normalizeStartup({ animation: 'pedro', seconds: 60 }), { animation: 'raccoon', seconds: SECONDS_MAX });
   assert.deepEqual(normalizeStartup({ seconds: 0.2 }), { animation: 'raccoon', seconds: SECONDS_MIN });
+  assert.deepEqual(normalizeStartup({ animation: 'off', sweep: true }), { animation: 'off', seconds: SECONDS_DEFAULT, sweep: true });
+  assert.deepEqual(normalizeStartup({ sweep: false }), { animation: 'raccoon', seconds: SECONDS_DEFAULT });
   assert.deepEqual(normalizeStartup({ seconds: '4' }), { animation: 'raccoon', seconds: SECONDS_DEFAULT });
 });

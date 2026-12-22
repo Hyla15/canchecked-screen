@@ -770,6 +770,95 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **Not solved:** reading along, and changing the page while it loads. That takes HTTPS, which every device
   would warn about.
 
+## More gauge designs (asked 2026-12-22)
+
+Seventeen designs were drawn first, in [gauge-designs.svg](gauge-designs.svg); fourteen of them are built. The
+file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
+
+- **The five older designs stay as they are**, to the pixel. The new ones have their own geometry
+  (`gauge_plate.cpp`), painter (`gauge_paint.h`) and widget (`PlateWidget`), next to `ValueWidget`.
+- **They paint their own pixels.** LovyanGFX rounds the middle, the radius and the ends of an arc to whole
+  pixels, and does not draw a part of an arc the same way as all of it. With a painter that works out each
+  pixel from its place, any part of a gauge can be drawn again on its own, which a native test checks for
+  every design in all four rotations. LovyanGFX still draws the texts.
+- **No second sprite with the dial.** A part that changed is painted from the plate up. That reads nothing from
+  PSRAM, and leaves 430 KB of it free for a gauge as large as the screen. It is put together a row at a time in
+  internal RAM, so PSRAM gets each pixel once.
+- **No division, `sqrtf()`, `floorf()` or `ceilf()` per row or pixel.** The ESP32-S3 has no instruction for them, and
+  each is a call of 100 cycles or more; `fast_math.h` has what takes their place. Nor `std::memcpy` for the bits of
+  a number: ESP-IDF builds with `-fno-builtin-memcpy`, so that is a call too.
+- **What changed is kept in a grid of cells of 16 by 8 pixels**, and not in a list of rectangles: on the
+  rolling scale some sixty things move at once, and putting that many rectangles together two by two takes
+  longer than painting them.
+- **Two reserved colours per layer** (`dash::Veil`) for what is half see-through: the plate and the track. The
+  compositor lays their colour over what is below for a fixed share. It keeps where a layer has only the
+  plate, 16 pixels at a time, so most of a plate takes no reading at all. Such a part has no soft edges: a
+  mix of its reserved colour with another one would stand for nothing.
+- **An alert over the whole screen shows through the plate.** A plate as large as the screen would hide the
+  flash. The older designs with a dial of their own (Sport, Vintage) still do.
+- **More values: `parts` beside the item's own `key`.** So older firmware reads the same file and shows the
+  first value, as a Classic gauge. The colours of the extra values are in there too, and not among the
+  colours of the look, which has room for one of each kind.
+- **A label and a scale for one gauge.** A small ring has less room for a name than a line in the list, and a
+  scale that suits a large dial may not suit a bar. Units, decimals, alerts and peaks stay in one place, the
+  value list.
+- **A gradient belongs to the value, not to the gauge** (`values[].gradient`), as its alerts do: one place for
+  each setting, and the temperature is blue or red on every page. Its points are in the channel's own unit.
+- **Sixteen tints from one point to the next**, not a colour for every reading: each new colour means drawing the
+  whole number or meter again.
+- **A look with more values cannot be the default look**: a gauge on a fixed page has one value.
+- **Small names were added** to Two rings, Half rings, Gear and blocks and Four quarters, which have none in the
+  drawing for some of their values: with values that you choose yourself, a number alone says too little.
+- **The gallery shows each design with a value that suits it** (`FITS` in `gauge_values.js`): the coolant for
+  Zones, the AFR for From the middle. It takes only values that are on in the value list, and adds none.
+- **A round dial may fill the round screen.** Easy mode used to look at the corners of an item's place, and a round
+  dial has nothing there.
+- **The needles swing from where they are** to the end of the scale and back to where they are, not from zero:
+  so nothing jumps when it is over. Any alert ends it, also one of another page.
+- **display.json may be 64 KB, was 32.** Worked out as the web page sends it: 24 KB for eight pages with three gauges
+  of three values, 55 KB for eight pages with six gauges of five values, all colours changed, and 30 values with a
+  gradient and two alerts. With everything at its limit (12 such gauges and 12 lines on each page, 64 values with four
+  alerts) it would be 152 KB: that is refused, and no screen this size has room for it. The memory to read
+  it comes from PSRAM (`ARDUINOJSON_POOL_CAPACITY` in `platformio.ini`).
+- **Zones follow the limits of the alerts** unless the item has its own, so a gauge with sensible zones is there
+  at once and the limits are in one place.
+- **An open serial port slows the screen down.** While a program on the PC has the dashboard's port open, the PC asks
+  for data some 150,000 times a second. Each time is an interrupt on the core that draws, and together they take half
+  of its time (found with a loop that only counts: 50 % of core 1 gone, 2 % of core 0, the same with the CAN bus quiet).
+  The Rolling scale made 21 updates a second with the port open and 30 with it closed. In the car there is no PC. So
+  the script closes the port while it measures; the speeds further up on this page were probably measured with it open.
+- **Measured on the board**, A/B against main (c92576b) with the port closed: one gauge over the whole screen, 10 s
+  each, the simulator's `sweep` (`drive` for the designs with more values). The aim is 30 updates a second.
+
+  | Gauge | Updates/s | Over 33 ms | Longest |
+  | --- | --- | --- | --- |
+  | Classic, Sport, Ring, Segments, Vintage: before | 30 | 0 % | 21 to 37 ms |
+  | The same five: after | 30 | 0 % | 22 to 36 ms |
+  | Zones, Peak, From the middle, On a picture | 30 | 0 % | 12 to 15 ms |
+  | Swell, Rays, Level | 30 | 0 % | 20 to 23 ms |
+  | Rolling scale | 30 | 2 % | 54 ms |
+  | The six with more values | 30 | 0 % | 9 to 21 ms |
+  | Ring, Swell, Rays, Level with a gradient | 30 | 4 to 8 % | 51 to 148 ms |
+
+  Over a GIF of 20 frames a second as large as the screen, all of them show its 20 frames:
+
+  | Gauge over the GIF | Updates/s | Over 33 ms | Longest |
+  | --- | --- | --- | --- |
+  | Ring: before | 30 | 10 % | 52 ms |
+  | Ring: after | 30 | 9 % | 53 ms |
+  | On a picture | 30 | 1 % | 46 ms |
+  | Level | 30 | 3 % | 43 ms |
+  | Zones, plate and track half see-through | 30 | 32 % | 74 ms |
+  | Rolling scale | 30 | 65 % | 73 ms |
+
+  So only the Rolling scale and a half see-through plate, over a fast GIF, are later than Ring there. An update that
+  is late is made up for by the next ones.
+- **Checked on the board** by copying what was sent to the panel (a temporary build): in 19 pictures, of all fourteen
+  designs and Ring, with a picture behind them, half see-through, with an alert and with a gradient, what was drawn
+  piece by piece while the values moved is the same to the pixel as drawn at once. The needles swing in 1.1 s in 34
+  steps, with values and without any; the numbers stay what they are, or `--`. Settings of 130 KB, which is how the 55 KB
+  above are stored, are read with 77 KB of internal RAM free. Sending them to the board over the network was not tried.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

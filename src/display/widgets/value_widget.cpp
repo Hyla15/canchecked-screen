@@ -40,6 +40,9 @@ void ValueWidget::setup(DisplayDriver* display, Rect area, const char* label, co
     shownMark_ = -1;
     drawnMark_ = -1;
     alertBehind_ = dash::kNoColor;
+    tints_ = drawnTints_ = Tints{};
+    face_ = track_ = dash::PlateVeil{};
+    inks_ = dash::PlateInks{};
 }
 
 void ValueWidget::setBar(bool enabled, float min, float max) {
@@ -90,7 +93,9 @@ bool ValueWidget::setAlertBehind(uint32_t color) {
     alertBehind_ = color;
     shownColors_ = colors_;
     if (gauge_ && !onFace() && color != dash::kNoColor) {
-        for (uint32_t& role : shownColors_.c) {
+        for (size_t i = 0; i < dash::kLookRoles; ++i) {
+            uint32_t& role = shownColors_.c[i];
+            if (dash::LookRole(i) == dash::LookRole::Track && inks_.trackVeil) continue;  // it is not drawn in this
             if (role != dash::kNoColor) role = dash::readableOn(role, color);
         }
     }
@@ -102,6 +107,27 @@ bool ValueWidget::setAlertBehind(uint32_t color) {
 uint16_t ValueWidget::readable(uint16_t color) const {
     if (alertBehind_ == dash::kNoColor || onFace()) return color;
     return dash::toRgb565(dash::readableOn(dash::toRgb888(color), alertBehind_));
+}
+
+void ValueWidget::setTints(uint32_t number, uint32_t meter) {
+    const bool alert = style_.valueColor != baseValueColor_;
+    const auto shown = [&](uint32_t c) {
+        if (alert) return dash::kNoColor;
+        return onFace() ? dash::visibleTint(c, dash::kNoColor, colors_[dash::LookRole::Face], look_.faceOpacity)
+                        : dash::visibleTint(c, alertBehind_, dash::kNoColor, 0);
+    };
+    tints_ = Tints{shown(number), shown(meter)};
+}
+
+// The number's colour, or the meter's, where it is `own` without a gradient or an alert.
+uint16_t ValueWidget::numberColor(uint16_t own) const {
+    if (style_.valueColor != baseValueColor_) return style_.valueColor;
+    return tints_.number != dash::kNoColor ? dash::toRgb565(tints_.number) : own;
+}
+
+uint16_t ValueWidget::meterColor(uint16_t own) const {
+    if (style_.valueColor != baseValueColor_) return style_.valueColor;
+    return tints_.meter != dash::kNoColor ? dash::toRgb565(tints_.meter) : own;
 }
 
 void ValueWidget::setAlertText(const char* text) {
@@ -207,7 +233,7 @@ void ValueWidget::drawDigits(const Rect& place, uint16_t valueColor, uint16_t un
 Rect ValueWidget::changedDigits(const Rect& place) {
     constexpr int16_t kRoom = 4;  // a glyph may stick out of its width
     Rect part = dash::unite(digits_, place);
-    if (place.x == digits_.x && place.w == digits_.w && digitsScale_ == drawnScale_ && shownFresh_ == drawnFresh_) {
+    if (place.x == digits_.x && place.w == digits_.w && digitsScale_ == drawnScale_ && shownFresh_ == drawnFresh_ && tints_.number == drawnTints_.number) {
         char same[sizeof shown_] = {};
         for (size_t i = 0; shown_[i] != '\0' && shown_[i] == drawnText_[i]; ++i) same[i] = shown_[i];
         useValueFont();
@@ -286,7 +312,7 @@ void ValueWidget::drawNumber() {
             s.fillRect(number.x, number.y, number.w, number.h, background_);
         }
         s.setClipRect(number.x, number.y, number.w, number.h);
-        drawDigits(place, shownFresh_ ? style_.valueColor : readable(style_.staleColor),
+        drawDigits(place, shownFresh_ ? numberColor(style_.valueColor) : readable(style_.staleColor),
                    readable(shownFresh_ ? style_.unitColor : style_.staleColor));
         s.clearClipRect();
         drawn(number);
@@ -294,13 +320,14 @@ void ValueWidget::drawNumber() {
         drawnScale_ = digitsScale_;
     }
 
-    if (barH > 0 && (!drawnOnce_ || shownBarPx_ != drawnBarPx_)) {
+    if (barH > 0 && (!drawnOnce_ || shownBarPx_ != drawnBarPx_ || tints_.meter != drawnTints_.meter)) {
         const Rect bar{int16_t((w - barWidth()) / 2), int16_t(area_.h - barH), barWidth(), barH};
         const int16_t r = int16_t(barH / 2);
         s.fillRoundRect(bar.x, bar.y, bar.w, barH, r, kBarTrack);
         if (shownBarPx_ > 0) {
             const float frac = float(shownBarPx_) / float(bar.w);
-            const uint16_t color = frac >= 0.9f ? kBarHigh : (frac >= 0.75f ? kBarWarn : style_.barColor);
+            const uint16_t color = tints_.meter != dash::kNoColor ? dash::toRgb565(tints_.meter)
+                                   : (frac >= 0.9f ? kBarHigh : (frac >= 0.75f ? kBarWarn : style_.barColor));
             s.fillRoundRect(bar.x, bar.y, std::max(shownBarPx_, barH), barH, r, color);
         }
         drawnBarPx_ = shownBarPx_;
@@ -320,7 +347,8 @@ bool ValueWidget::take(const dash::ValueReading& reading, const dash::ValueReadi
     const int16_t markPos = hasPeak ? scalePosition(peak) : int16_t(-1);
     const std::string peakText = hasPeak && !gauge_ ? dash::valueText(peak, decimals_) : "";
     if (drawnOnce_ && fresh == shownFresh_ && barPx == shownBarPx_ && needlePos == shownNeedle_ &&
-        markPos == shownMark_ && text == shown_ && peakText == shownPeak_) {
+        markPos == shownMark_ && text == shown_ && peakText == shownPeak_ && tints_.number == drawnTints_.number &&
+        tints_.meter == drawnTints_.meter) {
         return false;
     }
     strlcpy(shownPeak_, peakText.c_str(), sizeof shownPeak_);
@@ -344,4 +372,5 @@ void ValueWidget::update(const dash::ValueReading& reading, const dash::ValueRea
     strlcpy(drawnText_, shown_, sizeof drawnText_);
     strlcpy(drawnPeak_, shownPeak_, sizeof drawnPeak_);
     drawnFresh_ = shownFresh_;
+    drawnTints_ = tints_;
 }

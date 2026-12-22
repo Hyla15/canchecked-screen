@@ -7,7 +7,7 @@ import { decodeAnimation } from '../model/boot_anim.js';
 import { ANIMALS, SECONDS_MAX, SECONDS_MIN, normalizeStartup } from '../model/startup.js';
 import { screenOf } from '../model/startup_upload.js';
 import { animationView, builtSummary, createPictureUpload } from './picture_upload.js';
-import { ask, field, h, replace, segmented } from '../ui.js';
+import { ask, field, h, replace, segmented, switchRow } from '../ui.js';
 
 export function createStartupCard({ st, changed, toast }) {
   const el = h('details', { class: 'card' });
@@ -18,7 +18,7 @@ export function createStartupCard({ st, changed, toast }) {
     const d = st.draft;
     const cur = normalizeStartup(d.startup);
     const set = (next) => {
-      d.startup = { ...cur, ...next };
+      d.startup = normalizeStartup({ ...cur, ...next });
       changed({ pages: false, editor: false, startup: true });
     };
     const on = cur.animation !== 'off';
@@ -30,7 +30,7 @@ export function createStartupCard({ st, changed, toast }) {
       onchange: () => set({ seconds: Number(seconds.value) }),
     });
     replace(el,
-      h('summary', null, `Startup screen: ${on ? `${chosen.label.toLowerCase()}, ${cur.seconds} s` : 'off'}`),
+      h('summary', null, `Startup screen: ${on ? `${chosen.label.toLowerCase()}, ${cur.seconds} s` : 'off'}${cur.sweep ? ', needle sweep' : ''}`),
       h('div', { class: 'stack' },
         segmented([...choices, { value: 'off', label: 'Off' }], cur.animation, (animation) => set({ animation }), { wrap: true }),
         cur.animation === 'custom' ? renderOwn()
@@ -38,7 +38,9 @@ export function createStartupCard({ st, changed, toast }) {
         on ? field(`At most ${cur.seconds} ${cur.seconds === 1 ? 'second' : 'seconds'}`, seconds) : null,
         h('p', { class: 'small muted' }, on
           ? 'Plays when the dashboard is switched on, while it connects to the ECU. A click on the knob, a touch gesture on the screen or a button on the Live tab skips it. After a crash or a voltage dip it is left out, so the values come back at once.'
-          : 'The dashboard shows its first page as soon as it is switched on.')));
+          : 'The dashboard shows its first page as soon as it is switched on.'),
+        switchRow('Needle sweep', !!cur.sweep, (sweep) => set({ sweep }),
+          'When the first page comes on, the needles and arcs of its gauges go to the end of their scale and back, in about a second. The numbers keep showing the real values. An alert or another page ends it at once.')));
   }
 
   // An animation from the dashboard, fetched once. Resolves to null when there is none

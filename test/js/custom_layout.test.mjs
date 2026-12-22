@@ -7,8 +7,10 @@ import { test } from 'node:test';
 import {
   GRID, MAX_ITEMS, MAX_LINES, clampFree, defaultRect, emptyCustom, endedAt, fitsEasy, freeSpot, fromPreview, gridLines,
   handlesOf, hasClock, hasProblems, inTheWay, isFull, isVertical, itemSummary, lower, minSize, moved, nearestFit, newLine,
-  normalizeCustom, normalizeItem, overlaps, problems, raise, resized, thicknessOf, tidyForEasy, visible, withThickness,
+  fullScreenGauge, normalizeCustom, normalizeItem, overlaps, problems, raise, resized, thicknessOf, tidyForEasy, visible, withThickness,
 } from '../../web/js/model/custom_layout.js';
+import { DESIGN_IDS, designValues } from '../../web/js/model/gauge.js';
+import { keysOf } from '../../web/js/model/gauge_values.js';
 
 const ROUND = { w: 466, h: 466, round: true };
 
@@ -46,6 +48,25 @@ test('visible: inside the circle of a round screen', () => {
   assert.equal(visible({ x: 10, y: 10, w: 100, h: 60 }, c, true), false);   // a corner
   assert.equal(visible({ x: 10, y: 10, w: 100, h: 60 }, c, false), true);   // rectangular screen
   assert.equal(visible({ x: 0, y: 200, w: 60, h: 60 }, c, false), false);   // on the edge (pixel shift)
+});
+
+test('a round dial has nothing in its corners: it may fill the round screen', () => {
+  const screen = { w: 466, h: 466 };
+  const keys = ['rpm', 'clt', 'afr', 'tps', 'oil_press', 'oil_temp'];
+  for (const design of DESIGN_IDS) {
+    const c = fullScreenGauge(design, keys, screen);
+    const [item] = c.items;
+    assert.deepEqual([c.items.length, item.x, item.y, item.w, item.h, item.look.design], [1, 2, 2, 462, 462, design]);
+    assert.deepEqual(problems(c, true), [{ overlap: [], hidden: false, small: false }], design);
+    assert.equal(keysOf(item).length, designValues(design), design);
+    assert.equal(visible({ ...item, x: 40 }, c, true), false, 'beside the screen');
+    assert.equal(visible({ ...item, w: 200, h: 200, x: 20, y: 20 }, c, true), false, 'in a corner');
+    assert.equal(visible({ ...item, w: 300, h: 300, x: 83, y: 83 }, c, true), true);
+  }
+  const wide = { type: 'value', x: 10, y: 100, w: 446, h: 220, style: 'both', look: { design: 'ring' } };
+  assert.equal(visible(wide, screen, true), false, 'a half circle has corners');
+  assert.equal(visible({ type: 'value', x: 2, y: 2, w: 462, h: 462 }, screen, true), false, 'and so has a number');
+  assert.equal(fullScreenGauge('ring', [], screen), null);
 });
 
 test('a page made from the current layout looks the same and is valid in easy mode', () => {

@@ -688,6 +688,15 @@ async function json(req) {
   return JSON.parse((await body(req)).toString('utf8') || '{}');
 }
 
+// A display.json, or the answer to one that is larger than the dashboard takes (api_screen.cpp
+// kMaxScreenJson).
+const MAX_SCREEN_JSON = 64 * 1024;
+async function screenJson(req) {
+  const bytes = await body(req);
+  if (bytes.length > MAX_SCREEN_JSON) return { refused: [413, { ok: false, error: 'The request is too large.' }] };
+  return { cfg: JSON.parse(bytes.toString('utf8') || '{}') };
+}
+
 // ---- profiles API ---------------------------------------------------------------------
 
 const VALID_ID = /^[a-z0-9_-]{1,32}$/;
@@ -887,7 +896,8 @@ const routes = {
     warnings: safeMode ? ['Safe mode: the dashboard shows the standard pages. These are your stored settings; saving them leaves safe mode.'] : [],
   }),
   'PUT /api/screen': async (req) => {
-    const cfg = await json(req);
+    const { cfg, refused } = await screenJson(req);
+    if (refused) return refused;
     if (!Array.isArray(cfg.pages) || !cfg.pages.length) return [400, { ok: false, error: 'display.json needs at least one page' }];
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
     if (safeMode) profileChanged();
@@ -907,7 +917,8 @@ const routes = {
     return { ok: true, gen: state.gen, warnings: [] };
   },
   'POST /api/preview': async (req, url) => {
-    const cfg = await json(req);
+    const { cfg, refused } = await screenJson(req);
+    if (refused) return refused;
     const index = Number(url.searchParams.get('page') ?? cfg.activePage ?? 0);
     if (!cfg.pages || !cfg.pages[index]) return [400, { ok: false, error: 'No such page.' }];
     return preview(cfg, index);

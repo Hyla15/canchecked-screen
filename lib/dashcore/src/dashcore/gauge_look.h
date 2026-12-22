@@ -11,13 +11,36 @@
 
 namespace dash {
 
-// The five designs. Classic is the gauge as it was before there were designs; Sport and
-// Vintage have a whole round dial with a rim; Ring and Segments are a thick band with the
-// digits in the middle.
-enum class GaugeDesign : uint8_t { Classic, Sport, Ring, Segments, Vintage };
-constexpr size_t kGaugeDesigns = 5;
+// The designs. Classic is the gauge as it was before there were designs; Sport and Vintage have
+// a whole round dial with a rim; Ring and Segments are a thick band with the digits in the
+// middle. The ones after those lie on a round plate with a thin rim (docs/gauge-designs.svg, by
+// their numbers there: 7, 10 to 15 and 17; gauge_plate.cpp), and from Rings on they show more than
+// one value (2, 5, 6, 8, 9 and 16; gauge_parts.cpp).
+enum class GaugeDesign : uint8_t {
+    Classic, Sport, Ring, Segments, Vintage,
+    Zones, Peak, Middle, Picture, Swell, Rays, Level, Rolling,
+    Rings, Halves, Gear, Trio, Bars, Quarters,
+};
+constexpr size_t kGaugeDesigns = 19;
 const char* gaugeDesignName(GaugeDesign d);
 bool gaugeDesignFromName(const char* name, GaugeDesign& out);
+constexpr bool designHasPlate(GaugeDesign d) { return d >= GaugeDesign::Zones; }
+// How many values it shows, and the most of any design.
+constexpr size_t designValues(GaugeDesign d) {
+    switch (d) {
+        case GaugeDesign::Rings:
+        case GaugeDesign::Gear: return 2;
+        case GaugeDesign::Halves:
+        case GaugeDesign::Trio:
+        case GaugeDesign::Bars: return 3;
+        case GaugeDesign::Quarters: return 5;
+        default: return 1;
+    }
+}
+constexpr size_t kMaxGaugeValues = 5;
+// The colour of value `i` of a design with more than one: of its meter, or of its number when it has
+// none (0xRRGGBB).
+uint32_t designValueColor(GaugeDesign d, size_t i);
 // Smallest outer radius of a design's dial; a smaller place shows the number.
 float gaugeDesignMinRadius(GaugeDesign d);
 
@@ -31,9 +54,13 @@ const char* gaugeThicknessName(GaugeThickness t);
 bool gaugeThicknessFromName(const char* name, GaugeThickness& out);
 
 // Every colour a gauge can have, in the order the look editor shows them. Segments call the
-// lit blocks Fill and the unlit ones Track.
-enum class LookRole : uint8_t { Face, Rim, Track, Fill, Major, Minor, Numbers, Needle, Tip, Hub, Digits, Label, Unit };
-constexpr size_t kLookRoles = 13;
+// lit blocks Fill and the unlit ones Track. Low and High are the outer zones of Zones, which has
+// Fill between them. Needle is also the pointer of a design without a needle, and Tip what
+// stands out of a filled part (the mark of Peak, the surface of Level).
+enum class LookRole : uint8_t {
+    Face, Rim, Track, Low, Fill, High, Major, Minor, Numbers, Needle, Tip, Hub, Digits, Label, Unit,
+};
+constexpr size_t kLookRoles = 15;
 const char* lookRoleName(LookRole r);
 bool lookRoleFromName(const char* name, LookRole& out);
 
@@ -41,8 +68,16 @@ bool lookRoleFromName(const char* name, LookRole& out);
 // nullptr: the design has no such colour.
 const char* designDefaultColor(GaugeDesign d, LookRole r);
 bool designMinorTicks(GaugeDesign d);
-bool designHasNeedle(GaugeDesign d);  // Classic, Sport, Vintage
-bool designHasBand(GaugeDesign d);    // Ring, Segments
+bool designHasNeedle(GaugeDesign d);  // a needle or a pointer whose thickness can be chosen
+bool designHasBand(GaugeDesign d);    // an arc or blocks whose thickness can be chosen
+// Whether a part can be left out ("none"): the dial, the empty part of a band, and the rim of a plate.
+bool designCanLeaveOut(GaugeDesign d, LookRole r);
+// The dial and the empty part of a band can also let through what lies behind them.
+constexpr bool roleHasOpacity(LookRole r) { return r == LookRole::Face || r == LookRole::Track; }
+// How much of it they hide by default, in percent.
+constexpr uint8_t designOpacity(GaugeDesign d, LookRole r) {
+    return d == GaugeDesign::Picture && r == LookRole::Track ? 45 : 100;
+}
 
 constexpr uint32_t kNoColor = 0xFFFFFFFFu;  // see-through, or a colour the design lacks
 
@@ -54,14 +89,18 @@ struct GaugeLook {
     GaugeThickness needle = GaugeThickness::Normal;
     GaugeThickness band = GaugeThickness::Normal;
     // Colours that differ from the design's defaults: bit i of `own` is role i, its colour in
-    // colors[i] (0xRRGGBB, or kNoColor: "none", the dial only).
-    uint16_t own = 0;
+    // colors[i] (0xRRGGBB, or kNoColor: "none").
+    uint32_t own = 0;
     uint32_t colors[kLookRoles] = {};
+    // How much of what lies behind them these hide, 1 to 100 percent; the design's unless set.
+    uint8_t faceOpacity = 100, trackOpacity = 100;
 
     bool hasOwn(LookRole r) const { return (own >> unsigned(r)) & 1u; }
-    // Sets role `r` to `rgb` (kNoColor: none, the dial only); the default colour, a colour the
-    // design lacks or none for another role is not kept.
+    // Sets role `r` to `rgb` (kNoColor: none, where the design can do without); the default
+    // colour, a colour the design lacks or none for another role is not kept.
     void setColor(LookRole r, uint32_t rgb);
+    uint8_t opacity(LookRole r) const { return r == LookRole::Face ? faceOpacity : (r == LookRole::Track ? trackOpacity : 100); }
+    void setOpacity(LookRole r, int percent);
     bool operator==(const GaugeLook& o) const;
     bool operator!=(const GaugeLook& o) const { return !(*this == o); }
 };

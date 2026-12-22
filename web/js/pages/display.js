@@ -8,12 +8,15 @@
 
 import { api } from '../api.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
-import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
+import { CUSTOM_ID, emptyCustom, fromPreview, fullScreenGauge, itemSummary } from '../model/custom_layout.js';
 import { createLayoutEditor } from './layout_editor.js';
 import { gaugeSvg } from './gauge_svg.js';
+import { pickFromGallery } from './gauge_gallery.js';
 import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
-import { DEFAULT_LOOK, storedLook } from '../model/gauge_design.js';
-import { STYLES, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
+import { DEFAULT_LOOK, DESIGNS, storedLook } from '../model/gauge_design.js';
+import { GAUGE_MIDDLES, STYLES, designOf, designValues, gaugeFraction, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
+import { filledParts, keysOf } from '../model/gauge_values.js';
+import { gradientTints } from '../model/gradient.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
@@ -305,14 +308,47 @@ export async function mount(view, ctx) {
   // ---- rendering ---------------------------------------------------------------------
 
   // What a value's dial looks like: its scale, the zones of its alerts and the needle colour.
-  // `own`: an item's own look; otherwise the default look of the Display tab.
-  function gaugeLook(key, own) {
+  // `own`: an item's own look; otherwise the default look of the Display tab. `item`: where it puts
+  // the zones and the middle of its design.
+  function gaugeLook(key, own, item) {
     const scale = gaugeScale(key, st.draft, st.cat);
     const v = st.draft.values.find((x) => x.key === key);
+    const unit = shownUnit(key, st.draft);
+    const place = (n) => (Number.isFinite(n) ? gaugeFraction(shownNumber(unit, n), scale) : undefined);
+    const autoMiddle = place(GAUGE_MIDDLES[key]);
     return {
-      scale, zones: gaugeZones(v && v.alerts, scale, shownUnit(key, st.draft)), theme: themeOf(st.draft),
+      tints: tintsOf(key),
+      scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft),
       look: own || st.draft.gaugeLook || DEFAULT_LOOK,
+      values: item && designValues(designOf(item.look)) > 1 ? gaugeValues(item) : undefined,
+      low: place(item?.zoneLow), high: place(item?.zoneHigh), middle: place(item?.middle) ?? autoMiddle, autoMiddle,
     };
+  }
+
+  // The colours that the gradient of a value gives it at a number as it is shown.
+  function tintsOf(key) {
+    const g = st.draft.values.find((x) => x.key === key)?.gradient;
+    const unit = shownUnit(key, st.draft);
+    return g ? (shown) => gradientTints(g, ownNumber(unit, shown)) : undefined;
+  }
+
+  // The values of a gauge with more than one, for gaugeSvg(). One that the screen leaves out is not used.
+  function gaugeValues(item) {
+    return filledParts(item).map((part) => {
+      const d = part.key ? valueDisplay(part.key, st.draft, st.cat) : null;
+      if (!d || d.off || !d.available) return { used: false };
+      const scale = gaugeScale(part.key, st.draft, st.cat, part);
+      const alerts = st.draft.values.find((x) => x.key === part.key)?.alerts;
+      return { ...d, label: part.label || d.label, scale, zones: gaugeZones(alerts, scale, shownUnit(part.key, st.draft)), fill: part.color, tints: tintsOf(part.key) };
+    });
+  }
+
+  // A design that shows a value's peak was chosen for it: without one it keeps the highest.
+  function wantPeak(key) {
+    const v = st.draft.values.find((x) => x.key === key);
+    if (!v || v.peak) return;
+    v.peak = 'max';
+    toast(`${valueDisplay(key, st.draft, st.cat).label} keeps its highest value now, on every page. Change that in the value list below.`, 'info', 5000);
   }
 
   // "2 gauges", for the page list.
@@ -357,7 +393,10 @@ export async function mount(view, ctx) {
         onChange: () => changed({ pages: true, editor: false }),
         describe: (key) => valueDisplay(key, st.draft, st.cat),
         unitOf: (key) => shownUnit(key, st.draft),
-        gauge: (key, own) => gaugeLook(key, own),
+        gauge: gaugeLook,
+        gaugeValues,
+        scaleOf: (key, part) => gaugeScale(key, st.draft, st.cat, part),
+        wantPeak,
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,
         setDefaultLook: (look) => {
@@ -374,6 +413,34 @@ export async function mount(view, ctx) {
     editor.setCustom(page.custom, editorFor !== page.custom);
     editorFor = page.custom;
     return editor.el;
+  }
+
+  // The values to fill a gauge with: those that are on and that the CAN data has, or else all that are on.
+  function offeredKeys() {
+    const on = st.draft.values.filter((v) => v.enabled !== false).map((v) => v.key);
+    const live = on.filter((key) => valueDisplay(key, st.draft, st.cat).available !== false);
+    return live.length ? live : on;
+  }
+
+  // The gallery: the chosen design goes over the whole screen of a new page.
+  async function addGaugePage() {
+    const offered = offeredKeys();
+    const gaugeOn = (design) => fullScreenGauge(design, offered, screenInfo()).items[0];
+    const design = await pickFromGallery((id) => {
+      const item = gaugeOn(id);
+      const { label, unit, decimals } = valueDisplay(item.key, st.draft, st.cat);
+      return { ...gaugeLook(item.key, item.look, item), label, unit, decimals, values: () => gaugeValues(item) };
+    });
+    const custom = design && fullScreenGauge(design, offered, screenInfo());
+    if (!custom || !addPage(st.draft, CUSTOM_ID)) return;
+    st.selected = st.draft.pages.length - 1;
+    st.draft.pages[st.selected].custom = custom;
+    st.preview = null;
+    const [item] = custom.items;
+    const names = keysOf(item).map((key) => valueDisplay(key, st.draft, st.cat).label);
+    if (design === 'peak') wantPeak(item.key);
+    changed({ values: true });
+    toast(`Page ${st.selected + 1}: ${DESIGNS.find((x) => x.value === design).label} with ${names.join(', ')}. Tap the gauge below to change it.`, 'ok', 5000);
   }
 
   // Switches a page to its own layout. The first time, it starts as a copy of the layout
@@ -484,7 +551,8 @@ export async function mount(view, ctx) {
             st.preview = null;
             changed();
           },
-        }, '+ Add page')));
+        }, '+ Add page'),
+        h('button', { disabled: d.pages.length >= MAX_PAGES || !offeredKeys().length, onclick: addGaugePage }, '+ Full-screen gauge…')));
   }
 
   function renderEditor() {

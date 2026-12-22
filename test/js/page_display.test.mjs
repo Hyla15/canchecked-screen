@@ -53,6 +53,12 @@ async function changeElsewhere(change) {
   dash.requests.length = 0;
 }
 
+test('settings that are too large are refused', async () => {
+  const answer = await fetch('/api/screen', { method: 'PUT', body: JSON.stringify({ ...original, x: 'x'.repeat(64 * 1024) }), headers: JSON_TYPE });
+  assert.equal(answer.status, 413);
+  assert.deepEqual((await (await fetch('/api/screen')).json()).config, original);
+});
+
 // ---- pages ---------------------------------------------------------------------------------------
 
 test('opens with the pages, the first one selected, and nothing to save', async () => {
@@ -413,6 +419,37 @@ test('a redraw keeps the control that was used in its place', async () => {
   assert.deepEqual(window.scrolled[0], [0, -40]);
 });
 
+test('the gallery puts a gauge over the whole screen of a new page', async () => {
+  await open();
+  press(view, '+ Full-screen gauge…');
+  let gallery = await bench.dialog();
+  assert.equal(gallery.querySelectorAll('[data-choice]').length, 19);
+  press(gallery, 'Cancel');
+  await wait(5);
+  assert.ok(hasText(view, 'span', '2 of 8'));
+
+  press(view, '+ Full-screen gauge…');
+  gallery = await bench.dialog();
+  gallery.querySelector('[data-choice="halves"]').click();
+  await until(() => hasText(view, 'span', '3 of 8'));
+  assert.ok(hasText(view, 'h2', 'Page 3'));
+  const page = draft().pages[2];
+  assert.equal(page.layout, 'custom');
+  const [item] = page.custom.items;
+  assert.deepEqual([item.key, item.x, item.y, item.w, item.h, item.style, item.look], ['rpm', 2, 2, 462, 462, 'both', { design: 'halves' }]);
+  assert.equal(item.parts.filter((p) => p.key).length, 2);
+  assert.match(bench.toasts.at(-1)[0], /^Page 3: Half rings with RPM, /);
+
+  // Peak: its value keeps the highest from now on.
+  press(view, '+ Full-screen gauge…');
+  (await bench.dialog()).querySelector('[data-choice="peak"]').click();
+  await until(() => hasText(view, 'span', '4 of 8'));
+  assert.equal(draft().values.find((v) => v.key === draft().pages[3].custom.items[0].key).peak, 'max');
+  assert.deepEqual((await save()).pages[2].custom.items[0], item);
+  for (let i = 0; i < 4; i++) press(view, '+ Add page');
+  assert.equal(byText(view, 'button', '+ Full-screen gauge…').disabled, true);
+});
+
 // ---- values --------------------------------------------------------------------------------------
 
 const list = () => card('Values (');
@@ -435,6 +472,25 @@ test('a value gets its own label, unit, decimals and gauge range', async () => {
   assert.deepEqual((await save()).values[i], { key: 'rpm', unit: 'x1', decimals: 1, gaugeMin: 9000, gaugeMax: 9500.5 });
   byText(list(), 'button', /^RPMrpm · x1 · 1 decimals/).click();
   assert.ok(!hasText(list(), 'span', 'Label'), 'closed again');
+});
+
+test('a value gets a colour gradient, and loses it again', async () => {
+  await open(['Values (']);
+  const value = () => draft().values.find((v) => v.key === 'clt');
+  byText(list(), 'button', /^CLTclt/).click();
+  const toggle = () => control(list(), 'Colour gradient');
+  toggle().checked = true;
+  toggle().fire('change');
+  assert.equal(value().gradient.points.length, 3);
+  enter(control(list(), 'Point 1: value'), '35');
+  enter(control(list(), 'Point 1: colour'), '#0000ff');
+  press(list(), 'Meter');
+  assert.deepEqual([value().gradient.on, value().gradient.points[0]], ['meter', { at: 35, color: '#0000FF' }]);
+  const now = value().gradient;
+  assert.deepEqual((await save()).values.find((v) => v.key === 'clt').gradient, now);
+  toggle().checked = false;
+  toggle().fire('change');
+  assert.ok(!('gradient' in value()));
 });
 
 // Limits and gauge ends are typed in the unit a value is shown in; what is saved stays in °C,
@@ -793,6 +849,20 @@ function choose(root, file) {
 const UPLOAD = 'Upload to the dashboard';
 const converted = (root) => until(() => hasText(root, 'button', UPLOAD) && !byText(root, 'button', UPLOAD).disabled, 'the picture to be converted');
 const startup = () => card('Startup screen');
+
+test('the needles can swing at the start: off until it is chosen, also without a startup screen', async () => {
+  await open(['Startup screen']);
+  const toggle = () => control(startup(), 'Needle sweep');
+  assert.equal(toggle().checked, false);
+  toggle().checked = true;
+  toggle().fire('change');
+  press(startup(), 'Off');
+  assert.equal(startup().querySelector('summary').textContent, 'Startup screen: off, needle sweep');
+  assert.deepEqual((await save()).startup, { animation: 'off', seconds: 3, sweep: true });
+  toggle().checked = false;
+  toggle().fire('change');
+  assert.deepEqual((await save()).startup, { animation: 'off', seconds: 3 });
+});
 
 test('the progress of an upload changes the button, not the card', async () => {
   await open(['Startup screen']);

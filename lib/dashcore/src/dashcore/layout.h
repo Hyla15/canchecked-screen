@@ -142,8 +142,13 @@ struct ValueDisplay {
 // Label, unit, decimals and gauge scale for an assigned value: catalog defaults with the
 // screen config's overrides applied. The unit: the one chosen for this value, or for the whole
 // dashboard. A text typed as its unit is only a text: nothing is converted then.
+// `part`: the label and the scale that a gauge with more values gives it.
 ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
-                        const ValueCatalog& catalog);
+                        const ValueCatalog& catalog, const GaugePart* part = nullptr);
+
+// The value `key` as a page names it. No slot when the profile does not have it, or when it is off in
+// the value list: its alerts are off then, so it must not show as if somebody watched over it.
+AssignedValue namedValue(const std::string& key, const ScreenConfig& screen, const ValueCatalog& catalog);
 
 // A reading as the screen writes it, in at most kMaxValueText characters: "--" when it is not
 // fresh, and never "-0".

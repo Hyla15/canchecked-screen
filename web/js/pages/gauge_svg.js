@@ -3,103 +3,15 @@
 // geometry of model/gauge.js.
 
 import { svg } from '../ui.js';
-import { gaugeFraction, gaugeGeometry, gaugePoint } from '../model/gauge.js';
+import { readableOn } from '../model/color.js';
+import { designValues, gaugeFraction, gaugeGeometry, hasPlate } from '../model/gauge.js';
 import {
-  DEFAULT_LOOK, dialShapes, hasBand, lookColors, normalizeLook, peakShapes, valueShapes,
+  DEFAULT_LOOK, dialShapes, hasBand, lookColors, normalizeLook, partColor, peakShapes, valueShapes,
 } from '../model/gauge_design.js';
-
-const f1 = (v) => Math.round(v * 10) / 10;
-const FONTS = {
-  sans: 'font-family:system-ui,sans-serif;font-weight:500',
-  sansBold: 'font-family:system-ui,sans-serif;font-weight:800',
-  serif: 'font-family:Georgia,"Times New Roman",serif;font-weight:600',
-};
+import { labelWithUnit, placesOnScale, plateTexts, unitBesideNumber } from '../model/gauge_plate.js';
+import { f1, shapesSvg } from './shapes_svg.js';
 
 let clipSeq = 0;
-
-function polar(cx, cy, r, a) {
-  const rad = (a * Math.PI) / 180;
-  return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
-}
-
-// An annular sector from radius r0 (outer) to r1 (inner); r1 0 is a pie slice.
-function arcPath(cx, cy, r0, r1, a0, a1) {
-  const sweep = a1 - a0;
-  if (sweep >= 359.99) {
-    const o = [polar(cx, cy, r0, 0), polar(cx, cy, r0, 180)];
-    let d = `M${f1(o[0][0])} ${f1(o[0][1])}A${f1(r0)} ${f1(r0)} 0 1 1 ${f1(o[1][0])} ${f1(o[1][1])}A${f1(r0)} ${f1(r0)} 0 1 1 ${f1(o[0][0])} ${f1(o[0][1])}Z`;
-    if (r1 > 0) {
-      const i = [polar(cx, cy, r1, 0), polar(cx, cy, r1, 180)];
-      d += `M${f1(i[0][0])} ${f1(i[0][1])}A${f1(r1)} ${f1(r1)} 0 1 0 ${f1(i[1][0])} ${f1(i[1][1])}A${f1(r1)} ${f1(r1)} 0 1 0 ${f1(i[0][0])} ${f1(i[0][1])}Z`;
-    }
-    return d;
-  }
-  const large = sweep > 180 ? 1 : 0;
-  const p0 = polar(cx, cy, r0, a0);
-  const p1 = polar(cx, cy, r0, a1);
-  if (r1 <= 0) {
-    return `M${f1(cx)} ${f1(cy)}L${f1(p0[0])} ${f1(p0[1])}A${f1(r0)} ${f1(r0)} 0 ${large} 1 ${f1(p1[0])} ${f1(p1[1])}Z`;
-  }
-  const q1 = polar(cx, cy, r1, a1);
-  const q0 = polar(cx, cy, r1, a0);
-  return `M${f1(p0[0])} ${f1(p0[1])}A${f1(r0)} ${f1(r0)} 0 ${large} 1 ${f1(p1[0])} ${f1(p1[1])}`
-    + `L${f1(q1[0])} ${f1(q1[1])}A${f1(r1)} ${f1(r1)} 0 ${large} 0 ${f1(q0[0])} ${f1(q0[1])}Z`;
-}
-
-// A line that is t0 wide (half width) at one end and t1 at the other, with round ends.
-function wedge(s, ox, oy) {
-  const x0 = s.x0 + ox;
-  const y0 = s.y0 + oy;
-  const x1 = s.x1 + ox;
-  const y1 = s.y1 + oy;
-  const len = Math.hypot(x1 - x0, y1 - y0) || 1;
-  const nx = -(y1 - y0) / len;
-  const ny = (x1 - x0) / len;
-  const pts = [[x0 + nx * s.t0, y0 + ny * s.t0], [x1 + nx * s.t1, y1 + ny * s.t1], [x1 - nx * s.t1, y1 - ny * s.t1], [x0 - nx * s.t0, y0 - ny * s.t0]];
-  return [
-    svg('polygon', { points: pts.map((p) => `${f1(p[0])},${f1(p[1])}`).join(' '), fill: s.color }),
-    svg('circle', { cx: f1(x0), cy: f1(y0), r: f1(s.t0), fill: s.color }),
-    svg('circle', { cx: f1(x1), cy: f1(y1), r: f1(s.t1), fill: s.color }),
-  ];
-}
-
-// SVG elements of shapes, placed at (ox, oy).
-export function shapesSvg(shapes, g, ox, oy) {
-  const out = [];
-  const cx = g.cx + ox;
-  const cy = g.cy + oy;
-  for (const s of shapes) {
-    if (!s.color) continue;
-    if (s.k === 'arc') {
-      out.push(svg('path', { d: arcPath(cx, cy, s.r0, s.r1, s.a0, s.a1), fill: s.color, 'fill-rule': 'evenodd' }));
-      const mid = (s.r0 + s.r1) / 2;
-      const cap = (s.r0 - s.r1) / 2;
-      (s.caps || []).forEach((on, i) => {
-        if (!on) return;
-        const [x, y] = polar(cx, cy, mid, i ? s.a1 : s.a0);
-        out.push(svg('circle', { cx: f1(x), cy: f1(y), r: f1(cap), fill: s.color }));
-      });
-    } else if (s.k === 'disc') {
-      out.push(svg('circle', { cx: f1(s.x + ox), cy: f1(s.y + oy), r: f1(s.r), fill: s.color }));
-    } else if (s.k === 'line') {
-      out.push(...wedge(s, ox, oy));
-    } else if (s.k === 'rect') {
-      out.push(svg('rect', { x: f1(s.x + ox), y: f1(s.y + oy), width: f1(Math.max(0, s.w)), height: f1(Math.max(0, s.h)), fill: s.color }));
-    } else if (s.k === 'num' || s.k === 'text') {
-      let x = s.x + ox;
-      let y = s.y + oy;
-      if (s.k === 'num') {
-        const p = gaugePoint(g, s.a, s.rIn - s.size * 0.85);
-        x = p.x + ox;
-        y = p.y + oy;
-      }
-      out.push(svg('text', {
-        class: 'gauge-num', x: f1(x), y: f1(y), style: `fill:${s.color};font-size:${f1(s.size)}px;${FONTS[s.font] || FONTS.sans}`,
-      }, s.text));
-    }
-  }
-  return out;
-}
 
 // Text fitted into a box, centred (as the screen fits its fonts). The colours go in `style`:
 // the preview's stylesheet colours plain text and would win over a fill attribute.
@@ -111,24 +23,121 @@ function boxText(b, rect, text, color, { cls, weight = 600, family = 'system-ui,
   }, text);
 }
 
+const SAMPLES = [0.62, 0.5, 0.68, 0.35, 0.55];  // where the values of a preview are
+const STALE = '#424242';  // plate_gauge.cpp kStale
+const decimalText = (v, decimals) => v.toFixed(Math.max(0, Math.min(6, decimals | 0)));
+
+// A tint of a gradient as it can be seen on the `patch` of an alert, or else on the face of the dial
+// (gradient.cpp visibleTint).
+function visibleTint(tint, patch, c, n) {
+  const behind = patch || (n.opacity.face >= 50 ? c.face : null);
+  return tint && behind ? readableOn(tint, behind) : tint;
+}
+
+// A design on a plate, as PlateGauge (lib/dashcore plate_gauge.cpp) shows it. `values`: what
+// gaugeSvg() takes for one value, for each of them.
+function plateParts(g, n, c, style, values, theme, rect) {
+  const many = designValues(n.design) > 1;
+  const shown = values.map((v, i) => {
+    if (v.used === false) return v;
+    const { min, max } = v.scale;
+    const value = Number.isFinite(v.value) ? v.value : min + (max - min) * (v.sample ?? SAMPLES[i % SAMPLES.length]);
+    const fraction = gaugeFraction(value, v.scale);
+    const fresh = v.fresh !== false;
+    const peak = !v.peak || !fresh ? -1 : Math.max(0, Math.min(1, fraction + (v.peak === 'max' ? 0.18 : -0.3)));
+    const patch = v.alert?.style === 'background' ? v.alert.color : null;
+    const own = v.alert?.style === 'number' ? v.alert.color : null;
+    const tint = fresh && !own && v.tints ? v.tints(value) : {};  // of its gradient
+    const seen = (color) => visibleTint(color, patch, c, n);
+    return { ...v, value, fraction, fresh, patch, own, numberTint: seen(tint.number), meterTint: seen(tint.meter), peakAt: peak, peakValue: min + (max - min) * peak };
+  });
+  // An alert's colour behind the value takes the plate; what lies on it can still be read. Behind one
+  // of more values it is only its own part.
+  const face = many ? null : shown[0].patch;
+  const colors = { ...c };
+  if (face) {
+    for (const [role, color] of Object.entries(c)) if (color && role !== 'track') colors[role] = readableOn(color, face);
+    colors.face = face;
+  }
+  const gauges = shown.map((v) => (v.used === false ? v : {
+    scale: v.scale, zones: v.zones || [], ...placesOnScale(v.zones || [], v), fresh: v.fresh, fraction: v.fraction, peak: v.peakAt,
+    color: v.own || v.meterTint || null, ...(many ? { fill: v.fill, patch: v.patch } : {}),
+  }));
+  const opacity = face ? { ...n.opacity, face: 100 } : n.opacity;
+  const background = theme.background || '#000000';
+  const moving = valueShapes(g, n, colors, gauges, null, { background }).filter((s) => colors.face || s.veil !== 'face');
+  const out = [
+    ...shapesSvg(dialShapes(g, n, colors, gauges), g, rect.x, rect.y, opacity),
+    ...shapesSvg(moving, g, rect.x, rect.y, opacity),
+  ];
+  for (const t of plateTexts(g, n, style === 'both')) {
+    const v = shown[t.value];
+    if (!v || v.used === false) continue;
+    const parts = plateText(t, v, c, face || v.patch).filter(([text]) => text);
+    const letters = parts.reduce((sum, [text]) => sum + text.length, 0);
+    if (!letters) continue;
+    const size = Math.min(t.size, t.room / (letters * 0.56));
+    out.push(svg('text', {
+      class: 'plate-text', x: f1(rect.x + t.x), y: f1(rect.y + t.baseline),
+      style: `font-size:${f1(size)}px;font-weight:${/label|name|line|numberUnit|peak/i.test(t.what) ? 400 : 600};text-anchor:middle;dominant-baseline:alphabetic`,
+    }, parts.map(([text, color]) => svg('tspan', { style: `fill:${color}` }, text))));
+  }
+  return out;
+}
+
+// What a text of a plate says, in pieces [text, colour] (plate_gauge.cpp PlateGauge::texts). `v`: its
+// value as plateParts() has it; `patch`: an alert's colour behind that.
+function plateText(t, v, c, patch) {
+  const unit = v.unit || '';
+  const label = v.label || '';
+  const beside = unitBesideNumber(unit);
+  const behind = t.onPatch ? patch : null;
+  const readable = (color) => (behind ? readableOn(color, behind) : color);
+  const base = readable(t.own ? v.fill : c[t.color]);
+  const number = v.fresh ? decimalText(v.value, v.decimals) : '--';
+  const numberColor = v.fresh ? v.own || v.numberTint || base : readable(STALE);
+  const alertText = v.alert?.text || '';
+  const alertColor = v.own || (t.onPatch || !patch ? readable(c.digits || '#FFFFFF') : patch);
+  const name = [alertText || (t.what === 'name' || (beside && t.what !== 'labelUnit') ? label : labelWithUnit(label, unit)), alertText ? alertColor : base];
+  const peak = v.peakAt >= 0 ? `${v.peak} ${decimalText(v.peakValue, v.decimals)}` : '';
+  switch (t.what) {
+    case 'number': return [[number, numberColor], [beside && unit ? (unit === '°' ? unit : ` ${unit}`) : '', v.fresh && !v.own && !v.numberTint && c.unit ? readable(c.unit) : numberColor]];
+    case 'plain': return [[number, numberColor]];
+    case 'degrees': return [[number + (unit.startsWith('°') ? '°' : ''), numberColor]];
+    case 'numberUnit': return [[number, numberColor], [` ${alertText || unit || label}`, alertText ? alertColor : base]];
+    case 'line': return [[`${alertText || label} `, name[1]], [`${number}${unit && ` ${unit}`}`, numberColor]];
+    case 'labelPeak': return [name, [alertText || !peak ? '' : ` ${peak}`, base]];
+    case 'peak': return [[peak, base]];
+    default: return [name];
+  }
+}
+
 // The dial for a value in `rect` (screen pixels). `style` "gauge" or "both" (digits in the
 // dial); `look` its design (none: Classic); `theme` the theme colours; `scale` { min, max };
 // `zones` from gaugeZones(); `value` where it points (default: a bit past the middle);
-// `decimals` of the digits; `peak` "max" or "min": with its mark. Returns null when the rect is too small for the dial: the screen
-// then shows the number.
-export function gaugeSvg(rect, {
-  style, look = DEFAULT_LOOK, theme = {}, scale, zones = [], label = '', unit = '', value, decimals = 0, needle, peak = '',
-}) {
+// `decimals` of the digits; `peak` "max" or "min": with its mark. For a design on a plate also `low`,
+// `high` and `middle` (fractions of the scale), `fresh` (false: no value) and `alert` ({ style:
+// "number" or "background", color, text }). `tints(value)`: the colours of its gradient there, { number,
+// meter }. A design with more than one value takes `values`: all of
+// this for each of them, with its colour `fill`, or { used: false }. Returns null when the rect is too small for the dial:
+// the screen then shows the number.
+export function gaugeSvg(rect, opts) {
+  const {
+    style, look = DEFAULT_LOOK, theme = {}, scale, zones = [], label = '', unit = '', value, decimals = 0, needle, peak = '',
+  } = opts;
   const n = normalizeLook(look);
   const g = gaugeGeometry(rect.w, rect.h, style, n);
   if (!g.valid) return null;
   const c = lookColors(n, { ...theme, ...(needle && !theme.needle ? { needle } : {}) });
+  if (hasPlate(n.design)) return svg('g', { class: 'gauge' }, plateParts(g, n, c, style, opts.values?.length ? opts.values : [{ fill: partColor(n.design, 0), ...opts }], theme, rect));
   const shown = Number.isFinite(value) ? value : scale.min + (scale.max - scale.min) * 0.62;
+  const tints = opts.tints ? opts.tints(shown) : {};
+  const tint = { number: visibleTint(tints.number, null, c, n), meter: visibleTint(tints.meter, null, c, n) };
   const id = `gclip${++clipSeq}`;
   const kids = [
     svg('defs', null, svg('clipPath', { id }, svg('rect', { x: rect.x, y: rect.y, width: rect.w, height: rect.h }))),
   ];
-  const parts = [...shapesSvg(dialShapes(g, n, c, scale, zones), g, rect.x, rect.y)];
+  const parts = [...shapesSvg(dialShapes(g, n, c, scale, zones), g, rect.x, rect.y, n.opacity)];
   const serif = n.design === 'vintage';
   const family = serif ? 'Georgia,"Times New Roman",serif' : 'system-ui,sans-serif';
   if (g.label) {
@@ -145,7 +154,7 @@ export function gaugeSvg(rect, {
     const base = rect.y + b.y + b.h / 2 + size * 0.36;
     parts.push(svg('text', {
       class: 'gauge-digits', x: f1(x0), y: f1(base),
-      style: `fill:${c.digits};font-size:${f1(size)}px;font-family:${family};font-weight:700;text-anchor:start;dominant-baseline:alphabetic`,
+      style: `fill:${tint.number || c.digits};font-size:${f1(size)}px;font-family:${family};font-weight:700;text-anchor:start;dominant-baseline:alphabetic`,
     }, text));
     if (unit) {
       parts.push(svg('text', {
@@ -156,7 +165,7 @@ export function gaugeSvg(rect, {
   }
   // The needle goes over the mark of the peak, the mark over a band.
   const fraction = gaugeFraction(shown, scale);
-  const behind = { background: theme.background || '#000000' };
+  const behind = { background: theme.background || '#000000', ...(tint.meter ? { alert: tint.meter } : {}) };
   const marks = peak ? peakShapes(g, n, c, Math.max(0, Math.min(1, fraction + (peak === 'max' ? 0.18 : -0.3))), behind) : [];
   const moving = valueShapes(g, n, c, zones, fraction, behind);
   parts.push(...shapesSvg(hasBand(n.design) ? [...moving, ...marks] : [...marks, ...moving], g, rect.x, rect.y));

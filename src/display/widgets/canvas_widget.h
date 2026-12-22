@@ -32,6 +32,8 @@ public:
 protected:
     // A new place on the screen (an empty area: none): no sprite yet.
     void place(DisplayDriver* display, const Rect& area);
+    // Its pixels become a layer; for one that has more than a see-through colour (dash::Veil).
+    virtual size_t addLayer(dash::Compositor& screen, const dash::PixelBlock& pixels) { return screen.addLayer(pixels); }
     // It has its sprite now: for what is measured with that (font sizes) or goes with it.
     virtual void spriteReady() {}
     // `part` of the widget was drawn again: call it after the drawing, as the compositor looks
@@ -51,7 +53,6 @@ protected:
     bool allocated_ = false;
     bool drawnOnce_ = false;  // false: the next update() draws all of it
 
-private:
     dash::Compositor* screen_ = nullptr;
-    size_t layer_ = 0;
+    size_t layer_ = 0;  // of screen_
 };

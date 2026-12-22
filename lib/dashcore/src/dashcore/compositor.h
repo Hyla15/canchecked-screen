@@ -34,7 +34,10 @@ public:
 // layers (widgets) in the order they were added, and the lights (the shift lights) over
 // everything.
 //
-// A layer keeps its own pixels; those of the see-through colour show what lies below it.
+// A layer keeps its own pixels; those of the see-through colour show what lies below it. It can have
+// two more colours that stand for something: its veils, which go over what lies below for a share
+// (the plate of a gauge, the empty part of its meter). How much, and in what colour, can change
+// without drawing in the layer.
 // Whoever draws in one says where (changedLayer()); flush() then puts those areas together
 // again, with everything that lies there, and sends them. Nothing else writes to the panel
 // while a page is shown, so what lies on top stays on top, whatever changes under or beside it.
@@ -54,6 +57,10 @@ public:
     // Adds a layer over the earlier ones, and returns its number. The pixels must stay where
     // they are; they show after changedLayer().
     size_t addLayer(const PixelBlock& layer);
+    // One with veils (RGB565, as every colour here); an ink that is the see-through colour is none.
+    size_t addLayer(const PixelBlock& layer, const Veil (&veils)[kVeils]);
+    // Shows veil `i` as `veil` from now on. With another ink the layer has to be drawn again.
+    void setVeil(size_t layer, size_t i, const Veil& veil);
     // Adds a light, off.
     void addLight(const LightShape& shape, uint16_t color);
     void setLight(size_t index, bool on);

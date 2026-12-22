@@ -36,8 +36,9 @@ constexpr uint8_t kStartupSecondsDefault = 3;
 struct StartupConfig {
     StartupAnimation animation = StartupAnimation::Raccoon;
     uint8_t seconds = kStartupSecondsDefault;  // kStartupSecondsMin..kStartupSecondsMax
+    bool sweep = false;  // after it the needles swing to the end of their scale and back (needle_sweep.h)
 
-    bool operator==(const StartupConfig& o) const { return animation == o.animation && seconds == o.seconds; }
+    bool operator==(const StartupConfig& o) const { return animation == o.animation && seconds == o.seconds && sweep == o.sweep; }
     bool operator!=(const StartupConfig& o) const { return !(*this == o); }
 };
 
