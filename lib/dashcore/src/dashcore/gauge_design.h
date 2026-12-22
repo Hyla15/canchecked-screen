@@ -120,6 +120,10 @@ struct GaugeValue {
     float fraction = 0;
     float peak = -1;               // its highest or lowest; -1: none
     uint32_t color = kNoColor;     // of its meter instead of its own: an alert's
+    // In a design with more than one value:
+    bool used = true;              // false: nothing is chosen for this place
+    uint32_t fill = 0xFFFFFF;      // its colour (designValueColor())
+    uint32_t patch = kNoColor;     // an alert's colour behind its part of the plate
 
     static constexpr float kZoneLow = 7.0f / 27, kZoneHigh = 20.0f / 27;
 };
@@ -131,8 +135,8 @@ void valueShapes(const GaugeGeometry& g, const GaugeLook& look, const LookColors
                  const ValueShapeColors& vc, std::vector<GaugeShape>& out);
 // Where block `i` of `count` lies on the scale; each fills `share` of its room.
 void blockPlace(int count, float share, int i, float& from, float& to);
-// About how many pixels the end of a value's meter travels over the whole scale.
-float meterTravel(const GaugeGeometry& g, const GaugeLook& look, const GaugeValue& value);
+// About how many pixels the end of the meter of value `index` travels over the whole scale.
+float meterTravel(const GaugeGeometry& g, const GaugeLook& look, const GaugeValue& value, size_t index = 0);
 
 // A line of text on a plate: in the middle at `x`, on `baseline`, `size` pixels to the em, or
 // smaller to stay within `room`.
@@ -142,11 +146,20 @@ struct GaugeText {
         Label,      // what it is, or the text of its alert
         LabelUnit,  // the same with the unit: a gauge without digits
         Peak,       // "max 8120"; without a peak nothing
+        // In a design with more than one value:
+        Name,        // the label, without a unit: there is little room
+        Plain,       // the number without its unit
+        Degrees,     // the same, with the ring of a temperature: "88°"
+        NumberUnit,  // "6100 rpm", or the label when it has no unit
+        Line,        // "Oil 96 °C"
+        LabelPeak,   // Label, with the peak behind it: it has no meter with a mark
     };
     What what = What::Number;
     uint8_t value = 0;  // which of the values
     float x = 0, baseline = 0, size = 0, room = 0;
     LookRole color = LookRole::Digits;
+    bool own = false;       // in the colour of its value instead
+    bool onPatch = true;    // an alert's colour behind the value is behind this text too
 };
 // The texts of a design; `digits`: with the numbers (WidgetStyle::Both).
 std::vector<GaugeText> plateTexts(const GaugeGeometry& g, const GaugeLook& look, bool digits);

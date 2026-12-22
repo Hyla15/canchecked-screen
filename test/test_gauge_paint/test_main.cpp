@@ -83,20 +83,30 @@ struct Gauge {
         value.scale = GaugeScale{0, 8000};
         value.zones = {GaugeZone{0.8f, 1.0f, 0xFF2020}};
     }
+    // One for every place of the design, each somewhere else on its scale.
+    std::vector<GaugeValue> values() const {
+        std::vector<GaugeValue> all(designValues(look.design), value);
+        for (size_t i = 0; i < all.size(); ++i) {
+            all[i].fraction = std::fmod(value.fraction + 0.17f * float(i), 1.0f);
+            all[i].fill = designValueColor(look.design, i);
+            if (i == 1) all[i].patch = patch;
+        }
+        return all;
+    }
     void start() {
         std::vector<GaugeShape> dial;
-        dialShapes(geo, look, colors, {value}, dial);
+        dialShapes(geo, look, colors, values(), dial);
         scene.begin(picture.canvas, inks);
         scene.setDial(dial);
     }
     const std::vector<Rect>& draw() {
         std::vector<GaugeShape> shapes;
-        valueShapes(geo, look, colors, {value}, ValueShapeColors{}, shapes);
+        valueShapes(geo, look, colors, values(), ValueShapeColors{}, shapes);
         std::vector<PlacedText> texts;
         const std::string number = value.fresh ? std::to_string(int(std::lround(value.fraction * 8000))) : "--";
         for (const GaugeText& t : plateTexts(geo, look, true)) {
             if (t.what == GaugeText::What::Peak && value.peak < 0) continue;
-            const bool digits = t.what == GaugeText::What::Number;
+            const bool digits = t.what != GaugeText::What::Label && t.what != GaugeText::What::Name && t.what != GaugeText::What::LabelPeak && t.what != GaugeText::What::Peak;
             texts.push_back(placeText(text, t, digits ? number : label, digits ? "u" : "", digits ? "8888" : label));
             texts.back().color = toRgb565(colors[t.color]);
             texts.back().unitColor = toRgb565(colors[LookRole::Unit]);
@@ -111,6 +121,7 @@ struct Gauge {
     LookColors colors;
     PlateInks inks;
     GaugeValue value;
+    uint32_t patch = kNoColor;  // behind the second value
     std::string label = "RPM";
     PlateScene scene;
 };
@@ -140,6 +151,7 @@ void test_a_change_gives_the_whole_picture() {
                 for (const bool veils : {false, true}) {
                     if (veils && rotation != 1) continue;
                     Gauge g(GaugeDesign(d), place, rotation, veils);
+                    g.patch = place.w == 180 ? 0xC00000 : kNoColor;
                     TEST_ASSERT_TRUE(g.geo.valid());
                     g.start();
                     g.draw();
@@ -157,6 +169,7 @@ void test_a_change_gives_the_whole_picture() {
                         Gauge all(GaugeDesign(d), place, rotation, veils);
                         all.value = g.value;
                         all.label = g.label;
+                        all.patch = g.patch;
                         all.start();
                         all.draw();
                         size_t different = 0;
@@ -213,12 +226,14 @@ void test_only_what_changed() {
     } const kMost[] = {
         {GaugeDesign::Zones, 36000}, {GaugeDesign::Peak, 30000}, {GaugeDesign::Middle, 30000}, {GaugeDesign::Picture, 30000},
         {GaugeDesign::Swell, 30000}, {GaugeDesign::Rays, 32000}, {GaugeDesign::Level, 48000},  {GaugeDesign::Rolling, 95000},
+        {GaugeDesign::Rings, 40000}, {GaugeDesign::Halves, 55000}, {GaugeDesign::Gear, 62000}, {GaugeDesign::Trio, 32000},
+        {GaugeDesign::Bars, 40000},  {GaugeDesign::Quarters, 82000},
     };
     for (const auto& m : kMost) {
         Gauge g(m.design, Rect{2, 2, 462, 462}, 0);
         g.value.zones.clear();
         g.value.fresh = true;
-        g.value.fraction = 0.3f;
+        g.value.fraction = designValues(m.design) > 1 ? 0.02f : 0.3f;  // no value falls back to its start
         g.start();
         g.draw();
         size_t worst = 0;
@@ -410,6 +425,78 @@ void test_what_a_plate_says() {
     TEST_ASSERT_FALSE(g.configure(60, 60, WidgetStyle::Both, defaultLook(GaugeDesign::Swell), Theme{}, {plateValue("RPM", "rpm", 0, 8000)}));
 }
 
+// A plate with more values: each with its own unit, alert, peak and "--", and an alert changes only the
+// part of its own value.
+void test_a_plate_with_more_values() {
+    const auto shapeWith = [](const std::vector<GaugeShape>& shapes, uint32_t color) {
+        return std::any_of(shapes.begin(), shapes.end(), [&](const GaugeShape& s) { return s.color == color; });
+    };
+    PlateGauge g;
+    std::vector<PlateValue> v = {plateValue("RPM", "rpm", 0, 8000, 0, "max"), plateValue("Water", "\xC2\xB0" "C", 40, 120), plateValue("Oil", "\xC2\xB0" "C", 40, 160)};
+    for (size_t i = 0; i < v.size(); ++i) v[i].gauge.fill = designValueColor(GaugeDesign::Halves, i);
+    TEST_ASSERT_TRUE(g.configure(300, 300, WidgetStyle::Both, defaultLook(GaugeDesign::Halves), Theme{}, v));
+    PlateReading rpm = now(4200), water = now(88), oil = now(96);
+    rpm.peak = fresh(6100);
+    TEST_ASSERT_FALSE(g.update({rpm, water, oil}, Behind{}));
+    std::vector<PlacedText> texts;
+    TEST_ASSERT_EQUAL_STRING("4200\nRPM|max 6100\n88|\xC2\xB0\nWater\n96|\xC2\xB0\nOil\n", said(g, &texts).c_str());
+    TEST_ASSERT_EQUAL_HEX16(0xFFFF, texts[0].color);
+    TEST_ASSERT_EQUAL_HEX16(toRgb565(0x85B7EB), texts[2].color);
+
+    // The number of one of them in colour: only its number, its text and its meter.
+    oil.alert = alert(AlertStyle::Number, kRed, "OIL HOT");
+    TEST_ASSERT_FALSE(g.update({rpm, water, oil}, Behind{}));
+    TEST_ASSERT_EQUAL_STRING("4200\nRPM|max 6100\n88|\xC2\xB0\nWater\n96|\xC2\xB0\nOIL HOT\n", said(g, &texts).c_str());
+    TEST_ASSERT_EQUAL_HEX16(0xFFFF, texts[0].color);
+    TEST_ASSERT_EQUAL_HEX16(toRgb565(0x85B7EB), texts[2].color);
+    TEST_ASSERT_EQUAL_HEX16(toRgb565(kRed), texts[4].color);
+    TEST_ASSERT_EQUAL_HEX16(toRgb565(kRed), texts[5].color);
+    std::vector<GaugeShape> shapes;
+    g.moving(shapes);
+    TEST_ASSERT_TRUE(shapeWith(shapes, 0x85B7EB) && shapeWith(shapes, kRed) && !shapeWith(shapes, 0xD85A30));
+
+    // And its background: a patch behind its texts. The plate stays black.
+    const uint32_t grey = 0xC0C0C0;  // hides the label's colour
+    oil.alert = alert(AlertStyle::Background, grey);
+    TEST_ASSERT_TRUE(g.update({rpm, water, oil}, Behind{}));
+    TEST_ASSERT_TRUE(g.face() == (PlateVeil{0x000000, kWholeShare}));
+    g.dial(shapes);
+    TEST_ASSERT_TRUE(shapeWith(shapes, grey));
+    said(g, &texts);
+    TEST_ASSERT_EQUAL_HEX16(0xFFFF, texts[0].color);
+    TEST_ASSERT_EQUAL_HEX16(toRgb565(0xB3B3B3), texts[3].color);  // the label of another one
+    TEST_ASSERT_EQUAL_HEX16(0x0000, texts[5].color);
+    TEST_ASSERT_FALSE(g.update({rpm, water, oil}, Behind{}));
+    TEST_ASSERT_TRUE(g.update({rpm, water, now(96)}, Behind{}));  // it is over
+
+    // One without data, and a place without a value.
+    PlateReading gone;
+    gone.meter.state = gone.number.state = ValueState::Stale;
+    g.update({rpm, gone, now(96)}, Behind{});
+    TEST_ASSERT_EQUAL_STRING("4200\nRPM|max 6100\n--|\xC2\xB0\nWater\n96|\xC2\xB0\nOil\n", said(g).c_str());
+    v.pop_back();
+    TEST_ASSERT_TRUE(g.configure(300, 300, WidgetStyle::Both, defaultLook(GaugeDesign::Halves), Theme{}, v));
+    TEST_ASSERT_EQUAL(3, g.values());
+    g.update({rpm, water, PlateReading{}}, Behind{});
+    TEST_ASSERT_EQUAL_STRING("4200\nRPM|max 6100\n88|\xC2\xB0\nWater\n\n\n", said(g).c_str());
+
+    // The other ways of writing a value.
+    TEST_ASSERT_TRUE(g.configure(300, 300, WidgetStyle::Both, defaultLook(GaugeDesign::Rings), Theme{}, {v[0], v[1]}));
+    g.update({rpm, water}, Behind{});
+    TEST_ASSERT_EQUAL_STRING("4200\nRPM\nWater|88 \xC2\xB0" "C\n", said(g).c_str());
+    TEST_ASSERT_TRUE(g.configure(300, 300, WidgetStyle::Both, defaultLook(GaugeDesign::Gear), Theme{}, {v[0], plateValue("Gear", "", 0, 6)}));
+    g.update({rpm, now(4)}, Behind{});
+    TEST_ASSERT_EQUAL_STRING("4200|rpm\n4\nGear\n", said(g).c_str());
+    TEST_ASSERT_TRUE(g.configure(300, 300, WidgetStyle::Both, defaultLook(GaugeDesign::Bars), Theme{}, {plateValue("Oil", "bar", 0, 8, 1), v[1], v[1]}));
+    g.update({now(4.24f), water, water}, Behind{});
+    TEST_ASSERT_EQUAL_STRING("4.2\nOil\n88\nWater\n88\nWater\n", said(g).c_str());
+
+    // An alert over the whole screen: all of it can still be read.
+    g.update({now(4.24f), water, water}, coveredBy(0xE0E0E0));
+    said(g, &texts);
+    for (const PlacedText& t : texts) TEST_ASSERT_EQUAL_HEX16(0x0000, t.color);
+}
+
 // What an alert does to the plate: one behind the value colours it, one over the whole screen
 // shows through it, and all that is on it stays readable.
 void test_alerts_and_the_plate() {
@@ -500,6 +587,7 @@ void test_places_on_the_scale() {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_what_a_plate_says);
+    RUN_TEST(test_a_plate_with_more_values);
     RUN_TEST(test_alerts_and_the_plate);
     RUN_TEST(test_shares_of_plate_and_track);
     RUN_TEST(test_places_on_the_scale);

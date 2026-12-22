@@ -5,7 +5,7 @@
 //  - lookPanel(): colour pickers and options of a look; the preview follows every pick at once.
 
 import { h, segmented, svg, switchRow } from '../ui.js';
-import { hasPlate } from '../model/gauge.js';
+import { designValues, hasPlate } from '../model/gauge.js';
 import { gaugeSvg } from './gauge_svg.js';
 import {
   ARCS, DESIGNS, THICKNESS, canLeaveOut, designRoles, hasArc, hasBand, hasNeedle, hasOpacity, hasTicks, lookColor, normalizeLook, storedLook,
@@ -19,11 +19,12 @@ function tilePic(theme, ...kids) {
     svg('rect', { x: 0, y: 0, width: TILE, height: TILE, rx: 12, fill: theme.background || '#000000' }), ...kids);
 }
 
-// A sample dial for the previews: `sample` { scale, zones, theme, label, unit, decimals }.
+// A sample dial for the previews: `sample` { scale, zones, theme, label, unit, decimals }, and
+// `values(design)`: those of a design with more than one (gaugeSvg()).
 function dialPic(look, sample, style) {
   const rect = { x: 0, y: 0, w: TILE, h: TILE };
-  const value = sample.scale.min + (sample.scale.max - sample.scale.min) * 0.62;
-  return tilePic(sample.theme || {}, gaugeSvg(rect, { ...sample, style, look, value }));
+  const values = designValues(look.design) > 1 && sample.values ? sample.values(look.design) : undefined;
+  return tilePic(sample.theme || {}, gaugeSvg(rect, { ...sample, style, look, values }));
 }
 
 function numberPic(sample) {

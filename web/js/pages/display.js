@@ -13,7 +13,8 @@ import { createLayoutEditor } from './layout_editor.js';
 import { gaugeSvg } from './gauge_svg.js';
 import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
 import { DEFAULT_LOOK, storedLook } from '../model/gauge_design.js';
-import { GAUGE_MIDDLES, STYLES, gaugeFraction, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
+import { GAUGE_MIDDLES, STYLES, designOf, designValues, gaugeFraction, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
+import { filledParts } from '../model/gauge_values.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
@@ -316,8 +317,20 @@ export async function mount(view, ctx) {
     return {
       scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft),
       look: own || st.draft.gaugeLook || DEFAULT_LOOK,
+      values: item && designValues(designOf(item.look)) > 1 ? gaugeValues(item) : undefined,
       low: place(item?.zoneLow), high: place(item?.zoneHigh), middle: place(item?.middle) ?? autoMiddle, autoMiddle,
     };
+  }
+
+  // The values of a gauge with more than one, for gaugeSvg(). One that the screen leaves out is not used.
+  function gaugeValues(item) {
+    return filledParts(item).map((part) => {
+      const d = part.key ? valueDisplay(part.key, st.draft, st.cat) : null;
+      if (!d || d.off || !d.available) return { used: false };
+      const scale = gaugeScale(part.key, st.draft, st.cat, part);
+      const alerts = st.draft.values.find((x) => x.key === part.key)?.alerts;
+      return { ...d, label: part.label || d.label, scale, zones: gaugeZones(alerts, scale, shownUnit(part.key, st.draft)), fill: part.color };
+    });
   }
 
   // A design that shows a value's peak was chosen for it: without one it keeps the highest.
@@ -371,6 +384,8 @@ export async function mount(view, ctx) {
         describe: (key) => valueDisplay(key, st.draft, st.cat),
         unitOf: (key) => shownUnit(key, st.draft),
         gauge: gaugeLook,
+        gaugeValues,
+        scaleOf: (key, part) => gaugeScale(key, st.draft, st.cat, part),
         wantPeak,
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,

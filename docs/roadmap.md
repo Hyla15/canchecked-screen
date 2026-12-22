@@ -792,6 +792,15 @@ file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
   mix of its reserved colour with another one would stand for nothing.
 - **An alert over the whole screen shows through the plate.** A plate as large as the screen would hide the
   flash. The older designs with a dial of their own (Sport, Vintage) still do.
+- **More values: `parts` beside the item's own `key`.** So older firmware reads the same file and shows the
+  first value, as a Classic gauge. The colours of the extra values are in there too, and not among the
+  colours of the look, which has room for one of each kind.
+- **A label and a scale for one gauge.** A small ring has less room for a name than a line in the list, and a
+  scale that suits a large dial may not suit a bar. Units, decimals, alerts and peaks stay in one place, the
+  value list.
+- **A look with more values cannot be the default look**: a gauge on a fixed page has one value.
+- **Small names were added** to Two rings, Half rings, Gear and blocks and Four quarters, which have none in the
+  drawing for some of their values: with values that you choose yourself, a number alone says too little.
 - **Zones follow the limits of the alerts** unless the item has its own, so a gauge with sensible zones is there
   at once and the limits are in one place.
 

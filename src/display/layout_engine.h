@@ -81,11 +81,14 @@ private:
         ValueWidget widget;
         uint16_t baseValue = 0;   // number colour without an alert
     };
-    // A gauge on a plate.
+    // A gauge on a plate, with one value or more.
+    struct PlateSource : Source {
+        size_t place = 0;  // of the design's values
+    };
     struct Plate {
         PlateWidget widget;
-        std::vector<Source> sources;
-        std::vector<dash::PlateReading> now;  // one per source
+        std::vector<PlateSource> sources;     // of the places that have one
+        std::vector<dash::PlateReading> now;  // by place
     };
 
     void rebuild();
@@ -94,7 +97,7 @@ private:
     // Adds a value at `r`, drawn as `how` says (its key and rect are not looked at).
     void addItem(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how);
     bool addPlate(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how, const dash::GaugeLook& look);
-    Source sourceFor(const dash::AssignedValue& a, bool big) const;
+    Source sourceFor(const dash::AssignedValue& a, bool big, const dash::GaugePart* part = nullptr) const;
     std::vector<dash::GaugeZone> zonesOf(const Source& s) const;
     const char* peakWordOf(const Source& s) const;
     void addShiftLights(int16_t dx, int16_t dy);

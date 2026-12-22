@@ -189,6 +189,39 @@ void writeLook(JsonObject o, const GaugeLook& l) {
     }
 }
 
+// How many values the gauge of an item shows.
+size_t valuesOf(const CustomItem& item) { return item.hasLook ? designValues(item.look.design) : 1; }
+
+// "parts" of an item: the values of a gauge with more than one, by their places. Only for a design that
+// has them, and without the empty ones at the end.
+void readParts(JsonArrayConst a, CustomItem& item) {
+    if (valuesOf(item) < 2) return;
+    for (JsonVariantConst o : a) {
+        if (item.parts.size() >= valuesOf(item)) break;
+        const size_t i = item.parts.size();
+        GaugePart part;
+        if (i > 0) part.key = o["key"] | "";
+        part.label = o["label"] | "";
+        uint32_t rgb;
+        if (parseHexColor(o["color"].as<const char*>(), rgb) && rgb != designValueColor(item.look.design, i)) part.color = rgb;
+        part.gaugeMin = float(jsonNumber(o["gaugeMin"], NAN));
+        part.gaugeMax = float(jsonNumber(o["gaugeMax"], NAN));
+        item.parts.push_back(part);
+    }
+    while (!item.parts.empty() && item.parts.back() == GaugePart{}) item.parts.pop_back();
+}
+
+void writeParts(JsonArray a, const std::vector<GaugePart>& parts) {
+    for (const GaugePart& part : parts) {
+        JsonObject o = a.add<JsonObject>();
+        if (!part.key.empty()) o["key"] = part.key;
+        if (!part.label.empty()) o["label"] = part.label;
+        if (part.color != kNoColor) o["color"] = colorText(part.color);
+        if (!std::isnan(part.gaugeMin)) o["gaugeMin"] = part.gaugeMin;
+        if (!std::isnan(part.gaugeMax)) o["gaugeMax"] = part.gaugeMax;
+    }
+}
+
 // A page's "background"; what this firmware does not know is left at the default.
 void readBackground(JsonObjectConst o, PageBackground& out, const std::string& where,
                     std::vector<std::string>& warnings) {
@@ -257,6 +290,7 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
             item.zoneLow = float(jsonNumber(it["zoneLow"], NAN));
             item.zoneHigh = float(jsonNumber(it["zoneHigh"], NAN));
             item.middle = float(jsonNumber(it["middle"], NAN));
+            readParts(it["parts"].as<JsonArrayConst>(), item);
         } else if (std::strcmp(type, "line") == 0) {
             item.type = CustomItemType::Line;
             parseHexColor(it["color"].as<const char*>(), item.color);
@@ -333,6 +367,7 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
             if (!std::isnan(item.zoneLow)) it["zoneLow"] = item.zoneLow;
             if (!std::isnan(item.zoneHigh)) it["zoneHigh"] = item.zoneHigh;
             if (!std::isnan(item.middle)) it["middle"] = item.middle;
+            if (!item.parts.empty()) writeParts(it["parts"].to<JsonArray>(), item.parts);
             it["big"] = item.big;
             it["bar"] = item.bar;
             it["barMin"] = item.barMin;
@@ -452,7 +487,9 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     for (const PageConfig& p : pages) {
         if (p.isCustom()) {
             for (const CustomItem& item : p.custom.items) {
-                if (item.type == CustomItemType::Value) addKey(item.key);
+                if (item.type != CustomItemType::Value) continue;
+                addKey(item.key);
+                for (const GaugePart& part : item.parts) addKey(part.key);
             }
         } else {
             for (const std::string& key : p.assign) addKey(key);  // explicit keys not in the list
@@ -640,6 +677,8 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     }
 
     if (root["gaugeLook"].is<JsonObjectConst>()) readLook(root["gaugeLook"].as<JsonObjectConst>(), cfg.gaugeLook);
+    // A design with more values is only for a gauge that says which.
+    if (designValues(cfg.gaugeLook.design) > 1) cfg.gaugeLook = GaugeLook{};
 
     JsonObjectConst still = root["stillWhileDriving"];
     if (!still.isNull()) {

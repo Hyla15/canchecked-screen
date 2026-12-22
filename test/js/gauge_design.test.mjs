@@ -24,6 +24,7 @@ test('designs, arcs and thicknesses have the firmware\'s names', () => {
   assert.deepEqual(DESIGN_IDS, [
     'classic', 'sport', 'ring', 'segments', 'vintage',
     'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling',
+    'rings', 'halves', 'gear', 'trio', 'bars', 'quarters',
   ]);
   assert.deepEqual(DESIGN_IDS.filter(hasPlate), DESIGN_IDS.slice(5));
   for (const id of DESIGN_IDS.slice(1)) assert.match(cpp, new RegExp(`return "${id}";`));
@@ -61,6 +62,7 @@ test('each design reads well on black: its own colours are not black', () => {
     const face = c.face;
     for (const role of ['digits', 'numbers', 'label']) {
       const col = c[role];
+      if (role === 'digits' && ['halves', 'gear', 'quarters'].includes(id)) { assert.equal(col, null, `${id}: a number has the colour of its value`); continue; }
       if (role === 'numbers' && hasPlate(id) && id !== 'rolling') { assert.equal(col, null, `${id} has no scale numbers`); continue; }
       assert.ok(col, `${id} ${role}`);
       const v = parseInt(col.slice(1), 16);

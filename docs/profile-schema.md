@@ -399,6 +399,8 @@ dragging; see [Layouts](#your-own-layout).
   - `zoneLow`, `zoneHigh` and `middle` (optional, finite, in the value's own unit): where the
     design `zones` has its middle zone, and where the arc of `middle` starts (see
     [Designs on a plate](#designs-on-a-plate)). Kept with any design; only written when set.
+  - `parts` (optional): the values of a design with more than one (see
+    [Designs with more values](#designs-with-more-values)).
   - `seconds` (clock): `14:05:09` instead of `14:05`. `hour12` (clock): `2:05 PM` instead
     of `14:05`. While the dashboard does not know the time, the clock shows `--:--`.
   - A line is vertical when `h` is more than `w`, else horizontal. The shorter side is its
@@ -464,7 +466,7 @@ Every value on the screen can be a number, an analog gauge or both.
 
 ### Gauge designs
 
-A gauge has one of thirteen designs, with colours and options of its own. The root
+A gauge has one of nineteen designs, with colours and options of its own. The root
 `gaugeLook` is the default look: the fixed layouts use it for every gauge, and so does an
 item of `custom` without its own `look`. Both have the same format. On the web page a
 gauge's look is chosen in the item panel of a "Your own" page (Display tab): a design,
@@ -488,6 +490,9 @@ its colours and options, and "Make this the default look" for `gaugeLook`.
     with a counterweight, and a two-tone metal rim.
   - `zones`, `peak`, `middle`, `picture`, `swell`, `rays`, `level`, `rolling`: see
     [Designs on a plate](#designs-on-a-plate).
+  - `rings`, `halves`, `gear`, `trio`, `bars`, `quarters`: see
+    [Designs with more values](#designs-with-more-values). Only in an item's `look`; as `gaugeLook` they
+    are Classic.
   - Unknown: `classic`.
 - **`arc`:** `auto` (default: about square gives 270°, clearly wider than high gives a
   half circle), `"270"`, `"240"` or `"180"`. A number is read too.
@@ -521,7 +526,7 @@ its colours and options, and "Make this the default look" for `gaugeLook`.
   Sport, Vintage) or the part of the arc between the old and new value (Ring, Segments),
   with the needle or value on top. The designs on a plate: see there.
 - **Older firmware** (up to 0.9) does not know the designs on a plate and shows them as Classic with
-  the same value. It ignores `opacity`, `low` and `high`, and a `"none"` for the track, and leaves
+  the same value, or the first one of more. It ignores `parts`, `opacity`, `low` and `high`, and a `"none"` for the track, and leaves
   out what it does not know when it saves the file itself.
 
 #### Designs on a plate
@@ -553,6 +558,40 @@ a small line under it. Their sizes and colours are those of
 - **Drawing:** no cached dial, but every part that changed is painted again from the plate up, by
   `gauge_paint.h`. The compositor gives the plate and the track their colour and share, so a plate
   costs no reading of PSRAM where nothing else is on it.
+
+#### Designs with more values
+
+The same plate with two to five values, for an item of the layout `custom`. The item's own `key` is the
+first value. `parts` has one entry for each place, in this order:
+
+| `design` | In the SVG | The places |
+|---|---|---|
+| `rings` | 2 | the outer ring with the large number; the inner ring with the line under it |
+| `halves` | 5 | the large number; the half ring on the left; the one on the right |
+| `gear` | 6 | the blocks around, with the line at the bottom; the large number |
+| `trio` | 8 | the small ring at the top; on the left; on the right |
+| `bars` | 9 | the bars, from left to right |
+| `quarters` | 16 | the number in the middle; the quarters from the top left on, clockwise |
+
+```json
+{ "type": "value", "key": "rpm", "x": 2, "y": 2, "w": 462, "h": 462, "style": "both",
+  "look": { "design": "halves" },
+  "parts": [ { "label": "Engine" }, { "key": "clt", "gaugeMin": 50 }, { "key": "oil_temp", "color": "#F0997B" } ] }
+```
+
+- **`key`:** the value in this place; the first place has none, it is the item's. Without one, or with a
+  value that is off or that the profile does not have, the place stays empty.
+- **`color`** (`#RRGGBB`): of its meter, or of its number where it has no meter. Not kept when it is the
+  design's own (`kValueColors` in `gauge_design.cpp`, `DESIGN_PARTS` in `gauge_design.js`).
+- **`label`:** instead of the value's label, only here.
+- **`gaugeMin`, `gaugeMax`:** the ends of its scale, only here, in the value's own unit. Each on its own;
+  without one that of the value list counts.
+- Everything else is the value's, from the value list: its unit, decimals, alerts and peak. The peak is a
+  mark on its meter, or behind the label where it has none.
+- **Alerts** colour only the part of their own value: its number, text and meter, or the piece of the
+  plate behind them.
+- They always show their numbers; `style` `gauge` is drawn as `both`. Empty entries at the end are left
+  out, and `parts` of a design with one value is not kept.
 
 ### Page backgrounds
 

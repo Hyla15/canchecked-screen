@@ -1728,6 +1728,67 @@ void test_plate_settings_round_trip() {
     TEST_ASSERT_EQUAL(2, countOf(saved, "\"opacity\""));
 }
 
+// A gauge with more values: which they are, and what it shows of them in its own way.
+void test_gauge_parts_round_trip() {
+    const char* text = R"({"values":["rpm",{"key":"clt","gaugeMin":50,"gaugeMax":130}],
+        "gaugeLook":{"design":"trio"},"pages":[{"layout":"custom","custom":{"w":466,"h":466,"items":[
+        {"type":"value","key":"rpm","x":2,"y":2,"w":300,"h":300,"style":"both","look":{"design":"halves"},
+         "parts":[{"key":"map","label":"Engine","gaugeMax":7000},{"key":"clt","color":"#85B7EB","gaugeMin":"x"},
+                  {"key":"oil_temp","color":"#00ff00","label":"Oil","gaugeMin":60},{"key":"map"}]},
+        {"type":"value","key":"rpm","x":2,"y":2,"w":300,"h":300,"style":"both","look":{"design":"quarters"},
+         "parts":[{},{},{"key":"batt"},{},{"key":""}]},
+        {"type":"value","key":"rpm","x":2,"y":2,"w":300,"h":300,"style":"both","look":{"design":"ring"},"parts":[{},{"key":"egt1"}]}]}}]})";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(text, std::strlen(text), cfg, warnings, err));
+    TEST_ASSERT_TRUE(isDefaultLook(cfg.gaugeLook));  // a default look has no values of its own
+    const std::vector<CustomItem>& items = cfg.pages[0].custom.items;
+    const std::vector<GaugePart>& parts = items[0].parts;
+    TEST_ASSERT_EQUAL(3, parts.size());  // Half rings has three
+    TEST_ASSERT_EQUAL_STRING("", parts[0].key.c_str());  // the item's own value
+    TEST_ASSERT_EQUAL_STRING("Engine", parts[0].label.c_str());
+    TEST_ASSERT_TRUE(std::isnan(parts[0].gaugeMin));
+    TEST_ASSERT_EQUAL_FLOAT(7000, parts[0].gaugeMax);
+    TEST_ASSERT_EQUAL_STRING("clt", parts[1].key.c_str());
+    TEST_ASSERT_EQUAL_HEX32(kNoColor, parts[1].color);  // what the design has there
+    TEST_ASSERT_EQUAL_HEX32(0x00FF00, parts[2].color);
+    TEST_ASSERT_EQUAL(3, items[1].parts.size());
+    TEST_ASSERT_TRUE(items[1].parts[1] == GaugePart{});
+    TEST_ASSERT_TRUE(items[2].parts.empty());  // Ring has one value
+
+    // They have a place in the table of values too.
+    std::string keys;
+    for (const ValueSource& s : cfg.sources()) keys += s.key() + " ";
+    TEST_ASSERT_EQUAL_STRING("clt rpm oil_temp batt ", keys.c_str());
+
+    const std::string saved = serializeScreenConfig(cfg);
+    ScreenConfig back;
+    TEST_ASSERT_TRUE(parseScreenConfig(saved.data(), saved.size(), back, warnings, err));
+    for (size_t i = 0; i < items.size(); ++i) TEST_ASSERT_TRUE(back.pages[0].custom.items[i] == items[i]);
+    TEST_ASSERT_EQUAL_STRING(saved.c_str(), serializeScreenConfig(back).c_str());
+    TEST_ASSERT_EQUAL(2, countOf(saved, "\"parts\""));
+
+    // Its own label and scale over those of the value list, each on its own.
+    ValueCatalog catalog;
+    CatalogEntry e;
+    e.source = ValueSource::ofChannel(Channel::Clt);
+    e.label = "CLT";
+    e.available = true;
+    catalog.mutableEntries().push_back(e);
+    const AssignedValue clt = namedValue("clt", cfg, catalog);
+    TEST_ASSERT_EQUAL(0, clt.slot);
+    TEST_ASSERT_EQUAL(-1, namedValue("", cfg, catalog).slot);
+    GaugePart own;
+    own.label = "Water";
+    own.gaugeMax = 110;
+    const ValueDisplay d = displayFor(clt, cfg, catalog, &own);
+    TEST_ASSERT_EQUAL_STRING("Water", d.label.c_str());
+    TEST_ASSERT_EQUAL_FLOAT(50, d.scale.min);
+    TEST_ASSERT_EQUAL_FLOAT(110, d.scale.max);
+    TEST_ASSERT_EQUAL_FLOAT(130, displayFor(clt, cfg, catalog).scale.max);
+}
+
 // A file from before there were designs and backgrounds reads and writes exactly as before.
 void test_old_files_unchanged() {
     ScreenConfig cfg;
@@ -2042,6 +2103,7 @@ int main(int, char**) {
     RUN_TEST(test_alert_bits_text_and_acknowledge);
     RUN_TEST(test_designs_and_backgrounds_round_trip);
     RUN_TEST(test_plate_settings_round_trip);
+    RUN_TEST(test_gauge_parts_round_trip);
     RUN_TEST(test_old_files_unchanged);
     RUN_TEST(test_still_while_driving);
     RUN_TEST(test_plan_page);

@@ -7,14 +7,14 @@
 //   disc: cut, y0, y1: only what lies between those heights
 //   line: flat: straight ends instead of round ones
 
-import { gaugeAngle, gaugePoint, gaugeTickText, gaugeTicks } from './gauge.js';
+import { designValues, gaugeAngle, gaugeTickText, gaugeTicks } from './gauge.js';
 import { mixColor } from './color.js';
+import { partTexts, partsDial, partsMoving } from './gauge_parts.js';
+import { BAND_SCALE, PLATE_EDGE, blockPlace, pen, zoneAt, zonePieces } from './plate_pen.js';
 
-const PLATE_EDGE = 79;  // the outside of the rim, which is the radius of the geometry
 export const ZONE_LOW = 7 / 27;
 export const ZONE_HIGH = 20 / 27;
 
-const BAND_SCALE = { thin: 0.65, normal: 1, thick: 1.4 };
 const POINTER_SCALE = { thin: 0.6, normal: 1, thick: 1.6 };
 
 // The band of a design: its outer and inner radius, and whether its thickness can be chosen.
@@ -37,63 +37,14 @@ const LEVEL_REACH = 68;     // the glass is filled from this far under the middl
 const ROLLING_STEP = 42;    // degrees between two numbers
 const ROLLING_SIDE = 78;    // how far to the side of the top the scale is seen
 
-// Where block `i` of `count` lies on the scale; each fills `share` of its room.
-export function blockPlace(count, share, i) {
-  const pitch = 1 / (count - (1 - share));  // the last one ends where the scale does
-  return [pitch * i, Math.min(1, pitch * (i + share))];
-}
-
-// Draws in units of the plate, around its middle, into `out`.
-function pen(g, out) {
-  const unit = g.r / PLATE_EDGE;
-  const arc = (outer, inner, innerEnd, a0, a1, color, more = {}) => out.push({
-    k: 'arc', x: g.cx, y: g.cy, r0: outer * unit, r1: inner * unit, r2: innerEnd * unit, a0, a1, color, ...more,
-  });
-  const disc = (r, color, more = {}) => out.push({ k: 'disc', x: g.cx, y: g.cy, r: r * unit, color, ...more });
-  return {
-    arc,
-    disc,
-    // Between two fractions of the scale.
-    band: (outer, inner, innerEnd, from, to, color, more) => arc(outer, inner, innerEnd, gaugeAngle(g, from), gaugeAngle(g, to), color, more),
-    slice: (r, top, bottom, color) => disc(r, color, { cut: true, y0: g.cy + top * unit, y1: g.cy + bottom * unit }),
-    // A line along the radius at angle `a`, half as wide as `w0` and `w1`.
-    spoke(a, from, to, w0, w1, color, more = {}) {
-      const p = gaugePoint(g, a, from * unit);
-      const q = gaugePoint(g, a, to * unit);
-      out.push({ k: 'line', flat: true, x0: p.x, y0: p.y, x1: q.x, y1: q.y, t0: w0 * unit, t1: w1 * unit, color, ...more });
-    },
-    number(a, r, size, text, color) {
-      const p = gaugePoint(g, a, r * unit);
-      out.push({ k: 'text', x: p.x, y: p.y, size: size * unit, text, color, font: 'sans' });
-    },
-  };
-}
+// A band between two fractions of the scale, with the pen `p`.
+const bandWith = (g, p) => (outer, inner, innerEnd, from, to, color, more) => p.arc(outer, inner, innerEnd, gaugeAngle(g, from), gaugeAngle(g, to), color, more);
 
 function levelAngle(fraction) {
   return (Math.asin(Math.max(-1, Math.min(1, 1 - 2 * fraction))) * 180) / Math.PI;
 }
 
 const rollingAngle = (t, value, at) => 270 + ((value - at) / t.step) * ROLLING_STEP;
-
-// The last zone that has `f` in it, or null.
-export function zoneAt(zones, f) {
-  let hit = null;
-  for (const z of zones) if (f >= z.from && f <= z.to) hit = z;
-  return hit;
-}
-
-// A filled stretch of the scale in pieces [from, to, zone], cut where a zone begins or ends.
-export function zonePieces(zones, from, to) {
-  const cuts = [from, to];
-  for (const z of zones) for (const x of [z.from, z.to]) if (x > from && x < to) cuts.push(x);
-  cuts.sort((p, q) => p - q);
-  const out = [];
-  for (let i = 0; i + 1 < cuts.length; i++) {
-    if (cuts[i + 1] - cuts[i] < 1e-6) continue;
-    out.push([cuts[i], cuts[i + 1], zoneAt(zones, (cuts[i] + cuts[i + 1]) / 2)]);
-  }
-  return out;
-}
 
 // A value as a design draws it, with what is not given filled in; all places are fractions of its
 // scale. `color`: of its meter instead of its own, an alert's; `peak`: -1 for none.
@@ -103,15 +54,17 @@ const valueOf = (v) => ({
 
 // The static part of a plate. `n`: normalizeLook(); `c`: lookColors(); `values`: what it shows.
 export function plateDial(g, n, c, values) {
+  if (designValues(n.design) > 1) return partsDial(g, n, c, values);
   const out = [];
   const p = pen(g, out);
+  const band = bandWith(g, p);
   const v = valueOf(values[0]);
   const base = c.face || '#000000';
   if (c.face) p.disc(c.rim ? 78 : PLATE_EDGE, c.face, { veil: 'face' });
   if (c.rim) p.arc(PLATE_EDGE, 77, 77, 0, 360, c.rim);
   const b = bandOf(n);
-  const plain = (from, to, color, more) => p.band(b.outer, b.inner, b.inner, from, to, color, more);
-  const swell = (from, to, color, more) => p.band(SWELL_OUTER, swellInner(n, from), swellInner(n, to), from, to, color, more);
+  const plain = (from, to, color, more) => band(b.outer, b.inner, b.inner, from, to, color, more);
+  const swell = (from, to, color, more) => band(SWELL_OUTER, swellInner(n, from), swellInner(n, to), from, to, color, more);
   const track = { veil: 'track' };
   // The empty band, and the zones of the alerts in it, dimmed.
   const emptyBand = (draw, dim) => {
@@ -129,7 +82,7 @@ export function plateDial(g, n, c, values) {
       const [from, to] = blockPlace(RAYS, RAY_SHARE, i);
       const z = zoneAt(v.zones, (from + to) / 2);
       const color = z ? mixColor(z.color, base, 0.5) : c.track;
-      if (color) p.band(b.outer, b.inner, b.inner, from, to, color, { block: i, ...(z ? {} : track) });
+      if (color) band(b.outer, b.inner, b.inner, from, to, color, { block: i, ...(z ? {} : track) });
     }
   } else if (n.design === 'level') {
     if (c.track) p.arc(b.outer, b.inner, b.inner, 0, 360, c.track, track);
@@ -181,8 +134,10 @@ function rollingShapes(p, n, c, v, stale) {
 
 // What moves with the values, and the marks of their peaks.
 export function plateValue(g, n, c, values, { stale = '#424242', background = '#000000' } = {}) {
+  if (designValues(n.design) > 1) return partsMoving(g, n, c, values, { background });
   const out = [];
   const p = pen(g, out);
+  const band = bandWith(g, p);
   const v = valueOf(values[0]);
   const b = bandOf(n);
   const f = v.fresh ? Math.max(0, Math.min(1, v.fraction)) : 0;
@@ -192,7 +147,7 @@ export function plateValue(g, n, c, values, { stale = '#424242', background = '#
     if (!v.fresh || to - from < 0.002) return;
     for (const [f0, f1, z] of zonePieces(v.zones, from, to)) draw(f0, f1, v.color || (z ? z.color : c.fill));
   };
-  const plain = (from, to, color) => p.band(b.outer, b.inner, b.inner, from, to, color);
+  const plain = (from, to, color) => band(b.outer, b.inner, b.inner, from, to, color);
   const pointer = (a, from, to, halfWidth) => p.spoke(a, from, to, halfWidth, halfWidth, !v.fresh ? stale : (v.color || c.needle));
   const k = POINTER_SCALE[n.needle];
   if (n.design === 'zones') {
@@ -203,13 +158,13 @@ export function plateValue(g, n, c, values, { stale = '#424242', background = '#
     fill(Math.min(v.middle, f), Math.max(v.middle, f), plain);
     p.spoke(gaugeAngle(g, v.middle), 50, 69, 1.5, 1.5, c.needle);
   } else if (n.design === 'swell') {
-    fill(0, f, (from, to, color) => p.band(SWELL_OUTER, swellInner(n, from), swellInner(n, to), from, to, color));
+    fill(0, f, (from, to, color) => band(SWELL_OUTER, swellInner(n, from), swellInner(n, to), from, to, color));
   } else if (n.design === 'rays') {
     const lit = v.fresh ? Math.max(0, Math.min(RAYS, Math.round(f * RAYS))) : 0;
     for (let i = 0; i < lit; i++) {
       const [from, to] = blockPlace(RAYS, RAY_SHARE, i);
       const z = zoneAt(v.zones, (from + to) / 2);
-      p.band(b.outer, b.inner, b.inner, from, to, v.color || (z ? z.color : c.fill), { block: i });
+      band(b.outer, b.inner, b.inner, from, to, v.color || (z ? z.color : c.fill), { block: i });
     }
     pointer(gaugeAngle(g, f), 52, 74, 1.5 * k);
   } else if (n.design === 'level') {
@@ -273,15 +228,17 @@ const TEXTS = {
   rolling: { number: 26, label: 46, size: 26, numberRoom: 124, labelRoom: 96 },
 };
 
-// The texts of a plate: [{ what, value, x, baseline, size, room, color }]. `what`: 'number' (the
-// value with its unit), 'label', 'labelUnit' (a gauge without digits), 'peak' ("max 8120");
-// `value`: which of the values; `color`: the role it has the colour of. In the middle at x, `size`
-// pixels to the em, or smaller to stay within `room`.
+// The texts of a plate: [{ what, value, x, baseline, size, room, color, own, onPatch }]. `what`:
+// 'number' (the value with its unit), 'label', 'labelUnit' (a gauge without digits), 'peak' ("max
+// 8120"), and those of gauge_parts.js; `value`: which of the values; `color`: the role it has the
+// colour of, or `own`: that of its value; `onPatch` false: an alert's colour behind its value is not
+// behind this text. In the middle at x, `size` pixels to the em, or smaller to stay within `room`.
 export function plateTexts(g, n, digits) {
+  if (designValues(n.design) > 1) return partTexts(g, n);
   const unit = g.r / PLATE_EDGE;
   const out = [];
   const add = (what, baseline, size, room, color) => out.push({
-    what, value: 0, x: g.cx, baseline: g.cy + baseline * unit, size: size * unit, room: room * unit, color,
+    what, value: 0, x: g.cx, baseline: g.cy + baseline * unit, size: size * unit, room: room * unit, color, own: false, onPatch: true,
   });
   const t = { number: 6, label: 26, numberRoom: 104, labelRoom: 88, size: 24, ...TEXTS[n.design] };
   if (digits) {

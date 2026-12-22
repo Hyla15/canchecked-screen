@@ -14,6 +14,7 @@
 
 import { hasDial, normalizeStyle } from './gauge.js';
 import { storedLook } from './gauge_design.js';
+import { keysOf, normalizeParts } from './gauge_values.js';
 import { normalizeAlign } from './label_align.js';
 
 export const CUSTOM_ID = 'custom';
@@ -91,9 +92,10 @@ export function normalizeItem(it) {
   const look = it.look && typeof it.look === 'object' ? storedLook(it.look) || { design: 'classic' } : null;
   // Where the zones and the middle of a design are, in the value's own unit; none: automatic.
   const limits = Object.fromEntries(['zoneLow', 'zoneHigh', 'middle'].filter((k) => Number.isFinite(it[k])).map((k) => [k, it[k]]));
+  const parts = normalizeParts(it.parts, look);  // the values of a design with more than one
   return {
     type: 'value', key: String(it.key || ''), ...rect, ...(style === 'number' ? {} : { style }),
-    ...(labelAlign === 'center' ? {} : { labelAlign }), ...(look ? { look } : {}), ...limits,
+    ...(labelAlign === 'center' ? {} : { labelAlign }), ...(look ? { look } : {}), ...limits, ...(parts.length ? { parts } : {}),
     big: !!it.big, bar: !!it.bar, barMin: Number.isFinite(barMin) ? barMin : 0, barMax: Number.isFinite(barMax) ? barMax : 7500,
   };
 }
@@ -454,7 +456,7 @@ export function hasClock(c) {
 
 // What a custom page shows, for the page list: "5 values, 2 lines, the CAN status and the clock".
 export function itemSummary(c) {
-  const values = c.items.filter((it) => it.type === 'value').length;
+  const values = c.items.flatMap(keysOf).length;
   const lines = c.items.filter(isLine).length;
   const parts = [`${values} value${values === 1 ? '' : 's'}`];
   if (lines) parts.push(`${lines} line${lines === 1 ? '' : 's'}`);

@@ -30,13 +30,14 @@ export const GAUGE_DEFAULTS = {
 // (catalog "gaugeMin"/"gaugeMax", else the table above, else 0-100). An override that
 // would end the scale at or below its start is ignored. In another unit its ends become round
 // numbers: 0-1200 kPa is 0-180 psi, not 174. An override that is a short number in that unit
-// stays as it is: someone typed it.
-export function gaugeScale(key, cfg, catalog) {
+// stays as it is: someone typed it. `own`: the ends that a gauge has of its own, the same way.
+export function gaugeScale(key, cfg, catalog, own = {}) {
   const entry = catalog?.values?.find((v) => v.key === key);
   let def = { min: 0, max: 100 };
   if (entry && Number.isFinite(entry.gaugeMin) && Number.isFinite(entry.gaugeMax)) def = { min: entry.gaugeMin, max: entry.gaugeMax };
   else if (GAUGE_DEFAULTS[key]) def = { min: GAUGE_DEFAULTS[key][0], max: GAUGE_DEFAULTS[key][1] };
-  const ov = cfg?.values?.find((v) => v.key === key) || {};
+  const listed = cfg?.values?.find((v) => v.key === key) || {};
+  const ov = { gaugeMin: own.gaugeMin ?? listed.gaugeMin, gaugeMax: own.gaugeMax ?? listed.gaugeMax };
   let s = {
     min: Number.isFinite(ov.gaugeMin) ? ov.gaugeMin : def.min,
     max: Number.isFinite(ov.gaugeMax) ? ov.gaugeMax : def.max,
@@ -47,7 +48,7 @@ export function gaugeScale(key, cfg, catalog) {
   if (!unit) return s;
   const min = shownNumber(unit, s.min);
   const max = shownNumber(unit, s.max);
-  const typed = (own, v) => valid && Number.isFinite(own) && decimalsOf(v) <= unit.decimals + 1;
+  const typed = (end, v) => valid && Number.isFinite(end) && decimalsOf(v) <= unit.decimals + 1;
   const round = roundEnds(min, max);
   return { min: typed(ov.gaugeMin, min) ? min : round.min, max: typed(ov.gaugeMax, max) ? max : round.max };
 }
@@ -68,11 +69,16 @@ const PAD = 2;
 // The designs (model/gauge_design.js has their colours and shapes). The geometry only needs
 // their family: Classic as before; Sport and Vintage have a whole round dial with a rim, so they
 // need the room below the centre; Ring and Segments are a thick band with the digits in the
-// middle; the others lie on a round plate (model/gauge_plate.js).
+// middle; the others lie on a round plate (model/gauge_plate.js), the last six with more than one
+// value (model/gauge_parts.js).
 export const DESIGN_IDS = [
   'classic', 'sport', 'ring', 'segments', 'vintage',
   'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling',
+  'rings', 'halves', 'gear', 'trio', 'bars', 'quarters',
 ];
+// How many values a design shows; the ones with more than one are only for an item of "Your own".
+const DESIGN_VALUES = { rings: 2, gear: 2, halves: 3, trio: 3, bars: 3, quarters: 5 };
+export const designValues = (design) => DESIGN_VALUES[design] || 1;
 export const ARC_IDS = ['auto', '270', '240', '180'];
 const FAMILY = { classic: 'classic', sport: 'face', vintage: 'face', ring: 'band', segments: 'band' };
 export const hasPlate = (design) => !(design in FAMILY);

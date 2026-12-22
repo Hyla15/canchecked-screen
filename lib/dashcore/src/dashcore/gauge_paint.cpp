@@ -418,7 +418,14 @@ void addShapeChange(AreaGrid& grid, const GaugeShape& from, const GaugeShape& to
             if (from.y1 != to.y1) addSlice(grid, to, std::min(from.y1, to.y1), std::max(from.y1, to.y1));
             return;
         }
-        if (to.kind == GaugeShape::Kind::Line && sameLine(from, to)) return;
+        if (to.kind == GaugeShape::Kind::Line) {
+            if (sameLine(from, to)) return;
+            if (from.flat && to.flat && to.x == to.x1 && from.x1 == to.x1 && from.t0 == to.t0 && from.t1 == to.t1 && to.t0 == to.t1) {
+                // An upright bar with another end.
+                grid.add(to.x - to.t0, std::min(from.y1, to.y1), to.x + to.t0, std::max(from.y1, to.y1));
+                return;
+            }
+        }
     }
     addShape(grid, from);
     addShape(grid, to);
@@ -438,12 +445,12 @@ Rect PlacedText::box() const {
 }
 
 PlacedText placeText(TextPainter& painter, const GaugeText& at, const std::string& text, const std::string& unit,
-                     const std::string& widest) {
+                     const std::string& widest, const std::string& widestUnit) {
     PlacedText t;
     t.text = text;
     t.unit = unit;
     t.size = at.size;
-    const int most = std::max(painter.width(widest, unit, at.size), painter.width(text, unit, at.size));
+    const int most = std::max(painter.width(widest, widestUnit.empty() ? unit : widestUnit, at.size), painter.width(text, unit, at.size));
     if (float(most) > at.room && most > 0) t.size = at.size * at.room / float(most);
     t.w = int16_t(painter.width(text, unit, t.size));
     t.x = int16_t(std::lround(at.x - float(t.w) / 2));

@@ -577,6 +577,42 @@ test('a design on a plate: what can be chosen of it', () => {
   assert.ok(hasText(panel(), '.switch', /Scale numbers/));
 });
 
+test('a design with more values: which they are, and how each looks', () => {
+  edit([{ type: 'value', key: 'rpm', x: 98, y: 98, w: 232, h: 232, style: 'gauge' }]);
+  tap(0);
+  const item = () => custom.items[0];
+  choice(panel(), 'halves').click();
+  assert.equal(item().style, 'both');
+  assert.deepEqual(item().parts, [{}, { key: 'clt' }, { key: 'afr' }], 'filled with what there is');
+  assert.ok(!hasText(editor.el, 'button', /^\+ (RPM|CLT|AFR)$/), 'they are on the page');
+  assert.equal(panel().querySelectorAll('.gauge-value').length, 3);
+  assert.ok(!hasText(panel(), 'button', 'Gauge') && hasText(panel(), 'button', 'Gauge + number'));
+  assert.ok(!hasText(panel(), 'button', 'Make this the default look'));
+
+  const right = control(panel(), 'Right: value');
+  enter(right, '');
+  assert.deepEqual(item().parts, [{}, { key: 'clt' }]);
+  assert.ok(hasText(editor.el, 'button', '+ AFR'));
+  enter(control(panel(), 'Left: label'), 'Water');
+  enter(control(panel(), 'Left: Scale from'), '40');
+  const color = control(panel(), 'Left: colour');
+  enter(color, '#112233');
+  assert.deepEqual(item().parts[1], { key: 'clt', label: 'Water', color: '#112233', gaugeMin: 40 });
+  enter(control(panel(), 'Left: Scale from'), '');
+  assert.ok(!('gaugeMin' in item().parts[1]));
+  enter(control(panel(), 'Left: value'), 'afr');
+  assert.deepEqual(item().parts[1], { key: 'afr', color: '#112233' }, 'the label was that of another value');
+  enter(control(panel(), 'Large number: value'), 'clt');
+  assert.equal(item().key, 'clt');
+
+  choice(panel(), 'rings').click();
+  assert.deepEqual(item().parts, [{}, { key: 'afr', color: '#112233' }], 'they stay with the next design');
+  choice(panel(), 'ring').click();
+  assert.ok(!('parts' in item()));
+  press(editor.el, 'Undo');
+  assert.equal(item().parts[1].key, 'afr');
+});
+
 // ---- around the items --------------------------------------------------------------------------------
 
 test('the shift lights are drawn over the items, and the background hears where they are', () => {

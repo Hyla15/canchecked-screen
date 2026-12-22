@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 #include <utility>
 
@@ -12,6 +13,7 @@ namespace dash {
 namespace {
 
 constexpr uint32_t kStale = 0x424242;
+constexpr const char* kDegree = "\xC2\xB0";  // UTF-8
 
 uint32_t readable(uint32_t color, uint32_t behind) { return behind == kNoColor ? color : readableOn(color, behind); }
 
@@ -98,8 +100,14 @@ bool PlateGauge::configure(int16_t w, int16_t h, WidgetStyle style, const GaugeL
     colors_ = shownColors_ = lookColors(look, theme);
     geo_ = gaugeGeometry(w, h, style, look.design, look.arc);
     values_ = std::move(values);
+    const size_t places = designValues(look.design);
+    const size_t given = std::min(values_.size(), places);
+    values_.resize(places);
+    for (size_t i = given; i < places; ++i) values_[i].gauge.used = false;
+    fills_.clear();
+    for (const PlateValue& v : values_) fills_.push_back(v.gauge.fill);
     shown_.assign(values_.size(), Shown{});
-    if (!designHasPlate(look.design) || !geo_.valid() || values_.empty()) return false;
+    if (!designHasPlate(look.design) || !geo_.valid() || given == 0) return false;
     places_ = plateTexts(geo_, look, style == WidgetStyle::Both);
     lookVeils(look_, shownColors_, shareOf(look_.faceOpacity), face_, track_);
     return true;
@@ -109,6 +117,7 @@ void PlateGauge::usedColors(std::vector<uint32_t>& out) const {
     for (const uint32_t c : colors_.c) {
         if (c != kNoColor) out.push_back(c);
     }
+    if (values_.size() > 1) out.insert(out.end(), fills_.begin(), fills_.end());
     out.push_back(kStale);
 }
 
@@ -116,32 +125,39 @@ bool PlateGauge::update(const std::vector<PlateReading>& now, const Behind& behi
     const LookColors before = shownColors_;
     const PlateVeil faceBefore = face_;
 
+    behind_ = behind;
+    bool patches = false;           // one of them came or went
     uint32_t alertFace = kNoColor;  // the plate in the colour of an alert
     for (size_t i = 0; i < values_.size(); ++i) {
+        GaugeValue& g = values_[i].gauge;
+        if (!g.used) continue;
         const PlateReading& r = now[i];
         const uint32_t fill = r.alert.active ? r.alert[AlertStyle::Background] : kNoColor;
-        if (fill != kNoColor) alertFace = fill;
-        const bool onFace = colors_[LookRole::Face] != kNoColor && !behind.covered && fill == kNoColor;
-        const ValueColors c = valueColors(r.alert, colors_[LookRole::Digits], behind, onFace);
+        if (values_.size() == 1) {
+            alertFace = fill;
+        } else {
+            patches = patches || g.patch != fill;
+            g.patch = fill;
+        }
         Shown& s = shown_[i];
+        s.alert = r.alert;
+        s.onFace = colors_[LookRole::Face] != kNoColor && !behind.covered && fill == kNoColor;
         s.fresh = r.number.state == ValueState::Fresh;
         s.number = valueText(r.number, values_[i].display.decimals);
-        s.behind = c.alertBehind;
-        s.alertColor = c.number;
-        s.numberColor = s.fresh ? c.number : readable(kStale, s.behind);
+        s.behind = valueColors(r.alert, digitsColor(), behind, s.onFace).alertBehind;
         s.alertText = r.alert.active && r.alert.text != nullptr ? r.alert.text : "";
         s.peak.clear();
         if (values_[i].peakWord[0] != '\0' && r.peak.state == ValueState::Fresh) {
             s.peak = std::string(values_[i].peakWord) + " " + valueText(r.peak, values_[i].display.decimals);
         }
         // The meter, in whole steps of about a pixel.
-        GaugeValue& g = values_[i].gauge;
-        const float steps = std::max(32.0f, meterTravel(geo_, look_, g));
+        const float steps = std::max(32.0f, meterTravel(geo_, look_, g, i));
         const auto place = [&](const ValueReading& v) { return std::round(gaugeFraction(v.value, g.scale) * steps) / steps; };
         g.fresh = r.meter.state == ValueState::Fresh && std::isfinite(r.meter.value);
         g.fraction = g.fresh ? place(r.meter) : 0;
         g.peak = s.peak.empty() ? -1.0f : place(r.peak);
         g.color = r.alert.active ? r.alert[AlertStyle::Number] : kNoColor;
+        g.fill = behind.covered ? readableOn(fills_[i], behind.color) : fills_[i];
     }
 
     // What an alert's colour behind the gauge would hide.
@@ -160,7 +176,7 @@ bool PlateGauge::update(const std::vector<PlateReading>& now, const Behind& behi
         look.faceOpacity = 100;
     }
     lookVeils(look, shownColors_, behind.covered ? uint8_t(0) : shareOf(look.faceOpacity), face_, track_);
-    return face_.color != faceBefore.color || !std::equal(std::begin(before.c), std::end(before.c), std::begin(shownColors_.c));
+    return patches || face_.color != faceBefore.color || !std::equal(std::begin(before.c), std::end(before.c), std::begin(shownColors_.c));
 }
 
 std::vector<GaugeValue> PlateGauge::gauges() const {
@@ -179,35 +195,76 @@ void PlateGauge::moving(std::vector<GaugeShape>& out) const {
 }
 
 void PlateGauge::texts(TextPainter& painter, std::vector<PlacedText>& out) const {
+    using What = GaugeText::What;
     out.clear();
     for (const GaugeText& at : places_) {
         const PlateValue& v = values_[at.value];
         const Shown& s = shown_[at.value];
         const ValueDisplay& d = v.display;
-        uint32_t color = readable(colors_[at.color], s.behind);
-        uint32_t unitColor = color;
-        std::string text, unit, widest;
+        if (!v.gauge.used) {
+            out.push_back(placeText(painter, at, "", "", ""));
+            continue;
+        }
+        const uint32_t behind = at.onPatch ? s.behind : (behind_.covered ? behind_.color : kNoColor);
+        const uint32_t base = at.own ? fills_[at.value] : colors_[at.color];
+        const auto numberIn = [&](uint32_t color) { return valueColors(s.alert, color, behind_, s.onFace).number; };
+        const uint32_t plain = readable(base, behind);
+        const uint32_t number = s.fresh ? numberIn(base) : readable(kStale, behind);
+        // An alert's text beside its colour has that colour itself.
+        const uint32_t alertColor = at.onPatch || v.gauge.patch == kNoColor ? numberIn(digitsColor()) : readable(v.gauge.patch, colors_[LookRole::Face]);
+
+        // The text, and what is behind it: in most of them the unit.
+        std::string text, unit, widest, widestUnit;
+        uint32_t color = plain, unitColor = plain;
         const bool beside = unitBesideNumber(d.unit);
+        const bool hasAlert = !s.alertText.empty();
         switch (at.what) {
-            case GaugeText::What::Number:
+            case What::Number:
                 text = s.number;
                 widest = d.sample;
                 if (beside) unit = d.unit;
-                color = s.numberColor;
-                unitColor = !s.fresh || v.gauge.color != kNoColor ? color : readable(colors_[LookRole::Unit], s.behind);
+                color = unitColor = number;
+                if (s.fresh && v.gauge.color == kNoColor && colors_[LookRole::Unit] != kNoColor) unitColor = readable(colors_[LookRole::Unit], behind);
                 break;
-            case GaugeText::What::Label:
-            case GaugeText::What::LabelUnit:
-                text = beside && at.what == GaugeText::What::Label ? d.label : withUnit(d);
-                if (!s.alertText.empty()) {
+            case What::Plain:
+            case What::Degrees:
+                text = s.number;
+                widest = d.sample;
+                if (at.what == What::Degrees && d.unit.compare(0, std::strlen(kDegree), kDegree) == 0) unit = kDegree;
+                color = unitColor = number;
+                break;
+            case What::NumberUnit:
+                text = s.number;
+                widest = d.sample;
+                unit = hasAlert ? s.alertText : (d.unit.empty() ? d.label : d.unit);
+                color = number;
+                if (hasAlert) unitColor = alertColor;
+                break;
+            case What::Line: {
+                const std::string behindNumber = d.unit.empty() ? "" : " " + d.unit;
+                text = widest = hasAlert ? s.alertText : d.label;
+                unit = s.number + behindNumber;
+                widestUnit = d.sample + behindNumber;
+                if (hasAlert) color = alertColor;
+                unitColor = number;
+                break;
+            }
+            case What::Name:
+            case What::Label:
+            case What::LabelUnit:
+            case What::LabelPeak:
+                text = at.what == What::Name || (beside && at.what != What::LabelUnit) ? d.label : withUnit(d);
+                if (hasAlert) {
                     text = s.alertText;
-                    color = s.alertColor;
+                    color = alertColor;
+                } else if (at.what == What::LabelPeak) {
+                    unit = s.peak;
                 }
                 break;
-            case GaugeText::What::Peak: text = s.peak; break;
+            case What::Peak: text = s.peak; break;
         }
         // An empty one keeps its place in the list: only what is different is drawn again.
-        out.push_back(placeText(painter, at, text, unit, widest));
+        out.push_back(placeText(painter, at, text, unit, widest, widestUnit));
         out.back().color = toRgb565(color);
         out.back().unitColor = toRgb565(unitColor);
     }

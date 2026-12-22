@@ -8,8 +8,8 @@
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARC_IDS, DESIGN_IDS, gaugeGeometry, hasPlate } from '../web/js/model/gauge.js';
-import { dialShapes, lookColors, normalizeLook, peakShapes, valueShapes } from '../web/js/model/gauge_design.js';
+import { ARC_IDS, DESIGN_IDS, designValues, gaugeGeometry, hasPlate } from '../web/js/model/gauge.js';
+import { DESIGN_PARTS, dialShapes, lookColors, normalizeLook, partColor, peakShapes, valueShapes } from '../web/js/model/gauge_design.js';
 import { plateTexts } from '../web/js/model/gauge_plate.js';
 import { isMain, root } from './cli.mjs';
 
@@ -107,6 +107,18 @@ const PLATE_VALUES = [
   [{ fresh: false, zones: ZONES, peak: 0.3, low: 0, high: 1, middle: 0.25 }],
 ];
 
+// The same for a design with more than one: with their own colours, with alerts and peaks, one that is
+// not chosen, and without data.
+function partValues(design) {
+  const all = (make) => Array.from({ length: designValues(design) }, (_, i) => make(i));
+  return [
+    all((i) => ({ fresh: true, fraction: [0.37, 0.93, 0.62, 0.08, 0.5][i], fill: partColor(design, i) })),
+    all((i) => ({ fresh: true, fraction: [0.93, 0.1, 0.85, 0.5, 1][i], fill: partColor(design, i), zones: i % 2 ? [] : ZONES, peak: [0.95, 0.4, 0.9, -1, 1][i] })),
+    all((i) => ({ fresh: true, fraction: 0.6, fill: '#C00000', zones: ZONES, peak: 0.7, patch: '#C00000', color: i === 1 ? '#FFD000' : null, used: i !== 2 })),
+    all((i) => ({ fresh: i === 1, fraction: 0.3, fill: partColor(design, i), zones: ZONES, peak: 0.3 })),
+  ];
+}
+
 // A look with everything different from the design's defaults.
 function ownPlate(design) {
   const { colors } = normalizeLook({ design, colors: { face: '#081018', track: '#203040', fill: '#FFB000', needle: '#30E0FF', rim: 'none' } });
@@ -126,7 +138,7 @@ export function plateCases() {
           texts: plateTexts(g, n, style === 'both').map((t) => ({
             ...t, x: n3(t.x), baseline: n3(t.baseline), size: n3(t.size), room: n3(t.room),
           })),
-          cases: PLATE_VALUES.map((vs) => {
+          cases: (designValues(design) > 1 ? partValues(design) : PLATE_VALUES).map((vs) => {
             const values = vs.map((v) => ({ scale, ...v }));
             return {
               values,
@@ -142,7 +154,8 @@ export function plateCases() {
 }
 
 export function buildTrace() {
-  return { theme: THEME, zones: ZONES, geometry: geometryCases(), shapes: shapeCases(), plates: plateCases() };
+  const parts = Object.fromEntries(Object.entries(DESIGN_PARTS).map(([design, all]) => [design, all.map(([, color]) => color)]));
+  return { theme: THEME, zones: ZONES, parts, geometry: geometryCases(), shapes: shapeCases(), plates: plateCases() };
 }
 
 if (isMain(import.meta.url)) {

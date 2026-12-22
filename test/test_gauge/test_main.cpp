@@ -177,6 +177,12 @@ const char* whatName(GaugeText::What w) {
         case GaugeText::What::Label: return "label";
         case GaugeText::What::LabelUnit: return "labelUnit";
         case GaugeText::What::Peak: return "peak";
+        case GaugeText::What::Name: return "name";
+        case GaugeText::What::Plain: return "plain";
+        case GaugeText::What::Degrees: return "degrees";
+        case GaugeText::What::NumberUnit: return "numberUnit";
+        case GaugeText::What::Line: return "line";
+        case GaugeText::What::LabelPeak: return "labelPeak";
     }
     return "";
 }
@@ -411,7 +417,8 @@ void test_zones_from_alerts() {
 
 void test_design_names_and_defaults() {
     const char* names[] = {"classic", "sport", "ring",  "segments", "vintage", "zones", "peak",
-                           "middle",  "picture", "swell", "rays",   "level",   "rolling"};
+                           "middle",  "picture", "swell", "rays",   "level",   "rolling",
+                           "rings",   "halves",  "gear",  "trio",   "bars",    "quarters"};
     TEST_ASSERT_EQUAL(kGaugeDesigns, sizeof names / sizeof names[0]);
     for (int i = 0; i < int(kGaugeDesigns); ++i) {
         GaugeDesign d;
@@ -586,6 +593,8 @@ void test_plates_match_the_web() {
             TEST_ASSERT_EQUAL_STRING_MESSAGE(o["what"] | "", whatName(texts[t].what), where.c_str());
             TEST_ASSERT_EQUAL_STRING_MESSAGE(o["color"] | "", lookRoleName(texts[t].color), where.c_str());
             TEST_ASSERT_EQUAL_MESSAGE(o["value"].as<int>(), texts[t].value, where.c_str());
+            TEST_ASSERT_EQUAL_MESSAGE(o["own"].as<bool>(), texts[t].own, where.c_str());
+            TEST_ASSERT_EQUAL_MESSAGE(o["onPatch"].as<bool>(), texts[t].onPatch, where.c_str());
             expectNear(o, "x", texts[t].x, where);
             expectNear(o, "baseline", texts[t].baseline, where);
             expectNear(o, "size", texts[t].size, where);
@@ -607,6 +616,9 @@ void test_plates_match_the_web() {
                 v.fraction = o["fraction"] | 0.0f;
                 v.peak = o["peak"] | -1.0f;
                 v.color = hexOf(o["color"] | static_cast<const char*>(nullptr));
+                v.used = o["used"] | true;
+                v.fill = hexOf(o["fill"] | "#FFFFFF");
+                v.patch = hexOf(o["patch"] | static_cast<const char*>(nullptr));
                 values.push_back(v);
             }
             const std::string at = where + " case " + std::to_string(number++);
@@ -621,6 +633,18 @@ void test_plates_match_the_web() {
         }
     }
     TEST_ASSERT_EQUAL((kGaugeDesigns - 5) * 4 * 4, n);
+
+    // The colours of the values of a design with more than one.
+    size_t designs = 0;
+    for (JsonPairConst kv : doc["parts"].as<JsonObjectConst>()) {
+        const GaugeDesign d = designOf(kv.key().c_str());
+        JsonArrayConst colors = kv.value();
+        TEST_ASSERT_EQUAL_MESSAGE(colors.size(), designValues(d), kv.key().c_str());
+        for (size_t i = 0; i < colors.size(); ++i) TEST_ASSERT_EQUAL_HEX32(hexOf(colors[i]), designValueColor(d, i));
+        ++designs;
+    }
+    for (size_t d = 0; d < kGaugeDesigns; ++d) designs -= designValues(GaugeDesign(d)) > 1;
+    TEST_ASSERT_EQUAL(0, designs);
 }
 
 void test_ring_and_blocks() {

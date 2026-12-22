@@ -16,8 +16,8 @@
 // show it. The drawing itself is in gauge_paint.h; the widget (src/display/widgets/plate_widget.h)
 // only brings the two together with the screen.
 //
-// Everything is per value: its unit, its alerts (which colour only its own part), its peak, and
-// "--" while there is no value. An alert that colours what is behind a value colours the plate.
+// Everything is per value: its unit, its alerts, its peak, and "--" while there is no value. An alert
+// that colours what is behind a value colours the plate, or its own part of a plate with more values.
 // One that takes the whole screen shows through the plate, or it would be hidden behind a large
 // gauge.
 
@@ -26,7 +26,7 @@ namespace dash {
 // One of the values, as it is set.
 struct PlateValue {
     ValueDisplay display;
-    GaugeValue gauge;           // its scale, zones, limits and middle; the rest comes from a reading
+    GaugeValue gauge;           // its scale, zones, limits, middle and colour; the rest comes from a reading
     const char* peakWord = "";  // "max", "min", or nothing: no peak
 };
 
@@ -70,7 +70,8 @@ bool unitBesideNumber(const std::string& unit);
 
 class PlateGauge {
 public:
-    // Places the gauge in w x h pixels. False without room for it.
+    // Places the gauge in w x h pixels. False without room for it. `values`: one for every place of
+    // the design (designValues()), or fewer: the others stay empty.
     bool configure(int16_t w, int16_t h, WidgetStyle style, const GaugeLook& look, const Theme& theme, std::vector<PlateValue> values);
     size_t values() const { return values_.size(); }
 
@@ -92,11 +93,12 @@ private:
     struct Shown {
         std::string number, peak;
         std::string alertText;
-        uint32_t numberColor = 0;
-        uint32_t alertColor = 0;     // of its alert's text
+        AlertState alert;
+        bool onFace = false;         // its texts lie on the plate itself
         uint32_t behind = kNoColor;  // an alert's colour behind its texts
         bool fresh = false;
     };
+    uint32_t digitsColor() const { return colors_[LookRole::Digits] != kNoColor ? colors_[LookRole::Digits] : 0xFFFFFF; }
     std::vector<GaugeValue> gauges() const;
 
     GaugeLook look_;
@@ -105,6 +107,8 @@ private:
     GaugeGeometry geo_;
     std::vector<GaugeText> places_;
     std::vector<PlateValue> values_;
+    std::vector<uint32_t> fills_;  // their own colours, as set
+    Behind behind_;
     std::vector<Shown> shown_;
     PlateVeil face_, track_;
 };

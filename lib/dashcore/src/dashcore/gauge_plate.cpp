@@ -7,21 +7,14 @@
 #include <cmath>
 
 #include "gauge_design.h"
+#include "gauge_parts.h"
+#include "plate_pen.h"
 
 namespace dash {
 namespace {
 
-constexpr float kPlateEdge = 79;  // the outside of the rim, which is the radius of the geometry
 constexpr float kPi = 3.14159265f;
 
-// The band of a design, from its outer to its inner radius.
-struct Band {
-    float outer, inner;
-};
-
-float bandScale(GaugeThickness t) {
-    return t == GaugeThickness::Thin ? 0.65f : (t == GaugeThickness::Thick ? 1.4f : 1.0f);
-}
 float pointerScale(GaugeThickness t) {
     return t == GaugeThickness::Thin ? 0.6f : (t == GaugeThickness::Thick ? 1.6f : 1.0f);
 }
@@ -57,84 +50,6 @@ constexpr float kLevelReach = 68;
 // Rolling: degrees between two numbers, and how far to the side of the top the scale is seen.
 constexpr float kRollingStep = 42;
 constexpr float kRollingSide = 78;
-
-// Draws in units of the plate, around a middle.
-class Pen {
-public:
-    Pen(const GaugeGeometry& g, std::vector<GaugeShape>& out) : g_(g), unit_(g.r / kPlateEdge), out_(out) {}
-
-    float px(float units) const { return units * unit_; }
-    float x(float units) const { return g_.cx + units * unit_; }
-    float y(float units) const { return g_.cy + units * unit_; }
-
-    // A band whose inner radius goes from `inner` to `innerEnd`, between two fractions of the scale.
-    void band(float outer, float inner, float innerEnd, float from, float to, uint32_t color, int block = -1) {
-        arc(outer, inner, innerEnd, gaugeAngle(g_, from), gaugeAngle(g_, to), color);
-        out_.back().block = int16_t(block);
-    }
-    void band(const Band& b, float from, float to, uint32_t color) { band(b.outer, b.inner, b.inner, from, to, color); }
-    void arc(float outer, float inner, float innerEnd, float a0, float a1, uint32_t color) {
-        GaugeShape s;
-        s.kind = GaugeShape::Kind::Arc;
-        s.x = g_.cx;
-        s.y = g_.cy;
-        s.r0 = px(outer);
-        s.r1 = px(inner);
-        s.r2 = px(innerEnd);
-        s.a0 = a0;
-        s.a1 = a1;
-        s.color = color;
-        out_.push_back(s);
-    }
-    void disc(float r, uint32_t color) {
-        GaugeShape s;
-        s.kind = GaugeShape::Kind::Disc;
-        s.x = g_.cx;
-        s.y = g_.cy;
-        s.r = px(r);
-        s.color = color;
-        out_.push_back(s);
-    }
-    // The last shape is the plate, or the empty part of a meter.
-    void veil(GaugeShape::Veil v) { out_.back().veil = v; }
-    // What of a disc lies between two heights.
-    void slice(float r, float top, float bottom, uint32_t color) {
-        disc(r, color);
-        out_.back().cut = true;
-        out_.back().y0 = y(top);
-        out_.back().y1 = y(bottom);
-    }
-    // A line along the radius at angle `a`, from `from` to `to`, half as wide as `w0` and `w1`.
-    void spoke(float a, float from, float to, float w0, float w1, uint32_t color) {
-        GaugeShape s;
-        s.kind = GaugeShape::Kind::Line;
-        s.flat = true;
-        gaugePoint(g_, a, px(from), s.x, s.y);
-        gaugePoint(g_, a, px(to), s.x1, s.y1);
-        s.t0 = px(w0);
-        s.t1 = px(w1);
-        s.color = color;
-        out_.push_back(s);
-    }
-    void number(float a, float r, float size, const std::string& text, uint32_t color) {
-        GaugeShape s;
-        s.kind = GaugeShape::Kind::Text;
-        gaugePoint(g_, a, px(r), s.x, s.y);
-        s.size = px(size);
-        s.text = text;
-        s.color = color;
-        out_.push_back(s);
-    }
-
-private:
-    const GaugeGeometry& g_;
-    float unit_;
-    std::vector<GaugeShape>& out_;
-};
-
-uint32_t behindOf(const LookColors& c, uint32_t background) {
-    return c[LookRole::Face] != kNoColor ? c[LookRole::Face] : background;
-}
 
 // The angles on both sides of a glass at the height of `fraction`.
 float levelAngle(float fraction) {
@@ -185,6 +100,7 @@ void dialShapes(const GaugeGeometry& g, const GaugeLook& look, const LookColors&
                 std::vector<GaugeShape>& out) {
     out.clear();
     if (values.empty()) return;
+    if (designValues(look.design) > 1) return partsDial(g, look, c, values, out);
     Pen pen(g, out);
     const GaugeValue& v = values[0];
     const uint32_t rim = c[LookRole::Rim], track = c[LookRole::Track];
@@ -253,6 +169,7 @@ void valueShapes(const GaugeGeometry& g, const GaugeLook& look, const LookColors
                  const ValueShapeColors& vc, std::vector<GaugeShape>& out) {
     out.clear();
     if (values.empty()) return;
+    if (designValues(look.design) > 1) return partsMoving(g, look, c, values, vc, out);
     Pen pen(g, out);
     const GaugeValue& v = values[0];
     const Band b = bandOf(look);
@@ -331,7 +248,8 @@ void blockPlace(int count, float share, int i, float& from, float& to) {
     to = std::min(1.0f, pitch * (float(i) + share));
 }
 
-float meterTravel(const GaugeGeometry& g, const GaugeLook& look, const GaugeValue& value) {
+float meterTravel(const GaugeGeometry& g, const GaugeLook& look, const GaugeValue& value, size_t index) {
+    if (designValues(look.design) > 1) return partTravel(g, look, index);
     const float unit = g.r / kPlateEdge;
     if (look.design == GaugeDesign::Level) return 2 * kLevelReach * unit;
     if (look.design == GaugeDesign::Rolling) {
@@ -342,6 +260,7 @@ float meterTravel(const GaugeGeometry& g, const GaugeLook& look, const GaugeValu
 }
 
 std::vector<GaugeText> plateTexts(const GaugeGeometry& g, const GaugeLook& look, bool digits) {
+    if (designValues(look.design) > 1) return partTexts(g, look);
     using What = GaugeText::What;
     std::vector<GaugeText> out;
     const float unit = g.r / kPlateEdge;

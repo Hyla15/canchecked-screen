@@ -147,6 +147,39 @@ const DefaultColor kDefaults[] = {
     {GaugeDesign::Rolling, LookRole::Digits, "#FFFFFF"},
     {GaugeDesign::Rolling, LookRole::Label, "#B3B3B3"},
     {GaugeDesign::Rolling, LookRole::Unit, "#FFFFFF"},
+
+    {GaugeDesign::Rings, LookRole::Face, "#000000"},
+    {GaugeDesign::Rings, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Rings, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Rings, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Rings, LookRole::Label, "#B3B3B3"},
+
+    {GaugeDesign::Halves, LookRole::Face, "#000000"},
+    {GaugeDesign::Halves, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Halves, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Halves, LookRole::Label, "#B3B3B3"},
+
+    {GaugeDesign::Gear, LookRole::Face, "#000000"},
+    {GaugeDesign::Gear, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Gear, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Gear, LookRole::Label, "#B3B3B3"},
+
+    {GaugeDesign::Trio, LookRole::Face, "#000000"},
+    {GaugeDesign::Trio, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Trio, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Trio, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Trio, LookRole::Label, "#B3B3B3"},
+
+    {GaugeDesign::Bars, LookRole::Face, "#000000"},
+    {GaugeDesign::Bars, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Bars, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Bars, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Bars, LookRole::Label, "#B3B3B3"},
+
+    {GaugeDesign::Quarters, LookRole::Face, "#000000"},
+    {GaugeDesign::Quarters, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Quarters, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Quarters, LookRole::Label, "#B3B3B3"},
 };
 
 // Whether a design shows minor ticks unless the look says otherwise (same table in the web).
@@ -158,7 +191,22 @@ const struct {
     {GaugeDesign::Segments, false}, {GaugeDesign::Vintage, true},  {GaugeDesign::Zones, false},
     {GaugeDesign::Peak, false},     {GaugeDesign::Middle, false},  {GaugeDesign::Picture, false},
     {GaugeDesign::Swell, false},    {GaugeDesign::Rays, false},    {GaugeDesign::Level, false},
-    {GaugeDesign::Rolling, true},
+    {GaugeDesign::Rolling, true},   {GaugeDesign::Rings, false},   {GaugeDesign::Halves, false},
+    {GaugeDesign::Gear, false},     {GaugeDesign::Trio, false},    {GaugeDesign::Bars, false},
+    {GaugeDesign::Quarters, false},
+};
+
+// The colours of the values of a design with more than one (the web's DESIGN_PARTS).
+const struct {
+    GaugeDesign design;
+    uint32_t colors[kMaxGaugeValues];
+} kValueColors[] = {
+    {GaugeDesign::Rings, {0xD85A30, 0x85B7EB}},
+    {GaugeDesign::Halves, {0xFFFFFF, 0x85B7EB, 0xD85A30}},
+    {GaugeDesign::Gear, {0xD85A30, 0xFFFFFF}},
+    {GaugeDesign::Trio, {0x85B7EB, 0xD85A30, 0xD1D1D1}},
+    {GaugeDesign::Bars, {0xD85A30, 0xD85A30, 0xD85A30}},
+    {GaugeDesign::Quarters, {0xFFFFFF, 0x85B7EB, 0xD85A30, 0xD1D1D1, 0xF0997B}},
 };
 
 const char* const kRoleNames[kLookRoles] = {"face",    "rim",    "track", "low", "fill",   "high",  "major", "minor",
@@ -326,6 +374,12 @@ const char* gaugeDesignName(GaugeDesign d) {
         case GaugeDesign::Rays: return "rays";
         case GaugeDesign::Level: return "level";
         case GaugeDesign::Rolling: return "rolling";
+        case GaugeDesign::Rings: return "rings";
+        case GaugeDesign::Halves: return "halves";
+        case GaugeDesign::Gear: return "gear";
+        case GaugeDesign::Trio: return "trio";
+        case GaugeDesign::Bars: return "bars";
+        case GaugeDesign::Quarters: return "quarters";
         case GaugeDesign::Classic: break;
     }
     return "classic";
@@ -384,6 +438,13 @@ bool designMinorTicks(GaugeDesign d) {
     return true;
 }
 
+uint32_t designValueColor(GaugeDesign d, size_t i) {
+    for (const auto& c : kValueColors) {
+        if (c.design == d && i < designValues(d)) return c.colors[i];
+    }
+    return 0xFFFFFF;
+}
+
 bool designHasNeedle(GaugeDesign d) {
     switch (d) {
         case GaugeDesign::Classic:
@@ -406,7 +467,7 @@ bool designHasBand(GaugeDesign d) {
         case GaugeDesign::Picture:
         case GaugeDesign::Swell:
         case GaugeDesign::Rays: return true;
-        default: return false;
+        default: return designValues(d) > 1;
     }
 }
 

@@ -58,9 +58,10 @@ public:
     virtual void draw(const PlacedText& text, const Rect& clip) = 0;
 };
 
-// Centres a text at `at`, in its size or a smaller one with which `widest` fits in its room.
+// Centres a text at `at`, in its size or a smaller one with which `widest` fits in its room, with its
+// unit or, if that is not always the same, with `widestUnit`.
 PlacedText placeText(TextPainter& painter, const GaugeText& at, const std::string& text, const std::string& unit,
-                     const std::string& widest);
+                     const std::string& widest, const std::string& widestUnit = "");
 
 // Paints shapes into a part of the pixels.
 class ShapePainter {

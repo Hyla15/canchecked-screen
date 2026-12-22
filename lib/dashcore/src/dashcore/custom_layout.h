@@ -30,6 +30,19 @@ constexpr uint32_t kLineDefaultColor = 0x808080;
 // A number that may be left out (NAN: it is).
 inline bool sameOrUnset(float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); }
 
+// One of the values of a gauge with more than one (designValues()): which it is, and what this gauge
+// shows otherwise than the rest of the dashboard. The first is the item's own value, without a key here.
+struct GaugePart {
+    std::string key;                      // empty: nothing in this place
+    std::string label;                    // empty: that of the value list
+    uint32_t color = kNoColor;            // 0xRRGGBB; kNoColor: the design's
+    float gaugeMin = NAN, gaugeMax = NAN;  // its scale, in its own unit; NAN: that of the value list
+
+    bool operator==(const GaugePart& o) const {
+        return key == o.key && label == o.label && color == o.color && sameOrUnset(gaugeMin, o.gaugeMin) && sameOrUnset(gaugeMax, o.gaugeMax);
+    }
+};
+
 enum class CustomItemType : uint8_t { Value, Status, Clock, Line };
 
 struct CustomItem {
@@ -44,6 +57,7 @@ struct CustomItem {
     // Value, in its own unit; NAN: not chosen (placeOnScale() in plate_gauge.h).
     float zoneLow = NAN, zoneHigh = NAN;  // design Zones: where the middle zone begins and ends
     float middle = NAN;      // design Middle: where the arc starts
+    std::vector<GaugePart> parts;  // a design with more values: by their places; what is not there is not chosen
     bool bar = false;        // bar along the bottom, from barMin to barMax (Number style only)
     float barMin = 0.0f;
     float barMax = 7500.0f;
@@ -56,6 +70,7 @@ struct CustomItem {
                rect.w == o.rect.w && rect.h == o.rect.h && big == o.big && style == o.style &&
                labelAlign == o.labelAlign && hasLook == o.hasLook && (!hasLook || look == o.look) &&
                sameOrUnset(zoneLow, o.zoneLow) && sameOrUnset(zoneHigh, o.zoneHigh) && sameOrUnset(middle, o.middle) &&
+               parts == o.parts &&
                bar == o.bar && barMin == o.barMin && barMax == o.barMax && seconds == o.seconds &&
                hour12 == o.hour12 && color == o.color;
     }

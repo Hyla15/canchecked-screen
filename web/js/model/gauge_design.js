@@ -23,11 +23,12 @@
 // `veil`: 'face' or 'track' for what can let the background through (`opacity`).
 
 import {
-  ARC_IDS, DESIGN_IDS, designOf, gaugeAngle, gaugeFraction, gaugeMaxIntervals, gaugePoint, gaugeTickLabels,
+  ARC_IDS, DESIGN_IDS, designOf, designValues, gaugeAngle, gaugeFraction, gaugeMaxIntervals, gaugePoint, gaugeTickLabels,
   gaugeTickText, gaugeTicks, hasPlate,
 } from './gauge.js';
 import { HEX, mixColor } from './color.js';
-import { plateDial, plateValue, zoneAt, zonePieces } from './gauge_plate.js';
+import { plateDial, plateValue } from './gauge_plate.js';
+import { zoneAt, zonePieces } from './plate_pen.js';
 
 export const DESIGNS = [
   { value: 'classic', label: 'Classic' },
@@ -43,7 +44,25 @@ export const DESIGNS = [
   { value: 'rays', label: 'Rays' },
   { value: 'level', label: 'Level' },
   { value: 'rolling', label: 'Rolling scale' },
+  { value: 'rings', label: 'Two rings' },
+  { value: 'halves', label: 'Half rings' },
+  { value: 'gear', label: 'Gear and blocks' },
+  { value: 'trio', label: 'Three small rings' },
+  { value: 'bars', label: 'Bars' },
+  { value: 'quarters', label: 'Four quarters' },
 ];
+
+// The values of a design with more than one: where each is, and the colour of its meter (or of its
+// number, when it has none).
+export const DESIGN_PARTS = {
+  rings: [['Outer ring, large number', '#D85A30'], ['Inner ring', '#85B7EB']],
+  halves: [['Large number', '#FFFFFF'], ['Left', '#85B7EB'], ['Right', '#D85A30']],
+  gear: [['Blocks', '#D85A30'], ['Large number', '#FFFFFF']],
+  trio: [['Top', '#85B7EB'], ['Left', '#D85A30'], ['Right', '#D1D1D1']],
+  bars: [['Left', '#D85A30'], ['Middle', '#D85A30'], ['Right', '#D85A30']],
+  quarters: [['Number in the middle', '#FFFFFF'], ['Top left', '#85B7EB'], ['Top right', '#D85A30'], ['Bottom right', '#D1D1D1'], ['Bottom left', '#F0997B']],
+};
+export const partColor = (design, i) => DESIGN_PARTS[design]?.[i]?.[1] || '#FFFFFF';
 
 export const ARCS = [
   { value: 'auto', label: 'Auto' }, { value: '270', label: '270°' }, { value: '240', label: '240°' },
@@ -65,6 +84,8 @@ export const COLOR_ROLES = [
 const ROLE_LABELS = {
   zones: { fill: 'Middle zone', needle: 'Pointer' }, peak: { tip: 'Highest or lowest' }, middle: { needle: 'Mark in the middle' },
   rays: { needle: 'Pointer', track: 'Empty rays', fill: 'Filled rays' },
+  gear: { track: 'Empty blocks' }, trio: { track: 'Empty arcs' }, halves: { track: 'Empty arcs' }, quarters: { track: 'Empty arcs' },
+  rings: { track: 'Empty arcs' }, bars: { track: 'Empty bars' },
   level: { track: 'Edge of the glass', fill: 'Liquid', tip: 'Surface' }, rolling: { track: 'Line', needle: 'Pointer' },
 };
 
@@ -115,6 +136,13 @@ export const DESIGN_DEFAULTS = {
   rays: plate({ track: '#444444', fill: '#85B7EB', needle: '#FFFFFF' }),
   level: plate({ track: '#2C2C2C', fill: '#0C447C', tip: '#85B7EB' }),
   rolling: plate({ track: '#2C2C2C', major: '#FFFFFF', minor: '#878787', numbers: '#B3B3B3', needle: '#F0997B' }, true),
+  // The colours of their values are the item's own (DESIGN_PARTS).
+  rings: parts({ digits: '#FFFFFF' }),
+  halves: parts(),
+  gear: parts(),
+  trio: parts({ digits: '#FFFFFF' }),
+  bars: parts({ digits: '#FFFFFF' }),
+  quarters: parts(),
 };
 
 // The defaults of a design on a plate: what they all have, and `colors` of its own.
@@ -123,6 +151,10 @@ function plate(colors, minorTicks = false) {
     minorTicks,
     colors: { face: '#000000', rim: '#5E5E5E', digits: '#FFFFFF', label: '#B3B3B3', unit: '#FFFFFF', ...colors },
   };
+}
+
+function parts(colors) {
+  return { minorTicks: false, colors: { face: '#000000', rim: '#5E5E5E', track: '#2C2C2C', label: '#B3B3B3', ...colors } };
 }
 
 const roleLabel = (design, { role, label }) => ROLE_LABELS[design]?.[role] || (role === 'face' && hasPlate(design) ? 'Plate' : label);
@@ -136,10 +168,10 @@ export function designRoles(design) {
 // A needle or a pointer whose thickness can be chosen.
 export const hasNeedle = (design) => ['classic', 'sport', 'vintage', 'zones', 'rays', 'rolling'].includes(design);
 // An arc or blocks whose thickness can be chosen.
-export const hasBand = (design) => ['ring', 'segments', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays'].includes(design);
+export const hasBand = (design) => designValues(design) > 1 || ['ring', 'segments', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays'].includes(design);
 // Ticks with numbers, and an arc to choose.
 export const hasTicks = (design) => !hasPlate(design) || design === 'rolling';
-export const hasArc = (design) => design !== 'level' && design !== 'rolling';
+export const hasArc = (design) => !['level', 'rolling', 'halves', 'trio', 'bars', 'quarters'].includes(design);
 // Whether a part can let through what lies behind it: the dial, and the empty part of a band.
 export const hasOpacity = (design, role) => (role === 'face' || role === 'track') && role in DESIGN_DEFAULTS[design].colors;
 // And whether it can be left out ("none"): those, and the rim of a plate.

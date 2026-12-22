@@ -77,9 +77,9 @@ bool LayoutEngine::begin(DisplayDriver& display) {
     return built_;
 }
 
-LayoutEngine::Source LayoutEngine::sourceFor(const dash::AssignedValue& a, bool big) const {
+LayoutEngine::Source LayoutEngine::sourceFor(const dash::AssignedValue& a, bool big, const dash::GaugePart* part) const {
     Source s;
-    s.display = dash::displayFor(a, rt_->screen, rt_->profile.catalog);
+    s.display = dash::displayFor(a, rt_->screen, rt_->profile.catalog, part);
     s.slot = size_t(a.slot);
     s.screenValue = a.screenValue;
     s.smoother.setInterval(big ? 0 : dash::refreshIntervalMs(rt_->screen.refresh));
@@ -117,16 +117,28 @@ void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, const da
 // The same as a gauge on a plate. False when there is no room for one.
 bool LayoutEngine::addPlate(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how, const dash::GaugeLook& look) {
     auto plate = std::make_unique<Plate>();
-    plate->sources.push_back(sourceFor(a, how.big));
-    const Source& s = plate->sources.back();
-    dash::PlateValue v;
-    v.display = s.display;
-    float middle = how.middle;
-    if (std::isnan(middle)) dash::defaultGaugeMiddle(rt_->profile.catalog.entries()[s.slot].source, middle);
-    v.gauge = dash::placeOnScale(s.display, zonesOf(s), how.zoneLow, how.zoneHigh, middle);
-    v.peakWord = peakWordOf(s);
-    if (!plate->widget.setup(display_, r, how.style, look, rt_->screen.theme, {v})) return false;
-    plate->now.resize(plate->sources.size());
+    const size_t places = dash::designValues(look.design);
+    std::vector<dash::PlateValue> values(places);
+    for (size_t i = 0; i < places; ++i) {
+        const dash::GaugePart* part = i < how.parts.size() ? &how.parts[i] : nullptr;
+        const dash::AssignedValue of = i == 0 ? a : dash::namedValue(part ? part->key : "", rt_->screen, rt_->profile.catalog);
+        dash::PlateValue& v = values[i];
+        v.gauge.used = of.slot >= 0;  // one that is off, or that the profile does not know, is left out
+        if (!v.gauge.used) continue;
+        PlateSource s;
+        static_cast<Source&>(s) = sourceFor(of, how.big && i == 0, part);
+        s.place = i;
+        v.display = s.display;
+        float middle = how.middle;
+        if (std::isnan(middle)) dash::defaultGaugeMiddle(rt_->profile.catalog.entries()[s.slot].source, middle);
+        v.gauge = dash::placeOnScale(s.display, zonesOf(s), how.zoneLow, how.zoneHigh, middle);
+        v.gauge.fill = part && part->color != dash::kNoColor ? part->color : dash::designValueColor(look.design, i);
+        v.peakWord = peakWordOf(s);
+        plate->sources.push_back(std::move(s));
+    }
+    const dash::WidgetStyle style = places > 1 ? dash::WidgetStyle::Both : how.style;
+    if (!plate->widget.setup(display_, r, style, look, rt_->screen.theme, std::move(values))) return false;
+    plate->now.resize(places);
     widgets_.push_back(&plate->widget);
     plates_.push_back(std::move(plate));
     return true;
@@ -392,7 +404,7 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
         item->widget.update(now.number, item->widget.gauge() ? &now.meter : nullptr, now.peak);
     }
     for (auto& plate : plates_) {
-        for (size_t i = 0; i < plate->sources.size(); ++i) plate->now[i] = readingOf(plate->sources[i], nowMs);
+        for (PlateSource& s : plate->sources) plate->now[s.place] = readingOf(s, nowMs);
         plate->widget.update(plate->now, behind);
     }
 }

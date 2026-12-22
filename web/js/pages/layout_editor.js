@@ -10,10 +10,11 @@
 
 import { ask, field, focusOn, h, modal, replace, segmented, svg, switchRow } from '../ui.js';
 import { designTiles, lookPanel } from './look_editor.js';
-import { DESIGNS, normalizeLook, sameLook } from '../model/gauge_design.js';
+import { DESIGNS, DESIGN_PARTS, normalizeLook, partColor, sameLook } from '../model/gauge_design.js';
 import { clockText } from '../model/clock.js';
-import { STYLES, hasDial } from '../model/gauge.js';
+import { STYLES, designOf, designValues, hasDial } from '../model/gauge.js';
 import { placesOnScale } from '../model/gauge_plate.js';
+import { filledParts, fitParts, keysOf, normalizeParts } from '../model/gauge_values.js';
 import { LABEL_ALIGNS, normalizeAlign } from '../model/label_align.js';
 import { unofferedLabel } from '../model/screen.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
@@ -48,14 +49,16 @@ const LINE_GRIP = 32;  // canvas pixels across a line that take hold of it
 const UNDO_MAX = 30;
 
 // `clockStatus()`: a promise of GET /api/time, for the clock's panel. `gauge(key, look, item)`:
-// the scale, zones, theme and look of a value's dial, and where the item puts its limits. `shiftLights()`: the lights on the screen
-// (shiftLamps). `backdrop(occupied)`: the page's background
+// the scale, zones, theme and look of a value's dial, and where the item puts its limits.
+// `gaugeValues(item)`: the values of a gauge with more than one, for its picture; `scaleOf(key, part)`:
+// the scale of one of them. `shiftLights()`: the lights on the screen (shiftLamps). `backdrop(occupied)`: the page's background
 // (an element to put behind the items; occupied: where the items are, in screen pixels).
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
 // every gauge without a look of its own, on every page. `wantPeak(key)`: a design is chosen that
 // shows the value's peak.
 export function createLayoutEditor({
   screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
+  gaugeValues = () => [], scaleOf = () => ({ min: 0, max: 100 }),
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
   wantPeak = () => {},
 }) {
@@ -70,6 +73,7 @@ export function createLayoutEditor({
   let undo = [];
   let afterDrag = null;   // a render the page asked for during a drag
   let lookOpen = false;   // the colours and options of the selected gauge are shown
+  const partsOpen = new Set();  // and the label and scale of which of its values
   let picking = false;    // a colour is being picked or a slider dragged (one undo step for all of it)
 
   const svgEl = svg('svg', { class: 'preview editor', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Your page: drag to move, drag a corner to resize' });
@@ -339,7 +343,7 @@ export function createLayoutEditor({
       if (choice !== 'number') {
         it = { ...item, style: 'both' };
         // The design of the default look: the gauge follows the default look (and its colours).
-        if (choice !== normalizeLook(defaultLook()).design) it.look = { design: choice };
+        if (choice !== normalizeLook(defaultLook()).design) giveDesign(it, choice);
         if (choice === 'peak') wantPeak(item.key);
         rect = null;  // a gauge gets a square place
       }
@@ -349,10 +353,25 @@ export function createLayoutEditor({
     else toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
   }
 
-  // What the previews of the designs show for value `key` (look_editor.js).
+  // What the previews of the designs show for value `key` (look_editor.js), and in the ones with more
+  // values for those that it would get (giveDesign()).
   function sampleOf(key, item = null) {
     const { label, unit, decimals } = describe(key);
-    return { ...gauge(key, null, item), label, unit, decimals };
+    const withDesign = (design) => giveDesign({ ...item, type: 'value', key }, design);
+    return { ...gauge(key, null, item), label, unit, decimals, values: (design) => gaugeValues(withDesign(design)) };
+  }
+
+  // Gives a gauge another design. One with more values gets the ones that suit it, but for those that
+  // the gauge had already.
+  function giveDesign(it, design) {
+    it.look = { design };
+    if (designValues(design) > 1) {
+      it.style = 'both';
+      it.parts = fitParts(design, it.key, it.parts, values().filter((v) => describe(v.key).available !== false).map((v) => v.key));
+    } else {
+      delete it.parts;
+    }
+    return it;
   }
 
   // "Show as": the number or a gauge design. Resolves to "number" or a design id; tapping
@@ -528,7 +547,7 @@ export function createLayoutEditor({
       const hidden = p.filter((x) => x.hidden).length;
       if (hidden) parts.push(h('p', { class: 'small warn-text' }, `${hidden} item${hidden === 1 ? ' sticks' : 's stick'} out of the screen: ${round ? 'the corners of the round screen are not visible' : 'that part is not visible'}.`));
     }
-    const values = custom.items.filter((it) => it.type === 'value').map((it) => describe(it.key));
+    const values = custom.items.flatMap(keysOf).map(describe);
     const leftOut = (n, why) => {
       if (n) parts.push(h('p', { class: 'small muted' }, `${n} value${n === 1 ? ' is' : 's are'} ${why} (orange outline): the screen leaves ${n === 1 ? 'it' : 'them'} out.`));
     };
@@ -538,7 +557,7 @@ export function createLayoutEditor({
   }
 
   function renderPalette() {
-    const on = new Set(custom.items.filter((it) => it.type === 'value').map((it) => it.key));
+    const on = new Set(custom.items.flatMap(keysOf));
     const left = values().filter((v) => !on.has(v.key));
     const chips = left.map((v) => [v.label, { type: 'value', key: v.key, big: false, bar: false }]);
     if (!hasStatus(custom)) chips.push(['CAN status', { type: 'status' }]);
@@ -612,6 +631,7 @@ export function createLayoutEditor({
     const look = own ? it.look : defaultLook();
     const sample = sampleOf(it.key, it);
     const design = normalizeLook(look).design;
+    const many = designValues(design) > 1;
     const setLook = (next) => {
       const at = document.activeElement?.dataset?.look;  // a slider moved with the keys keeps them
       edit(() => { it.look = next; });
@@ -620,7 +640,7 @@ export function createLayoutEditor({
     const tiles = designTiles(design, sample, (v) => {
       if (v === design) return;
       if (v === 'peak') wantPeak(it.key);
-      setLook({ design: v });
+      edit(() => giveDesign(it, v));
     }, { style: it.style });
     const details = h('details', { class: 'look-details' },
       h('summary', null, 'Colours and options'),
@@ -628,18 +648,20 @@ export function createLayoutEditor({
     details.open = lookOpen;
     details.addEventListener('toggle', () => { lookOpen = details.open; });
     const usesDefault = !own || sameLook(it.look, defaultLook());
-    const gauges = custom.items.filter((x) => x.type === 'value' && hasDial(x.style || 'number'));
+    // A look for more values says nothing about a gauge with one, and the other way round.
+    const gauges = custom.items.filter((x) => x.type === 'value' && hasDial(x.style || 'number') && designValues(designOf(x.look)) === 1);
     return [
       h('div', { class: 'field' }, h('span', null, 'Design'), tiles,
         h('div', { class: 'small muted', style: { marginTop: '4px' } }, own
           ? `Its own look: ${DESIGNS.find((x) => x.value === design).label}${usesDefault ? ', the same as the default look' : ''}.`
           : `The default look (${DESIGNS.find((x) => x.value === design).label}), which every gauge without a look of its own has, on every page. A change below gives this gauge its own look; "Make this the default look" then makes it the default.`)),
       ...limitParts(it, design, sample),
+      many ? valueParts(it, design) : null,
       details,
       h('div', { class: 'row wrap-row' },
         h('button', { class: 'small', onclick: () => setLook({ design }) }, 'Reset to design defaults'),
-        own ? h('button', { class: 'small', onclick: () => edit(() => { delete it.look; }) }, 'Use the default look') : null,
-        gauges.length > 1 ? h('button', {
+        own ? h('button', { class: 'small', onclick: () => edit(() => { delete it.look; delete it.parts; }) }, 'Use the default look') : null,
+        gauges.length > 1 && !many ? h('button', {
           class: 'small',
           onclick: () => edit(() => {
             for (const x of gauges) {
@@ -649,7 +671,7 @@ export function createLayoutEditor({
             toast(`All ${gauges.length} gauges on this page have this look now.`, 'ok');
           }),
         }, 'Use this look for all gauges on this page') : null,
-        own && !usesDefault ? h('button', {
+        own && !usesDefault && !many ? h('button', {
           class: 'small',
           onclick: () => edit(() => {
             setDefaultLook(JSON.parse(JSON.stringify(it.look)));
@@ -692,6 +714,70 @@ export function createLayoutEditor({
         h('p', { class: 'small muted' }, 'Left empty: 14.7 for the AFR, 1 for lambda, and halfway the scale for other values.')];
     }
     return [];
+  }
+
+  // The values of a design with more than one: per place which value, its colour, and what this gauge
+  // calls it and has as its scale.
+  function valueParts(it, design) {
+    const offered = values();
+    const parts = filledParts(it);
+    // Changes part `i`; undefined takes a field away.
+    const set = (i, change) => {
+      const next = Array.from({ length: Math.max(i + 1, it.parts?.length || 0) }, (_, k) => ({ ...it.parts?.[k] }));
+      Object.assign(next[i], change);
+      it.parts = normalizeParts(next, it.look);
+    };
+    return h('div', { class: 'stack gauge-values' }, h('h4', null, 'Values'), parts.map((part, i) => {
+      const [name] = DESIGN_PARTS[design][i];
+      const color = h('input', {
+        type: 'color', value: part.color.toLowerCase(), 'aria-label': `${name}: colour`,
+        oninput: () => live(() => set(i, { color: color.value.toUpperCase() })),
+        onchange: () => edit(() => set(i, { color: color.value.toUpperCase() })),
+      });
+      const known = offered.some((o) => o.key === part.key);
+      const sel = h('select', {
+        'aria-label': `${name}: value`,
+        onchange: () => edit(() => {
+          // Another value: what was set for the one before it does not fit.
+          set(i, { label: undefined, gaugeMin: undefined, gaugeMax: undefined, ...(i > 0 ? { key: sel.value } : {}) });
+          if (i === 0) it.key = sel.value;
+        }),
+      }, i > 0 ? h('option', { value: '', selected: !part.key }, '(nothing)') : null,
+      offered.map((o) => h('option', { value: o.key, selected: o.key === part.key }, o.label)),
+      part.key && !known ? h('option', { value: part.key, selected: true }, unofferedLabel(describe(part.key))) : null);
+      return h('div', { class: 'gauge-value' },
+        h('div', { class: 'row' }, color, h('label', { class: 'field grow' }, h('span', null, name), sel)),
+        part.key ? partDetails(part, i, name, set) : null);
+    }));
+  }
+
+  // The label and the scale of one of the values of a gauge; empty: those of the value list.
+  function partDetails(part, i, name, set) {
+    const d = describe(part.key);
+    const unit = unitOf(part.key);
+    const text = unit ? unit.text : d.unit;
+    const auto = scaleOf(part.key);
+    const label = h('input', {
+      type: 'text', maxLength: 24, value: part.label || '', placeholder: d.label, 'aria-label': `${name}: label`,
+      onchange: () => edit(() => set(i, { label: label.value.trim() || undefined })),
+    });
+    const end = (k, title, by) => {
+      const own = Number.isFinite(part[k]) ? String(shownNumber(unit, part[k])) : '';
+      const input = h('input', {
+        type: 'number', inputMode: 'decimal', step: 'any', value: own, placeholder: String(by), 'aria-label': `${name}: ${title}`,
+        onchange: () => {
+          const v = Number(input.value);
+          if (input.value !== '' && !Number.isFinite(v)) input.value = own;
+          else edit(() => set(i, { [k]: input.value === '' ? undefined : ownNumber(unit, v) }));
+        },
+      });
+      return field(text ? `${title} (${text})` : title, input);
+    };
+    const out = h('details', null, h('summary', { class: 'small' }, 'Label and scale'),
+      field('Label', label), h('div', { class: 'grid2' }, end('gaugeMin', 'Scale from', auto.min), end('gaugeMax', 'Scale to', auto.max)));
+    out.open = partsOpen.has(i);
+    out.addEventListener('toggle', () => (out.open ? partsOpen.add(i) : partsOpen.delete(i)));
+    return out;
   }
 
   // The colour and the thickness of a line.
@@ -742,10 +828,11 @@ export function createLayoutEditor({
         onchange: () => edit(() => { it.key = sel.value; }),
       }, opts.map((o) => h('option', { value: o.key, selected: o.key === it.key }, o.label)),
       opts.some((o) => o.key === it.key) ? null : h('option', { value: it.key, selected: true }, unofferedLabel(describe(it.key))));
-      parts.push(field('Value', sel));
       const style = it.style || 'number';
+      const many = hasDial(style) && designValues(designOf(it.look)) > 1;  // it has a list of its own
+      if (!many) parts.push(field('Value', sel));
       parts.push(h('div', { class: 'field' }, h('span', null, 'Show as'),
-        segmented(STYLES, style, (v) => edit(() => { if (v === 'number') delete it.style; else it.style = v; })),
+        segmented(many ? STYLES.filter((s) => s.value !== 'gauge') : STYLES, style, (v) => edit(() => { if (v === 'number') delete it.style; else it.style = v; })),
         hasDial(style) ? h('div', { class: 'small muted', style: { marginTop: '4px' } },
           `A gauge${style === 'both' ? ' with the number in it' : ''}. Its scale is set per value in the value list below; alert limits colour it. Too small for a dial, the screen shows the number.`) : null));
       if (hasDial(style)) parts.push(...lookParts(it));

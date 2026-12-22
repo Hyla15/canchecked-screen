@@ -422,6 +422,13 @@ ul.facts .badge { margin-left: 4px; }
 .look-color .see-through { gap: 6px; margin-top: 2px; color: var(--muted); flex-wrap: nowrap; }
 .look-color .see-through input[type="range"] { flex: 1; min-width: 0; margin: 0; }
 .look-color .see-through .amount { min-width: 3.2em; }
+/* The values of a gauge with more than one */
+.gauge-values { gap: 10px; }
+.gauge-values h4 { margin: 0; font-size: 1rem; }
+.gauge-value > .row { align-items: end; flex-wrap: nowrap; gap: 10px; }
+.gauge-value .field { min-width: 0; margin: 0; }
+.gauge-value > .row > input[type="color"] { flex: none; margin-bottom: 4px; }
+.gauge-value summary { cursor: pointer; padding: 6px 0; color: var(--muted); }
 .own-mark { color: var(--accent); font-weight: 700; }
 .bg-preview .page-preview { max-width: 220px; }
 .bg-try { justify-content: center; }
