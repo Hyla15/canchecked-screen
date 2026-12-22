@@ -695,6 +695,22 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **No way back to the previous firmware meanwhile:** 0.9.1 and older would format it. For the same reason a
   new firmware is not rolled back because the storage does not open.
 
+### A screen that does not start is tried again
+
+- **Why:** after one failed start the display task ended, and the screen stayed dark until the next
+  restart. CAN did try again.
+- **The same waits as for CAN** (`dash::Retry`, which `dash::CanRetry` now builds on): 1, 2, 4 and then
+  every 10 seconds, for as long as it takes. No restart of the board as the last resort, as for CAN: that
+  would stop the CAN bus and the web page too.
+- **The driver gives everything back** when a start fails: the strips, the SPI device and the bus. A command
+  or a black screen that the SPI driver refuses counts as a failed start too.
+- **No heartbeat until the screen works**, so new firmware on trial whose screen does not start in a
+  minute is still not kept.
+- **A late start skips the startup animation**: the pages with their alerts go first.
+- **Not solved, on purpose:** a panel that does not answer is taken for a CO5300 (see
+  [hardware.md](hardware.md)). The log now says so. Another way of detecting needs both panels on the
+  bench.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

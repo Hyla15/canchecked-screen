@@ -52,6 +52,7 @@ struct Status {
     std::atomic<uint32_t> logDrops{0};
     // The display task, for "stats": how long its updates take and how the page background
     // keeps up.
+    std::atomic<uint32_t> displayStartFailures{0};  // since the board started
     std::atomic<uint32_t> displayLoops{0};
     std::atomic<uint32_t> displayOver{0};   // updates longer than one frame (33 ms)
     std::atomic<uint32_t> displayMaxUs{0};  // longest update since the last "stats"

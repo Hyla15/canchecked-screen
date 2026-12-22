@@ -263,6 +263,12 @@ blinks while it sends.
   ESP-IDF's slower `esp_lcd`), the vendor's init sequence per controller, controller ID from register 0xDA (0x86 =
   SH8601; the CO5300 does not answer, so it reads 0xFF). LovyanGFX only draws into sprites.
   Its own `Panel_CO5300` left this board's screen completely white, so it is not used.
+- No answer is the only sign of a CO5300, so **a panel that is not connected, or broken, is taken for one
+  too**: the start then seems to work and the screen stays dark. The log says it at every start ("no ID
+  from the controller: taken for a CO5300"). `panel co5300|sh8601` sets it by hand.
+- When the start does fail (no memory, the SPI driver refuses), the driver gives everything back and the
+  display task tries again after 1, 2 and 4 s and then every 10 s; `stats` counts it. `test displayfail
+  <n>` shows it.
 - Black background and only small areas redrawn: AMOLED pixels age with use, and a static
   dashboard runs for hours. The picture moves 2 px every 3 minutes (`shift on|off`).
 - Brightness is a panel command (`bright 0..255`), there is no backlight PWM.

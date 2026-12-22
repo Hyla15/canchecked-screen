@@ -90,7 +90,38 @@ void inStrips(const Rect& r, size_t pixels, Each each) {
 
 }  // namespace
 
+bool DisplayDriver::answered() const { return chipId_ == kIdSh8601; }
+
 bool DisplayDriver::begin(const DisplayConfig& cfg) {
+    if (start(cfg)) return true;
+    end();
+    return false;
+}
+
+void DisplayDriver::end() {
+    ready_ = false;
+    if (spi_ != nullptr) {
+        waitUntilSent();
+        if (acquired_) spi_device_release_bus(spi_);
+        acquired_ = false;
+        // What cannot be given back stays ours: the next start fails on it, and this is tried again.
+        const esp_err_t err = spi_bus_remove_device(spi_);
+        if (err == ESP_OK) spi_ = nullptr;
+        else app::logf("[display] SPI device not released: %s", esp_err_to_name(err));
+    }
+    if (bus_ && spi_ == nullptr) {
+        const esp_err_t err = spi_bus_free(kHost);
+        bus_ = err != ESP_OK;
+        if (bus_) app::logf("[display] SPI bus not released: %s", esp_err_to_name(err));
+    }
+    for (uint16_t*& s : strips_) {
+        heap_caps_free(s);
+        s = nullptr;
+    }
+    nextStrip_ = 0;
+}
+
+bool DisplayDriver::start(const DisplayConfig& cfg) {
     if (cfg.pinEnable >= 0) {
         gpioMode(cfg.pinEnable, GPIO_MODE_OUTPUT);
         gpio_set_level(gpio_num_t(cfg.pinEnable), 1);
@@ -132,6 +163,7 @@ bool DisplayDriver::begin(const DisplayConfig& cfg) {
         app::logf("[display] SPI bus: %s", esp_err_to_name(err));
         return false;
     }
+    bus_ = true;
 
     spi_device_interface_config_t dev = {};
     dev.command_bits = 8;
@@ -142,7 +174,8 @@ bool DisplayDriver::begin(const DisplayConfig& cfg) {
     dev.queue_size = 1;
     err = spi_bus_add_device(kHost, &dev, &spi_);
     if (err == ESP_OK) err = spi_device_acquire_bus(spi_, portMAX_DELAY);  // for good: nothing else is on it
-    if (err != ESP_OK) {
+    acquired_ = err == ESP_OK;
+    if (!acquired_) {
         app::logf("[display] SPI device: %s", esp_err_to_name(err));
         return false;
     }
@@ -155,12 +188,13 @@ bool DisplayDriver::begin(const DisplayConfig& cfg) {
         gpio_set_level(gpio_num_t(cfg.pinRst), 1);
         delay(150);
     }
+    sendError_ = false;
     initSequence();
     ready_ = true;
 
     fill(0x0000);  // the controller RAM holds noise after reset
     setBrightness(cfg.brightness);
-    return true;
+    return !sendError_;
 }
 
 // Vendor sequences (waveshareteam/ESP32-S3-Touch-AMOLED-1.43, lcd_bsp.c), with the screen
@@ -198,7 +232,10 @@ void DisplayDriver::command(uint8_t cmd, const uint8_t* params, size_t n, uint32
         std::copy_n(params, n, t.tx_data);
     }
     const esp_err_t err = spi_device_polling_transmit(spi_, &t);
-    if (err != ESP_OK) app::logf("[display] command 0x%02X: %s", cmd, esp_err_to_name(err));
+    if (err != ESP_OK) {
+        sendError_ = true;
+        app::logf("[display] command 0x%02X: %s", cmd, esp_err_to_name(err));
+    }
     if (waitMs) delay(waitMs);
 }
 
@@ -235,7 +272,10 @@ void DisplayDriver::sendStrip(const Rect& area) {
     pixels_.tx_buffer = strip();
     const esp_err_t err = spi_device_polling_start(spi_, &pixels_, portMAX_DELAY);
     sending_ = err == ESP_OK;
-    if (!sending_) app::logf("[display] pixel write: %s", esp_err_to_name(err));
+    if (!sending_) {
+        sendError_ = true;
+        app::logf("[display] pixel write: %s", esp_err_to_name(err));
+    }
     nextStrip_ ^= 1;
 }
 

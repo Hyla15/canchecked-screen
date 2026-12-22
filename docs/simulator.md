@@ -274,6 +274,9 @@ What the bench showed:
       starts as a new one, and the backup can be put back.
     - A new board, or one after `pio run -e dash -t erase` (this deletes everything): starts without
       any work, and the boot report says "a new board".
+15. **A screen that does not start:** `test displayfail 4` while the simulator sends: the log tries again after
+    1, 2, 4 and 10 s, the web page shows values meanwhile, then the screen shows the page at once, without
+    the startup animation. `stats` says 4 failed starts, and as much free memory as after a normal start.
 
 ## Bench results
 

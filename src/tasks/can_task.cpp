@@ -98,7 +98,7 @@ void startFailed(const CanConfig& cfg, esp_err_t err) {
     retry.failed(now);
     app::status.canStartFailures.fetch_add(1);
     setState(app::CanState::Failed);
-    if (retry.failures() <= 4 || retry.failures() % 30 == 0) {  // not every 10 s for hours
+    if (retry.worthALine()) {
         app::logf("[can] the CAN controller did not start (tx=%d rx=%d, %s); trying again in %lu s",
                   cfg.txPin, cfg.rxPin, esp_err_to_name(err),
                   (unsigned long)(dash::CanRetry::delayAfter(retry.failures()) / 1000));

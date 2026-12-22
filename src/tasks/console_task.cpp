@@ -63,6 +63,7 @@ void printHelp() {
         "  storage erase yes            format it when it cannot be opened: everything in it is lost\n"
         "  reboot                       restart the dashboard\n"
         "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
+        "  test displayfail <n>         test: restart, then the first n starts of the screen fail\n"
         "  test hang <can|display>      test: that task stops; the watchdog restarts the board\n"
         "  test crash                   test: crash now (3 in a row: safe mode)\n"
         "  test readfail                test: the next piece of a page background that is read fails\n"
@@ -127,6 +128,11 @@ void printStats() {
     Serial.printf("Display:  %lu updates, %lu longer than a frame, longest %.1f ms since the last stats\n",
                   (unsigned long)app::status.displayLoops.load(), (unsigned long)app::status.displayOver.load(),
                   maxUs / 1000.0);
+    const uint32_t screenFailures = app::status.displayStartFailures.load();
+    if (screenFailures > 0) {
+        Serial.printf("          %lu failed starts of the screen since boot%s\n", (unsigned long)screenFailures,
+                      app::status.displayLoops.load() == 0 ? ": IT DOES NOT WORK YET" : "");
+    }
     Serial.printf("Tasks:    longest pause can %lu ms, display %lu ms since the last stats; %lu and %lu ms since boot\n",
                   (unsigned long)app::status.canBeat.takeWindowMaxMs(), (unsigned long)app::status.displayBeat.takeWindowMaxMs(),
                   (unsigned long)app::status.canBeat.maxGapMs(), (unsigned long)app::status.displayBeat.maxGapMs());
@@ -306,6 +312,15 @@ void runTest(const char* what, const char* arg) {
         canFailStarts(uint32_t(n));
         app::requests.canRestart.store(true);
         Serial.printf("The next %ld CAN starts fail; CAN starts again now.\n", n);
+    } else if (is(what, "displayfail")) {
+        const long n = strtol(arg, nullptr, 10);
+        if (n < 1 || n > 100) {
+            Serial.println("Give 1 to 100 starts.");
+            return;
+        }
+        displayFailStarts(uint32_t(n));
+        Serial.printf("After the restart the first %ld starts of the screen fail.\n", n);
+        rebootSoon();
     } else if (is(what, "readfail")) {
         app::requests.failPieceRead.store(true);
         Serial.println("The next piece of a page background that is read fails, as when its file is gone.");
@@ -315,7 +330,7 @@ void runTest(const char* what, const char* arg) {
                        "then; the start after that is normal again.");
         rebootSoon();
     } else {
-        Serial.println("Use: test canfail <n>, test hang can|display, test crash, test readfail, test nostorage");
+        Serial.println("Use: test canfail <n>, test displayfail <n>, test hang can|display, test crash, test readfail, test nostorage");
     }
 }
 
