@@ -10,6 +10,7 @@
 #include "app/app_state.h"
 #include "app/crash_report.h"
 #include "app/firmware_info.h"
+#include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
 #include "dashcore/request_guard.h"
@@ -19,6 +20,7 @@
 #include "ota/online_update.h"
 #include "ota/ota.h"
 #include "server.h"
+#include "storage/fs_start.h"
 
 namespace web {
 namespace {
@@ -75,13 +77,22 @@ esp_err_t getInfo(httpd_req_t* req) {
     dev["reset"] = resetName(esp_reset_reason());
     dev["crashesInARow"] = app::crashesInARow();
     dev["safeMode"] = app::safeMode();
-    if (app::safeMode()) dev["safeReason"] = app::safeModeReason();
+    if (app::safeMode()) {
+        dev["safeReason"] = app::safeModeReason();
+        dev["safeNoValues"] = app::safeStage() == dash::SafeStage::NoValues;
+    }
     dev["crashReport"] = !app::crashReport().text.empty();
     dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     dev["heapMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     dev["psramFree"] = ESP.getFreePsram();
     dev["fsUsed"] = LittleFS.usedBytes();
     dev["fsTotal"] = LittleFS.totalBytes();
+    dev["storage"] = dash::storageStartName(storage::started());
+    const auto rt = app::runtime();
+    JsonObject profile = doc["profile"].to<JsonObject>();
+    profile["loaded"] = rt->hasProfile();
+    profile["fromSeed"] = rt->profileFromSeed;
+    profile["problem"] = rt->profileProblem;
     doc["demo"] = app::requests.demo.load();
     doc["live"] = liveKey();
     putWifiStatus(doc["wifi"].to<JsonObject>());
@@ -317,6 +328,20 @@ esp_err_t postRestart(httpd_req_t* req) {
     return sendOk(req);
 }
 
+// POST /api/storage/erase {"erase": true}: formats a storage that cannot be opened, and restarts.
+// The user has been asked on the page before this is sent.
+esp_err_t postEraseStorage(httpd_req_t* req) {
+    JsonDocument body;
+    if (!readJson(req, body, 64)) return ESP_OK;
+    if (body["erase"] != true) return sendError(req, "400 Bad Request", "Give erase: true. Everything in the storage is lost.");
+    if (ota::uploading()) return sendError(req, "409 Conflict", "An update is being received.");
+    std::string error;
+    if (!storage::erase(error)) return sendError(req, storage::ready() ? "409 Conflict" : "500 Internal Server Error", error);
+    app::logf("[storage] erased, as asked on the web page");
+    app::requestRestart(1000);
+    return sendOk(req);
+}
+
 }  // namespace
 
 void registerSystemApi(httpd_handle_t s) {
@@ -337,6 +362,7 @@ void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/crash", HTTP_DELETE, deleteCrash);
     route(s, "/api/demo", HTTP_POST, postDemo);
     route(s, "/api/restart", HTTP_POST, postRestart);
+    route(s, dash::kEraseRoute, HTTP_POST, postEraseStorage);
     route(s, "/api/time", HTTP_GET, getTime);
     route(s, "/api/time", HTTP_POST, postTime);
 }

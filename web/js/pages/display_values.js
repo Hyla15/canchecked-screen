@@ -11,7 +11,7 @@ import {
   ALERT_SHOW_S, ALERT_STYLES, PEAKS, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT,
   addAlert, addValue, addableValues,
   alertSummary, bitNames, conditionValues, findSignalDef, moveItem, removeAlert, removeValue, setAlert,
-  setAlertCondition, setValueEnabled, setValueOverride, tooWideForBits, valueDisplay,
+  setAlertCondition, setSignalLostAlert, setValueEnabled, setValueOverride, signalLostAlert, tooWideForBits, valueDisplay,
 } from '../model/screen.js';
 
 export function createValuesCard({ st, changed }) {
@@ -122,7 +122,21 @@ export function createValuesCard({ st, changed }) {
       h('summary', null, `Values (${d.values.filter((v) => v.enabled !== false).length} on)`),
       h('p', { class: 'small muted' }, 'The order counts: pages that choose automatically take values from the top. A value that is off is never shown. A value from the DBC starts to show after saving.'),
       h('div', { class: 'list' }, rows),
-      h('div', { style: { marginTop: '12px' } }, addSel));
+      h('div', { style: { marginTop: '12px' } }, addSel),
+      h('div', { style: { marginTop: '12px' }, 'data-keep': 'signal-lost' }, signalLost()));
+  }
+
+  // The alarm for a signal that is gone: one switch for the whole screen.
+  function signalLost() {
+    const d = st.draft;
+    const rpm = (st.cat?.channels || []).find((c) => c.id === 'rpm');
+    return [
+      switchRow('Alarm when a signal is lost', signalLostAlert(d), (on) => {
+        setSignalLostAlert(d, on);
+        changed({ pages: false, editor: false });
+      }, 'While the engine runs: when a value with alerts, or one that an alert depends on, stops coming in, and when there is no CAN data at all. On every page, and it looks like the strongest alert that needs the signal.'),
+      rpm && !rpm.mapped ? h('p', { class: 'small warn-text' }, 'The active profile has no RPM, so the dashboard cannot tell whether the engine runs: this alarm then also comes when you switch the ignition off, and shows for 30 seconds at most.') : null,
+    ];
   }
 
   // The unit of value `i`: a list for a temperature, a pressure or the speed, which are converted;
@@ -280,7 +294,7 @@ export function createValuesCard({ st, changed }) {
               h('button', { class: 'small danger', 'aria-label': 'Remove this alert', onclick: () => { removeAlert(d, i, j); edited(); draw(); } }, 'Remove')));
         }),
         list.length < MAX_ALERTS ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => { addAlert(d, i); edited(); draw(); } }, '+ Add alert')) : null,
-        list.length ? h('p', { class: 'small muted' }, '"Comes on after" waits until the value has been too high or too low for that long; 0 is at once. "Then stays at least" keeps the alert on that long, also when the value is back sooner; without it an alert stays for one second, so it does not flicker. Missing data never alerts. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). Alerts of one value work together: one can let the screen flash while another colours the number. Of two that colour the same thing, the last one counts. A click on the knob, a double tap on the screen or the middle button on the Live tab gives the screen its own background back until the alert is over. The text replaces the label while the alert is on.') : null,
+        list.length ? h('p', { class: 'small muted' }, '"Comes on after" waits until the value has been too high or too low for that long; 0 is at once. "Then stays at least" keeps the alert on that long, also when the value is back sooner; without it an alert stays for one second, so it does not flicker. A value that does not come in cannot be too high or too low; "Alarm when a signal is lost", below the values, warns you of that. "Only if" keeps an alert quiet when it means nothing, such as a low oil pressure before the engine runs (only if RPM is above 500). Alerts of one value work together: one can let the screen flash while another colours the number. Of two that colour the same thing, the last one counts. A click on the knob, a double tap on the screen or the middle button on the Live tab gives the screen its own background back until the alert is over. The text replaces the label while the alert is on.') : null,
         v && v.enabled === false && list.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This value is off, so its alerts are off too.') : null);
     };
     draw();

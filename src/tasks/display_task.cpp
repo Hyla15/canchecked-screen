@@ -1,13 +1,18 @@
 // Display task: owns the panel. It plays the startup animation first (display/boot_screen),
 // then the layout engine redraws only widgets whose content changed, at ~30 fps.
 // Navigation actions (web interface now, a knob later) arrive through the input queue and
-// are handled here.
+// are handled here. A screen that does not start is tried again (dash::Retry); CAN and the web page
+// go on meanwhile.
 
 #include <Arduino.h>
+#include <esp_attr.h>
+#include <esp_system.h>
 
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "app/short_starts.h"
+#include "dashcore/retry.h"
+#include "dashcore/rtc_count.h"
 #include "display/boot_screen.h"
 #include "display/display_driver.h"
 #include "display/layout_engine.h"
@@ -22,6 +27,9 @@ namespace {
 constexpr uint32_t kFramePeriodMs = LayoutEngine::kPeriodMs;
 constexpr int kBrightnessStep = 32;
 constexpr int kBrightnessMin = 8;
+
+// `test displayfail <n>`: the starts of the screen that fail after the restart.
+RTC_NOINIT_ATTR dash::RtcCount rtcFailStarts;
 
 void changeBrightness(DisplayDriver& display, int delta) {
     int level = int(app::getConfig().display.brightness) + delta;
@@ -55,24 +63,60 @@ void handleNav(dash::NavAction a, DisplayDriver& display, LayoutEngine& screen) 
     }
 }
 
+uint32_t takeTestFailures() {
+    const uint32_t n = esp_reset_reason() == ESP_RST_SW && rtcFailStarts.valid() ? rtcFailStarts.count : 0;
+    rtcFailStarts.set(0);
+    return n;
+}
+
+// Returns once the screen works, however long that takes. True when it did at the first try. There is
+// no heartbeat until then: new firmware on trial whose screen does not start is not kept
+// (dash::FirmwareTrial).
+bool startScreen(DisplayDriver& display, const DisplayConfig& cfg) {
+    dash::Retry retry;
+    uint32_t testFailures = takeTestFailures();
+    for (;;) {
+        bool works = display.begin(cfg);
+        if (works && testFailures > 0) {
+            --testFailures;
+            app::logf("[display] test: this start fails");
+            display.end();
+            works = false;
+        }
+        if (works) break;
+        retry.failed(millis());
+        app::status.displayStartFailures.fetch_add(1);
+        if (retry.worthALine()) {
+            app::logf("[display] the screen did not start (panel %s; 'config' shows the pins); trying again in %lu s",
+                      panelTypeName(cfg.panel), (unsigned long)(dash::Retry::delayAfter(retry.failures()) / 1000));
+        }
+        while (!retry.attemptDue(millis())) vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    if (!retry.failing()) return true;
+    app::logf("[display] the screen started after %lu failed attempts", (unsigned long)retry.failures());
+    return false;
+}
+
 void displayTask(void*) {
     static DisplayDriver display;
     const DisplayConfig cfg = app::getConfig().display;
 
-    if (!display.begin(cfg)) {
-        app::logf("[display] init failed (panel %s). Check the pins with 'config'.",
-                  panelTypeName(cfg.panel));
-        vTaskDelete(nullptr);
-        return;
-    }
+    const bool atOnce = startScreen(display, cfg);
     app::logf("[display] %s (ID 0x%02X%s) %ux%u%s, rotation %u deg, offset %d,%d ready",
               panelTypeName(display.panel()), display.chipId(),
               cfg.panel == PanelType::Auto ? ", detected" : ", set in config", cfg.width, cfg.height,
               cfg.round ? " round" : "", cfg.rotation * 90u, display.offsetX(), display.offsetY());
+    if (!display.answered() && cfg.panel == PanelType::Auto) {
+        app::logf("[display] no ID from the controller: taken for a CO5300, which never gives one. A panel that is not "
+                  "connected looks the same");
+    }
 
-    {
+    if (atOnce) {
         const auto rt = app::runtime();
         bootscreen::play(display, rt ? rt->screen.startup : dash::StartupConfig{});
+    } else {
+        // Late: the pages with their alerts go first. What was pressed for a dark screen is forgotten.
+        for (dash::NavAction a; input::poll(a);) {}
     }
 
     static LayoutEngine screen;
@@ -116,6 +160,8 @@ void displayTask(void*) {
 }
 
 }  // namespace
+
+void displayFailStarts(uint32_t n) { rtcFailStarts.set(n); }
 
 void startDisplay() {
     xTaskCreatePinnedToCore(displayTask, "display", 8192, nullptr, kDisplayPriority, nullptr,

@@ -4,7 +4,8 @@ import { api, onLocked } from './api.js';
 import { LiveConnection } from './live.js';
 import { phoneClock } from './model/clock.js';
 import { pageBuildWatcher } from './model/page_build.js';
-import { h, icon, keepRoomForSafeArea, keyboardOnlyByTap, replace, toast } from './ui.js';
+import { profileProblemText } from './profile/device.js';
+import { ask, h, icon, keepRoomForSafeArea, keyboardOnlyByTap, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
 import * as profilesPage from './pages/profiles.js';
@@ -130,8 +131,8 @@ const newPage = document.getElementById('newpage');
 const pageChanged = pageBuildWatcher();
 document.getElementById('newpage-reload').addEventListener('click', () => location.reload());
 
-// Safe mode (after crashes in a row): the dashboard shows the standard screen with its built-in
-// profile and writes nothing; a save or a restart leaves it.
+// Safe mode (after crashes in a row): the dashboard shows the standard screen, with your profile and
+// alerts, and after more crashes no values at all. It writes nothing; a save or a restart leaves it.
 const safeBanner = document.getElementById('safemode');
 document.getElementById('safemode-restart').addEventListener('click', () => {
   api('POST', '/api/restart').then(() => { safeBanner.hidden = true; }).catch(() => {});
@@ -141,9 +142,66 @@ function showSafeMode(dev) {
   safeBanner.hidden = !(dev && dev.safeMode);
   if (dev && dev.safeMode) {
     document.getElementById('safemode-text').textContent = `Safe mode: the dashboard restarted after ${dev.safeReason || 'crashes in a row'}. `
-      + 'It shows the standard screen with its built-in profile, and writes neither; your screen settings and profiles are all kept. '
-      + 'Change what caused it and save, or restart normally.';
+      + (dev.safeNoValues
+        ? 'It went on with your profile and alerts on the standard screen, so it reads neither now: there are no values and NO ALERTS. '
+        : 'It shows the standard screen, with your own profile and alerts. ')
+      + 'Your settings and profiles are all kept. Change what caused it and save, or restart normally.';
   }
+}
+
+// The storage with the settings, profiles and pictures cannot be opened. Nothing in it is erased until
+// the user says so; or it was empty, and the dashboard prepared it (a new board).
+const noStorage = document.getElementById('nostorage');
+const noStorageText = document.getElementById('nostorage-text');
+const noStorageButtons = document.getElementById('nostorage-buttons');
+const newStorage = document.getElementById('newstorage');
+let newStorageSeen = false;
+document.getElementById('newstorage-ok').addEventListener('click', () => { newStorageSeen = newStorage.hidden = true; });
+
+function showStorage({ storage = 'ok' } = {}) {
+  newStorage.hidden = storage !== 'new' || newStorageSeen;
+  noStorage.hidden = storage !== 'error';
+  if (storage !== 'error') return;
+  noStorageButtons.hidden = false;
+  noStorageText.textContent = 'The storage with your settings, profiles and pictures cannot be opened. Nothing in it was erased. '
+    + 'The dashboard runs with the standard settings: there are no values and NO ALERTS, and nothing can be saved. '
+    + 'Restart it first. If that does not help, erase the storage and start again.';
+}
+
+function restarting(text) {
+  noStorageButtons.hidden = true;
+  noStorageText.textContent = text;
+}
+
+document.getElementById('nostorage-restart').addEventListener('click', () => {
+  api('POST', '/api/restart').then(() => restarting('The dashboard restarts. When its storage opens again, it has your own Wi-Fi password back. If not, it has a new one: see its screen.'))
+    .catch((e) => toast(e.message, 'bad'));
+});
+document.getElementById('nostorage-erase').addEventListener('click', async () => {
+  const sure = await ask({
+    title: 'Erase the storage?',
+    body: 'ALL settings, profiles and pictures on the dashboard are lost for good. After that it starts as a new one. '
+      + 'If you saved a backup, you can put it back on the Update tab.',
+    ok: 'Erase everything', danger: true,
+  });
+  if (!sure) return;
+  try {
+    await api('POST', '/api/storage/erase', { erase: true }, { timeout: 30000 });
+    restarting('The storage has been erased. The dashboard restarts as a new one, with a new Wi-Fi password: see its screen.');
+  } catch (e) {
+    toast(e.message, 'bad');
+  }
+});
+
+// The profile that was chosen cannot be used: its built-in copy is, or there are no values at all.
+const noProfile = document.getElementById('noprofile');
+let profilePg = null;  // of the profile that was asked about
+function showProfileProblem(info) {
+  const { loaded = true, fromSeed = false, problem = '' } = info.profile || {};
+  const { safeNoValues = false, storage = 'ok' } = info.device || {};  // a banner above says it
+  noProfile.hidden = safeNoValues || storage === 'error' || (loaded && !fromSeed);
+  noProfile.className = `banner ${loaded ? 'banner-warn' : 'banner-bad'}`;
+  noProfile.textContent = profileProblemText(fromSeed, problem);
 }
 
 // Asked at each connect, by the live connection for its key.
@@ -151,6 +209,8 @@ async function askInfo() {
   const info = await api('GET', '/api/info');
   newPage.hidden = !pageChanged(info.firmware && info.firmware.web);
   showSafeMode(info.device);
+  showStorage(info.device);
+  showProfileProblem(info);
   return info;
 }
 
@@ -177,9 +237,9 @@ live.on((msg) => {
   const can = msg.can || {};
   let text, cls;
   if (msg.demo) { text = 'Demo values'; cls = 'info'; }
+  else if (can.state === 'bus-off' || can.state === 'errors') { text = 'CAN error'; cls = 'bad'; }  // also with good frames in between
   else if (can.data) { text = `CAN ${can.kbps} kbit/s`; cls = 'ok'; }
   else if (can.state === 'failed') { text = 'CAN fault'; cls = 'bad'; }
-  else if (can.state === 'bus-off' || can.state === 'errors') { text = 'CAN error'; cls = 'bad'; }
   else if (can.state === 'detecting') { text = 'CAN: finding speed'; cls = 'warn'; }
   else { text = 'No CAN data'; cls = 'warn'; }
   canPill.textContent = text;
@@ -193,6 +253,9 @@ live.on((msg) => {
     catalog.data = null;
     catalog.pg = msg.pg;
   }
+  // Another profile: does it work?
+  if (profilePg !== null && msg.pg !== profilePg) askInfo().catch(() => {});
+  profilePg = msg.pg;
 });
 
 window.addEventListener('hashchange', show);

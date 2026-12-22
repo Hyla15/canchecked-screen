@@ -1,16 +1,22 @@
 #include "page_password.h"
 
 #include <esp_random.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <mbedtls/md.h>
 #include <mbedtls/pkcs5.h>
 
+#include "app/app_state.h"
+#include "dashcore/ms_time.h"
 #include "dashcore/request_guard.h"
 #include "dashcore/text_util.h"
 
 namespace net {
 namespace {
 
-constexpr uint32_t kRounds = 10000;
+// For a new password. One that was set before keeps the rounds it was made with (PageAccess::rounds).
+// Every guess costs this much; the phone does them to log in (web/js/profile/sha256.js).
+constexpr uint32_t kRounds = 100000;
 constexpr size_t kSaltBytes = 16;
 constexpr size_t kHashBytes = 32;
 constexpr size_t kKeyBytes = 32;
@@ -48,7 +54,14 @@ std::string randomHex(size_t bytes) {
 
 bool setPagePassword(const std::string& password, dash::PageAccess& out) {
     const std::string salt = randomHex(kSaltBytes);
+    // Seconds of work on the web server's task: let the other tasks of this core go first.
+    const UBaseType_t priority = uxTaskPriorityGet(nullptr);
+    const uint32_t start = millis();
+    vTaskPrioritySet(nullptr, tskIDLE_PRIORITY + 1);
     const std::string hash = hashOf(password, salt, kRounds);
+    vTaskPrioritySet(nullptr, priority);
+    app::logf("[wifi] hashing the page's password took %lu ms (%lu rounds)", (unsigned long)dash::msAge(millis(), start),
+              (unsigned long)kRounds);
     if (hash.empty()) return false;
     out.salt = salt;
     out.hash = hash;

@@ -6,6 +6,8 @@
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "dashcore/alerts.h"
+#include "dashcore/engine_run.h"
 #include "net/wifi_manager.h"
 
 namespace {
@@ -14,11 +16,17 @@ using Shows = dash::WifiNotice::Shows;
 
 constexpr uint16_t kWhite = 0xFFFF;
 constexpr uint16_t kGrey = 0xBDF7;
+constexpr uint16_t kRed = 0xFACB;  // light enough to read on black
+// Longer than the alarm that all data is gone, which comes on when the slowest value is late.
+constexpr uint32_t kUnsureMs = dash::kSignalLostShowMs + 5000;
 
+// Also for a while after the RPM stopped coming in: the pages have an alarm for that.
 bool engineRuns(uint32_t nowMs) {
     const auto rt = app::runtime();
-    float rpm = 0;
-    return rt && app::readFresh(rt->profile.catalog.findChannel(dash::Channel::Rpm), nowMs, rpm) && rpm > 0;
+    const int slot = rt ? rt->profile.catalog.findChannel(dash::Channel::Rpm) : -1;
+    if (slot < 0) return false;
+    return dash::mayStillTurn(app::values.read(size_t(slot), nowMs, app::kStaleAfterMs), app::framesComeIn(nowMs),
+                              kUnsureMs);
 }
 
 // `text` in the middle of `place`, smaller when it does not fit.
@@ -39,7 +47,10 @@ bool WifiScreen::update(DisplayDriver& display, uint32_t nowMs) {
     now.shows = notice_.update(nowMs, engineRuns(nowMs), net::passwordToShow());
     if (notice_.takeNewPassword()) net::requestNewPassword();
     if (now.shows == Shows::Countdown) now.number = notice_.secondsLeft(nowMs);
-    if (now.shows == Shows::Password) now.number = net::passwordToShow();
+    if (now.shows == Shows::Password) {
+        now.number = net::passwordToShow();
+        if (const auto rt = app::runtime()) now.notice = rt->notice;
+    }
     now.rotation = display.rotation();
     if (now.shows != Shows::Nothing && !(now == drawn_) && !draw(display, now)) {
         app::logf("[display] no memory to show the Wi-Fi password");
@@ -65,7 +76,8 @@ bool WifiScreen::draw(DisplayDriver& display, const Drawn& what) {
         drawText(s, at.cancel, fonts::DejaVu18, kGrey, "Switch it off to keep the old one");
     } else {
         const dash::WifiConfig wifi = net::config();
-        drawText(s, at.title, fonts::DejaVu24, kWhite, "Scan with your phone");
+        if (what.notice.empty()) drawText(s, at.title, fonts::DejaVu24, kWhite, "Scan with your phone");
+        else drawText(s, at.title, fonts::DejaVu24, kRed, what.notice);
         // Around the code stays a white edge of at least four of its dots.
         const int edge = at.qr.w * 4 / 37;
         s.fillRect(at.qr.x, at.qr.y, at.qr.w, at.qr.h, kWhite);

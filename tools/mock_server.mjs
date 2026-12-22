@@ -1,6 +1,7 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
-//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe] [--elsewhere]
+//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe[=novalues]]
+//        [--no-profile] [--bad-contact] [--storage=error|new] [--elsewhere]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
 // the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -9,9 +10,12 @@
 // sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
 // is active, so a profile that does not fit shows it. --silent accepts the WebSocket but
 // never sends on it, as a dashboard whose live messages do not arrive. --safe starts in safe
-// mode (after crashes in a row, with the report of the last one), until a save or a restart. --elsewhere answers as to a device on
-// another network than the dashboard's own Wi-Fi: the page is closed there until it is opened with
-// a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
+// mode (after crashes in a row, with the report of the last one), until a save or a restart;
+// --safe=novalues after more of them, without a profile. --no-profile: it is not known which profile
+// was in use, until one is chosen. --bad-contact: many bus errors between the good frames, so the
+// dashboard only listens. --storage=error: the storage cannot be opened, so nothing is saved until it
+// is erased; --storage=new: it was empty and has been prepared. --elsewhere answers as to a device on another network than the
+// dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
 // dependencies.
 
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
@@ -58,7 +62,10 @@ async function webBuild() {
 const WEB_BUILD = await webBuild();
 const args = process.argv.slice(2);
 const PORT = Number(args.find((a) => /^\d+$/.test(a)) ?? 8466);
+let safeMode = { '--safe': 'standard', '--safe=novalues': 'novalues' }[args.find((a) => a.startsWith('--safe'))] || '';  // as app::safeStage(): a save or a restart leaves it
 const option = (name, dflt) => (args.find((a) => a.startsWith(`--${name}=`)) || `=${dflt}`).split('=')[1];
+let storage = option('storage', 'ok');  // as dash::storageStartName()
+const NOT_OPEN = 'The storage with your settings, profiles and pictures cannot be opened.';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const FS_TOTAL = 10354688;
 const MAX_FILE = 4 * 1024 * 1024;
@@ -68,6 +75,7 @@ const MAX_FILE = 4 * 1024 * 1024;
 const store = new Map();   // id -> Map(file name -> Buffer)
 const staged = new Map();  // "id/name" -> Buffer
 const index = { active: 'me442', order: [] };
+const NO_PROFILE = { id: '', profile: {}, signals: { messages: [] }, mapping: normalizeMapping({}) };  // as app::Runtime::hasProfile()
 const PROFILE_FILES = ['profile.json', 'signals.json', 'mapping.json', 'source.dbc'];
 
 // The seed profiles of the firmware (profiles/seeds.json), as a new dashboard has them.
@@ -82,7 +90,7 @@ async function seed() {
     store.set(id, new Map(files));
     index.order.push(id);
   }
-  index.active = SEED_IDS[0];
+  index.active = args.includes('--no-profile') || storage === 'error' ? '' : SEED_IDS[0];
 }
 await seed();
 
@@ -91,6 +99,7 @@ let activeCache = null;
 
 // The active profile, parsed.
 function active() {
+  if (safeMode === 'novalues' || !index.active) return NO_PROFILE;
   if (activeCache && activeCache.id === index.active) return activeCache;
   const files = store.get(index.active);
   const profile = jsonOf(files.get('profile.json'));
@@ -102,7 +111,7 @@ function active() {
 }
 
 function profileChanged() {
-  safeMode = false;  // a saved profile change: the stored files are used again
+  safeMode = '';  // a saved profile change: the stored files are used again
   activeCache = null;
   state.pg++;
   state.gen++;
@@ -110,9 +119,18 @@ function profileChanged() {
 
 const fsUsed = () => 61440 + [...store.values()].reduce((n, files) => n + [...files.values()].reduce((m, b) => m + b.length + 4096, 0), 0);
 
-function loadedInfo() {
-  return { id: index.active, fromSeed: false, problem: '', warnings: profileWarnings(active()) };
+function profileProblem() {
+  if (safeMode === 'novalues') return 'Safe mode: the profile is not read, because the dashboard kept crashing.';
+  if (storage === 'error') return NOT_OPEN;
+  return index.active ? '' : 'It is not known which profile was in use.';
 }
+
+function loadedInfo() {
+  const p = active();
+  return { id: p.id, fromSeed: false, problem: profileProblem(), warnings: profileWarnings(p) };
+}
+
+const crashes = () => ({ standard: 3, novalues: 6 })[safeMode] || 0;
 
 // Mapped channels whose signal is missing, as the firmware reports them.
 function profileWarnings(p) {
@@ -133,8 +151,8 @@ const ECUS = {
 const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
 const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
 const SILENT = args.includes('--silent');
+const BAD_CONTACT = args.includes('--bad-contact');
 let elsewhere = args.includes('--elsewhere');  // not web::onOwnWifi()
-let safeMode = args.includes('--safe');  // as app::safeMode(): a save or a restart leaves it
 // As dash::crashReportText writes it.
 const MOCK_CRASH = {
   version: '0.4.0-dev',
@@ -208,7 +226,8 @@ const state = {
   scan: { running: false, at: 0, networks: [] },
   update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null, running: 'app0' },
   // Online update: a release "on GitHub", reachable once the mock has internet (Network tab:
-  // home network "Home"). Set MOCK_RELEASE=none to see "no release yet".
+  // home network "Home"). Set MOCK_RELEASE=none to see "no release yet", MOCK_RELEASE=nohash for one
+  // without a SHA-256.
   online: { state: 'idle', checkedAt: 0, until: 0, received: 0, message: '', manual: false },
 };
 
@@ -399,12 +418,22 @@ function mockFrames() {
   return { now: now - state.started, ids: frames.length, untracked: 0, rx: frames.reduce((t, f) => t + f.n, 0), frames };
 }
 
+// The bus in the live message; with a bad contact as in state "errors" (dash::BusGuard), waiting 5 minutes.
+function canStatus(now) {
+  const win = Math.min(60, Math.floor((now - state.started) / 1000));
+  const can = { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win };
+  if (storage === 'error') return { ...can, state: 'listen-only', lo: true };
+  if (!BAD_CONTACT) return can;
+  const wait = 300 - Math.floor((now - state.started) / 1000) % 300;
+  return { ...can, state: 'errors', lo: true, wait, data: true, err: win * 21, fpm: win * 380 };
+}
+
 function live() {
   const now = Date.now();
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
     up: Math.floor((now - state.bootAt) / 1000),
-    can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win: Math.min(60, Math.floor((now - state.started) / 1000)) },
+    can: canStatus(now),
     demo: state.demo, v: liveValues(now), ...(safeMode ? { safe: true } : {}),
     ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
   });
@@ -444,6 +473,12 @@ const MOCK_RELEASE = {
     '**Full Changelog**: https://github.com/Hyla15/canchecked-screen/compare/v0.3.0...v0.4.0',
   ].join('\r\n'),
 };
+
+// As dash::installProblem.
+if (process.env.MOCK_RELEASE === 'nohash') {
+  MOCK_RELEASE.sha256 = false;
+  MOCK_RELEASE.problem = `GitHub lists no SHA-256 for the firmware of version ${MOCK_RELEASE.version}, so the dashboard cannot check the download and does not install it.`;
+}
 
 function hasInternet() {
   return wifiStatus().sta.state === 'connected';
@@ -541,16 +576,23 @@ function refusal(req, path) {
     if (change && path === '/api/update') {
       return error(403, "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the internet works from here.");
     }
-    if (change && path === '/api/wifi/logout') return error(403, "This can only be done on the dashboard's own Wi-Fi.");
+    if (change && ['/api/wifi/logout', '/api/storage/erase'].includes(path)) return error(403, "This can only be done on the dashboard's own Wi-Fi.");
   }
+  if (change && storage === 'error' && !WORKS_WITHOUT_STORAGE.has(path)) return error(503, `${NOT_OPEN} Nothing can be saved now.`);
   return null;
 }
+
+// As dash::worksWithoutStorage.
+const WORKS_WITHOUT_STORAGE = new Set(['/api/storage/erase', '/api/update', '/api/login', '/api/login/challenge', '/api/restart',
+  '/api/time', '/api/demo', '/api/page', '/api/nav', '/api/preview', '/api/frames/reset', '/api/wifi/scan', '/api/crash',
+  '/api/update/check']);
 
 // The page's password as src/net/page_password.cpp keeps it: a salted PBKDF2 hash (the salt
 // goes in as its hex text), and a new key.
 function pageAccess(password) {
   const salt = randomBytes(16).toString('hex');
-  return { salt, hash: pbkdf2Sync(password, salt, 10000, 32, 'sha256').toString('hex'), rounds: 10000, key: randomBytes(32).toString('hex') };
+  const rounds = 100000;
+  return { salt, hash: pbkdf2Sync(password, salt, rounds, 32, 'sha256').toString('hex'), rounds, key: randomBytes(32).toString('hex') };
 }
 
 // The answer to a login that is refused, or null when it is right. As postLogin in
@@ -721,7 +763,7 @@ const routes = {
     return {
       gen: state.gen, pg: state.pg,
       profile: {
-        id: p.id, name: p.profile.name, fromSeed: false, problem: '', bitrate: can.bitrate,
+        id: p.id, name: p.profile.name || '', fromSeed: false, problem: profileProblem(), bitrate: can.bitrate,
         autoBitrate: can.bitrateMode !== 'fixed', warnings: profileWarnings(p),
       },
       values,
@@ -731,7 +773,7 @@ const routes = {
       })),
     };
   },
-  'GET /api/profiles': () => ({
+  'GET /api/profiles': () => (storage === 'error' ? [500, { ok: false, error: NOT_OPEN }] : {
     active: index.active, profiles: profileList(), builtins: builtinList(), fsUsed: fsUsed(), fsTotal: FS_TOTAL, maxFile: MAX_FILE,
     gen: state.gen, pg: state.pg, loaded: loadedInfo(),
   }),
@@ -790,6 +832,7 @@ const routes = {
     const id = url.searchParams.get('id') || '';
     if (!store.has(id)) return [400, { ok: false, error: `There is no profile '${id}'.` }];
     if (id === index.active) return [400, { ok: false, error: 'This is the active profile. Switch to another profile first.' }];
+    if (!index.active) return [400, { ok: false, error: 'No profile is in use. Choose the one the dashboard must use first.' }];
     store.delete(id);
     index.order = index.order.filter((x) => x !== id);
     return { ok: true };
@@ -843,14 +886,17 @@ const routes = {
       return { ok: true };
     }],
   ])),
-  'GET /api/screen': () => ({ gen: state.gen, config: state.screen, warnings: [] }),
+  'GET /api/screen': () => ({
+    gen: state.gen, config: state.screen,
+    warnings: safeMode ? ['Safe mode: the dashboard shows the standard pages. These are your stored settings; saving them leaves safe mode.'] : [],
+  }),
   'PUT /api/screen': async (req) => {
     const cfg = await json(req);
     if (!Array.isArray(cfg.pages) || !cfg.pages.length) return [400, { ok: false, error: 'display.json needs at least one page' }];
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
-    safeMode = false;
+    if (safeMode) profileChanged();
     // As the firmware: without one of these the default applies, not what was there before.
-    const { units, gaugeLook, stillWhileDriving, ...kept } = state.screen;
+    const { units, gaugeLook, stillWhileDriving, signalLostAlert, ...kept } = state.screen;
     state.screen = { ...kept, ...cfg, schema: 1 };
     state.screen.shiftLight = storedShiftLight(state.screen.shiftLight);
     state.screen.startup = normalizeStartup(state.screen.startup);
@@ -878,7 +924,7 @@ const routes = {
       settings: l.settings, preview: l.rects.map(rect),
     })),
   }),
-  'GET /api/signals': () => active().signals,
+  'GET /api/signals': () => (active().id ? active().signals : [404, { ok: false, error: 'The profile has no signal list.' }]),
   'GET /api/frames': () => mockFrames(),
   'POST /api/frames/reset': () => { framesResetAt = Date.now(); frameState.clear(); return { ok: true }; },
   'POST /api/page': async (req) => {
@@ -907,9 +953,10 @@ const routes = {
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
     device: {
       chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.bootAt) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
-      psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL, crashesInARow: safeMode ? 3 : 0, safeMode,
-      ...(safeMode ? { safeReason: '3 crashes in a row (the last: a crash)' } : {}), crashReport: !!state.crash,
+      psramFree: 8100000, fsUsed: storage === 'error' ? 0 : fsUsed(), fsTotal: storage === 'error' ? 0 : FS_TOTAL, storage, crashesInARow: crashes(), safeMode: !!safeMode,
+      ...(safeMode ? { safeReason: `${crashes()} crashes in a row (the last: a crash)`, safeNoValues: safeMode === 'novalues' } : {}), crashReport: !!state.crash,
     },
+    profile: { loaded: !!active().id, fromSeed: false, problem: profileProblem() },
     demo: state.demo, live: state.liveKey, wifi: wifiStatus(),
   }),
   'POST /api/login/challenge': () => {
@@ -1019,6 +1066,7 @@ const routes = {
     const { version } = await json(req);
     onlineState();
     if (state.online.state !== 'available' || version !== MOCK_RELEASE.version) return [409, { ok: false, error: `Version ${version} is not the one the last check found. Check again.` }];
+    if (MOCK_RELEASE.problem) return [409, { ok: false, error: MOCK_RELEASE.problem }];
     Object.assign(state.online, { state: 'downloading', started: Date.now(), received: 0 });
     return { ok: true };
   },
@@ -1036,7 +1084,21 @@ const routes = {
     return restartInto(version);
   },
   'POST /api/demo': async (req) => { state.demo = !!(await json(req)).on; return { ok: true }; },
-  'POST /api/restart': () => { restartIn(1000, 4000); safeMode = false; return { ok: true }; },
+  'POST /api/restart': () => {
+    restartIn(1000, 4000);
+    if (safeMode) profileChanged();
+    if (storage === 'new') storage = 'ok';
+    return { ok: true };
+  },
+  'POST /api/storage/erase': async (req) => {
+    if ((await json(req)).erase !== true) return [400, { ok: false, error: 'Give erase: true. Everything in the storage is lost.' }];
+    if (storage !== 'error') return [409, { ok: false, error: 'The storage works, so there is no need to erase it.' }];
+    storage = 'new';
+    index.active = SEED_IDS[0];
+    restartIn(1000, 4000);
+    profileChanged();
+    return { ok: true };
+  },
   'GET /api/time': () => timeStatus(),
   'POST /api/time': async (req) => {
     const b = await json(req);
@@ -1073,6 +1135,12 @@ function nav(a) {
   else if (a === 'up') state.device.brightness = Math.min(255, state.device.brightness + 32);
   else if (a === 'down') state.device.brightness = Math.max(8, state.device.brightness - 32);
   if (a === 'left' || a === 'right') state.gen++;
+}
+
+// As dash::pagePolicy (dashcore/request_guard).
+function pagePolicy(host = '') {
+  const ws = /^[A-Za-z0-9.:-]{1,100}$/.test(host) ? ` ws://${host}` : '';
+  return `default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'${ws}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 }
 
 const server = createServer(async (req, res) => {
@@ -1112,7 +1180,7 @@ const server = createServer(async (req, res) => {
     const data = await readFile(path);
     res.writeHead(200, {
       'Content-Type': TYPES[extname(path)] || 'application/octet-stream', 'Cache-Control': 'no-cache',
-      'Content-Security-Policy': "frame-ancestors 'none'",
+      'Content-Security-Policy': pagePolicy(req.headers.host),
     });
     res.end(data);
   } catch (e) {

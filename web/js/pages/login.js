@@ -33,6 +33,7 @@ export function lockCard(lock, onOpen) {
   async function submit() {
     if (button.disabled) return;
     button.disabled = true;
+    button.textContent = 'Logging in…';  // a slow phone needs a moment for the answer
     message.hidden = true;
     try {
       const key = await logIn(pw.input.value);
@@ -44,6 +45,7 @@ export function lockCard(lock, onOpen) {
       focusOn(pw.input);
     } finally {
       button.disabled = false;
+      button.textContent = 'Log in';
     }
   }
 

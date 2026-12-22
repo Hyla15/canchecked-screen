@@ -60,6 +60,12 @@ alert has its own choices: how long the value must be wrong before it comes on, 
 stays at least, whether it shows on pages without its value (yes), and whether it stays as long as it
 lasts (yes) or disappears after a number of seconds.
 
+**A signal that is lost** has an alarm too, on every page: when a value with alerts, or one that an
+alert depends on, stops coming in while the engine runs ("Oil P signal lost"), and when no CAN data
+comes in at all ("No CAN data"). Switching the ignition off can look the same to the dashboard, so
+without an RPM the alarm ends by itself after 30 seconds. One switch on the Display tab, under
+Values, turns it off. It cannot see a broken sensor whose ECU goes on sending a value.
+
 A click on the knob (a double tap on the screen, or the middle button on the Live tab) gives the
 screen its own background back; the value (or the strip) keeps its alert colour until the alert is
 over. When there is no such alert, the click starts the highest and lowest values again.
@@ -163,26 +169,49 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `rotate 0\|90\|180\|270` | turn the picture clockwise (reboots); 90 = USB-C at the bottom |
 | `panel auto\|co5300\|sh8601`, `offset <x> <y>\|auto` | display controller and RAM offset (reboots; auto = detect) |
 | `crash [clear]` | the [report](#crash-report) of the last crash / delete it |
+| `storage`, `storage erase yes` | whether the storage works / format one that cannot be opened: all settings, profiles and pictures are lost |
 | `config`, `reboot` | show configuration, restart |
 | `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
+| `test displayfail <n>` | test: restart, then the first n starts of the screen fail, to see the retries |
 | `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
-| `test crash` | test: crash now; three in a row start safe mode |
+| `test crash` | test: crash now; three in a row start safe mode, six start without values |
 | `test readfail` | test: the next piece of a page background that is read fails, as when its file is gone; what it shows stays, still |
+| `test nostorage` | test: restart as if the storage cannot be opened, once; your settings stay |
 
 When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
 after 1, 2 and 4 s, then every 10 s. After 30 s it restarts itself once; if CAN still does not
 start after that, the next restart for CAN waits 10 minutes, so it never restarts in a loop. A
-silent bus (ignition off) is not a fault and never restarts anything. The CAN and the display
+silent bus (ignition off) is not a fault and never restarts anything. A screen that does not start is
+tried again after the same times, without a restart: CAN and the web page go on. With too many bus errors (a bad
+contact, a wrong bitrate) it only listens for a while, so as not to disturb the ECU: "CAN 500k LO errors",
+see [docs/hardware.md](docs/hardware.md), "CAN behaviour". The CAN and the display
 task are watched by the task watchdog: a loop that does not come round for 10 s restarts the
 dashboard (measured pauses stay below 1.5 s, in a stress test; `stats` shows them under
 "Tasks"). A busy web server or update check alone never restarts it.
 
 **Safe mode.** After three crashes in a row (a crash or a watchdog; a brownout such as starting
 the engine does not count, five minutes without a crash start the count again) the dashboard
-starts with its built-in profile and the standard screen, writes neither your screen settings
-nor your profiles (the console's `layout` and `shift` refuse) and skips the automatic update
-check. The status line shows "SAFE" and the web page a banner. Your
-settings are all kept: save a change on the web page, or restart, to leave safe mode.
+starts with the standard screen: your own profile, your values with their alerts, and nothing else
+of your screen settings. It writes neither those nor your profiles (the console's `layout` and
+`shift` refuse) and skips the automatic update check. The status line shows "SAFE" and the web page
+a banner. When it crashes three more times like that, it can be the profile or an alert that does it:
+then it starts without reading them, so without values and alerts, and says so in a red strip. It
+never takes the profile of another ECU instead. Your settings are all kept: save a change on the web
+page, or restart, to leave safe mode.
+
+**A profile that cannot be read** (damaged files): the dashboard uses its built-in copy of that same
+profile when it has one. Otherwise it shows no values, with "Profile error: no values" on the screen
+and why on the web page, until you choose or upload one on the Profiles tab. A wrong value looks as
+real as a right one.
+
+**A storage that cannot be opened** (damaged flash memory, or power lost at a bad moment) is never
+erased by the dashboard itself. It starts with the standard settings: no values and no alerts, only
+listening on the CAN bus, and a new Wi-Fi password at every start, which the screen shows under "Storage
+error: no values". Nothing can be saved then. Restart it first; if that does not help, erase the
+storage with the button on the web page (on the dashboard's own Wi-Fi) or with `storage erase yes`, and
+put your [backup](#web-interface) back. Only a new board, where a dashboard never saved anything, gets
+its storage formatted by itself. Do not go back to version 0.9.1 or older meanwhile: those format it
+without asking.
 
 <a id="crash-report"></a>
 **Crash report.** The first start after a crash makes a short text of it: the firmware, the task, the

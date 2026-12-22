@@ -1,6 +1,6 @@
 // CAN task: owns the TWAI driver, decodes frames into the value table with the decode
 // table of the active profile, keeps per-ID statistics and guards the bus against a wrong
-// bitrate.
+// bitrate and a bad contact (dash::BusGuard).
 
 #include <Arduino.h>
 #include <esp_attr.h>
@@ -15,6 +15,7 @@
 #include "can/bitrate_detect.h"
 #include "can/can_driver.h"
 #include "dashcore/bus_errors.h"
+#include "dashcore/bus_guard.h"
 #include "dashcore/can_retry.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/rtc_count.h"
@@ -28,11 +29,7 @@ namespace {
 
 using RuntimePtr = std::shared_ptr<const app::Runtime>;
 
-// In normal mode a wrong bitrate makes the controller send error frames, which disturbs the
-// ECU. So CAN starts listen-only and acknowledges frames only after a window of clean ones at
-// that bitrate; and if a window in normal mode has errors but no valid frame, it listens again.
-constexpr uint32_t kGuardWindowMs = 1000;
-constexpr uint32_t kGuardMinErrors = 20;
+// While nothing valid comes in and the profile says so, the bitrate is looked for this often.
 constexpr uint32_t kRedetectIntervalMs = 5000;
 
 CanDriver* driver = nullptr;
@@ -58,12 +55,13 @@ void storeFailStarts(uint32_t n) {
 
 struct BusControl {
     explicit BusControl(const dash::ProfileMeta& profile)
-        : bitrate(profile.bitrate), autoBitrate(profile.autoBitrate) {}
+        : bitrate(profile.bitrate), autoBitrate(profile.autoBitrate), rate(profile.bitrate),
+          guard(/*acknowledges=*/!app::getConfig().can.listenOnly) {}
 
     uint32_t bitrate;               // from the active profile
     bool autoBitrate;
-    bool listenFirst = true;        // listen-only until a window of clean frames
-    bool forcedListenOnly = false;  // set by guardBus: wrong bitrate
+    uint32_t rate;                  // in use: the profile's, or the one that was detected
+    dash::BusGuard guard;           // when to acknowledge, when to listen only
     uint32_t windowStartMs = 0;
     uint32_t windowFrames = 0;
     uint32_t windowErrors = 0;
@@ -86,10 +84,13 @@ void publishMinute(const dash::MinuteRate& m) {
 
 void setState(app::CanState s) { app::status.canState.store(uint8_t(s)); }
 
-void publishRunning(const CanDriver& d) {
+void publishRunning(const CanDriver& d, const dash::BusGuard& guard) {
     app::status.bitrate.store(d.bitrate());
     app::status.listenOnly.store(d.listenOnly());
-    setState(d.listenOnly() ? app::CanState::ListenOnly : app::CanState::Running);
+    app::status.canWaitS.store((guard.waitLeftMs(millis()) + 999) / 1000);
+    setState(guard.trouble() ? app::CanState::Errors
+             : d.listenOnly() ? app::CanState::ListenOnly
+                              : app::CanState::Running);
 }
 
 void startFailed(const CanConfig& cfg, esp_err_t err) {
@@ -97,7 +98,7 @@ void startFailed(const CanConfig& cfg, esp_err_t err) {
     retry.failed(now);
     app::status.canStartFailures.fetch_add(1);
     setState(app::CanState::Failed);
-    if (retry.failures() <= 4 || retry.failures() % 30 == 0) {  // not every 10 s for hours
+    if (retry.worthALine()) {
         app::logf("[can] the CAN controller did not start (tx=%d rx=%d, %s); trying again in %lu s",
                   cfg.txPin, cfg.rxPin, esp_err_to_name(err),
                   (unsigned long)(dash::CanRetry::delayAfter(retry.failures()) / 1000));
@@ -126,7 +127,6 @@ void restartForCan() {
 
 bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     const CanConfig cfg = app::getConfig().can;
-    uint32_t rate = bc.bitrate;
 
     if (failStarts.load() > 0) {
         storeFailStarts(failStarts.load() - 1);
@@ -141,22 +141,21 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
         bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin);
         for (size_t i = 0; i < r.probeCount; ++i) app::logf("[can] probe %s", bitrate::describe(r.probes[i]).c_str());
         if (r.found) {
-            // Clean frames mean another node ACKs at this bitrate: normal mode is safe.
-            rate = r.bitrate;
-            bc.forcedListenOnly = false;
-            bc.listenFirst = false;
-            app::logf("[can] detected %lu kbit/s", (unsigned long)(rate / 1000));
+            // Clean frames: this is the bitrate, so normal mode is safe (unless the guard has
+            // another reason to wait).
+            bc.guard.detected(millis(), r.bitrate != bc.rate);
+            bc.rate = r.bitrate;
+            app::logf("[can] detected %lu kbit/s", (unsigned long)(bc.rate / 1000));
         } else {
-            app::logf("[can] no clean frames; using the profile's %lu kbit/s",
-                      (unsigned long)(rate / 1000));
+            app::logf("[can] no clean frames; using %lu kbit/s", (unsigned long)(bc.rate / 1000));
         }
     }
 
-    const bool listenOnly = cfg.listenOnly || bc.forcedListenOnly || bc.listenFirst;
+    const bool listenOnly = cfg.listenOnly || bc.guard.listening();
     dash::BitTiming timing;
     const bool ownTiming = timingSamplePermille.load() != 0 &&
-                           dash::makeBitTiming(getApbFrequency(), rate, timingSamplePermille.load(), timingSjw.load(), timing);
-    if (!d.start(cfg.txPin, cfg.rxPin, rate, listenOnly, ownTiming ? &timing : nullptr)) {
+                           dash::makeBitTiming(getApbFrequency(), bc.rate, timingSamplePermille.load(), timingSjw.load(), timing);
+    if (!d.start(cfg.txPin, cfg.rxPin, bc.rate, listenOnly, ownTiming ? &timing : nullptr)) {
         startFailed(cfg, d.lastError());
         return false;
     }
@@ -168,8 +167,8 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     bc.windowErrors = 0;
     bc.minute.reset(bc.windowStartMs, 0, 0);
     publishMinute(bc.minute);
-    publishRunning(d);
-    app::logf("[can] running at %lu kbit/s, %s", (unsigned long)(rate / 1000),
+    publishRunning(d, bc.guard);
+    app::logf("[can] running at %lu kbit/s, %s", (unsigned long)(bc.rate / 1000),
               listenOnly ? "listen-only" : "normal mode (ACK, no transmit)");
     return true;
 }
@@ -234,7 +233,33 @@ void updateDemo(const app::Runtime& rt, uint32_t now) {
     }
 }
 
-// Once per window: is the bitrate right, may the frames be acknowledged, is the bus off.
+// What the guard decided, for the log.
+void logGuard(const dash::BusGuard& guard, dash::BusGuard::Change change, uint32_t now, uint32_t rate, uint32_t frames,
+              uint32_t errors) {
+    const unsigned long kbps = rate / 1000;
+    const unsigned long wait = guard.waitLeftMs(now) / 1000;  // 0: it only listens anyway, by choice
+    switch (change) {
+        case dash::BusGuard::Change::Trouble:
+            if (guard.reason() == dash::BusGuard::Reason::NoFrames) {
+                app::logf("[can] %lu bus errors and no valid frame at %lu kbit/s: wrong bitrate or wiring", (unsigned long)errors, kbps);
+                app::logf("[can] the bitrate can be set with 'bitrate <125|250|500|1000>'");
+            } else {
+                app::logf("[can] too many bus errors between the good frames (%lu errors, %lu frames in the last second): a bad contact?",
+                          (unsigned long)errors, (unsigned long)frames);
+            }
+            if (wait > 0) app::logf("[can] listening only, so as not to disturb the ECU, for at least %lu s", wait);
+            break;
+        case dash::BusGuard::Change::Checked:
+            app::logf("[can] clean frames at %lu kbit/s: acknowledging them from now on", kbps);
+            break;
+        case dash::BusGuard::Change::Back:
+            app::logf("[can] clean frames at %lu kbit/s, back to normal mode", kbps);
+            break;
+        case dash::BusGuard::Change::None: break;
+    }
+}
+
+// Once per window: may the frames be acknowledged (dash::BusGuard), is the bus off.
 void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
     if (!d.running()) return;
 
@@ -252,7 +277,7 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
     }
     bc.busOff = false;
 
-    if (!dash::msElapsed(now, bc.windowStartMs, kGuardWindowMs)) return;
+    if (!dash::msElapsed(now, bc.windowStartMs, dash::BusGuard::kWindowMs)) return;
     const CanDriver::Counters c = d.counters();
     const uint32_t frames = c.rxFrames - bc.windowFrames;
     const uint32_t errors = c.busErrors - bc.windowErrors;
@@ -260,51 +285,21 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
     bc.windowErrors = c.busErrors;
     bc.windowStartMs = now;
 
-    const bool wrongBitrate = frames == 0 && errors >= kGuardMinErrors;
-    if (wrongBitrate && (bc.listenFirst || !d.listenOnly())) {
-        app::logf("[can] %lu bus errors and no valid frame at %lu kbit/s: wrong bitrate or "
-                  "wiring. Listening only, so as not to disturb the bus. Set the bitrate with "
-                  "'bitrate <125|250|500|1000>'.",
-                  (unsigned long)errors, (unsigned long)(d.bitrate() / 1000));
-        bc.forcedListenOnly = true;
+    const dash::BusGuard::Change change = bc.guard.window(now, frames, errors);
+    const bool byChoice = app::getConfig().can.listenOnly;
+    if (!byChoice || change == dash::BusGuard::Change::Trouble) {
+        logGuard(bc.guard, change, now, d.bitrate(), frames, errors);
+    }
+    if (change == dash::BusGuard::Change::Trouble) bc.lastRedetectMs = now;
+
+    if (d.listenOnly() != (byChoice || bc.guard.listening())) {
+        startBus(d, bc, /*allowAuto=*/false);  // "failed" is retried as any start that fails
+    } else if (bc.guard.trouble() && frames == 0 && bc.autoBitrate &&
+               dash::msElapsed(now, bc.lastRedetectMs, kRedetectIntervalMs)) {
         bc.lastRedetectMs = now;
-        if (bc.listenFirst) {
-            bc.listenFirst = false;  // listening already
-        } else if (!startBus(d, bc, /*allowAuto=*/false)) {
-            return;  // "failed": retried as any start that fails
-        }
-        setState(app::CanState::Errors);
-        return;
-    }
-
-    if (bc.listenFirst) {
-        if (frames > 0 && errors == 0) {
-            bc.listenFirst = false;
-            if (!app::getConfig().can.listenOnly) {
-                app::logf("[can] clean frames at %lu kbit/s: acknowledging them from now on",
-                          (unsigned long)(d.bitrate() / 1000));
-                startBus(d, bc, /*allowAuto=*/false);
-            }
-        }
-        return;  // a silent bus, or not yet clean: keep listening
-    }
-
-    if (bc.forcedListenOnly) {
-        if (frames > 0 && errors == 0) {
-            // Clean traffic at this bitrate (another node ACKs): safe to ACK again.
-            app::logf("[can] clean frames at %lu kbit/s, back to normal mode",
-                      (unsigned long)(d.bitrate() / 1000));
-            bc.forcedListenOnly = false;
-            startBus(d, bc, /*allowAuto=*/false);
-        } else if (bc.autoBitrate && dash::msElapsed(now, bc.lastRedetectMs, kRedetectIntervalMs)) {
-            bc.lastRedetectMs = now;
-            startBus(d, bc, /*allowAuto=*/true);
-            if (d.running() && d.listenOnly() && !app::getConfig().can.listenOnly) {
-                setState(app::CanState::Errors);
-            }
-        } else {
-            setState(app::CanState::Errors);
-        }
+        startBus(d, bc, /*allowAuto=*/true);
+    } else {
+        publishRunning(d, bc.guard);
     }
 }
 
@@ -350,6 +345,7 @@ void canTask(void*) {
             rt = std::move(next);
         }
         if (restart) {
+            app::values.clearAll();  // asked for, so what stops coming in meanwhile is not lost
             bc = BusControl(rt->profile.meta);
             startBus(d, bc, /*allowAuto=*/true);
         }

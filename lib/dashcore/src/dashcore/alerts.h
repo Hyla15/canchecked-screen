@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "screen_config.h"
+#include "signal_watch.h"
 #include "value_catalog.h"
 #include "value_table.h"
 
@@ -16,6 +17,11 @@ namespace dash {
 constexpr uint32_t kAlertHoldMs = 1000;
 // Whole-screen flash: this long on, then this long off.
 constexpr uint32_t kFlashHalfPeriodMs = 400;
+// The alarm that a signal is gone shows this long at most when the engine may have been switched
+// off: with the ignition off the RPM is gone as well, and the dashboard can still have power.
+constexpr uint32_t kSignalLostShowMs = 30000;
+// The colour of the alarm that nothing comes in any more.
+constexpr uint32_t kNoDataColor = 0xFF0000;
 
 // The alerts of one value that show now. They work together: one can colour the number while
 // another lets the screen flash.
@@ -31,6 +37,7 @@ struct AlertState {
     uint32_t color = 0;
     const char* text = nullptr;  // its text, or that of another one; nullptr: none. Valid until configure()
     int bit = -1;                // of a bit mask, whose number says nothing; -1: not about a bit
+    bool signalLost = false;     // `text` says which signal is gone: there is no number to show
     bool acknowledged = false;   // one was taken off the whole screen (shown as background)
 };
 
@@ -63,10 +70,16 @@ ValueColors valueColors(const AlertState& a, uint32_t base, const Behind& behind
 // two change places where the strip would not be seen (a black one on a black page).
 ValueColors stripColors(uint32_t alert, const Behind& behind);
 
-// Checks the alert rules of the screen values (display.json "values[].alerts"). Values
-// that are missing or stale never alert, and neither does a rule whose condition looks at
-// such a value. Active rules of a value with different styles show together; of those with the
-// same style, the last rule in the list.
+// Checks the alert rules of the screen values (display.json "values[].alerts"). A rule says
+// nothing about a value that is missing or stale, nor does one whose condition looks at such a
+// value. Active rules of a value with different styles show together; of those with the same
+// style, the last rule in the list.
+//
+// That would leave a driver without the alert when its signal is gone. So each value with rules has
+// one more for every signal that they look at (its own, those of their conditions): on while a
+// SignalWatch says that it is lost, in the style and colour of the most severe rule that needs it,
+// on every page. And when nothing comes in any more there is one alarm for all of it (noData()),
+// also without any rules.
 //
 // A rule can be on without showing: when its time is over ("showMs"), or when it is only for
 // the pages with its value ("otherPages") and another one is up. Everything below is about what
@@ -79,8 +92,9 @@ public:
     // Which values the page that is up has, after configure() (without it: none).
     void setPage(const std::vector<size_t>& indexes);
 
-    // Checks every rule against what is in the table now.
-    void update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs);
+    // Checks every rule against what is in the table now. `watch`: which signals are gone, brought
+    // up to date with the same table; nullptr: there is no alarm for that.
+    void update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs, const SignalWatch* watch = nullptr);
     // The alerts of screen value `index`.
     AlertState state(size_t index) const;
 
@@ -92,6 +106,8 @@ public:
     // The value whose alert needs a place of its own, as the page does not have it: the most
     // severe style first, then the order of the list. -1: none.
     int offPage() const;
+    // The alarm that nothing comes in shows: before any of those, on every page.
+    bool noData() const { return noData_.active && !noData_.timeUp; }
 
     // Takes the alerts that are active now off the whole screen (knob click, web page): no more
     // flashing. They stay visible as a coloured background until they end, unless another alert
@@ -103,6 +119,7 @@ private:
     struct Rule {
         AlertRule rule;
         int conditionSlot = -1;   // slot of rule.onlyIf.key, -1: not in the profile
+        int lostSlot = -1;        // not a rule of display.json: on while this slot's signal is lost
         bool isTrue = false;      // at the last update, with its condition
         uint32_t trueSinceMs = 0;
         uint32_t lastTrueMs = 0;  // while active
@@ -122,8 +139,12 @@ private:
         bool shows(const Rule& r) const { return r.active && !r.timeUp && hasRoomFor(r); }
     };
     bool firstWith(AlertStyle style, uint32_t& color) const;
+    static void addLostRules(Watched& w, const std::vector<ScreenValue>& values, const ValueCatalog& catalog);
+    static void advance(Rule& r, bool now, bool mayHold, bool hasRoom, uint32_t showMs, uint32_t nowMs);
+    static void advanceLost(Rule& r, bool now, const SignalWatch* watch, uint32_t nowMs);
 
     std::vector<Watched> values_;  // as display.json "values"
+    Rule noData_;
 };
 
 // True in the "on" half of the flash period.

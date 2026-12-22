@@ -28,7 +28,10 @@
 // Only the display task uses this class.
 class DisplayDriver : public dash::StripPanel {
 public:
+    // Starts the controller. When that fails it keeps nothing, so it can be tried again.
     bool begin(const DisplayConfig& cfg);
+    // Gives back what begin() took: the strips, the SPI bus.
+    void end();
     bool ready() const { return ready_; }
 
     // The logical (rotated) screen that layouts work in.
@@ -37,6 +40,9 @@ public:
     Viewport panelShape() const { return Viewport(panelW_, panelH_, round_); }
     PanelType panel() const { return panel_; }  // controller in use, never Auto after begin
     uint8_t chipId() const { return chipId_; }  // raw ID read at start-up (0x86 = SH8601)
+    // Whether the controller said which one it is. The CO5300 never does, so without an answer it is
+    // taken for that one; a panel that is broken or not connected gives no answer either.
+    bool answered() const;
     int16_t offsetX() const { return offX_; }
     int16_t offsetY() const { return offY_; }
 
@@ -71,12 +77,16 @@ public:
 private:
     static constexpr size_t kStripPixels = 466 * 16;
 
+    bool start(const DisplayConfig& cfg);
     void command(uint8_t cmd, const uint8_t* params = nullptr, size_t n = 0, uint32_t waitMs = 0);
     void commandByte(uint8_t cmd, uint8_t param, uint32_t waitMs = 0) { command(cmd, &param, 1, waitMs); }
     void initSequence();
     void setWindow(uint8_t cmd, int from, int size);
     void waitUntilSent();
 
+    bool bus_ = false;       // the SPI bus is ours
+    bool acquired_ = false;  // and spi_ keeps it
+    bool sendError_ = false;  // the SPI driver refused something since begin()
     spi_device_handle_t spi_ = nullptr;
     uint16_t* strips_[2] = {};  // internal RAM the DMA can read; every transfer goes through it
     uint8_t nextStrip_ = 0;

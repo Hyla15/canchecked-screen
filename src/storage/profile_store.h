@@ -15,7 +15,8 @@
 //   /profiles/<id>/mapping.json   channels, overrides, manual signals
 //
 // The seed profiles (profiles/ in the repository) are built into the firmware. They are
-// written on first start and used as a fallback when the stored profile cannot be read.
+// written on first start; when a stored one cannot be read its built-in copy is used. Never another
+// profile: a wrong value looks as real as a right one.
 //
 // Uploads from the web page go to "<file>.new" next to the current file (stagedPath()).
 // commit() checks the profile as it will be, then renames the staged files over the old
@@ -37,17 +38,12 @@ bool ensureSeeded(std::string& log);
 bool readIndex(Index& out, std::string& err);
 bool setActive(const std::string& id, std::string& err);
 
-struct LoadResult {
-    bool fromSeed = false;   // the stored profile was unusable; the built-in copy is used
-    std::string problem;     // why, if fromSeed
-};
-
 // Loads the active profile and builds its decode table and value catalog, with `extra`
-// values (from the screen config) decoded as well, using at most `capacity` slots.
-// `builtInOnly` (safe mode): the built-in copy of the active profile (or the default one),
-// without reading the stored profile's files.
+// values (from the screen config) decoded as well, using at most `capacity` slots. Writes nothing.
+// `fromSeed`: the stored profile was unusable (`problem` says why), and its built-in copy is used.
+// False, with why in `problem`: there is no profile to use.
 bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
-                dash::ProfileRuntime& out, LoadResult& result, std::string& err, bool builtInOnly = false);
+                dash::ProfileRuntime& out, bool& fromSeed, std::string& problem);
 
 // Stores new CAN settings in the active profile.
 bool setCanSettings(uint32_t bitrate, bool autoBitrate, std::string& err);

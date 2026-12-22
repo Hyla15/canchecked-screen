@@ -5,8 +5,9 @@
 #include "canvas_widget.h"
 
 // A strip across the lower part of the screen that says which value has an alert while the page
-// does not have that value: "OIL PRESSURE 0.8 bar", on a bar from edge to edge. Nothing shows of it
-// without such an alert. Last in the drawing order, so it lies over the values.
+// does not have that value: "OIL PRESSURE 0.8 bar", on a bar from edge to edge, or that something is
+// wrong with the dashboard itself. Nothing shows of it otherwise. Last in the drawing order, so it
+// lies over the values.
 class AlertStripWidget : public CanvasWidget {
 public:
     struct Content {

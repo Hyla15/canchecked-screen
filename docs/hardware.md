@@ -214,6 +214,15 @@ header (J1 on the schematic), outer row, at the bottom:
   ESP32-S3 otherwise still drove dominant bits (on the bench: about 220 bit errors per
   second at the other node).
 - `listen on` switches to listen-only (no ACK, no error frames).
+- **Too many bus errors:** in normal mode the controller answers a frame it reads wrong with an error
+  frame, which destroys that frame for every node. So with a bad contact of its own, or a wrong bitrate,
+  the dashboard stops acknowledging and only listens (`dash::BusGuard`): after a second with 20 errors
+  and no good frame, after 5 seconds of the last 10 with 2 % errors or more, or after 3 with 10 % or
+  more. The screen shows "CAN 500k LO errors", the web page "CAN error", the log why. It acknowledges
+  again after two quiet seconds (at most 0.5 % errors), but not before 2 s, and the next times 10, 30, 60 s
+  and 5 minutes; ten minutes without trouble start that again.
+  - The price, with only the ECU and the dashboard on the bus: nobody acknowledges, the ECU reports CAN
+    errors and keeps repeating the same frames, so other values can stop (and give their alarm).
 - **Bit timing:** 20 time quanta per bit, sample point 80 %, SJW 3, at every bitrate
   (`dash::standardBitTiming`). The ESP-IDF 5.5 default at 125k/250k (sample point 85 %,
   SJW 1) gave bus errors in about 0.3 % of the frames on the bench; see
@@ -223,9 +232,9 @@ header (J1 on the schematic), outer row, at the bottom:
   that probe. The ECU's first frames then end in error frames, but after 16 of them the ECU
   is error passive: its error flags are recessive from then on, and a listener sees clean
   frames. On the bench (the simulator with ACK, only the two boards) the detection found
-  250k that way. If it finds nothing, the profile's bitrate (500k for the ME442) is used,
-  listening first as above. If that gives only bus errors and no valid frames for a second,
-  the dashboard stays listen-only and tells you to set the bitrate with
+  250k that way. If it finds nothing, the profile's bitrate (500k for the ME442) is used, or the one
+  it found before, listening first as above. If that gives only bus errors and no valid frames for a
+  second, the dashboard stays listen-only and tells you to set the bitrate with
   `bitrate <125|250|500|1000>`. The bitrate is stored in the active profile
   (`profile.json`, see [profile-schema.md](profile-schema.md)), because it belongs to the ECU.
 
@@ -254,6 +263,12 @@ blinks while it sends.
   ESP-IDF's slower `esp_lcd`), the vendor's init sequence per controller, controller ID from register 0xDA (0x86 =
   SH8601; the CO5300 does not answer, so it reads 0xFF). LovyanGFX only draws into sprites.
   Its own `Panel_CO5300` left this board's screen completely white, so it is not used.
+- No answer is the only sign of a CO5300, so **a panel that is not connected, or broken, is taken for one
+  too**: the start then seems to work and the screen stays dark. The log says it at every start ("no ID
+  from the controller: taken for a CO5300"). `panel co5300|sh8601` sets it by hand.
+- When the start does fail (no memory, the SPI driver refuses), the driver gives everything back and the
+  display task tries again after 1, 2 and 4 s and then every 10 s; `stats` counts it. `test displayfail
+  <n>` shows it.
 - Black background and only small areas redrawn: AMOLED pixels age with use, and a static
   dashboard runs for hours. The picture moves 2 px every 3 minutes (`shift on|off`).
 - Brightness is a panel command (`bright 0..255`), there is no backlight PWM.

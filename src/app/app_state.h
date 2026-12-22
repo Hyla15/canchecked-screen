@@ -30,7 +30,8 @@ constexpr size_t kSlotCount = 64;
 // message gets more: dash::ValueTable::read).
 constexpr uint32_t kStaleAfterMs = 500;
 
-// Failed: the controller did not start; the CAN task tries again (dash::CanRetry).
+// Errors: too many, so it only listens (dash::BusGuard). Failed: the controller did not start; the
+// CAN task tries again (dash::CanRetry).
 enum class CanState : uint8_t { Stopped, Detecting, Running, ListenOnly, Errors, BusOff, Failed };
 enum class LogMode : uint8_t { Off, Summary, Raw };
 
@@ -38,6 +39,7 @@ struct Status {
     std::atomic<uint8_t> canState{uint8_t(CanState::Stopped)};
     std::atomic<uint32_t> bitrate{0};
     std::atomic<bool> listenOnly{false};
+    std::atomic<uint32_t> canWaitS{0};  // state Errors: how long it still listens at least
     std::atomic<uint32_t> lastFrameMs{0};
     std::atomic<bool> anyFrame{false};
     std::atomic<uint32_t> framesRx{0};
@@ -50,6 +52,7 @@ struct Status {
     std::atomic<uint32_t> logDrops{0};
     // The display task, for "stats": how long its updates take and how the page background
     // keeps up.
+    std::atomic<uint32_t> displayStartFailures{0};  // since the board started
     std::atomic<uint32_t> displayLoops{0};
     std::atomic<uint32_t> displayOver{0};   // updates longer than one frame (33 ms)
     std::atomic<uint32_t> displayMaxUs{0};  // longest update since the last "stats"
@@ -81,6 +84,9 @@ extern SemaphoreHandle_t statsMutex;
 extern QueueHandle_t rawLogQueue;  // dash::CanFrame items, filled only in LogMode::Raw
 extern Status status;
 extern Requests requests;
+
+// Whether CAN frames come in now: of any message, also one that the profile does not know.
+bool framesComeIn(uint32_t nowMs);
 
 // The reading of `slot` (-1: none) into `value`, when it is fresh.
 bool readFresh(int slot, uint32_t nowMs, float& value);

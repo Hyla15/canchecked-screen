@@ -46,8 +46,7 @@ std::string serializeProfileIndex(const ProfileIndex& index) {
     return out;
 }
 
-std::string activeBeforeDamage(const std::string& damaged, const std::vector<ProfileIndexEntry>& there,
-                               const std::string& standard) {
+std::string activeBeforeDamage(const std::string& damaged, const std::vector<ProfileIndexEntry>& there) {
     const auto has = [&](const std::string& id) {
         return std::any_of(there.begin(), there.end(), [&](const ProfileIndexEntry& e) { return e.id == id; });
     };
@@ -58,7 +57,7 @@ std::string activeBeforeDamage(const std::string& damaged, const std::vector<Pro
         const std::string id = damaged.substr(from + 1, damaged.find('"', from + 1) - from - 1);
         if (has(id)) return id;
     }
-    return has(standard) || there.empty() ? standard : there.front().id;
+    return there.size() == 1 ? there.front().id : std::string();
 }
 
 }  // namespace dash

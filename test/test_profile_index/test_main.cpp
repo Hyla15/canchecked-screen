@@ -32,7 +32,7 @@ bool readable(const std::string& text, int* schemaOut = nullptr) {
     return ok;
 }
 
-std::string active(const std::string& damaged) { return activeBeforeDamage(damaged, kThere, "me442"); }
+std::string active(const std::string& damaged) { return activeBeforeDamage(damaged, kThere); }
 
 }  // namespace
 
@@ -71,12 +71,14 @@ void test_the_active_profile_is_found_back() {
     const std::string good = serializeProfileIndex(example());
     TEST_ASSERT_EQUAL_STRING("mine", active(good.substr(0, 40)).c_str());
     TEST_ASSERT_EQUAL_STRING("mine", active("{\"active\":\"mine\",\"prof").c_str());
-    // Nothing to go by, or a profile that is not there (any more).
+    // Nothing to go by, or a profile that is not there (any more): never a guess, which could be
+    // another ECU.
     for (const char* text : {"", "{\"schema\": 1, \"act", "\"active\"", "\"active\":", "\"active\": \"", "\"active\": \"mi",
                              "\"active\": 3", "{\"active\":\"gone\"}"}) {
-        TEST_ASSERT_EQUAL_STRING_MESSAGE("me442", active(text).c_str(), text);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("", active(text).c_str(), text);
     }
-    TEST_ASSERT_EQUAL_STRING("haltech", activeBeforeDamage("", kThere, "emu_black").c_str());
+    TEST_ASSERT_EQUAL_STRING("haltech", activeBeforeDamage("", {kThere.front()}).c_str());  // the only one
+    TEST_ASSERT_EQUAL_STRING("", activeBeforeDamage("", {}).c_str());
 }
 
 int main(int, char**) {

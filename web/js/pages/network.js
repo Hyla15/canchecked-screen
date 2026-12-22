@@ -374,7 +374,10 @@ export async function mount(view, ctx) {
       return;
     }
     const page = { open: f.pageOpen };
-    if (f.pageOpen && f.pagePassword) page.password = f.pagePassword;
+    if (f.pageOpen && f.pagePassword) {
+      page.password = f.pagePassword;
+      toast('Saving. A new password takes the dashboard a few seconds.', 'info', 5000);
+    }
     await put({ page }, f.pageOpen ? 'Saved. The page opens on your networks, with its password.' : 'Saved. The page only opens on the dashboard\'s own Wi-Fi.');
   }
 
@@ -431,7 +434,9 @@ export async function mount(view, ctx) {
     await put(patch, drops ? 'Saved. Connect your phone to the new Wi-Fi.' : 'Saved.');
   }
 
-  const put = (patch, message) => send(() => api('PUT', '/api/wifi', patch), message);
+  // A new password for the page keeps the dashboard busy for seconds (net::setPagePassword).
+  const put = (patch, message) => send(() => api('PUT', '/api/wifi', patch,
+    patch.page && patch.page.password ? { timeout: 60000 } : {}), message);
 
   async function send(request, message) {
     try {

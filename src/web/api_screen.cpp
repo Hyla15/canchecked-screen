@@ -135,10 +135,10 @@ esp_err_t getScreen(httpd_req_t* req) {
         dash::parseScreenConfig(stored.data(), stored.size(), storedCfg, storedWarnings, parseErr)) {
         // The screen shows the standard setup; the page edits yours, as stored.
         deserializeJson(cfg, dash::serializeScreenConfig(storedCfg));
-        w.add("Safe mode: the dashboard shows the standard screen. These are your stored settings; saving them leaves safe mode.");
+        w.add("Safe mode: the dashboard shows the standard pages. These are your stored settings; saving them leaves safe mode.");
     } else {
         deserializeJson(cfg, dash::serializeScreenConfig(rt->screen));
-        if (app::safeMode()) w.add("Safe mode: the dashboard shows the standard screen (the stored settings could not be read).");
+        if (app::safeMode()) w.add("Safe mode: the dashboard shows the standard screen without your alerts (the stored settings could not be read).");
         addTexts(w, rt->screenWarnings);
     }
     doc["config"] = cfg;

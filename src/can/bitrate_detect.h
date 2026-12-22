@@ -11,8 +11,9 @@
 //
 // Limitation: in listen-only mode the dashboard does not ACK. When the dashboard and the
 // ECU are the only two nodes, nobody ACKs, so the ECU's frames end in ACK errors and no
-// clean frame is ever received. Detection then fails, and the caller falls back to the
-// configured bitrate in normal mode (see can_task.cpp), guarded by an error watchdog.
+// clean frame is ever received until the ECU is error passive (docs/hardware.md). When detection
+// fails, the caller goes on at the bitrate it had, listening first (see can_task.cpp and
+// dash::BusGuard).
 namespace bitrate {
 
 // The usual ECU bitrates, most common first; 125k last (older or slow buses).

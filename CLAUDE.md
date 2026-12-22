@@ -34,7 +34,7 @@ This file adds what is easy to get wrong.
   (opening one of the dashboard's JSON files), `json_scan.h` (reading JSON as a stream),
   `line_reader.h` (a line typed on the serial console), `viewport.h` (rectangles, turning them
   with the screen), `pixels.h` (blocks of pixels as the panel takes them), `anim_clock.h` (the
-  pace of an animation), `wifi_join.h` (which network to join, and when), `fast_code.h` (include it last in a file with loops per pixel).
+  pace of an animation), `wifi_join.h` (which network to join, and when), `retry.h` (when to try a start that failed again), `fast_code.h` (include it last in a file with loops per pixel).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs, the shift lights, the animals and the units a person can choose (`shown_unit.h`,
   `profile/units.js`; examples in `test/fixtures/shown_units.json`); also the encoder (the simulator in C++, the mock server in
@@ -68,7 +68,8 @@ This file adds what is easy to get wrong.
   (`src/display/widgets/canvas_widget.h`), draw in their own sprite and call `drawn()` after
   it; nothing but the compositor writes to the panel while a page is shown. HTTP handlers use
   `src/web/http.h`, picture and animation uploads `src/web/animation_upload.h`. Take a mutex
-  with `app::Lock` (`src/app/lock.h`), restart with `app::requestRestart`.
+  with `app::Lock` (`src/app/lock.h`), restart with `app::requestRestart`. LittleFS is opened in one
+  place, `src/storage/fs_start.h`: never `LittleFS.begin(true)`, that erases the user's settings.
 - One place per rule: look for an existing helper before writing one, and when the same lines
   turn up twice, give them a name.
 

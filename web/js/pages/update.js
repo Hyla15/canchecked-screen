@@ -152,7 +152,13 @@ export async function mount(view, ctx) {
           h('summary', null, 'What is new'), notesView(L.notes));
         parts.push(notes);
       }
-      parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
+      if (L.problem) {  // the dashboard refuses it: say so before the download
+        parts.push(h('div', { class: 'banner banner-warn', style: { margin: 0 } },
+          `${L.problem} Check again later, or install a firmware file yourself, below.`),
+        h('div', { class: 'row' }, checkBtn('Check again')));
+      } else {
+        parts.push(h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => installOnline(L) }, `Install ${L.version}`)));
+      }
       if (!o.internet) parts.push(h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'The dashboard lost its internet connection. Connect it again on the Network tab to install.'));
     } else if (!o.internet) {
       parts.push(h('p', { class: 'small muted' }, 'The dashboard has no internet now. To get updates from GitHub, connect it to a home network or a phone hotspot on the Network tab. It then looks for a new version by itself.'),

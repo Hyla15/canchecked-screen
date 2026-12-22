@@ -108,7 +108,7 @@ channel. Time counts from when the scenario was chosen.
 | `alerts` | in turn, 10 s each: coolant up to 125 °C, oil pressure down to 0 kPa, battery down to 10.5 V; each gets there in 5 s, stays 2 s, then 3 s normal | the three alert strengths, stopping the flashing |
 | `flags` | each named bit of the bit-mask signals (such as `EPS_Ev_Msk`) on in turn, 2 s each | bit alerts with the names from the DBC |
 | `limits` | in turn, one channel 10 % above its plausible range for 4 s out of 8 | the Live tab's plausibility marker |
-| `dropout` | `drive`, and in every 20 s one message stays away for the last 5 s, in turn | `--` for stale values, and back |
+| `dropout` | `drive`, and in every 20 s one message stays away for the last 5 s, in turn | `--` for stale values, and back; the alarm for a lost signal |
 | `fixed` | values set with `set <channel> <value>`, idle for the others | anything by hand |
 
 The **BOOT button** goes to the next scenario. The **LED** blinks while frames go out,
@@ -225,6 +225,11 @@ What the bench showed:
 3. **Bitrate:** simulator at 250k while the profile says 500k: the dashboard drops to
    listen-only and says to set the bitrate. With `ack off`: bitrate auto-detection finds
    125k, 250k, 500k and 1M.
+   - **Bad contact:** `timing <sample point> 1` in the dashboard's console, with other sample points
+     until `stats` shows more than 2 % errors: after 5 to 10 seconds "CAN ... LO errors", and the
+     simulator's bus errors stop (without ACK it counts ACK errors). `timing default`: normal at once. Then
+     wiggle CANH at the dashboard: the waits in the log grow (2, 10, 30, 60, 300 s); one short pull
+     must not start it.
 4. **ME442 values:** the Live tab shows the simulator's `values`, in the right units.
 5. **Profiles:** `ecu emu` while the dashboard uses the ME442 profile: missing messages are
    reported. Switch to the built-in EMU Black profile, or upload its DBC: values right. The
@@ -247,6 +252,31 @@ What the bench showed:
     time: two browsers and two live pages reading, another page every few seconds, a profile
     stored and deleted every minute, and update checks; no value may go stale.
 11. **Phone:** the web interface on a phone while the simulator sends.
+12. **A signal that is lost**, ME442 `drive`, with a flashing alert on the oil pressure ("only if RPM
+    is above 500"), on a page without it:
+    - `skip <id>` of its message: within a second the screen flashes and the strip says "Oil P signal
+      lost"; a click stops the flashing, the strip stays; `skip none`: gone after a second. The same for
+      the RPM's message ("RPM signal lost", 30 s at most).
+    - Both CAN wires out: "No CAN data" and a flashing screen for 30 s, then only `--`. Also with the
+      dashboard's Wi-Fi password not used yet: the alarm goes before the password screen.
+    - `stop`, as the ignition off: the same, and nothing after 30 s.
+    - `rate <id> 0.3` for that message (one in 3.3 s): no alarm in ten minutes.
+    - No alarm at: another profile, demo on and off, `listen off` in the dashboard's console (CAN starts again), a GIF
+      of 1.6 MB uploaded, a profile saved.
+13. **Safe mode:** with a profile of your own and a flashing alert, `test crash` three times: the
+    standard screen, "SAFE", your profile's values, and the alert flashes. Three times more: a red strip
+    "Safe mode: no values", nothing decoded. `reboot`: everything as before.
+14. **A storage that cannot be opened:** save a backup first. `test nostorage`: the screen shows a new Wi-Fi
+    password under "Storage error: no values", and the red strip on every page after a click. The web page
+    shows the banner; saving is refused; `stats` says listen-only. `reboot`: everything as before, also
+    the Wi-Fi password.
+    - On a board without anything to lose: `test nostorage`, then erase the storage on the web page. It
+      starts as a new one, and the backup can be put back.
+    - A new board, or one after `pio run -e dash -t erase` (this deletes everything): starts without
+      any work, and the boot report says "a new board".
+15. **A screen that does not start:** `test displayfail 4` while the simulator sends: the log tries again after
+    1, 2, 4 and 10 s, the web page shows values meanwhile, then the screen shows the page at once, without
+    the startup animation. `stats` says 4 failed starts, and as much free memory as after a normal start.
 
 ## Bench results
 
@@ -352,6 +382,8 @@ more): added, with a test that uses its own small DBC fragment. The rusEFI DBC g
 - The ESP32 Mini has an ESP32-D0WD-V3 (revision 3.1). Whether its LED is on GPIO2 is still
   to be seen.
 - The ME442's real message rates (from the sniffer in the car).
+- Not measured yet: how long the 100,000 rounds of the page's password take, on the dashboard when it is
+  set (in its log: "hashing the page's password took ... ms") and on a phone when logging in.
 - Once, after many bitrate changes during bus-off, the simulator could not start its CAN
   controller again ("Controller not available": the driver had not released the old
   node). It never came back, also not in hundreds of restarts on purpose (`bench.py stress`);

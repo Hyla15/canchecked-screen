@@ -17,6 +17,8 @@
 #include "dashcore/nav.h"
 #include "input/nav_input.h"
 #include "net/wifi_manager.h"
+#include "storage/fs_start.h"
+#include "storage/fs_util.h"
 #include "storage/profile_store.h"
 #include "tasks.h"
 #include "watchdog.h"
@@ -57,11 +59,15 @@ void printHelp() {
         "  wifi reset                   access point MX5-Dash with a new password, home network off\n"
         "  wifi scan                    list the networks the dashboard can see\n"
         "  crash [clear]                the report of the last crash / delete it\n"
+        "  storage                      whether the storage (settings, profiles, pictures) works\n"
+        "  storage erase yes            format it when it cannot be opened: everything in it is lost\n"
         "  reboot                       restart the dashboard\n"
         "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
+        "  test displayfail <n>         test: restart, then the first n starts of the screen fail\n"
         "  test hang <can|display>      test: that task stops; the watchdog restarts the board\n"
         "  test crash                   test: crash now (3 in a row: safe mode)\n"
-        "  test readfail                test: the next piece of a page background that is read fails");
+        "  test readfail                test: the next piece of a page background that is read fails\n"
+        "  test nostorage               test: restart as if the storage cannot be opened, once");
 }
 
 const char* errorStateName(CanDriver::ErrorState s) {
@@ -88,6 +94,10 @@ void printStats() {
                   app::canStateName(app::CanState(app::status.canState.load())),
                   (unsigned long)(app::status.bitrate.load() / 1000),
                   app::status.listenOnly.load() ? " listen-only" : "", errorStateName(canErrorState()));
+    if (app::CanState(app::status.canState.load()) == app::CanState::Errors) {
+        Serial.printf("          too many bus errors: listening only, for at least %lu s more and until the bus is quiet\n",
+                      (unsigned long)app::status.canWaitS.load());
+    }
     const uint32_t startFailures = app::status.canStartFailures.load();
     if (startFailures > 0) Serial.printf("          %lu failed starts of the controller since boot\n", (unsigned long)startFailures);
     Serial.printf("Frames:   %lu received, %lu dropped (RX queue full), %u IDs, %lu untracked\n",
@@ -118,6 +128,11 @@ void printStats() {
     Serial.printf("Display:  %lu updates, %lu longer than a frame, longest %.1f ms since the last stats\n",
                   (unsigned long)app::status.displayLoops.load(), (unsigned long)app::status.displayOver.load(),
                   maxUs / 1000.0);
+    const uint32_t screenFailures = app::status.displayStartFailures.load();
+    if (screenFailures > 0) {
+        Serial.printf("          %lu failed starts of the screen since boot%s\n", (unsigned long)screenFailures,
+                      app::status.displayLoops.load() == 0 ? ": IT DOES NOT WORK YET" : "");
+    }
     Serial.printf("Tasks:    longest pause can %lu ms, display %lu ms since the last stats; %lu and %lu ms since boot\n",
                   (unsigned long)app::status.canBeat.takeWindowMaxMs(), (unsigned long)app::status.displayBeat.takeWindowMaxMs(),
                   (unsigned long)app::status.canBeat.maxGapMs(), (unsigned long)app::status.displayBeat.maxGapMs());
@@ -165,13 +180,17 @@ void reload() {
     if (app::reloadRuntime(err)) {
         Serial.println("Reloaded.");
     } else {
-        Serial.printf("Reload failed: %s\n", err.c_str());
+        Serial.printf("Reloaded, but there are NO VALUES: %s\n", err.c_str());
     }
 }
 
 void printProfile() {
     auto rt = app::runtime();
     const dash::ProfileRuntime& p = rt->profile;
+    if (!rt->hasProfile()) {
+        Serial.printf("Profile:  NONE, no values: %s\n", rt->profileProblem.c_str());
+        return;
+    }
     Serial.printf("Profile:  %s (%s)%s\n", p.meta.name.c_str(), p.meta.id.c_str(),
                   rt->profileFromSeed ? " - BUILT-IN COPY" : "");
     if (rt->profileFromSeed) Serial.printf("          stored profile unusable: %s\n", rt->profileProblem.c_str());
@@ -274,8 +293,9 @@ void printLayouts() {
 void runTest(const char* what, const char* arg) {
     const bool can = is(arg, "can");
     if (is(what, "crash")) {
-        Serial.printf("Crashing now (%lu in a row so far; safe mode after %lu).\n", (unsigned long)app::crashesInARow(),
-                      (unsigned long)dash::CrashGuard::kSafeModeAfter);
+        Serial.printf("Crashing now (%lu in a row so far; safe mode after %lu, without values after %lu).\n",
+                      (unsigned long)app::crashesInARow(), (unsigned long)dash::CrashGuard::kSafeModeAfter,
+                      (unsigned long)dash::CrashGuard::kNoValuesAfter);
         Serial.flush();
         delay(100);
         abort();
@@ -292,11 +312,25 @@ void runTest(const char* what, const char* arg) {
         canFailStarts(uint32_t(n));
         app::requests.canRestart.store(true);
         Serial.printf("The next %ld CAN starts fail; CAN starts again now.\n", n);
+    } else if (is(what, "displayfail")) {
+        const long n = strtol(arg, nullptr, 10);
+        if (n < 1 || n > 100) {
+            Serial.println("Give 1 to 100 starts.");
+            return;
+        }
+        displayFailStarts(uint32_t(n));
+        Serial.printf("After the restart the first %ld starts of the screen fail.\n", n);
+        rebootSoon();
     } else if (is(what, "readfail")) {
         app::requests.failPieceRead.store(true);
         Serial.println("The next piece of a page background that is read fails, as when its file is gone.");
+    } else if (is(what, "nostorage")) {
+        storage::failNextStart();
+        Serial.println("The next start does as if the storage cannot be opened. Your settings stay, unless you erase it "
+                       "then; the start after that is normal again.");
+        rebootSoon();
     } else {
-        Serial.println("Use: test canfail <n>, test hang can|display, test crash, test readfail");
+        Serial.println("Use: test canfail <n>, test displayfail <n>, test hang can|display, test crash, test readfail, test nostorage");
     }
 }
 
@@ -622,6 +656,33 @@ bool cmdCrash(char* what, char*) {
     return true;
 }
 
+bool cmdStorage(char* what, char* sure) {
+    if (!what) {
+        if (storage::ready()) {
+            Serial.printf("The storage works: %u KB free.\n", unsigned(storage::freeBytes() / 1024));
+        } else {
+            Serial.printf("%s Nothing was erased, and nothing can be saved.\n"
+                          "A restart may help ('reboot'). If not, 'storage erase yes' formats it: ALL your settings,\n"
+                          "profiles and pictures are lost, and the dashboard starts as a new one.\n",
+                          storage::kNotOpen);
+        }
+        return true;
+    }
+    if (!is(what, "erase")) return false;
+    if (!sure || !is(sure, "yes")) {
+        Serial.println("This erases ALL your settings, profiles and pictures. If you are sure: storage erase yes");
+        return true;
+    }
+    std::string err;
+    if (!storage::erase(err)) {
+        Serial.println(err.c_str());
+        return true;
+    }
+    Serial.println("Erased. The dashboard starts as a new one, with a new Wi-Fi password.");
+    rebootSoon();
+    return true;
+}
+
 bool cmdReboot(char*, char*) {
     rebootSoon();
     return true;
@@ -644,7 +705,7 @@ const struct {
     {"demo", cmdDemo},       {"layouts", cmdLayouts},  {"layout", cmdLayout}, {"page", cmdPage},
     {"nav", cmdNav},         {"shift", cmdShift},      {"bright", cmdBright}, {"touch", cmdTouch},
     {"panel", cmdPanel},     {"rotate", cmdRotate},    {"offset", cmdOffset}, {"wifi", cmdWifi},
-    {"reboot", cmdReboot},   {"crash", cmdCrash},      {"test", cmdTest},
+    {"reboot", cmdReboot},   {"crash", cmdCrash},      {"storage", cmdStorage}, {"test", cmdTest},
 };
 
 void handle(char* line) {

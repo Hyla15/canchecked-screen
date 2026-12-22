@@ -58,6 +58,7 @@ test('the CAN pill says what the bus does', () => {
   assert.deepEqual(pill({ can: { state: 'failed' } }), ['CAN fault', 'pill bad']);
   assert.deepEqual(pill({ can: { state: 'bus-off' } }), ['CAN error', 'pill bad']);
   assert.deepEqual(pill({ can: { state: 'errors' } }), ['CAN error', 'pill bad']);
+  assert.deepEqual(pill({ can: { state: 'errors', data: true, kbps: 500, lo: true, wait: 9 } }), ['CAN error', 'pill bad']);
   assert.deepEqual(pill({ can: { state: 'detecting' } }), ['CAN: finding speed', 'pill warn']);
   assert.deepEqual(pill({ can: { state: 'running' } }), ['No CAN data', 'pill warn']);
   assert.deepEqual(pill({ can: undefined }), ['No CAN data', 'pill warn']);
@@ -132,27 +133,55 @@ test('a page that cannot load says why, and can be tried again', async () => {
   await until(() => hasText(view(), 'h2', 'Pages'), 'the Display page');
 });
 
+const connectAgain = async () => {
+  const old = ws();
+  old.drop();
+  window.fire('online');
+  ws().open();
+  assert.notEqual(ws(), old);
+};
+
+test('without a profile that works the page says so, until there is one', async () => {
+  const banner = el('noprofile');
+  assert.equal(banner.hidden, true);
+  const info = { firmware: {}, device: {}, profile: { loaded: false, fromSeed: false, problem: 'It is not known which profile was in use.' } };
+  dash.answers['GET /api/info'] = { json: info };
+  await connectAgain();
+  await until(() => !banner.hidden, 'the banner');
+  assert.equal(banner.className, 'banner banner-bad');
+  assert.match(banner.textContent, /no values and NO ALERTS\. It is not known which profile was in use\. Choose/);
+  message({ pg: 1 });
+  info.profile = { loaded: true, fromSeed: true, problem: "Files of profile 'me442' are missing." };
+  message({ pg: 2 });  // another profile was loaded
+  await until(() => banner.className === 'banner banner-warn', 'the other text');
+  assert.match(banner.textContent, /uses its built-in copy, without changes of your own\. Files of/);
+  info.profile = { loaded: true, fromSeed: false, problem: '' };
+  message({ pg: 3 });
+  await until(() => banner.hidden, 'the banner to go');
+  message({ pg: 1 });
+  delete dash.answers['GET /api/info'];
+});
+
 test('safe mode shows until a save or a restart ends it', async () => {
-  const connectAgain = async () => {
-    const old = ws();
-    old.drop();
-    window.fire('online');
-    ws().open();
-    assert.notEqual(ws(), old);
-  };
   dash.answers['GET /api/info'] = { json: { firmware: {}, device: { safeMode: true, safeReason: '3 crashes in a row' } } };
   await connectAgain();
   await until(() => !el('safemode').hidden, 'the banner');
-  assert.match(el('safemode-text').textContent, /^Safe mode: the dashboard restarted after 3 crashes in a row\. It shows/);
+  assert.match(el('safemode-text').textContent, /^Safe mode: the dashboard restarted after 3 crashes in a row\. It shows the standard screen, with your own profile and alerts\./);
   message({ safe: true });
   assert.equal(el('safemode').hidden, false);
   message({});
   assert.equal(el('safemode').hidden, true, 'a save left safe mode');
 
+  Object.assign(dash.answers['GET /api/info'].json, {
+    device: { safeMode: true, safeReason: '6 crashes in a row', safeNoValues: true }, profile: { loaded: false, problem: 'Safe mode.' },
+  });
+  await connectAgain();
+  await until(() => /after 6 crashes in a row\. .* there are no values and NO ALERTS\./.test(el('safemode-text').textContent), 'the other text');
+  assert.equal(el('noprofile').hidden, true, 'one banner says it');
+
   dash.answers['GET /api/info'].json.device.safeReason = undefined;
   await connectAgain();
-  await until(() => !el('safemode').hidden, 'the banner');
-  assert.match(el('safemode-text').textContent, /restarted after crashes in a row\./);
+  await until(() => /restarted after crashes in a row\./.test(el('safemode-text').textContent), 'the text without a reason');
   dash.answers['POST /api/restart'] = { status: 500 };
   el('safemode-restart').click();
   await until(() => dash.asked('POST /api/restart').length === 1);

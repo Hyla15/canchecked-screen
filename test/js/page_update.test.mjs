@@ -219,6 +219,17 @@ test('the dashboard restarted into the new version between two looks', async () 
   assert.ok(!bench.toasts.some(([t]) => t.startsWith('Not installed')));
 });
 
+test('a release that the dashboard cannot check is not installed', async () => {
+  const problem = 'GitHub lists no SHA-256 for the firmware of version 0.9.0.';
+  await openWith({ state: 'available', latest: { ...RELEASE, sha256: false, problem } });
+  assert.ok(hasText(online(), 'strong', 'Version 0.9.0 is available'));
+  assert.equal(online().querySelector('.banner-warn').textContent,
+    `${problem} Check again later, or install a firmware file yourself, below.`);
+  assert.ok(!hasText(online(), 'button', 'Install 0.9.0'));
+  assert.ok(hasText(online(), 'button', 'Check again'));
+  assert.ok(hasText(install(), 'button', 'Choose file'));
+});
+
 test('a download that fails, and an install that is refused', async () => {
   await openWith({ state: 'available', latest: RELEASE });
   dash.answers['POST /api/update/install'] = { status: 409, json: { error: 'Check again.' } };

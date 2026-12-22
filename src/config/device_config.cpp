@@ -5,15 +5,13 @@
 
 #include <string>
 
+#include "storage/fs_start.h"
 #include "storage/fs_util.h"
 
 namespace {
 
-constexpr const char* kPartitionLabel = "littlefs";
 constexpr const char* kConfigDir = "/config";
 constexpr const char* kDevicePath = "/config/device.json";
-
-bool fsMounted = false;
 
 template <typename T>
 void readField(JsonVariantConst src, const char* key, T& dst) {
@@ -50,17 +48,14 @@ bool panelTypeFromName(const char* name, PanelType& out) {
 
 namespace config {
 
-bool mountFs() {
-    if (fsMounted) return true;
-    // formatOnFail = true: a fresh board has an empty partition.
-    fsMounted = LittleFS.begin(true, "/littlefs", 10, kPartitionLabel);
-    if (fsMounted && !LittleFS.exists(kConfigDir)) LittleFS.mkdir(kConfigDir);
-    return fsMounted;
-}
-
 bool load(DeviceConfig& cfg) {
     cfg = DeviceConfig{};
-    if (!mountFs()) return false;
+    if (!storage::ready()) {
+        // Your CAN settings are not known, nor what is on the bus: stay out of it.
+        cfg.can.listenOnly = true;
+        return false;
+    }
+    if (!LittleFS.exists(kConfigDir)) LittleFS.mkdir(kConfigDir);
     File f = LittleFS.open(kDevicePath, "r");
     if (!f) return true;  // first start: defaults
 
@@ -117,7 +112,7 @@ bool load(DeviceConfig& cfg) {
 }
 
 bool save(const DeviceConfig& cfg) {
-    if (!mountFs()) return false;
+    if (!storage::ready()) return false;
 
     JsonDocument doc;
     doc["schema"] = DeviceConfig::kSchema;

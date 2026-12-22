@@ -61,12 +61,22 @@ export async function storeProfile(id, files, { activate = false, onProgress = (
   return api('POST', '/api/profiles/commit', { id, files: names, activate }, { timeout: 30000 });
 }
 
+/**
+ * What it means that the dashboard could not load the stored profile, and why (`problem`): it uses
+ * the built-in copy of the same profile (`fromSeed`), or none.
+ */
+export function profileProblemText(fromSeed, problem) {
+  return (fromSeed
+    ? `The dashboard could not load the profile and uses its built-in copy, without changes of your own. ${problem}`
+    : `The dashboard has no profile that it can use, so there are no values and NO ALERTS. ${problem} Choose or upload one on the Profiles tab.`).trim();
+}
+
 /** What the dashboard noted when it stored or loaded a profile, as lines of text. */
 export function loadedLines(res) {
   const { loaded = null, warnings = [] } = res || {};
   const fallback = loaded && (loaded.fromSeed || loaded.problem);
   return [
-    ...(fallback ? [`The dashboard could not load the profile and uses its built-in one. ${loaded.problem || ''}`.trim()] : []),
+    ...(fallback ? [profileProblemText(loaded.fromSeed, loaded.problem || '')] : []),
     ...(warnings || []),
   ];
 }

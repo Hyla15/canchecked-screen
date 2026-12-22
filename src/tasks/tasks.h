@@ -65,5 +65,8 @@ void canSetTiming(uint16_t samplePermille, uint8_t sjw);
 // the controller does not start; the CAN task tries again (dash::CanRetry). The count goes on
 // after a restart for CAN, so the restart limit can be seen; a power cycle clears it.
 void canFailStarts(uint32_t n);
+// Test hook (console `test displayfail <n>`): after a restart the first n starts of the screen fail;
+// the display task tries again (dash::Retry). The restart is up to the caller.
+void displayFailStarts(uint32_t n);
 
 }  // namespace tasks

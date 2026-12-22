@@ -3,14 +3,15 @@
 #include <cmath>
 #include <utility>
 
-#include "ms_time.h"
-
 namespace dash {
 
 void PeakKeeper::configure(const std::vector<ScreenValue>& values, const ValueCatalog& catalog, uint32_t source) {
-    if (source != source_) values_.clear();
+    if (source != source_) {
+        values_.clear();
+        engine_.reset();
+    }
     source_ = source;
-    rpmSlot_ = catalog.findChannel(Channel::Rpm);
+    engine_.configure(catalog.findChannel(Channel::Rpm));
     std::vector<Kept> next(values.size());
     for (size_t i = 0; i < values.size(); ++i) {
         if (!values[i].enabled || values[i].peak == PeakKind::None) continue;
@@ -24,18 +25,8 @@ void PeakKeeper::configure(const std::vector<ScreenValue>& values, const ValueCa
     values_ = std::move(next);
 }
 
-bool PeakKeeper::engineRuns(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs) {
-    if (rpmSlot_ < 0) return true;
-    const ValueReading rpm = table.read(size_t(rpmSlot_), nowMs, staleAfterMs);
-    const bool turns = rpm.state == ValueState::Fresh && rpm.value >= kPeakRpm;
-    if (turns && !turns_) turnsSinceMs_ = nowMs;
-    turns_ = turns;
-    settled_ = turns && (settled_ || msElapsed(nowMs, turnsSinceMs_, kPeakAfterMs));
-    return settled_;
-}
-
 void PeakKeeper::update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs) {
-    const bool runs = engineRuns(table, nowMs, staleAfterMs);
+    const bool runs = engine_.update(table, nowMs, staleAfterMs) == EngineState::Runs || !engine_.hasRpm();
     for (Kept& k : values_) {
         if (k.kind == PeakKind::None || k.slot < 0 || (k.kind == PeakKind::Min && !runs)) continue;
         const ValueReading r = table.read(size_t(k.slot), nowMs, staleAfterMs);

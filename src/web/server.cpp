@@ -21,6 +21,7 @@
 #include "net/wifi_manager.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
+#include "storage/fs_start.h"
 
 namespace web {
 namespace {
@@ -94,6 +95,9 @@ esp_err_t handleStatic(httpd_req_t* req) {
     if (forAnotherName(req)) return redirectToPortal(req);
     const webassets::Asset* a = findAsset(path);
     if (a == nullptr) return sendError(req, "404 Not Found", "Not found.");
+    // Also with "not modified", for a page that was stored with the policy of older firmware.
+    const std::string policy = dash::pagePolicy(header(req, "Host"));
+    httpd_resp_set_hdr(req, "Content-Security-Policy", policy.c_str());
     if (header(req, "If-None-Match") == a->etag) {
         httpd_resp_set_status(req, "304 Not Modified");
         httpd_resp_set_hdr(req, "ETag", a->etag);
@@ -104,8 +108,6 @@ esp_err_t handleStatic(httpd_req_t* req) {
     // Revalidate every time (cheap 304): after a firmware update the new files show at once.
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
     httpd_resp_set_hdr(req, "ETag", a->etag);
-    // No other site may show the page inside its own and have the user tap on it unseen.
-    httpd_resp_set_hdr(req, "Content-Security-Policy", "frame-ancestors 'none'");
     return httpd_resp_send(req, reinterpret_cast<const char*>(a->data), a->size);
 }
 
@@ -166,14 +168,17 @@ std::string buildLive(uint32_t now) {
     appendNumber(s, now / 1000);
 
     const auto state = app::CanState(app::status.canState.load());
-    const bool data = app::status.anyFrame.load() &&
-                      dash::msSince(now, app::status.lastFrameMs.load()) <= int32_t(app::kStaleAfterMs);
+    const bool data = app::framesComeIn(now);
     s += ",\"can\":{\"state\":\"";
     s += app::canStateName(state);
     s += "\",\"kbps\":";
     appendNumber(s, app::status.bitrate.load() / 1000);
     s += ",\"lo\":";
     s += app::status.listenOnly.load() ? "true" : "false";
+    if (state == app::CanState::Errors) {
+        s += ",\"wait\":";  // seconds that it still listens at least
+        appendNumber(s, app::status.canWaitS.load());
+    }
     s += ",\"rx\":";
     appendNumber(s, app::status.framesRx.load());
     s += ",\"data\":";
@@ -328,6 +333,7 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
     r.host = header(req, "Host");
     r.contentType = header(req, "Content-Type");
     r.key = header(req, "X-Dash-Key");
+    r.storage = storage::ready();
     switch (dash::checkRequest(r, wifi)) {
         case dash::Verdict::Allow: return true;
         case dash::Verdict::WrongHost:
@@ -352,6 +358,9 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
                           ? "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the "
                             "internet works from here."
                           : "This can only be done on the dashboard's own Wi-Fi.");
+            break;
+        case dash::Verdict::NoStorage:
+            sendError(req, "503 Service Unavailable", std::string(storage::kNotOpen) + " Nothing can be saved now.");
             break;
     }
     return false;

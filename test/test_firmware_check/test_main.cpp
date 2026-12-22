@@ -179,6 +179,9 @@ void test_parse_release_problems() {
     TEST_ASSERT_TRUE(dash::parseRelease(oneBin, strlen(oneBin), r, err));
     TEST_ASSERT_EQUAL_STRING("0.4.1", r.version.c_str());
     TEST_ASSERT_FALSE(r.hasDigest);
+    TEST_ASSERT_TRUE(dash::installProblem(r).find("no SHA-256 for the firmware of version 0.4.1") != std::string::npos);
+    r.hasDigest = true;
+    TEST_ASSERT_EQUAL_STRING("", dash::installProblem(r).c_str());
     const char* badTag = R"({"tag_name":"latest","assets":[]})";
     TEST_ASSERT_FALSE(dash::parseRelease(badTag, strlen(badTag), r, err));
     const char* quoteTag = R"({"tag_name":"v1.0"<b>","assets":[{"name":"firmware.bin","size":3,"browser_download_url":"https://x/a"}]})";

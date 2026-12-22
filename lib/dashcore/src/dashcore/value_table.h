@@ -18,7 +18,13 @@ struct ValueReading {
     ValueState state = ValueState::Missing;
     float value = 0.0f;
     uint32_t ageMs = 0;  // only meaningful when state != Missing
+    uint32_t atMs = 0;   // when it was written, likewise
 };
+
+// The time between two readings, smoothed: `period` so far (0: not known yet) and the `gap`
+// before the newest one. A shorter gap counts for half, so after a drop-out the period is soon
+// right again; a longer one (lost frames) for an eighth.
+uint32_t smoothedPeriod(uint32_t period, uint32_t gap);
 
 // Table of current values, one slot per decoded signal or logical channel.
 //

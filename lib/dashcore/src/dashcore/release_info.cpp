@@ -139,6 +139,12 @@ bool parseRelease(const char* json, size_t len, ReleaseInfo& out, std::string& e
     return true;
 }
 
+std::string installProblem(const ReleaseInfo& release) {
+    if (release.hasDigest) return "";
+    return "GitHub lists no SHA-256 for the firmware of version " + release.version +
+           ", so the dashboard cannot check the download and does not install it.";
+}
+
 bool parseContentRange(const std::string& header, uint64_t& first, uint64_t& last, uint64_t& total) {
     const char* p = header.c_str();
     while (*p == ' ') ++p;

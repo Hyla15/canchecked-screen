@@ -3,6 +3,7 @@
 #include <LovyanGFX.hpp>
 
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "canvas_widget.h"
@@ -137,7 +138,7 @@ private:
     char drawnText_[dash::kMaxValueText + 1] = {};
     bool shownFresh_ = false;
     bool drawnFresh_ = false;
-    char alertText_[24] = {};
+    std::string alertText_;
     uint32_t alertBehind_ = dash::kNoColor;  // dash::ValueColors
     Rect digits_;                 // where the number is in the sprite (Number only)
     const char* peakWord_ = "";   // setPeak()

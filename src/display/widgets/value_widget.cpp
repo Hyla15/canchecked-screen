@@ -106,9 +106,8 @@ uint16_t ValueWidget::readable(uint16_t color) const {
 
 void ValueWidget::setAlertText(const char* text) {
     const char* t = text ? text : "";
-    if (std::strncmp(t, alertText_, sizeof alertText_ - 1) == 0) return;
-    std::strncpy(alertText_, t, sizeof alertText_ - 1);
-    alertText_[sizeof alertText_ - 1] = '\0';
+    if (alertText_ == t) return;
+    alertText_ = t;
     drawnOnce_ = false;
     dialOk_ = false;  // the label is part of the dial
 }
@@ -223,8 +222,8 @@ Rect ValueWidget::changedDigits(const Rect& place) {
 void ValueWidget::drawLabelRow(int16_t height) {
     lgfx::LGFX_Sprite& s = sprite_;
     const int16_t w = area_.w;
-    const bool alertText = alertText_[0] != '\0';
-    const char* label = alertText ? alertText_ : label_;
+    const bool alertText = !alertText_.empty();
+    const char* label = alertText ? alertText_.c_str() : label_;
     const bool peak = !alertText && peakWord_[0] != '\0';
     const std::string widest = std::string(" ") + peakWord_ + " " + sample_;
     s.setFont(style_.labelFont);

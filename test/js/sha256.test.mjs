@@ -13,6 +13,16 @@ test('sha256Hex: the standard test vectors', () => {
     '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1');
 });
 
+test('logging in with the rounds of a new password, and of one that was set before', async () => {
+  const { createHmac, pbkdf2Sync } = await import('node:crypto');
+  const { loginAnswer } = await import('../../web/js/profile/sha256.js');
+  for (const rounds of [10000, 100000]) {
+    const hash = pbkdf2Sync('garage door', 'aa11', rounds, 32, 'sha256');
+    assert.equal(loginAnswer('garage door', { challenge: 'c0ffee', salt: 'aa11', rounds }),
+      createHmac('sha256', hash).update('c0ffee').digest('hex'), `${rounds} rounds`);
+  }
+});
+
 test('sha256Hex: the same as node:crypto around the block edges and for a large file', () => {
   let seed = 7;
   const random = (n) => Uint8Array.from({ length: n }, () => (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24);

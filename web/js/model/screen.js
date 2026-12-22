@@ -27,6 +27,16 @@ export function themeOf(cfg) {
   return { ...DEFAULT_THEME, ...((cfg && cfg.theme) || {}) };
 }
 
+// The alarm for a signal that is gone while the engine runs ("signalLostAlert"): on unless it was
+// turned off, and only that is stored.
+export function signalLostAlert(cfg) {
+  return cfg.signalLostAlert !== false;
+}
+export function setSignalLostAlert(cfg, on) {
+  if (on) delete cfg.signalLostAlert;
+  else cfg.signalLostAlert = false;
+}
+
 export function clone(v) {
   return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 }

@@ -21,6 +21,7 @@
 #include "input/nav_input.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
+#include "storage/fs_start.h"
 #include "storage/fs_util.h"
 #include "storage/profile_store.h"
 #include "tasks/tasks.h"
@@ -45,7 +46,16 @@ void printPartitions() {
     esp_partition_iterator_release(it);
 }
 
-void printBootReport(const DeviceConfig& cfg, bool fsOk) {
+const char* storageReport() {
+    switch (storage::started()) {
+        case dash::StorageStart::Ready: return "mounted";
+        case dash::StorageStart::New: return "a new board, nothing of a dashboard was in it: formatted";
+        case dash::StorageStart::Damaged: break;
+    }
+    return "CANNOT BE OPENED. Nothing was erased; starting with the standard settings (see 'storage')";
+}
+
+void printBootReport(const DeviceConfig& cfg) {
     esp_chip_info_t chip;
     esp_chip_info(&chip);
     Serial.println();
@@ -59,25 +69,29 @@ void printBootReport(const DeviceConfig& cfg, bool fsOk) {
                   (unsigned long)(ESP.getPsramSize() / 1024));
     Serial.println("Partitions:");
     printPartitions();
-    Serial.printf("LittleFS: %s\n", fsOk ? "mounted" : "NOT mounted (using defaults)");
+    Serial.printf("LittleFS: %s\n", storageReport());
     config::print(cfg, Serial);
 }
 
-void loadProfile(bool fsOk) {
+void loadProfile() {
     std::string log;
     if (app::safeMode()) {
         log = "safe mode: not checked or changed";
-    } else if (fsOk) {
+    } else if (storage::ready()) {
         profiles::ensureSeeded(log);
     }
     if (!log.empty()) Serial.printf("Profiles: %s\n", log.c_str());
     std::string err;
-    if (!app::reloadRuntime(err)) Serial.printf("Profile:  NOT loaded: %s\n", err.c_str());
+    const bool loaded = app::reloadRuntime(err);
     auto rt = app::runtime();
     const dash::ProfileRuntime& p = rt->profile;
-    Serial.printf("Profile:  %s%s, %u values, CAN %lu kbit/s %s\n", p.meta.name.c_str(),
-                  rt->profileFromSeed ? " (built-in copy)" : "", unsigned(p.catalog.size()),
-                  (unsigned long)(p.meta.bitrate / 1000), p.meta.autoBitrate ? "auto" : "fixed");
+    if (loaded) {
+        Serial.printf("Profile:  %s%s, %u values, CAN %lu kbit/s %s\n", p.meta.name.c_str(),
+                      rt->profileFromSeed ? " (built-in copy)" : "", unsigned(p.catalog.size()),
+                      (unsigned long)(p.meta.bitrate / 1000), p.meta.autoBitrate ? "auto" : "fixed");
+    } else {
+        Serial.printf("Profile:  NONE, no values: %s\n", err.c_str());
+    }
     Serial.printf("Screen:   page %u of %u, layout '%s'\n", unsigned(rt->screen.activePage + 1),
                   unsigned(rt->screen.pages.size()), rt->screen.page().layout.c_str());
 }
@@ -94,21 +108,21 @@ void setup() {
         while (!Serial && !dash::msElapsed(millis(), t0, 1500)) delay(10);
     }
 
-    const bool fsOk = config::mountFs();
+    storage::begin();
     DeviceConfig cfg;
     config::load(cfg);
     app::init(cfg);
     // Where uploads of up to 2 MB land; the profiles clean up after themselves. Nothing saves yet.
-    if (fsOk) {
+    if (storage::ready()) {
         for (const char* dir : {"/config", backdrop::kDir}) storage::removeTemporaryFiles(dir);
     }
     input::init();
-    printBootReport(cfg, fsOk);
+    printBootReport(cfg);
     app::beginSafeMode();
     app::beginCrashReport();
     app::beginShortStarts();
     wallclock::begin(cfg);
-    loadProfile(fsOk);
+    loadProfile();
     ota::begin();
     online::begin();
 

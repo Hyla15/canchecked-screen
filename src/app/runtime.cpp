@@ -8,6 +8,7 @@
 #include "app/lock.h"
 #include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
+#include "storage/fs_start.h"
 #include "storage/fs_util.h"
 #include "storage/profile_store.h"
 
@@ -55,20 +56,31 @@ dash::ScreenConfig loadScreen(std::vector<std::string>& warnings) {
     return cfg;
 }
 
-bool reloadLocked(std::string& err) {
+void reloadLocked() {
     auto rt = std::make_shared<Runtime>();
-    const bool safe = safeMode();  // the standard screen and the built-in profile
-    rt->screen = safe ? dash::defaultScreenConfig() : loadScreen(rt->screenWarnings);
-    profiles::LoadResult lr;
-    if (!profiles::loadActive(rt->screen.sources(), kSlotCount, rt->profile, lr, err, safe)) {
-        return false;
+    const dash::SafeStage safe = safeStage();
+    if (safe == dash::SafeStage::NoValues) {
+        rt->screen = dash::defaultScreenConfig();
+        rt->profileProblem = "Safe mode: the profile is not read, because the dashboard kept crashing.";
+        rt->notice = "Safe mode: no values";
+    } else {
+        rt->screen = loadScreen(rt->screenWarnings);
+        if (safe != dash::SafeStage::Off) rt->screen = dash::safeScreenConfig(rt->screen);
+        if (!profiles::loadActive(rt->screen.sources(), kSlotCount, rt->profile, rt->profileFromSeed, rt->profileProblem)) {
+            rt->profile = dash::ProfileRuntime{};
+            rt->notice = "Profile error: no values";
+        }
     }
-    rt->profileFromSeed = lr.fromSeed;
-    rt->profileProblem = lr.problem;
+    if (!storage::ready()) rt->notice = "Storage error: no values";
     rt->profileGeneration = ++profileGeneration;
 
-    if (lr.fromSeed) logf("[profile] %s Using the built-in copy.", lr.problem.c_str());
     for (const std::string& w : rt->screenWarnings) logf("[screen] %s", w.c_str());
+    if (!rt->hasProfile()) {
+        logf("[profile] %s NO VALUES are decoded.", rt->profileProblem.c_str());
+        publish(std::move(rt));
+        return;
+    }
+    if (rt->profileFromSeed) logf("[profile] %s Using its built-in copy.", rt->profileProblem.c_str());
     for (const std::string& w : rt->profile.warnings) logf("[profile] %s", w.c_str());
     logf("[profile] %s: %u values, %u signals in %u messages, CAN %lu kbit/s %s",
          rt->profile.meta.name.c_str(), unsigned(rt->profile.catalog.size()),
@@ -76,7 +88,6 @@ bool reloadLocked(std::string& err) {
          (unsigned long)(rt->profile.meta.bitrate / 1000),
          rt->profile.meta.autoBitrate ? "(auto)" : "(fixed)");
     publish(std::move(rt));
-    return true;
 }
 
 bool writeScreen(const dash::ScreenConfig& cfg) {
@@ -96,32 +107,25 @@ bool readStoredScreen(std::string& text) { return storage::readFile(kScreenPath,
 
 bool reloadRuntime(std::string& err) {
     const Lock lock(reloadMutex());
-    bool ok = reloadLocked(err);
-    if (!ok && !runtime()) {
-        // Nothing usable at all: publish an empty runtime so the tasks still run (the
-        // screen shows the CAN status, serial logging and the console keep working).
-        auto empty = std::make_shared<Runtime>();
-        empty->screen = dash::defaultScreenConfig();
-        empty->profileProblem = err;
-        empty->profileGeneration = ++profileGeneration;
-        publish(std::move(empty));
-    }
-    return ok;
+    reloadLocked();
+    const std::shared_ptr<const Runtime> rt = runtime();
+    if (!rt->hasProfile()) err = rt->profileProblem;
+    return rt->hasProfile();
 }
 
 bool changeProfiles(const std::function<bool(std::string& err)>& change, bool reload, std::string& err) {
     const Lock lock(reloadMutex());
-    bool ok = change(err);
+    const bool ok = change(err);
     if (ok && reload) {
         leaveSafeMode();
-        ok = reloadLocked(err);
+        reloadLocked();
     }
     return ok;
 }
 
 bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std::string>* warnings) {
     const Lock lock(reloadMutex());
-    bool ok = writeScreen(cfg);
+    const bool ok = writeScreen(cfg);
     if (!ok) {
         err = "The screen settings could not be saved (/config/display.json).";
     } else {
@@ -136,12 +140,13 @@ bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std
             rt->screenWarnings.clear();
             publish(std::move(rt));
         } else {
-            ok = reloadLocked(err);
+            reloadLocked();
         }
     }
     if (ok && warnings) {
         const std::shared_ptr<const Runtime> rt = runtime();
         *warnings = rt->screenWarnings;
+        if (!rt->hasProfile()) warnings->push_back(rt->profileProblem);
         warnings->insert(warnings->end(), rt->profile.warnings.begin(), rt->profile.warnings.end());
     }
     return ok;

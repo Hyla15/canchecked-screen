@@ -74,7 +74,7 @@ void test_the_lowest_value_counts_while_the_engine_runs() {
     b.read(0, 80, 0);
     b.read(250, 80, 20);      // the starter motor
     b.read(900, 80, 50);
-    b.read(900, 80, 120, kPeakAfterMs - 1);
+    b.read(900, 80, 120, kEngineAfterMs - 1);
     b.expectNone(2);
     b.read(900, 80, 350, 1);
     b.expect(2, 350);
@@ -87,7 +87,7 @@ void test_the_lowest_value_counts_while_the_engine_runs() {
     b.expect(2, 210);
     b.read(900, 80, 10);      // and started again
     b.expect(2, 210);
-    b.read(900, 80, 190, kPeakAfterMs);
+    b.read(900, 80, 190, kEngineAfterMs);
     b.expect(2, 190);
 
     // An engine that has run for weeks (the clock's difference does not fit any more).
@@ -116,7 +116,7 @@ void test_start_again() {
 void test_new_settings() {
     Bench b(kBoth);
     b.read(3000, 104, 300);
-    b.read(3000, 90, 300, kPeakAfterMs);
+    b.read(3000, 90, 300, kEngineAfterMs);
     b.screen = Screen(R"({"values":[{"key":"oil_press","peak":"min"},{"key":"clt","peak":"max"}]})", {"rpm", "clt", "oil_press"});
     b.configure(1);
     b.expect(0, 300);

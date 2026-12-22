@@ -321,7 +321,7 @@ test('where the label of a number goes', () => {
   press(group(), 'Right');
   assert.equal(custom.items[1].labelAlign, 'right');
   const label = () => itemEl(1).querySelectorAll('text').find((t) => t.textContent === 'CLT');
-  assert.match(label().getAttribute('style'), /text-anchor:end/);
+  assert.match(label().style.cssText, /text-anchor:end/);
   press(group(), 'Middle');
   assert.ok(!('labelAlign' in custom.items[1]), 'as the dashboard stores it');
   press(panel(), 'Gauge');

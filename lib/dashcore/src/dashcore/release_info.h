@@ -32,6 +32,10 @@ struct ReleaseInfo {
 // .bin asset. Returns false with a message for the user if there is no usable firmware.
 bool parseRelease(const char* json, size_t len, ReleaseInfo& out, std::string& error);
 
+// Why the dashboard does not install this release from GitHub, in words for the user; "" when it
+// may. Without a SHA-256 it could not tell whether the download is the file that was published.
+std::string installProblem(const ReleaseInfo& release);
+
 // Resuming a download that broke off (an online update over a weak Wi-Fi). The next request
 // asks for the rest of the file ("Range: bytes=<offset>-").
 

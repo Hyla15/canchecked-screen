@@ -20,13 +20,6 @@ inline float bitsToFloat(uint32_t u) {
     return f;
 }
 
-// The time between two writes, smoothed. A shorter gap counts for half, so after a drop-out the
-// period is soon right again; a longer one (lost frames) for an eighth.
-uint32_t nextPeriod(uint32_t period, uint32_t gap) {
-    if (period == 0) return gap;
-    return gap < period ? (period + gap) / 2 : period + (gap - period) / 8;
-}
-
 // One write under the slot's sequence lock: odd while `write` runs, so readers retry.
 template <class Write>
 void lockedWrite(std::atomic<uint32_t>& seqLock, Write write) {
@@ -39,6 +32,11 @@ void lockedWrite(std::atomic<uint32_t>& seqLock, Write write) {
 
 }  // namespace
 
+uint32_t smoothedPeriod(uint32_t period, uint32_t gap) {
+    if (period == 0) return gap;
+    return gap < period ? (period + gap) / 2 : period + (gap - period) / 8;
+}
+
 ValueTable::ValueTable(size_t capacity) : capacity_(capacity), slots_(new Slot[capacity]) {}
 
 void ValueTable::set(size_t slot, float value, uint32_t nowMs) {
@@ -47,7 +45,7 @@ void ValueTable::set(size_t slot, float value, uint32_t nowMs) {
     uint32_t period = 0;
     if (s.valid.load(std::memory_order_relaxed)) {
         const uint32_t gap = msAge(nowMs, s.timestampMs.load(std::memory_order_relaxed));
-        period = nextPeriod(s.periodMs.load(std::memory_order_relaxed), std::min(gap, kMaxStaleAfterMs));
+        period = smoothedPeriod(s.periodMs.load(std::memory_order_relaxed), std::min(gap, kMaxStaleAfterMs));
     }
     lockedWrite(s.seq, [&] {
         s.valueBits.store(floatToBits(value), std::memory_order_relaxed);
@@ -87,6 +85,7 @@ ValueReading ValueTable::read(size_t slot, uint32_t nowMs, uint32_t staleAfterMs
 
     if (!valid) return r;
     r.value = bitsToFloat(bits);
+    r.atMs = ts;
     // A reader takes `nowMs` once and may read a value the writer stored after that moment:
     // the timestamp is then a little ahead of `nowMs`. That value is brand new (age 0), not
     // ~49 days old, which the plain unsigned subtraction would make of it. Further ahead

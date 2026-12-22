@@ -13,7 +13,7 @@ namespace app {
 namespace {
 
 RTC_NOINIT_ATTR dash::RtcCount rtcCrashes;
-std::atomic<bool> safe{false};
+std::atomic<dash::SafeStage> stage{dash::SafeStage::Off};
 uint32_t crashes = 0;
 esp_reset_reason_t reason = ESP_RST_UNKNOWN;
 bool countCleared = false;
@@ -50,35 +50,37 @@ void beginSafeMode() {
     reason = esp_reset_reason();
     crashes = dash::CrashGuard::countAfterReset(resetCause(), rtcCrashes.valid(), rtcCrashes.count);
     rtcCrashes.set(crashes);
-    safe.store(dash::CrashGuard::safeMode(crashes));
-    if (safe.load()) {
-        logf("[safe mode] %lu crashes in a row (the last: %s): built-in profile, standard screen; neither "
-             "is written. Save a change on the web page or restart to leave it.",
-             (unsigned long)crashes, crashName(reason));
+    stage.store(dash::CrashGuard::stage(crashes));
+    if (safeMode()) {
+        logf("[safe mode] %lu crashes in a row (the last: %s): %s; no setting is written. Save a change on "
+             "the web page or restart to leave it.",
+             (unsigned long)crashes, crashName(reason),
+             safeStage() == dash::SafeStage::NoValues ? "NO VALUES and no alerts, the profile and the settings are not read"
+                                                      : "standard screen, with your profile and alerts");
     } else if (crashes > 0) {
         logf("[safe mode] %lu crash%s in a row; safe mode after %lu", (unsigned long)crashes, crashes == 1 ? "" : "es",
              (unsigned long)dash::CrashGuard::kSafeModeAfter);
     }
 }
 
-bool safeMode() { return safe.load(); }
+dash::SafeStage safeStage() { return stage.load(); }
 
 uint32_t crashesInARow() { return crashes; }
 
 std::string safeModeReason() {
-    if (!safe.load()) return std::string();
+    if (!safeMode()) return std::string();
     return std::to_string(crashes) + " crashes in a row (the last: " + crashName(reason) + ")";
 }
 
 void leaveSafeMode() {
-    if (safe.exchange(false)) logf("[safe mode] left: a change was saved; the stored files are used again");
+    if (stage.exchange(dash::SafeStage::Off) != dash::SafeStage::Off) logf("[safe mode] left: a change was saved; the stored files are used again");
 }
 
 void crashGuardTick(uint32_t nowMs) {
     if (countCleared || !dash::msElapsed(nowMs, 0, dash::CrashGuard::kStableAfterMs)) return;
     countCleared = true;
     rtcCrashes.set(0);
-    if (!safe.load()) crashes = 0;  // as the next start will count; in safe mode the reason stays
+    if (!safeMode()) crashes = 0;  // as the next start will count; in safe mode the reason stays
 }
 
 }  // namespace app

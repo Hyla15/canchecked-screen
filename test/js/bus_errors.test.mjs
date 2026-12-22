@@ -3,12 +3,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { busErrorPercent, busErrorsText } from '../../web/js/model/bus_errors.js';
+import { busErrorPercent, busErrorsText, busModeText, busStateText } from '../../web/js/model/bus_errors.js';
 
 test('errors per frame attempt', () => {
   assert.equal(busErrorPercent(0, 0), 0);
   assert.equal(busErrorPercent(4, 0), 100);
   assert.equal(busErrorPercent(1, 99), 1);
+});
+
+test('the state and the mode on the Live tab', () => {
+  assert.equal(busStateText({}), '?');
+  assert.equal(busStateText({ state: 'running' }), 'running');
+  assert.match(busStateText({ state: 'failed' }), /did not start; trying again/);
+  assert.match(busStateText({ state: 'errors' }), /too many bus errors: a bad contact/);
+  assert.match(busModeText({ state: 'running', lo: false }), /^Normal/);
+  assert.equal(busModeText({ state: 'listen-only', lo: true }), 'Listen only (never acknowledges)');
+  assert.equal(busModeText({ state: 'errors', lo: true, wait: 28 }),
+    'Listen only, so as not to disturb the ECU, until the bus is quiet (at least 28 s more)');
+  assert.equal(busModeText({ state: 'errors', lo: true, wait: 0 }),
+    'Listen only, so as not to disturb the ECU, until the bus is quiet');
 });
 
 test('the line on the Live tab', () => {

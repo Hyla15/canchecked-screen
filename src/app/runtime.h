@@ -18,28 +18,34 @@ namespace app {
 struct Runtime {
     dash::ProfileRuntime profile;
     dash::ScreenConfig screen;
-    bool profileFromSeed = false;  // stored profile unusable, built-in copy in use
-    std::string profileProblem;
+    bool profileFromSeed = false;  // stored profile unusable, its built-in copy in use
+    std::string profileProblem;    // why, or why there is none: a whole sentence
+    std::string notice;            // for the screen, on every page: short; "" when all is well
     std::vector<std::string> screenWarnings;
     // Changes only when the value slots get a new meaning (profile or value list reloaded).
     // A screen change that keeps the slots (page, labels, colours) keeps this number, so
     // the CAN task does not clear the values.
     uint32_t profileGeneration = 0;
+
+    // Without a profile nothing is decoded: no values, and never those of another ECU.
+    bool hasProfile() const { return !profile.meta.id.empty(); }
 };
 
 std::shared_ptr<const Runtime> runtime();
 uint32_t runtimeGeneration();
 
 // Loads profile and screen config from LittleFS and publishes them. Takes a while (file
-// reads, JSON): call it from the console/web side, never from the CAN or display task.
+// reads, JSON): call it from the console/web side, never from the CAN or display task. False, with
+// why in `err`, when there is no profile that can be used: what is published then has no values
+// (Runtime::hasProfile), and the tasks still run.
 bool reloadRuntime(std::string& err);
 
 // Runs `change` (a change to the profiles on LittleFS) while no reload reads them, then
 // reloads the profile and screen config when `reload` is true. Not from the CAN or display
-// task. Returns false with `err` when the change or the reload fails.
+// task. Returns false with `err` when the change fails; what the reload found is in runtime().
 bool changeProfiles(const std::function<bool(std::string& err)>& change, bool reload, std::string& err);
 
-// The stored /config/display.json as text. In safe mode the screen shows the standard setup
+// The stored /config/display.json as text. In safe mode the screen shows the standard pages
 // and the web page edits this one.
 bool readStoredScreen(std::string& text);
 

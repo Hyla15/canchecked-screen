@@ -40,6 +40,18 @@ bool isOwnHost(const std::string& hostHeader, const std::string& hostname) {
     return !name.empty() && (host == name || host == name + ".local");
 }
 
+std::string pagePolicy(const std::string& hostHeader) {
+    // A name or an IPv4 address with a port; anything else could add to the policy.
+    bool plain = !hostHeader.empty() && hostHeader.size() <= 100;
+    for (const char c : hostHeader) {
+        plain = plain && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
+                          c == '-' || c == ':');
+    }
+    return "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'" +
+           (plain ? " ws://" + hostHeader : std::string()) +
+           "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+}
+
 bool onOwnWifi(uint32_t local, uint32_t peer) {
     return local == kOwnWifiAddress && (peer & kOwnWifiMask) == (kOwnWifiAddress & kOwnWifiMask);
 }
@@ -70,10 +82,22 @@ Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi) {
         if (!sameSecret(req.key, wifi.page.key)) return Verdict::NeedsLogin;
         if (req.change && onlyOnOwnWifi(req.route)) return Verdict::OwnWifiOnly;
     }
+    if (req.change && !req.storage && !worksWithoutStorage(req.route)) return Verdict::NoStorage;
     return Verdict::Allow;
 }
 
-bool onlyOnOwnWifi(const std::string& route) { return route == kFirmwareRoute || route == kLogOutRoute; }
+bool onlyOnOwnWifi(const std::string& route) {
+    return route == kFirmwareRoute || route == kLogOutRoute || route == kEraseRoute;
+}
+
+bool worksWithoutStorage(const std::string& route) {
+    for (const char* r : {kEraseRoute, kFirmwareRoute, kLoginRoute, kChallengeRoute, "/api/restart", "/api/time", "/api/demo",
+                          "/api/page", "/api/nav", "/api/preview", "/api/frames/reset", "/api/wifi/scan", "/api/crash",
+                          "/api/update/check"}) {
+        if (route == r) return true;
+    }
+    return false;
+}
 
 bool wifiChangeNeedsOwnWifi(const char* json, size_t len) {
     JsonDocument doc;

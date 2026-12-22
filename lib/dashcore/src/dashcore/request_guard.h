@@ -53,6 +53,12 @@ bool isApiContentType(const std::string& contentType);
 // browser always sends one.
 bool isOwnHost(const std::string& hostHeader, const std::string& hostname);
 
+// The Content-Security-Policy of the page: only its own scripts and styles, no text that turns into
+// code or style, connections only to the dashboard, and no other site may show it inside its own.
+// `hostHeader` is the name it was opened with: "connect-src 'self'" does not cover the WebSocket in
+// older versions of Safari, so its address is in there too. As pagePolicy() in tools/mock_server.mjs.
+std::string pagePolicy(const std::string& hostHeader);
+
 // Compares two secrets in a time that does not tell how much of them is the same. False when
 // `expected` is empty.
 bool sameSecret(const std::string& given, const std::string& expected);
@@ -65,6 +71,7 @@ struct ApiRequest {
     std::string host;          // headers; "" when left out
     std::string contentType;
     std::string key;           // X-Dash-Key
+    bool storage = true;       // the dashboard can save (storage::ready)
 };
 
 enum class Verdict : uint8_t {
@@ -74,6 +81,7 @@ enum class Verdict : uint8_t {
     Closed,      // other network: the page is not open there
     NeedsLogin,  // other network: no key, or not the right one
     OwnWifiOnly, // other network: what only the own Wi-Fi may do (onlyOnOwnWifi)
+    NoStorage,   // a change that needs the storage, which cannot be opened (worksWithoutStorage)
 };
 
 // The routes that answer on another network without the key: logging in.
@@ -81,11 +89,17 @@ constexpr const char* kLoginRoute = "/api/login";
 constexpr const char* kChallengeRoute = "/api/login/challenge";
 constexpr const char* kFirmwareRoute = "/api/update";      // POST: a firmware file
 constexpr const char* kLogOutRoute = "/api/wifi/logout";   // POST: every device logs in again
+constexpr const char* kEraseRoute = "/api/storage/erase";  // POST: formats a storage that does not open
 
 // True for a change (not a GET) that another network may not make, also with the key: what a key
 // that was overheard must not open. A firmware file; logging every device out (or whoever has the
-// key could keep doing it).
+// key could keep doing it); erasing the storage.
 bool onlyOnOwnWifi(const std::string& route);
+
+// True for a change (not a GET) that saves nothing, so it also works while the storage cannot be
+// opened. Going back to the previous firmware is not in it: version 0.9.1 and older format such a
+// storage without asking.
+bool worksWithoutStorage(const std::string& route);
 
 Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi);
 

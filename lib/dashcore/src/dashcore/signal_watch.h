@@ -1,0 +1,60 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "engine_run.h"
+#include "value_table.h"
+
+namespace dash {
+
+// Which signals have stopped coming in while the engine runs, for the alarm that says so
+// (display.json "signalLostAlert", dash::AlertEvaluator).
+//
+// Only a signal that used to come in can be lost: one that this ECU never sends, or sent a few
+// times at the start, is not. A slow one gets three and a half of its own periods, however slow it
+// is, so it does not come and go in between; the value table calls it stale sooner.
+//
+// All data can be gone too: nothing comes in any more. Then the RPM is gone as well, so what
+// counts is whether the engine ran at the last one. Switching the ignition off can look exactly
+// the same, so an alarm without an RPM has to end by itself (engineSure()).
+class SignalWatch {
+public:
+    // The value table has `slots` values, with the RPM in `rpmSlot` (-1: none). Another `source`
+    // (profile) starts again.
+    void configure(size_t slots, int rpmSlot, uint32_t source);
+    // Forgets what came in (the demo starts or ends). A value table that was cleared does the same.
+    void reset();
+    void update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs);
+
+    // The signal in `slot` is gone, while others still come in.
+    bool lost(int slot) const;
+    // Nothing comes in any more.
+    bool allLost() const { return all_.late && engine_.state() != EngineState::Off; }
+    // An RPM comes in that says the engine runs. False: it may have been switched off.
+    bool engineSure() const { return engine_.state() == EngineState::Runs; }
+
+    // A signal is known after this many readings.
+    static constexpr uint8_t kKnownAfter = 4;
+    // One that comes less often than this is not watched.
+    static constexpr uint32_t kMaxPeriodMs = 60000;
+
+private:
+    struct Signal {
+        uint8_t readings = 0;  // counted up to kKnownAfter
+        uint32_t lastMs = 0;
+        uint32_t periodMs = 0;
+        bool late = false;     // until the next reading
+
+        void take(uint32_t atMs);
+        bool overdue(uint32_t nowMs, uint32_t staleAfterMs) const;
+    };
+
+    std::vector<Signal> signals_;  // by slot
+    Signal all_;                   // the newest reading of any of them
+    EngineRun engine_;
+    uint32_t source_ = 0;
+};
+
+}  // namespace dash

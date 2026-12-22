@@ -9,6 +9,7 @@
 #include "app/app_state.h"
 #include "dashcore/profile.h"
 #include "dashcore/seed_record.h"
+#include "fs_start.h"
 #include "fs_util.h"
 #include "generated/seed_profiles.h"
 
@@ -28,6 +29,7 @@ bool validId(const std::string& id) { return dash::isValidProfileId(id); }
 // Every message that can reach the page is a whole sentence, like the other API errors;
 // the details of a check in dashcore ("signals.json: no messages") go in brackets.
 constexpr const char* kListNotSaved = "The profile list could not be saved.";
+constexpr const char* kNoneInUse = "No profile is in use. Choose the one the dashboard must use first.";
 
 std::string noSuchProfile(const std::string& id) { return "There is no profile '" + id + "'."; }
 
@@ -139,16 +141,26 @@ bool build(const char* profileJson, size_t profileLen, const char* mappingJson, 
     return true;
 }
 
+bool readJournal(const std::string& id, std::vector<std::string>& files);
+
 // The profile `id` from its files on LittleFS.
 bool loadStored(const std::string& id, const std::vector<dash::ValueSource>& extra, size_t capacity,
                 dash::ProfileRuntime& out, std::string& problem) {
+    // A commit that stopped halfway, which in safe mode nothing finishes (ensureSeeded): the files it
+    // did not rename yet are read where they are, or the profile would be half old and half new.
+    std::vector<std::string> renaming;
+    readJournal(id, renaming);
+    const auto pathOf = [&](const char* file) {
+        const std::string staged = stagedPath(id, file);
+        return contains(renaming, file) && exists(staged) ? staged : filePath(id, file);
+    };
     std::string profileJson;
     std::string mappingJson;
-    const std::string signalsPath = filePath(id, "signals.json");
+    const std::string signalsPath = pathOf("signals.json");
     File signals;
     if (LittleFS.exists(signalsPath.c_str())) signals = LittleFS.open(signalsPath.c_str(), "r");
-    if (!storage::readFile(filePath(id, "profile.json").c_str(), profileJson) ||
-        !storage::readFile(filePath(id, "mapping.json").c_str(), mappingJson) || !signals) {
+    if (!storage::readFile(pathOf("profile.json").c_str(), profileJson) ||
+        !storage::readFile(pathOf("mapping.json").c_str(), mappingJson) || !signals) {
         problem = "Files of profile '" + id + "' are missing.";
         return false;
     }
@@ -409,7 +421,7 @@ bool rebuildIndex(const std::string& text, Index& idx) {
         idx.profiles.push_back({id, named ? meta.name : id});
     }
     if (idx.profiles.empty()) return false;
-    idx.active = dash::activeBeforeDamage(text, idx.profiles, seed::kProfiles[0].id);
+    idx.active = dash::activeBeforeDamage(text, idx.profiles);
     return true;
 }
 
@@ -431,7 +443,7 @@ bool ensureSeeded(std::string& log) {
     if (!readable && rebuildIndex(text, idx)) {
         log = err + " Made again from the profiles that are there";
         if (!writeIndex(idx)) {
-            log += "; cannot write index.json, the built-in profile is used";
+            log += "; cannot write index.json";
             return true;
         }
         log += "; ";
@@ -462,7 +474,7 @@ bool ensureSeeded(std::string& log) {
     }
     if (schema > dash::kProfileIndexSchema) {
         log = "index.json is from newer firmware (schema " + std::to_string(schema) +
-              "); built-in profile will be used";
+              ")";
         return true;
     }
     // Migrations from older schema versions go here (none yet: schema 1 is the first).
@@ -475,7 +487,7 @@ bool ensureSeeded(std::string& log) {
 bool readIndex(Index& out, std::string& err) {
     std::string text;
     if (!storage::readFile(kIndexPath, text)) {
-        err = "The profile list (/profiles/index.json) is missing.";
+        err = storage::ready() ? "The profile list (/profiles/index.json) is missing." : storage::kNotOpen;
         return false;
     }
     int schema = 0;
@@ -503,25 +515,28 @@ bool setActive(const std::string& id, std::string& err) {
 }
 
 bool loadActive(const std::vector<dash::ValueSource>& extra, size_t capacity,
-                dash::ProfileRuntime& out, LoadResult& result, std::string& err, bool builtInOnly) {
-    result = LoadResult{};
+                dash::ProfileRuntime& out, bool& fromSeed, std::string& problem) {
+    fromSeed = false;
+    problem.clear();
     Index idx;
-    std::string problem;
     if (readIndex(idx, problem)) {
-        if (builtInOnly) {
-            problem = "Safe mode: the stored profile is not used.";
-        } else if (!validId(idx.active)) {
-            problem = "The profile list names no valid active profile.";
+        if (!validId(idx.active)) {
+            problem = "It is not known which profile was in use.";
         } else if (loadStored(idx.active, extra, capacity, out, problem)) {
             return true;
         }
     }
 
-    // Fall back to the built-in copy, so the dashboard keeps working.
-    result.fromSeed = true;
-    result.problem = problem;
+    // The built-in copy of the same profile, but never another one.
     const seed::Profile* copy = findSeed(idx.active);
-    return loadSeed(copy != nullptr ? *copy : seed::kProfiles[0], extra, capacity, out, err);
+    std::string why;
+    if (copy == nullptr) return false;
+    if (!loadSeed(*copy, extra, capacity, out, why)) {
+        problem += " " + why;
+        return false;
+    }
+    fromSeed = true;
+    return true;
 }
 
 bool list(Index& index, std::vector<Summary>& out, std::string& err) {
@@ -618,6 +633,10 @@ bool remove(const std::string& id, std::string& err) {
         err = "This is the active profile. Switch to another profile first.";
         return false;
     }
+    if (idx.active.empty()) {  // with the last one gone, the next start would pick the default one
+        err = kNoneInUse;
+        return false;
+    }
     idx.profiles.erase(entry);
     // Index first: a directory that is not in the index is removed at the next start.
     if (!writeIndex(idx)) {
@@ -679,6 +698,10 @@ bool addBuiltin(const std::string& id, CommitResult& result, std::string& err) {
 bool setCanSettings(uint32_t bitrate, bool autoBitrate, std::string& err) {
     Index idx;
     if (!readIndex(idx, err)) return false;
+    if (idx.active.empty()) {
+        err = kNoneInUse;
+        return false;
+    }
     const std::string path = filePath(idx.active, "profile.json");
     std::string text;
     if (!storage::readFile(path.c_str(), text)) {

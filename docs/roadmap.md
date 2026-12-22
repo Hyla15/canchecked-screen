@@ -70,7 +70,8 @@ the power during and after an update (see [simulator.md](simulator.md), bench te
   - the dashboard looks for a new release by itself and marks the Update tab;
   - the user approves it, then a second dialog warns to keep the power on ("Keep the
     ignition on and don't disconnect power");
-  - it downloads (SHA-256 checked when GitHub lists one) and installs with a progress bar;
+  - it downloads (SHA-256 checked; without one it is not installed, since 2026-12-22) and installs with
+    a progress bar;
   - a failed update falls back to the previous version.
   - Since 2026-12-20 one card shows the progress of every way to change the firmware: a file, a
     release, and the other firmware that is still on the dashboard ("Go back to …", or "Switch to …"
@@ -209,7 +210,8 @@ in the list by themselves, the project writes its own EMU DBC, and all four safe
   task at the lowest priority or on core 1 (checks under load then fail), small TLS buffers in
   internal memory (no difference).
 - **Safe mode** after three crashes in a row: built-in profile, standard screen, nothing
-  written.
+  written. Since 2026-12-22 with the user's own profile and alerts (see "Safe mode keeps the
+  profile and the alerts" below).
 - **TLS memory in PSRAM:** the lowest free internal memory during an update check went from
   33 to 77 KB (A/B on the board, three restarts each).
 - **No transmit:** a test fails when dashboard code calls the driver's transmit function.
@@ -522,8 +524,8 @@ Decided without the user, the most careful choice each time:
 - **Logging in answers a one-time challenge** instead of sending the password: HMAC-SHA256 of a
   random challenge, keyed with the PBKDF2 hash that the dashboard already kept, so the passwords
   set before still work. Each challenge counts once and for 30 s. The phone does the 10,000 rounds
-  of PBKDF2 in plain JavaScript (a browser offers its own crypto only on HTTPS), about 10 ms on a
-  PC. Whoever caught an answer can still try passwords against it at that cost: a long password
+  of PBKDF2 (100,000 for a password set since 2026-12-22, see "Three points of security" below) in plain
+  JavaScript (a browser offers its own crypto only on HTTPS), about 10 ms on a PC. Whoever caught an answer can still try passwords against it at that cost: a long password
   stops that. The hash itself is now as good as the password for logging in; whoever can read it
   from the board can read the Wi-Fi passwords there too.
 - **Only on the dashboard's own Wi-Fi:** a network with its password, the dashboard's own Wi-Fi
@@ -582,6 +584,132 @@ Decided without the user, the most careful choice each time:
   its colour at once, so it asked to save. Now it shows the background colour as something to tap, and
   only that changes the page. The tab that is looked at belongs to one page: another page, also one
   chosen in the list of pages, opens with its own background.
+
+## Alarms you can trust, and a quiet bus (asked 2026-12-22)
+
+Six points from a review of what can go wrong in the car. What decides in case of doubt: the driver
+must be able to trust the alarms, and the dashboard never disturbs the ECU.
+
+### A signal that is lost
+
+- **Why:** when a sensor's message or the whole bus was gone, an alert that was on stopped and the
+  number became `--`; on another page nothing showed.
+- **One switch for the whole screen**, on unless it is turned off, also in a file from before it. It
+  watches every value with alerts, and all CAN data together, also without any alerts. What exactly
+  is in [profile-schema.md](profile-schema.md), "A signal that is lost".
+- **Also the value in an alert's condition:** "oil pressure, only if the RPM is above 500" is blind
+  without the RPM.
+- **It looks like the value's own strongest alert**, so there is nothing more to set, with one text
+  that says which signal. All data gone is one red alarm, not one per value.
+- **Whether the engine runs** is the rule that the lowest values had already (`dash::EngineRun`), and
+  what it was at the last RPM counts when that is gone too.
+- **The ignition off can look exactly like a broken wire** when the ECU stops at once. So without an
+  RPM an alarm shows 30 s at most; while the RPM still comes in it stays until the signal is back or
+  you stop the engine. A click takes it off the whole screen as with any alarm.
+- **No false alarms:** only a signal that did come in can be lost (four readings), a slow message gets
+  three and a half of its own periods, and another profile, the demo or a restart of CAN that was
+  asked for starts from nothing. A CAN controller that has to start again by itself is no reason to
+  keep quiet.
+- **The Wi-Fi password screen waits for it:** that screen thought the engine was off as soon as the
+  RPM was gone, and would have covered the alarm.
+- **Not seen by this:** a broken sensor whose ECU goes on sending a value. `ME1_4.dbc` has no bit for
+  a sensor fault: `EPS_Ev_Msk` (0x305, bits 0 to 6: oil temperature, oil pressure, fuel pressure,
+  lambda, EGT, knock, overboost) says which engine protection came into action.
+
+### Safe mode keeps the profile and the alerts
+
+- **Why:** after three crashes the standard screen had no alerts, and a profile of the user's own was
+  replaced by the ME442's: on another ECU that shows wrong values as if they were right.
+- **Now:** the standard pages and colours, with the user's own profile, values, units and alerts.
+  Page layouts, pictures, gauges, animals and shift lights are left out: most of the code that draws.
+- **The profile or an alert can be what crashes.** After three more crashes the dashboard reads
+  neither: no values, "Safe mode: no values" in a red strip. Three, as for the first step, so a crash
+  that has nothing to do with it gets the same chance. That count too is in RTC memory and starts
+  again after a restart, a power-off or five minutes without a crash, so there is no endless loop.
+- **Never another profile, also outside safe mode:** a stored profile that cannot be read gives its own
+  built-in copy, and without one no values and a message on the screen and the web page. The same for
+  a damaged profile list that no longer says which profile was in use: it used to become the ME442.
+- **Safe mode still writes nothing.** So a profile whose upload was cut off halfway is not finished
+  then; it is read from the files where they are.
+
+### A bad contact does not disturb the bus
+
+- **Why:** the dashboard only stopped acknowledging after a second without one good frame. With good
+  frames in between it went on sending error frames, and each one destroys a frame of the ECU.
+- **What the controller does by itself** (worked out from the CAN standard with a small model, not
+  measured): a receiver's error counter gets 9 for a frame that only it reads wrong, minus 1 for a good
+  one. Below 10 % errors it never reaches 128, so every wrong frame is destroyed. Above that it becomes
+  error passive, but the next good frame makes it active again: at 20 to 50 % errors still 17 to 25 % of
+  all frames are destroyed. The ECU's counter gets 8 per destroyed frame: from about 11 % it can go
+  bus-off. So error passive protects the ECU at no rate, and the rule has no upper end.
+- **The thresholds:** 2 % in 5 of the last 10 seconds, well above the 0.3 % of an unlucky bit timing on
+  the bench; 10 % in 3 of them, because the ECU can go bus-off then. A plug that bounces for a second
+  or two (605 errors on the bench) is below both, unless there is a whole second without a good frame:
+  that rule stays, for a wrong bitrate.
+- **Back again:** after 2, 10, 30, 60 s and then 5 minutes, and two quiet seconds. One clean second used
+  to be enough, but without an acknowledge the ECU is error passive after 16 frames and everything
+  looks clean, so a bad contact went back and forth. Quiet is at most 0.5 % errors, not zero: on a busy
+  bus with an error now and then it would never come back.
+- **The bitrate detection does not shorten the wait** when it finds the bitrate it had. It only runs
+  while nothing valid comes in. After a detection the dashboard also stays at that bitrate; it used to
+  go back to the one in the profile whenever CAN started again.
+
+### Three points of security
+
+- **No update from GitHub without a SHA-256.** It was installed without that check. Now the Update tab
+  shows the release and why it is not installed, before anything is downloaded. Uploading a `.bin`
+  stays possible: whoever does that chose the file.
+- **100,000 rounds for the page's password**, instead of 10,000: whoever caught a login can try
+  passwords ten times slower. A password that was set before keeps its own number until it is set again,
+  as the dashboard cannot make another hash of it.
+  - On a PC (Node) logging in takes 11 ms with 10,000 rounds and 68 ms with 100,000. **Still to measure:**
+    the time on a phone (the button says "Logging in…"), and on the dashboard when a password is set:
+    the log says "hashing the page's password took … ms".
+  - The dashboard hashes on the web server's task, so the page gets no other answers meanwhile. It does so
+    before it takes the lock of the Wi-Fi settings and below the other tasks of that core, so Wi-Fi goes
+    on; CAN and the screen run on the other core. The page waits a minute for this one answer.
+- **A strict Content-Security-Policy**: see [web-api.md](web-api.md), Security. The page had nothing that
+  needed more, except the style of the drawings, which `svg()` now sets through the CSSOM. Not used:
+  `require-trusted-types-for`, as the page never makes HTML out of text and not every browser knows it.
+
+### A storage that does not open is not erased
+
+- **Why:** LittleFS was mounted with "format when that fails". One failed start would have deleted every
+  setting, profile and picture, without a word.
+- **Only a new board is formatted** (`dash::storageStart`): LittleFS does not open, neither of its first
+  two blocks has its superblock, and NVS has no note that it ever opened. So a board with factory
+  software on that place starts without any work, and a dashboard from before the note is protected by
+  the superblock. What cannot be read counts as "there was something". The console and the web page say
+  that it was formatted.
+- **Otherwise nothing is erased or written.** The dashboard tries twice (the voltage is low while the
+  engine is started), then runs with the standard settings and says so: a red strip on every page and
+  above the Wi-Fi code on the screen, a banner on the web page, and the console.
+- **What that start may not open up:**
+  - the dashboard's own Wi-Fi gets a new random password every start, never the old common one; it is
+    only on the screen;
+  - no home network is known, so it joins none, and the page is closed elsewhere;
+  - which profile was in use is not known, so no values, rather than those of another ECU;
+  - the bitrate and "listen only" are not known either, so it only listens on the CAN bus.
+- **Erasing is up to the user:** a button with a question on the web page, only on the dashboard's own
+  Wi-Fi, or `storage erase yes`. Both only work on a storage that does not open: this is no factory reset.
+- **No way back to the previous firmware meanwhile:** 0.9.1 and older would format it. For the same reason a
+  new firmware is not rolled back because the storage does not open.
+
+### A screen that does not start is tried again
+
+- **Why:** after one failed start the display task ended, and the screen stayed dark until the next
+  restart. CAN did try again.
+- **The same waits as for CAN** (`dash::Retry`, which `dash::CanRetry` now builds on): 1, 2, 4 and then
+  every 10 seconds, for as long as it takes. No restart of the board as the last resort, as for CAN: that
+  would stop the CAN bus and the web page too.
+- **The driver gives everything back** when a start fails: the strips, the SPI device and the bus. A command
+  or a black screen that the SPI driver refuses counts as a failed start too.
+- **No heartbeat until the screen works**, so new firmware on trial whose screen does not start in a
+  minute is still not kept.
+- **A late start skips the startup animation**: the pages with their alerts go first.
+- **Not solved, on purpose:** a panel that does not answer is taken for a CO5300 (see
+  [hardware.md](hardware.md)). The log now says so. Another way of detecting needs both panels on the
+  bench.
 
 ## Later
 

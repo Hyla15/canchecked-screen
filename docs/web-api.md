@@ -33,7 +33,7 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
 
 - Logging in does not send the password: whoever listens in on that network must not learn it.
   `POST /api/login/challenge` (no body) answers `{"ok": true, "challenge": "<64 hex>", "salt": "…",
-  "rounds": 10000}`, or `409` while the page has no password. The page answers with
+  "rounds": 100000}`, or `409` while the page has no password. The page answers with
   `POST /api/login` `{"challenge": "…", "answer": "<64 hex>"}`: HMAC-SHA256 of the challenge's hex
   text, keyed with the 32 bytes of PBKDF2-HMAC-SHA256 of the password (the salt's hex text as the
   salt, `rounds` rounds), which is the hash the dashboard keeps (`net::isLoginAnswer`,
@@ -54,6 +54,7 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
 - The key travels in plain text, so what a key that was overheard must not open is left to the
   dashboard's own Wi-Fi (`403` elsewhere):
   - `POST /api/wifi/logout` (`dash::onlyOnOwnWifi`), or whoever has the key could keep doing it.
+  - `POST /api/storage/erase` (`dash::onlyOnOwnWifi`): it deletes everything.
   - `POST /api/update`, a firmware file (`dash::onlyOnOwnWifi`). Installing a release from the
     internet (`/api/update/check`, `/api/update/install`) and going back to the firmware that is
     on the dashboard already (`/api/update/previous`) work from anywhere: those only install what
@@ -68,9 +69,12 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
   same network can read the key and change the page while it loads. Use it on your own network or
   hotspot, not on a shared one.
 
-The page files themselves hold no secrets and are open to all, with
-`Content-Security-Policy: frame-ancestors 'none'`, so no other site can show the page inside its
-own.
+The page files themselves hold no secrets and are open to all. They come with a
+`Content-Security-Policy` (`dash::pagePolicy`): only scripts and styles from the dashboard itself, no
+script or style in the HTML, connections only to the dashboard, no forms, and no other site can show
+the page inside its own. Pictures are drawn on a canvas; the only image address allowed is `data:`, for
+the page's icon. The WebSocket's address is in it by name (`ws://<Host>`), because `'self'` does not
+cover it in older versions of Safari.
 
 ## Live: WebSocket `/ws`
 
@@ -98,7 +102,8 @@ airtime):
   and hides it when a save left safe mode.
 
 - `can.state`: `stopped`, `detecting` (finding the bitrate), `running`, `listen-only`,
-  `errors` (errors and no valid frame), `bus-off`, or `failed` (the controller did not start;
+  `errors` (too many bus errors, also with good frames in between: the dashboard only listens, for
+  `can.wait` more seconds at least; `wait` is only there in this state), `bus-off`, or `failed` (the controller did not start;
   the dashboard tries again, see the README).
 - `can.err`, `can.fpm`: bus errors and frames received in the last `can.win` seconds (a
   minute, less just after the CAN start). The Live tab shows them as errors per frame attempt
@@ -136,7 +141,7 @@ the Live tab keeps running meanwhile.
 |---|---|
 | `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, the plausible range `min`/`max` of a channel, the default gauge scale `gaugeMin`/`gaugeMax`, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
-| `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). In safe mode the screen shows the standard setup, and `config` is the stored file (a warning says so): saving it leaves safe mode. |
+| `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). In safe mode the screen shows the standard pages, and `config` is the stored file (a warning says so): saving it leaves safe mode. |
 | `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
 | `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`, `style` `number`, `gauge` or `both`), `status` rect. For a page with its own layout (`custom`): one slot per value item (`name` `item1`…, `item` its index, `kind` `big` or `value`, `rect` as drawn, without `rect` when it is off the screen), and the `status` and `clock` rects when it has them. Its lines are left out, and so are the shift lights: the page draws those itself (`web/js/model/shift_light.js`). A value that is off is left out: a slot of a fixed layout then has no `key`, an item of a custom page has `available` `false`. |
 | `GET /api/startup/<name>` | A startup animation as the display plays it: built in (`raccoon`, `cat`, `monkey`) or your own (`custom`; 404 when none was uploaded) (`application/octet-stream`, format "DBA1": see `lib/dashcore/src/dashcore/boot_anim.h`). The Display tab shows it. |
@@ -179,15 +184,16 @@ are in [profile-schema.md](profile-schema.md).
 | `DELETE /api/profiles?id=…` | Delete a profile. The active one cannot be deleted. |
 
 Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSeed`,
-`problem`, `warnings`): what the dashboard runs now. When the profile could not be loaded,
-`fromSeed` is true and the dashboard runs its built-in copy. The page then fetches
-`/api/catalog` again.
+`problem`, `warnings`): what the dashboard runs now. When the stored profile could not be loaded,
+`problem` says why. Then `fromSeed` is true and the dashboard runs its built-in copy of the same
+profile, or, when it has none, `id` is empty and there are no values (`/api/catalog` has none
+either): never the profile of another ECU. The page then fetches `/api/catalog` again.
 
 ## System
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason`; `crashReport`; memory, storage), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason` and `safeNoValues` (after more crashes: the profile and the settings are not read); `crashReport`; memory; `fsUsed`, `fsTotal` and `storage`: `ok`, `new` (it was empty and has been formatted at this start) or `error` (it [cannot be opened](#a-storage-that-cannot-be-opened))), `profile` (`loaded`, `fromSeed`, `problem`, as under [Profiles](#profiles); the page asks again when `pg` in the live message changes), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`; `sta`: `enabled`, `networks` (`ssid`, `hasPassword`); `page`: `open`, `hasPassword`; `hostname`), `status`, and `ownWifi`: whether this request came over the dashboard's own Wi-Fi. In `status.sta`: `state` (`off`, `searching`, `connecting`, `connected`, `waiting`), `ssid` (the network it is on, or tried last), `ip`, `rssi`, `problem`, `retryInS`, and `waitsForPhones`: no tries now, as a phone is on the dashboard's own Wi-Fi. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "networks": [{"ssid": "Home"}, {"ssid": "Phone", "password": "..."}]}}`: `networks` is the whole list, three at most. A password that is left out is kept; for a network that was not on the list it means an open one. The dashboard applies the change 0.4 s after the answer, stays on a network that is still on the list, and otherwise tries at once. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. What another network can change: [Security](#security). |
 | `POST /api/wifi/logout` | Every device on another network logs in again: the page gets a new key, its password stays. `409` while the page has no password. Only on the dashboard's own Wi-Fi. |
@@ -205,8 +211,18 @@ Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSee
 | `DELETE /api/crash` | Delete the report. |
 | `POST /api/demo` | `{"on": true}`: moving test values instead of CAN data. |
 | `POST /api/restart` | Restart in 1 s. |
+| `POST /api/storage/erase` | `{"erase": true}`: format a storage that cannot be opened, and restart in 1 s. Everything in it is lost; the page asks first. Only on the dashboard's own Wi-Fi. `409` when the storage works, `500` when it could not be formatted. |
 | `GET /api/time` | The clock: `valid`, `now` (ms since 1970, UTC; only when valid), `source` (`none`, `rtc`, `phone`, `internet`), `setAgoS`, `zone` (e.g. `Europe/Amsterdam`), `tz` (POSIX), `rtc` (the RTC chip answers), `rtcKept` (it still had the time at start-up). |
 | `POST /api/time` | `{"now": 1796912733077, "tz": "CET-1CEST,M3.5.0,M10.5.0/3", "zone": "Europe/Amsterdam"}`: the phone's clock, sent by the page each time it connects. The time is taken unless the internet set it less than a day ago, and only when it differs by more than a second; the time zone is saved. Answers like `GET`. |
+
+### A storage that cannot be opened
+
+While `device.storage` is `error` the dashboard runs with the standard settings, without a profile. A
+change that needs the storage is refused with `503` (`dash::worksWithoutStorage` lists the ones that
+do not: a restart, a firmware file, erasing the storage, the page on the screen, ...). Going back to
+the previous firmware is refused too, as version 0.9.1 and older format such a storage without asking.
+`GET /api/profiles` answers `500` with the reason. The dashboard's own Wi-Fi has a new password at every start (on the
+screen), and it joins no other network, so the page is only open there.
 
 ## Firmware update
 
@@ -248,13 +264,16 @@ Only when the dashboard has internet through a home network or phone hotspot (Ne
 - `online` in `GET /api/update`: `repo`, `internet`, `state` (`idle`, `checking`,
   `upToDate`, `available`, `noRelease`, `downloading`, `installed`, `failed`),
   `checkedAgoS`, `message`, `latest` (`version`, `name`, `notes`, `published`, `size`,
-  `sha256`, `newer`; `notes` not during the download), and during the download `received` /
+  `sha256`, `newer`, and `problem` when the dashboard will not install it, with the reason; `notes` not
+  during the download), and during the download `received` /
   `total`, `resumes` (how often it continued after a break) and `retrying` (true while it
   waits to continue).
 - The install asks twice on the page, like a file. The dashboard then downloads over HTTPS
   (certificates from ESP-IDF's bundle) in a task of its own, so the screen and the web page
-  keep working, and writes through the same checks as an upload. If GitHub lists a SHA-256
-  for the file (`digest`), the download must match it. Then the same restart and rollback.
+  keep working, and writes through the same checks as an upload. The download must match the SHA-256
+  that GitHub lists for the file (`digest`). A release without one is offered but not installed: `POST
+  /api/update/install` answers `409` before anything is downloaded (`dash::installProblem`). A `.bin`
+  can still be uploaded by hand. Then the same restart and rollback.
 - A download that breaks off (a weak Wi-Fi, a read that waits 15 s) continues where it
   stopped: after 2, 4, 8, then 15 s, and once the dashboard is back on its network, it asks
   `browser_download_url` again with `Range: bytes=<received>-` (GitHub's download server
