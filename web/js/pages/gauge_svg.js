@@ -27,6 +27,13 @@ const SAMPLES = [0.62, 0.5, 0.68, 0.35, 0.55];  // where the values of a preview
 const STALE = '#424242';  // plate_gauge.cpp kStale
 const decimalText = (v, decimals) => v.toFixed(Math.max(0, Math.min(6, decimals | 0)));
 
+// A tint of a gradient as it can be seen on the `patch` of an alert, or else on the face of the dial
+// (gradient.cpp visibleTint).
+function visibleTint(tint, patch, c, n) {
+  const behind = patch || (n.opacity.face >= 50 ? c.face : null);
+  return tint && behind ? readableOn(tint, behind) : tint;
+}
+
 // A design on a plate, as PlateGauge (lib/dashcore plate_gauge.cpp) shows it. `values`: what
 // gaugeSvg() takes for one value, for each of them.
 function plateParts(g, n, c, style, values, theme, rect) {
@@ -41,7 +48,7 @@ function plateParts(g, n, c, style, values, theme, rect) {
     const patch = v.alert?.style === 'background' ? v.alert.color : null;
     const own = v.alert?.style === 'number' ? v.alert.color : null;
     const tint = fresh && !own && v.tints ? v.tints(value) : {};  // of its gradient
-    const seen = (color) => (color && patch ? readableOn(color, patch) : color);
+    const seen = (color) => visibleTint(color, patch, c, n);
     return { ...v, value, fraction, fresh, patch, own, numberTint: seen(tint.number), meterTint: seen(tint.meter), peakAt: peak, peakValue: min + (max - min) * peak };
   });
   // An alert's colour behind the value takes the plate; what lies on it can still be read. Behind one
@@ -124,7 +131,8 @@ export function gaugeSvg(rect, opts) {
   const c = lookColors(n, { ...theme, ...(needle && !theme.needle ? { needle } : {}) });
   if (hasPlate(n.design)) return svg('g', { class: 'gauge' }, plateParts(g, n, c, style, opts.values?.length ? opts.values : [{ fill: partColor(n.design, 0), ...opts }], theme, rect));
   const shown = Number.isFinite(value) ? value : scale.min + (scale.max - scale.min) * 0.62;
-  const tint = opts.tints ? opts.tints(shown) : {};
+  const tints = opts.tints ? opts.tints(shown) : {};
+  const tint = { number: visibleTint(tints.number, null, c, n), meter: visibleTint(tints.meter, null, c, n) };
   const id = `gclip${++clipSeq}`;
   const kids = [
     svg('defs', null, svg('clipPath', { id }, svg('rect', { x: rect.x, y: rect.y, width: rect.w, height: rect.h }))),

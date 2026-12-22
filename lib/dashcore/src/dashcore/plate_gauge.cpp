@@ -144,8 +144,9 @@ bool PlateGauge::update(const std::vector<PlateReading>& now, const Behind& behi
         s.onFace = colors_[LookRole::Face] != kNoColor && !behind.covered && fill == kNoColor;
         s.fresh = r.number.state == ValueState::Fresh;
         s.number = valueText(r.number, values_[i].display.decimals);
-        s.tint = s.fresh ? values_[i].gradient.forNumber(r.number.value) : kNoColor;
         s.behind = valueColors(r.alert, digitsColor(), behind, s.onFace).alertBehind;
+        const auto seen = [&](uint32_t tint) { return visibleTint(tint, s.behind, colors_[LookRole::Face], look_.faceOpacity); };
+        s.tint = s.fresh ? seen(values_[i].gradient.forNumber(r.number.value)) : kNoColor;
         s.alertText = r.alert.active && r.alert.text != nullptr ? r.alert.text : "";
         s.peak.clear();
         if (values_[i].peakWord[0] != '\0' && r.peak.state == ValueState::Fresh) {
@@ -157,12 +158,9 @@ bool PlateGauge::update(const std::vector<PlateReading>& now, const Behind& behi
         g.fresh = r.meter.state == ValueState::Fresh && std::isfinite(r.meter.value);
         g.fraction = g.fresh ? place(r.meter) : 0;
         g.peak = s.peak.empty() ? -1.0f : place(r.peak);
-        // An alert's colour, or the one in its gradient where that can be seen.
+        // An alert's colour, or the one in its gradient.
         g.color = r.alert.active ? r.alert[AlertStyle::Number] : kNoColor;
-        if (g.color == kNoColor && g.fresh) {
-            g.color = values_[i].gradient.forMeter(r.meter.value);
-            if (g.color != kNoColor && s.behind != kNoColor) g.color = readableOn(g.color, s.behind);
-        }
+        if (g.color == kNoColor && g.fresh) g.color = seen(values_[i].gradient.forMeter(r.meter.value));
         g.fill = behind.covered ? readableOn(fills_[i], behind.color) : fills_[i];
     }
 

@@ -8,13 +8,14 @@
 
 import { api } from '../api.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
-import { CUSTOM_ID, emptyCustom, fromPreview, itemSummary } from '../model/custom_layout.js';
+import { CUSTOM_ID, emptyCustom, fromPreview, fullScreenGauge, itemSummary } from '../model/custom_layout.js';
 import { createLayoutEditor } from './layout_editor.js';
 import { gaugeSvg } from './gauge_svg.js';
+import { pickFromGallery } from './gauge_gallery.js';
 import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
-import { DEFAULT_LOOK, storedLook } from '../model/gauge_design.js';
+import { DEFAULT_LOOK, DESIGNS, storedLook } from '../model/gauge_design.js';
 import { GAUGE_MIDDLES, STYLES, designOf, designValues, gaugeFraction, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
-import { filledParts } from '../model/gauge_values.js';
+import { filledParts, keysOf } from '../model/gauge_values.js';
 import { gradientTints } from '../model/gradient.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
@@ -414,6 +415,34 @@ export async function mount(view, ctx) {
     return editor.el;
   }
 
+  // The values to fill a gauge with: those that are on and that the CAN data has, or else all that are on.
+  function offeredKeys() {
+    const on = st.draft.values.filter((v) => v.enabled !== false).map((v) => v.key);
+    const live = on.filter((key) => valueDisplay(key, st.draft, st.cat).available !== false);
+    return live.length ? live : on;
+  }
+
+  // The gallery: the chosen design goes over the whole screen of a new page.
+  async function addGaugePage() {
+    const offered = offeredKeys();
+    const gaugeOn = (design) => fullScreenGauge(design, offered, screenInfo()).items[0];
+    const design = await pickFromGallery((id) => {
+      const item = gaugeOn(id);
+      const { label, unit, decimals } = valueDisplay(item.key, st.draft, st.cat);
+      return { ...gaugeLook(item.key, item.look, item), label, unit, decimals, values: () => gaugeValues(item) };
+    });
+    const custom = design && fullScreenGauge(design, offered, screenInfo());
+    if (!custom || !addPage(st.draft, CUSTOM_ID)) return;
+    st.selected = st.draft.pages.length - 1;
+    st.draft.pages[st.selected].custom = custom;
+    st.preview = null;
+    const [item] = custom.items;
+    const names = keysOf(item).map((key) => valueDisplay(key, st.draft, st.cat).label);
+    if (design === 'peak') wantPeak(item.key);
+    changed({ values: true });
+    toast(`Page ${st.selected + 1}: ${DESIGNS.find((x) => x.value === design).label} with ${names.join(', ')}. Tap the gauge below to change it.`, 'ok', 5000);
+  }
+
   // Switches a page to its own layout. The first time, it starts as a copy of the layout
   // the page has now.
   async function useCustom(page, index) {
@@ -522,7 +551,8 @@ export async function mount(view, ctx) {
             st.preview = null;
             changed();
           },
-        }, '+ Add page')));
+        }, '+ Add page'),
+        h('button', { disabled: d.pages.length >= MAX_PAGES || !offeredKeys().length, onclick: addGaugePage }, '+ Full-screen gauge…')));
   }
 
   function renderEditor() {

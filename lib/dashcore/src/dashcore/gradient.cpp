@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "alerts.h"
 #include "gauge_design.h"
 #include "units.h"
 #include "text_util.h"
@@ -50,6 +51,11 @@ ValueGradient ValueGradient::shown(const Conversion& to) const {
     ValueGradient out = *this;
     for (GradientPoint& p : out.points) p.at = float(to.apply(p.at));
     return out;
+}
+
+uint32_t visibleTint(uint32_t tint, uint32_t alertBehind, uint32_t face, uint8_t faceOpacity) {
+    const uint32_t behind = alertBehind != kNoColor ? alertBehind : (faceOpacity >= 50 ? face : kNoColor);
+    return tint == kNoColor || behind == kNoColor ? tint : readableOn(tint, behind);
 }
 
 void tidyGradient(ValueGradient& g) {

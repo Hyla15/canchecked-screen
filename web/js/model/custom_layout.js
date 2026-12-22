@@ -12,9 +12,9 @@
 // on a grid line or halfway between two items that are close together, and it is as long as there is
 // room; it may cross other lines and stick out of the round screen, which cuts it off.
 
-import { hasDial, normalizeStyle } from './gauge.js';
+import { gaugeGeometry, hasDial, normalizeStyle } from './gauge.js';
 import { storedLook } from './gauge_design.js';
-import { keysOf, normalizeParts } from './gauge_values.js';
+import { fitKey, fitParts, keysOf, normalizeParts } from './gauge_values.js';
 import { normalizeAlign } from './label_align.js';
 
 export const CUSTOM_ID = 'custom';
@@ -164,8 +164,16 @@ export function inTheWay(a, b) {
   return overlaps(core, { x: b.x + EDGE, y: b.y + EDGE, w: b.w - 2 * EDGE, h: b.h - 2 * EDGE });
 }
 
-// Fully visible: inside the screen with EDGE to spare, and inside the circle when round. A line:
-// at least its middle is, the round screen may cut off its ends.
+// The circle that a gauge with a round dial of its own look stays in, or null: there is nothing to see
+// in the corners of its place.
+function dialCircle(it) {
+  if (it.type !== 'value' || !it.look || !hasDial(it.style)) return null;
+  const g = gaugeGeometry(it.w, it.h, it.style, it.look);
+  return g.valid && !g.half ? { x: it.x + g.cx, y: it.y + g.cy, r: g.r } : null;
+}
+
+// Fully visible: inside the screen with EDGE to spare, and inside the circle when round (of a round
+// dial, the dial). A line: at least its middle is, the round screen may cut off its ends.
 export function visible(r, c, round) {
   if (isLine(r)) {
     if (r.x < 0 || r.y < 0 || r.x + r.w > c.w || r.y + r.h > c.h) return false;
@@ -176,6 +184,8 @@ export function visible(r, c, round) {
   const cx = c.w / 2;
   const cy = c.h / 2;
   const rad = Math.min(c.w, c.h) / 2 - EDGE;
+  const dial = dialCircle(r);
+  if (dial) return Math.hypot(dial.x - cx, dial.y - cy) + dial.r <= rad;
   for (const x of [r.x, r.x + r.w]) {
     for (const y of [r.y, r.y + r.h]) {
       if ((x - cx) ** 2 + (y - cy) ** 2 > rad * rad) return false;
@@ -397,6 +407,19 @@ export function fromPreview(preview, page, screen) {
   }
   if (preview && preview.status && preview.status.w) c.items.push(normalizeItem({ type: 'status', ...preview.status }));
   c.items = c.items.slice(0, MAX_ITEMS);
+  return c;
+}
+
+// A layout with one gauge of `design` over the whole screen. `offered`: the keys of the values there are;
+// it gets the ones that suit it. null without any.
+export function fullScreenGauge(design, offered, screen) {
+  const key = fitKey(design, offered);
+  if (!key) return null;
+  const c = emptyCustom(screen);
+  c.items.push(normalizeItem({
+    type: 'value', key, x: EDGE, y: EDGE, w: even(c.w - 2 * EDGE), h: even(c.h - 2 * EDGE), style: 'both', look: { design },
+    parts: fitParts(design, key, [], offered),
+  }));
   return c;
 }
 

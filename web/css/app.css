@@ -409,6 +409,10 @@ ul.facts .badge { margin-left: 4px; }
 
 /* Gauge designs: the "Show as" choice, the design tiles and the look editor */
 .design-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.design-choice { display: grid; gap: 8px; }
+.gallery { max-height: 60vh; max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.gallery .design-tiles { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
+.gallery .design-tile .design-pic { max-width: 132px; }
 .design-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; height: auto; min-height: 0; padding: 6px; font-weight: 500; font-size: 0.85rem; }
 .design-tile.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .design-tile .design-pic { width: 100%; max-width: 88px; height: auto; display: block; }

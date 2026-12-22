@@ -805,6 +805,10 @@ file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
 - **A look with more values cannot be the default look**: a gauge on a fixed page has one value.
 - **Small names were added** to Two rings, Half rings, Gear and blocks and Four quarters, which have none in the
   drawing for some of their values: with values that you choose yourself, a number alone says too little.
+- **The gallery shows each design with a value that suits it** (`FITS` in `gauge_values.js`): the coolant for
+  Zones, the AFR for From the middle. It takes only values that are on in the value list, and adds none.
+- **A round dial may fill the round screen.** Easy mode used to look at the corners of an item's place, and a round
+  dial has nothing there.
 - **Zones follow the limits of the alerts** unless the item has its own, so a gauge with sensible zones is there
   at once and the limits are in one place.
 

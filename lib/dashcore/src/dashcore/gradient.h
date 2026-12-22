@@ -48,6 +48,10 @@ struct ValueGradient {
     ValueGradient shown(const Conversion& to) const;
 };
 
+// A tint as it can be seen on what lies behind it: `alertBehind` (ValueColors), or else the face of the
+// dial, unless that is mostly see-through. kNoColor: no tint, or nothing behind it.
+uint32_t visibleTint(uint32_t tint, uint32_t alertBehind, uint32_t face, uint8_t faceOpacity);
+
 // Puts the points in order, and takes out what cannot be used: more than there may be, and all of them
 // when fewer than two different ones are left.
 void tidyGradient(ValueGradient& g);

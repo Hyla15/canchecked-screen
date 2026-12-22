@@ -383,7 +383,7 @@ export function createLayoutEditor({
       const tiles = designTiles(last, sample, done, { number: true });
       return {
         body: [tiles, h('p', { class: 'small muted' }, 'A number, or a gauge in one of these designs. You can change it later under "Show as", and its colours under "Colours and options".')],
-        focus: () => (tiles.querySelector('.on') || tiles.firstChild).focus(),
+        focus: () => (tiles.querySelector('.on') || tiles.querySelector('button')).focus(),
       };
     }).then((v) => {
       rememberChoice(v);

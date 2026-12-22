@@ -86,6 +86,17 @@ void test_what_has_the_colours() {
     TEST_ASSERT_TRUE(f.on == GradientOn::Meter);
 }
 
+// A white tint on a cream dial would be a needle that nobody sees.
+void test_a_tint_can_be_seen() {
+    const uint32_t cream = 0xEFE6D2, white = 0xFFFFFF, blue = 0x378ADD;
+    TEST_ASSERT_EQUAL_HEX32(0x000000, visibleTint(white, kNoColor, cream, 100));
+    TEST_ASSERT_EQUAL_HEX32(blue, visibleTint(blue, kNoColor, cream, 100));
+    TEST_ASSERT_EQUAL_HEX32(white, visibleTint(white, kNoColor, cream, 20));  // mostly what lies behind it
+    TEST_ASSERT_EQUAL_HEX32(white, visibleTint(white, kNoColor, kNoColor, 100));
+    TEST_ASSERT_NOT_EQUAL(blue, visibleTint(blue, 0x3080E0, cream, 100));  // an alert's colour behind it
+    TEST_ASSERT_EQUAL_HEX32(kNoColor, visibleTint(kNoColor, kNoColor, cream, 100));
+}
+
 void test_the_gradient_in_the_file() {
     const JsonDocument doc = examples();
     std::vector<std::string> warnings;
@@ -119,6 +130,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_the_colours_along_a_gradient);
     RUN_TEST(test_what_has_the_colours);
+    RUN_TEST(test_a_tint_can_be_seen);
     RUN_TEST(test_the_gradient_in_the_file);
     return UNITY_END();
 }

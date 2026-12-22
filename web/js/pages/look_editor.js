@@ -20,8 +20,10 @@ function tilePic(theme, ...kids) {
 }
 
 // A sample dial for the previews: `sample` { scale, zones, theme, label, unit, decimals }, and
-// `values(design)`: those of a design with more than one (gaugeSvg()).
-function dialPic(look, sample, style) {
+// `values(design)`: those of a design with more than one (gaugeSvg()). Or a function that gives this for
+// a design.
+function dialPic(look, sampleOf, style) {
+  const sample = typeof sampleOf === 'function' ? sampleOf(look.design) : sampleOf;
   const rect = { x: 0, y: 0, w: TILE, h: TILE };
   const values = designValues(look.design) > 1 && sample.values ? sample.values(look.design) : undefined;
   return tilePic(sample.theme || {}, gaugeSvg(rect, { ...sample, style, look, values }));
@@ -34,16 +36,19 @@ function numberPic(sample) {
     svg('text', { x: TILE / 2, y: TILE * 0.75, style: `fill:${theme.label || '#808080'};font-size:15px;font-weight:500` }, sample.label || ''));
 }
 
-// Buttons with a preview of each design; `current` is a design id (or "number"). `number`: a
-// "Number" choice in front. `onpick(id)`.
+// Buttons with a preview of each design, those with one value and those with more apart; `current` is a
+// design id (or "number"). `number`: a "Number" choice in front. `onpick(id)`.
 export function designTiles(current, sample, onpick, { number = false, style = 'both' } = {}) {
   const tile = (id, pic, label) => h('button', {
     type: 'button', class: `design-tile${current === id ? ' on' : ''}`, 'aria-pressed': String(current === id),
     'data-choice': id, onclick: () => onpick(id),
   }, pic, h('span', null, label));
-  return h('div', { class: 'design-tiles', role: 'group', 'aria-label': number ? 'Show as' : 'Design' },
-    number ? tile('number', numberPic(sample), 'Number') : null,
-    DESIGNS.map((d) => tile(d.value, dialPic({ design: d.value }, sample, style), d.label)));
+  const tilesOf = (designs) => designs.map((d) => tile(d.value, dialPic({ design: d.value }, sample, style), d.label));
+  const many = (d) => designValues(d.value) > 1;
+  return h('div', { class: 'design-choice', role: 'group', 'aria-label': number ? 'Show as' : 'Design' },
+    h('div', { class: 'design-tiles' }, number ? tile('number', numberPic(sample), 'Number') : null, tilesOf(DESIGNS.filter((d) => !many(d)))),
+    h('div', { class: 'small muted' }, 'More values in one gauge'),
+    h('div', { class: 'design-tiles' }, tilesOf(DESIGNS.filter(many))));
 }
 
 // The look with one colour changed (stored form).

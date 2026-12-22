@@ -10,6 +10,7 @@
 #include "dashcore/alerts.h"
 #include "dashcore/gauge.h"
 #include "dashcore/gauge_design.h"
+#include "dashcore/gradient.h"
 #include "dashcore/layout.h"
 #include "dashcore/plate_gauge.h"
 #include "dashcore/value_table.h"

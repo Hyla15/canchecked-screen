@@ -855,7 +855,7 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 - **`on`:** what has the colour: `number`, `meter` (the needle, arc, blocks or bar) or `both` (the default, not
   written). A meter with coloured zones then has one colour.
 - **An alert's colour comes first**, as long as it is active. A stale value is grey. Where an alert's colour
-  behind the value would hide a tint, that is black or white.
+  behind the value would hide a tint, or the dial's own face, that is black or white.
 - With fewer than two usable points there is no gradient, and saving gives a warning. Older firmware (up to
   0.9) ignores it, and drops it at the next save from its own settings.
 

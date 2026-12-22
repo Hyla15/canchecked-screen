@@ -112,8 +112,9 @@ uint16_t ValueWidget::readable(uint16_t color) const {
 void ValueWidget::setTints(uint32_t number, uint32_t meter) {
     const bool alert = style_.valueColor != baseValueColor_;
     const auto shown = [&](uint32_t c) {
-        if (c == dash::kNoColor || alert) return dash::kNoColor;
-        return alertBehind_ == dash::kNoColor || onFace() ? c : dash::readableOn(c, alertBehind_);
+        if (alert) return dash::kNoColor;
+        return onFace() ? dash::visibleTint(c, dash::kNoColor, colors_[dash::LookRole::Face], look_.faceOpacity)
+                        : dash::visibleTint(c, alertBehind_, dash::kNoColor, 0);
     };
     tints_ = Tints{shown(number), shown(meter)};
 }

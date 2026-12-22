@@ -107,6 +107,9 @@ test('the preview of a gauge has the colours too', async () => {
     assert.ok(has(draw(design), '#12AB34') && has(draw(design), '#AB3412'), design);
     assert.ok(!has(draw(design, { tints: undefined }), '#12AB34'), design);
   }
+  // White on the cream dial of Vintage: black, or nobody could see it.
+  const vintage = draw('vintage', { tints: () => ({ number: '#FFFFFF', meter: '#FFFFFF' }) });
+  assert.ok(vintage.querySelector('.gauge-digits').style.cssText.includes('fill:#000000'));
   const alert = draw('peak', { alert: { style: 'number', color: '#FF0000' } });
   assert.ok(has(alert, '#FF0000') && !has(alert, '#12AB34') && !has(alert, '#AB3412'));
 });

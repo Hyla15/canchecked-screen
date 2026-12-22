@@ -413,6 +413,37 @@ test('a redraw keeps the control that was used in its place', async () => {
   assert.deepEqual(window.scrolled[0], [0, -40]);
 });
 
+test('the gallery puts a gauge over the whole screen of a new page', async () => {
+  await open();
+  press(view, '+ Full-screen gauge…');
+  let gallery = await bench.dialog();
+  assert.equal(gallery.querySelectorAll('[data-choice]').length, 19);
+  press(gallery, 'Cancel');
+  await wait(5);
+  assert.ok(hasText(view, 'span', '2 of 8'));
+
+  press(view, '+ Full-screen gauge…');
+  gallery = await bench.dialog();
+  gallery.querySelector('[data-choice="halves"]').click();
+  await until(() => hasText(view, 'span', '3 of 8'));
+  assert.ok(hasText(view, 'h2', 'Page 3'));
+  const page = draft().pages[2];
+  assert.equal(page.layout, 'custom');
+  const [item] = page.custom.items;
+  assert.deepEqual([item.key, item.x, item.y, item.w, item.h, item.style, item.look], ['rpm', 2, 2, 462, 462, 'both', { design: 'halves' }]);
+  assert.equal(item.parts.filter((p) => p.key).length, 2);
+  assert.match(bench.toasts.at(-1)[0], /^Page 3: Half rings with RPM, /);
+
+  // Peak: its value keeps the highest from now on.
+  press(view, '+ Full-screen gauge…');
+  (await bench.dialog()).querySelector('[data-choice="peak"]').click();
+  await until(() => hasText(view, 'span', '4 of 8'));
+  assert.equal(draft().values.find((v) => v.key === draft().pages[3].custom.items[0].key).peak, 'max');
+  assert.deepEqual((await save()).pages[2].custom.items[0], item);
+  for (let i = 0; i < 4; i++) press(view, '+ Add page');
+  assert.equal(byText(view, 'button', '+ Full-screen gauge…').disabled, true);
+});
+
 // ---- values --------------------------------------------------------------------------------------
 
 const list = () => card('Values (');
