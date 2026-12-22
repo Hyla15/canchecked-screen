@@ -376,6 +376,25 @@ more): added, with a test that uses its own small DBC fragment. The rusEFI DBC g
 - **Wrong ECU:** `ecu emu` with the ME442 profile: every value `--`; "Map all channels
   again" says the bus carries messages of another DBC.
 
+### Branch `safer-home-login`, 2026-12-22
+
+ME442 at 250k. The simulator's values, edges, flags, `skip` and noise all pass; 0 bus errors in 39 732 frames;
+125k to 1M found; 100 CAN starts, each with frames again within 4.5 s. The rest of what passed is ticked in
+[test-plan.md](test-plan.md). Of the branch itself, over the home network with scripts:
+
+- **Codes:** a request sent again, or changed in its content, path, query, method, type, number or session, does
+  nothing; nor does an upload with one bit changed, or one that broke off. 40 requests in a random order, 17
+  sessions, five wrong passwords and a login that was overheard: as in [web-api.md](web-api.md), Security. After a
+  restart the page's own `api.js` goes on without the password.
+- **`wifi.json` of before:** its `key` is refused and leaves the file; without a `mode` the own Wi-Fi stays on.
+  With the firmware of before back on the board the page is closed on the home network.
+- **The own Wi-Fi:** off after 60 s with 1 minute set. With an imitated phone (a temporary build) that came,
+  left and came back, off exactly 10 minutes after it left for the last time.
+- **Load** (`bench.py soak --load`, 30 and 18 minutes): no restart, no stale value. The free internal memory is
+  4 KB less than with `main` (82 and 86 KB), and both lose 4 KB more once under load and then stay level.
+- **Little memory at the worst moment:** with an update check every 12 s next to that load the lowest free internal
+  memory was 1.7 KB, and 6.3 KB with `main`. Nothing failed for it, but there is little room for more.
+
 ## What only the car can show
 
 - Whether the ME442 really sends what `ME1_4.dbc` says, and at which rates.
@@ -387,8 +406,12 @@ more): added, with a test that uses its own small DBC fragment. The rusEFI DBC g
 - The ESP32 Mini has an ESP32-D0WD-V3 (revision 3.1). Whether its LED is on GPIO2 is still
   to be seen.
 - The ME442's real message rates (from the sniffer in the car).
-- Not measured yet: how long the 100,000 rounds of the page's password take, on the dashboard when it is
-  set (in its log: "hashing the page's password took ... ms") and on a phone when logging in.
+- Not measured yet: how long the 100,000 rounds of the page's password take on a phone when logging in (on
+  the dashboard, when it is set: 6.5 s).
+- Shortly after a start the dashboard sometimes loses the home network again (reason 200) or needs 25 to 35 s
+  to join it, with a good signal (-57 dBm). It did so in most of ten restarts in a row on 2026-12-22, with
+  `safer-home-login` as well as with the firmware of before it. Connections that are open then break off. It
+  comes back by itself; the cause is not known.
 - Once, after many bitrate changes during bus-off, the simulator could not start its CAN
   controller again ("Controller not available": the driver had not released the old
   node). It never came back, also not in hundreds of restarts on purpose (`bench.py stress`);

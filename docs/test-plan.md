@@ -2,8 +2,10 @@
 
 What still has to be tried on the board, a phone and in the car after the six safety points of
 2026-12-22 (pull request 19; why they are as they are: [roadmap.md](roadmap.md#alarms-you-can-trust-and-a-quiet-bus-asked-2026-12-22)).
-The unit tests, the mock server in a browser and CI cover the logic. **None of this has run on the
-board yet.**
+The unit tests, the mock server in a browser and CI cover the logic. What is ticked passed on the bench on
+2026-12-22, with branch `safer-home-login` on the board; the screen was read back over USB with a temporary
+build (results: [simulator.md](simulator.md#bench-results)). What is open needs a hand on the wires, a phone, a
+real browser or the car.
 
 Tick what passes (`[x]`, or ☑ in the tables). When something is wrong, write down the step, the log around it (`stats` and
 `errors` too) and what the screen showed. Do parts 1 to 7 on the bench before part 9 in the car.
@@ -38,16 +40,16 @@ first: before that the dashboard does not count the engine as running.
 
 | ✓ | Do | Expect |
 |---|---|---|
-| ☐ | Simulator: `skip 772` | Within a second the screen flashes and the strip says "Oil P signal lost", also on the page without Oil P |
-| ☐ | A click (knob, double tap or Live tab) | The flashing stops, the strip stays |
-| ☐ | `skip none` | Gone after about a second |
-| ☐ | `skip 768` | "RPM signal lost", for 30 s at most |
+| ☑ | Simulator: `skip 772` | Within a second the screen flashes and the strip says "Oil P signal lost", also on the page without Oil P |
+| ☑ | A click (knob, double tap or Live tab) | The flashing stops, the strip stays |
+| ☑ | `skip none` | Gone after about a second |
+| ☑ | `skip 768` | "RPM signal lost", for 30 s at most |
 | ☐ | `skip none`, wait 10 s, pull both CAN wires from the dashboard | "No CAN data" and a red flashing screen for 30 s, then only `--` |
 | ☐ | Wires back | Values within a few seconds, no alarm |
-| ☐ | `stop`, as an ignition that is switched off | "No CAN data" for 30 s at most, and nothing after that |
-| ☐ | `start`, `rate 772 0.3` (one in 3.3 s), restart the dashboard, ten minutes | No alarm and no flicker in the strip. The values do go to `--` in between. (Without the restart an alarm in the first ten seconds is right: the dashboard still expects the old rate) |
-| ☐ | `rate 772 default`, then one by one: another profile and back, demo on and off, `listen off` in the dashboard's console, upload a large GIF, save a profile | No alarm at any of them |
-| ☐ | Switch "Alarm when a signal is lost" off, `skip 772` | No alarm. **Switch it on again** |
+| ☑ | `stop`, as an ignition that is switched off | "No CAN data" for 30 s at most, and nothing after that |
+| ☑ | `start`, `rate 772 0.3` (one in 3.3 s), restart the dashboard, ten minutes | No alarm and no flicker in the strip. The values do go to `--` in between. (Without the restart an alarm in the first ten seconds is right: the dashboard still expects the old rate) |
+| ☑ | `rate 772 default`, then one by one: another profile and back, demo on and off, `listen off` in the dashboard's console, upload a large GIF, save a profile | No alarm at any of them |
+| ☑ | Switch "Alarm when a signal is lost" off, `skip 772` | No alarm. **Switch it on again** |
 
 ## 3. Safe mode
 
@@ -56,10 +58,10 @@ takes the oil pressure to 0 now and then.
 
 | ✓ | Do | Expect |
 |---|---|---|
-| ☐ | Dashboard: `test crash`, three times, each after it has started again | The standard screen with "SAFE", the values of **your** profile, and the oil pressure alert flashes |
+| ☑ | Dashboard: `test crash`, three times, each after it has started again | The standard screen with "SAFE", the values of **your** profile, and the oil pressure alert flashes |
 | ☐ | Open the web page | A banner says why, and that your settings are kept |
-| ☐ | `test crash` three times more | A red strip "Safe mode: no values", nothing is decoded, no restart loop |
-| ☐ | `reboot` | Your own pages, profile and alerts, unchanged |
+| ☑ | `test crash` three times more | A red strip "Safe mode: no values", nothing is decoded, no restart loop |
+| ☑ | `reboot` | Your own pages, profile and alerts, unchanged |
 
 Do the six crashes in one go: five minutes without one, or `reboot`, starts the count again.
 
@@ -69,7 +71,7 @@ Only on the bench: this disturbs the bus on purpose. Simulator on `drive`.
 
 | ✓ | Do | Expect |
 |---|---|---|
-| ☐ | Dashboard: `timing 900 1`, wait 10 s, `stats` ("last ... s: ... % of frames"). Not above 2 %? Try 950, 600 and 500 | A sample point that gives more than 2 % errors. 850 is too good: 0.3 % |
+| ☐ | Dashboard: `timing <sample point> 1`, wait 10 s, `stats` ("last ... s: ... % of frames") | A sample point that gives more than 2 % errors. **None found at 250k:** 600 gives no errors, 850 only 0.3 %, and the CAN driver refuses 500, 900 and 950 (the dashboard then restarts itself after 30 s, with the normal timing). So make the bad contact by hand, below |
 | ☐ | Leave that one on for 10 s | "CAN ... LO errors" in the status line; the log says "a bad contact?" and "listening only"; the CAN pill on the web page says "CAN error" |
 | ☐ | Simulator: `errors clear`, wait 10 s, `errors` | No bit, stuff, form or CRC errors any more. ACK errors are normal: nobody acknowledges |
 | ☐ | Dashboard: `timing default` | Back to normal, no errors |
@@ -85,12 +87,12 @@ measured.
 
 | ✓ | Do | Expect |
 |---|---|---|
-| ☐ | Dashboard: `test nostorage` (it restarts; your settings stay) | The screen shows a **new** Wi-Fi password with "Storage error: no values" above it. After a click the red strip is on every page |
-| ☐ | `stats`, `storage` | CAN is listen-only; "cannot be opened. Nothing was erased" |
+| ☑ | Dashboard: `test nostorage` (it restarts; your settings stay) | The screen shows a **new** Wi-Fi password with "Storage error: no values" above it. After a click the red strip is on every page |
+| ☑ | `stats`, `storage` | CAN is listen-only; "cannot be opened. Nothing was erased" |
 | ☐ | Phone on the new Wi-Fi password | The red banner. Saving something on the Display tab is refused; the Profiles tab says why |
 | ☐ | "Erase the storage…", then **Cancel** | Nothing happens |
-| ☐ | From the home network, where the page was open before | The page does not answer: the dashboard is not on that network now |
-| ☐ | `reboot` | Everything as before, also your own Wi-Fi password and pictures |
+| ☑ | From the home network, where the page was open before | The page does not answer: the dashboard is not on that network now |
+| ☑ | `reboot` | Everything as before, also your own Wi-Fi password and pictures |
 
 **Only on a board with nothing to lose**, or with a backup and your pictures at hand:
 
@@ -106,9 +108,9 @@ without asking.
 
 | ✓ | Do | Expect |
 |---|---|---|
-| ☐ | Note "Memory" in `stats`. Then `test displayfail 4` | The log tries again after 1, 2, 4 and 10 s; the web page shows moving values meanwhile |
-| ☐ | Wait for the screen | It shows the page at once, without the startup animation |
-| ☐ | `stats` | "4 failed starts of the screen since boot", and about as much free memory as before |
+| ☑ | Note "Memory" in `stats`. Then `test displayfail 4` | The log tries again after 1, 2, 4 and 10 s; the web page shows moving values meanwhile |
+| ☑ | Wait for the screen | It shows the page at once, without the startup animation |
+| ☑ | `stats` | "4 failed starts of the screen since boot", and about as much free memory as before |
 | ☐ | `reboot` | A normal start, with the animation |
 
 ## 7. Security, and a phone
@@ -138,7 +140,7 @@ without asking.
 
 | Measured | Value |
 |---|---|
-| Hash on the dashboard | ... ms |
+| Hash on the dashboard | 6453 ms (100,000 rounds) |
 | Logging in, phone (which one) | ... s |
 
 ## 8. A long run
