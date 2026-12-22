@@ -209,7 +209,8 @@ in the list by themselves, the project writes its own EMU DBC, and all four safe
   task at the lowest priority or on core 1 (checks under load then fail), small TLS buffers in
   internal memory (no difference).
 - **Safe mode** after three crashes in a row: built-in profile, standard screen, nothing
-  written.
+  written. Since 2026-12-22 with the user's own profile and alerts (see "Safe mode keeps the
+  profile and the alerts" below).
 - **TLS memory in PSRAM:** the lowest free internal memory during an update check went from
   33 to 77 KB (A/B on the board, three restarts each).
 - **No transmit:** a test fails when dashboard code calls the driver's transmit function.
@@ -613,6 +614,22 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **Not seen by this:** a broken sensor whose ECU goes on sending a value. `ME1_4.dbc` has no bit for
   a sensor fault: `EPS_Ev_Msk` (0x305, bits 0 to 6: oil temperature, oil pressure, fuel pressure,
   lambda, EGT, knock, overboost) says which engine protection came into action.
+
+### Safe mode keeps the profile and the alerts
+
+- **Why:** after three crashes the standard screen had no alerts, and a profile of the user's own was
+  replaced by the ME442's: on another ECU that shows wrong values as if they were right.
+- **Now:** the standard pages and colours, with the user's own profile, values, units and alerts.
+  Page layouts, pictures, gauges, animals and shift lights are left out: most of the code that draws.
+- **The profile or an alert can be what crashes.** After three more crashes the dashboard reads
+  neither: no values, "Safe mode: no values" in a red strip. Three, as for the first step, so a crash
+  that has nothing to do with it gets the same chance. That count too is in RTC memory and starts
+  again after a restart, a power-off or five minutes without a crash, so there is no endless loop.
+- **Never another profile, also outside safe mode:** a stored profile that cannot be read gives its own
+  built-in copy, and without one no values and a message on the screen and the web page. The same for
+  a damaged profile list that no longer says which profile was in use: it used to become the ME442.
+- **Safe mode still writes nothing.** So a profile whose upload was cut off halfway is not finished
+  then; it is read from the files where they are.
 
 ## Later
 

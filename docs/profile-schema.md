@@ -38,9 +38,13 @@ start, also when there are profiles already: `/profiles/builtins.json`
 given, so a seed that was deleted does not come back by itself (the Profiles tab can add it
 again, `POST /api/profiles/builtin`). A profile that has the seed's id is never overwritten,
 and the active profile stays. The record is a file of its own: older firmware rewrites
-`index.json` without fields it does not know, but leaves files in `/profiles/` alone. If the
-stored active profile cannot be read, the firmware uses its built-in copy and says so in the
-log and in `profile`.
+`index.json` without fields it does not know, but leaves files in `/profiles/` alone.
+
+If the stored active profile cannot be read, the firmware uses its built-in copy of the same profile.
+When it has none, it decodes nothing and shows no values; it never takes another profile. An
+`index.json` that is damaged is made again from the profiles that are there; when the damaged text
+no longer says which one was active and there is more than one, `active` is `""` until someone
+chooses. The screen, the web page and the log say so.
 
 ### Changing a profile: staged files and commit
 

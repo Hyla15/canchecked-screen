@@ -495,6 +495,36 @@ void test_the_setting_in_the_file() {
     TEST_ASSERT_TRUE(Screen(R"({"signalLostAlert":"no"})", {}).cfg.signalLostAlert);  // no choice at all
 }
 
+// Safe mode: the standard pages, with the user's own values and alerts.
+void test_the_screen_of_safe_mode() {
+    Screen yours(R"({"values":[{"key":"clt","label":"Water","showIn":"degF","alerts":[
+        {"when":"above","limit":105,"style":"flash","color":"#FF0000","text":"HOT"}]},{"key":"rpm","enabled":false}],
+        "pages":[{"layout":"custom","custom":{"items":[{"type":"clock","x":10,"y":10,"w":100,"h":50}]}}],
+        "units":{"pressure":"psi"},"theme":{"background":"#FF0000"},"shiftLight":{"enabled":true,"rpm":6000},
+        "signalLostAlert":false})", {});
+    const ScreenConfig safe = safeScreenConfig(yours.cfg);
+    TEST_ASSERT_EQUAL(2, safe.values.size());
+    TEST_ASSERT_EQUAL_STRING("Water", safe.values[0].label.c_str());
+    TEST_ASSERT_EQUAL(1, safe.values[0].alerts.size());
+    TEST_ASSERT_TRUE(safe.values[0].alerts[0] == yours.cfg.values[0].alerts[0]);
+    TEST_ASSERT_TRUE(safe.values[0].showIn == yours.cfg.values[0].showIn);
+    TEST_ASSERT_FALSE(safe.values[1].enabled);
+
+    // For the rest the standard screen, but for the units and the switch of the alarm.
+    ScreenConfig rest = safe;
+    const ScreenConfig standard = defaultScreenConfig();
+    rest.values = standard.values;
+    TEST_ASSERT_TRUE(serializeScreenConfig(rest).find("psi") != std::string::npos);
+    TEST_ASSERT_FALSE(rest.signalLostAlert);
+    rest.units = standard.units;
+    rest.signalLostAlert = true;
+    TEST_ASSERT_EQUAL_STRING(serializeScreenConfig(standard).c_str(), serializeScreenConfig(rest).c_str());
+
+    // Nothing that is on, so nothing with an alert either: the standard values.
+    yours.cfg.values[0].enabled = false;
+    TEST_ASSERT_EQUAL(standard.values.size(), safeScreenConfig(yours.cfg).values.size());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_the_engine_runs_after_a_moment);
@@ -515,5 +545,6 @@ int main(int, char**) {
     RUN_TEST(test_without_an_rpm);
     RUN_TEST(test_when_the_clock_wraps);
     RUN_TEST(test_the_setting_in_the_file);
+    RUN_TEST(test_the_screen_of_safe_mode);
     return UNITY_END();
 }

@@ -464,6 +464,15 @@ ScreenConfig defaultScreenConfig() {
     return cfg;
 }
 
+ScreenConfig safeScreenConfig(const ScreenConfig& yours) {
+    ScreenConfig cfg = defaultScreenConfig();
+    const bool any = std::any_of(yours.values.begin(), yours.values.end(), [](const ScreenValue& v) { return v.enabled; });
+    if (any) cfg.values = yours.values;
+    cfg.units = yours.units;
+    cfg.signalLostAlert = yours.signalLostAlert;
+    return cfg;
+}
+
 bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                        std::vector<std::string>& warnings, std::string& err) {
     JsonDocument doc;

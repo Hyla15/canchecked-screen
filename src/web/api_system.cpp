@@ -10,6 +10,7 @@
 #include "app/app_state.h"
 #include "app/crash_report.h"
 #include "app/firmware_info.h"
+#include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
 #include "dashcore/request_guard.h"
@@ -75,13 +76,21 @@ esp_err_t getInfo(httpd_req_t* req) {
     dev["reset"] = resetName(esp_reset_reason());
     dev["crashesInARow"] = app::crashesInARow();
     dev["safeMode"] = app::safeMode();
-    if (app::safeMode()) dev["safeReason"] = app::safeModeReason();
+    if (app::safeMode()) {
+        dev["safeReason"] = app::safeModeReason();
+        dev["safeNoValues"] = app::safeStage() == dash::SafeStage::NoValues;
+    }
     dev["crashReport"] = !app::crashReport().text.empty();
     dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     dev["heapMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     dev["psramFree"] = ESP.getFreePsram();
     dev["fsUsed"] = LittleFS.usedBytes();
     dev["fsTotal"] = LittleFS.totalBytes();
+    const auto rt = app::runtime();
+    JsonObject profile = doc["profile"].to<JsonObject>();
+    profile["loaded"] = rt->hasProfile();
+    profile["fromSeed"] = rt->profileFromSeed;
+    profile["problem"] = rt->profileProblem;
     doc["demo"] = app::requests.demo.load();
     doc["live"] = liveKey();
     putWifiStatus(doc["wifi"].to<JsonObject>());

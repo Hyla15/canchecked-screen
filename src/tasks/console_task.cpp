@@ -165,13 +165,17 @@ void reload() {
     if (app::reloadRuntime(err)) {
         Serial.println("Reloaded.");
     } else {
-        Serial.printf("Reload failed: %s\n", err.c_str());
+        Serial.printf("Reloaded, but there are NO VALUES: %s\n", err.c_str());
     }
 }
 
 void printProfile() {
     auto rt = app::runtime();
     const dash::ProfileRuntime& p = rt->profile;
+    if (!rt->hasProfile()) {
+        Serial.printf("Profile:  NONE, no values: %s\n", rt->profileProblem.c_str());
+        return;
+    }
     Serial.printf("Profile:  %s (%s)%s\n", p.meta.name.c_str(), p.meta.id.c_str(),
                   rt->profileFromSeed ? " - BUILT-IN COPY" : "");
     if (rt->profileFromSeed) Serial.printf("          stored profile unusable: %s\n", rt->profileProblem.c_str());
@@ -274,8 +278,9 @@ void printLayouts() {
 void runTest(const char* what, const char* arg) {
     const bool can = is(arg, "can");
     if (is(what, "crash")) {
-        Serial.printf("Crashing now (%lu in a row so far; safe mode after %lu).\n", (unsigned long)app::crashesInARow(),
-                      (unsigned long)dash::CrashGuard::kSafeModeAfter);
+        Serial.printf("Crashing now (%lu in a row so far; safe mode after %lu, without values after %lu).\n",
+                      (unsigned long)app::crashesInARow(), (unsigned long)dash::CrashGuard::kSafeModeAfter,
+                      (unsigned long)dash::CrashGuard::kNoValuesAfter);
         Serial.flush();
         delay(100);
         abort();

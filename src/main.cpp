@@ -72,12 +72,16 @@ void loadProfile(bool fsOk) {
     }
     if (!log.empty()) Serial.printf("Profiles: %s\n", log.c_str());
     std::string err;
-    if (!app::reloadRuntime(err)) Serial.printf("Profile:  NOT loaded: %s\n", err.c_str());
+    const bool loaded = app::reloadRuntime(err);
     auto rt = app::runtime();
     const dash::ProfileRuntime& p = rt->profile;
-    Serial.printf("Profile:  %s%s, %u values, CAN %lu kbit/s %s\n", p.meta.name.c_str(),
-                  rt->profileFromSeed ? " (built-in copy)" : "", unsigned(p.catalog.size()),
-                  (unsigned long)(p.meta.bitrate / 1000), p.meta.autoBitrate ? "auto" : "fixed");
+    if (loaded) {
+        Serial.printf("Profile:  %s%s, %u values, CAN %lu kbit/s %s\n", p.meta.name.c_str(),
+                      rt->profileFromSeed ? " (built-in copy)" : "", unsigned(p.catalog.size()),
+                      (unsigned long)(p.meta.bitrate / 1000), p.meta.autoBitrate ? "auto" : "fixed");
+    } else {
+        Serial.printf("Profile:  NONE, no values: %s\n", err.c_str());
+    }
     Serial.printf("Screen:   page %u of %u, layout '%s'\n", unsigned(rt->screen.activePage + 1),
                   unsigned(rt->screen.pages.size()), rt->screen.page().layout.c_str());
 }

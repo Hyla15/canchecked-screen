@@ -258,6 +258,9 @@ What the bench showed:
     - `rate <id> 0.3` for that message (one in 3.3 s): no alarm in ten minutes.
     - No alarm at: another profile, demo on and off, `listen off` in the dashboard's console (CAN starts again), a GIF
       of 1.6 MB uploaded, a profile saved.
+13. **Safe mode:** with a profile of your own and a flashing alert, `test crash` three times: the
+    standard screen, "SAFE", your profile's values, and the alert flashes. Three times more: a red strip
+    "Safe mode: no values", nothing decoded. `reboot`: everything as before.
 
 ## Bench results
 

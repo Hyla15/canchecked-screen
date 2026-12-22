@@ -1,9 +1,12 @@
 #pragma once
 
-// Safe mode: after three crashes in a row the dashboard starts with its built-in profile and
-// the standard screen, and writes no file, so a setting or a profile that makes the firmware
-// crash cannot keep it in a restart loop. The firmware keeps the count in RTC memory
-// (dash::RtcCount, lost at power-off); these rules say what a start does with it.
+// Safe mode: after three crashes in a row the dashboard starts with the standard screen, and
+// writes no file, so a setting that makes the firmware crash cannot keep it in a restart loop. The
+// profile stays the one that was chosen, and the alerts go on: values of another ECU, or an alarm
+// that is silently off, are worse than a crash. It can be the profile or an alert that crashes: after
+// three more the dashboard reads neither, and shows no values at all, never those of another profile.
+// The firmware keeps the count in RTC memory (dash::RtcCount, lost at power-off); these rules say
+// what a start does with it.
 
 #include <cstdint>
 
@@ -18,8 +21,15 @@ enum class ResetCause : uint8_t {
     Other,
 };
 
+enum class SafeStage : uint8_t {
+    Off,
+    Standard,  // the standard screen, with the chosen profile and the alerts
+    NoValues,  // still crashing: the profile and the settings are not read
+};
+
 struct CrashGuard {
     static constexpr uint32_t kSafeModeAfter = 3;
+    static constexpr uint32_t kNoValuesAfter = 6;
     // Then the count starts again at 0. Long enough that a setting which crashes the board a
     // minute or two after the start (a page, a gauge, the first data) still adds up.
     static constexpr uint32_t kStableAfterMs = 5 * 60 * 1000;
@@ -30,7 +40,10 @@ struct CrashGuard {
     // power-on start again from 0.
     static uint32_t countAfterReset(ResetCause cause, bool storedValid, uint32_t stored);
 
-    static bool safeMode(uint32_t count) { return count >= kSafeModeAfter; }
+    static SafeStage stage(uint32_t count) {
+        if (count >= kNoValuesAfter) return SafeStage::NoValues;
+        return count >= kSafeModeAfter ? SafeStage::Standard : SafeStage::Off;
+    }
 };
 
 }  // namespace dash

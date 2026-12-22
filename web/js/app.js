@@ -4,6 +4,7 @@ import { api, onLocked } from './api.js';
 import { LiveConnection } from './live.js';
 import { phoneClock } from './model/clock.js';
 import { pageBuildWatcher } from './model/page_build.js';
+import { profileProblemText } from './profile/device.js';
 import { h, icon, keepRoomForSafeArea, keyboardOnlyByTap, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
@@ -130,8 +131,8 @@ const newPage = document.getElementById('newpage');
 const pageChanged = pageBuildWatcher();
 document.getElementById('newpage-reload').addEventListener('click', () => location.reload());
 
-// Safe mode (after crashes in a row): the dashboard shows the standard screen with its built-in
-// profile and writes nothing; a save or a restart leaves it.
+// Safe mode (after crashes in a row): the dashboard shows the standard screen, with your profile and
+// alerts, and after more crashes no values at all. It writes nothing; a save or a restart leaves it.
 const safeBanner = document.getElementById('safemode');
 document.getElementById('safemode-restart').addEventListener('click', () => {
   api('POST', '/api/restart').then(() => { safeBanner.hidden = true; }).catch(() => {});
@@ -141,9 +142,22 @@ function showSafeMode(dev) {
   safeBanner.hidden = !(dev && dev.safeMode);
   if (dev && dev.safeMode) {
     document.getElementById('safemode-text').textContent = `Safe mode: the dashboard restarted after ${dev.safeReason || 'crashes in a row'}. `
-      + 'It shows the standard screen with its built-in profile, and writes neither; your screen settings and profiles are all kept. '
-      + 'Change what caused it and save, or restart normally.';
+      + (dev.safeNoValues
+        ? 'It went on with your profile and alerts on the standard screen, so it reads neither now: there are no values and NO ALERTS. '
+        : 'It shows the standard screen, with your own profile and alerts. ')
+      + 'Your settings and profiles are all kept. Change what caused it and save, or restart normally.';
   }
+}
+
+// The profile that was chosen cannot be used: its built-in copy is, or there are no values at all.
+const noProfile = document.getElementById('noprofile');
+let profilePg = null;  // of the profile that was asked about
+function showProfileProblem(info) {
+  const { loaded = true, fromSeed = false, problem = '' } = info.profile || {};
+  const inSafeMode = !!(info.device && info.device.safeNoValues);  // the banner above says it
+  noProfile.hidden = inSafeMode || (loaded && !fromSeed);
+  noProfile.className = `banner ${loaded ? 'banner-warn' : 'banner-bad'}`;
+  noProfile.textContent = profileProblemText(fromSeed, problem);
 }
 
 // Asked at each connect, by the live connection for its key.
@@ -151,6 +165,7 @@ async function askInfo() {
   const info = await api('GET', '/api/info');
   newPage.hidden = !pageChanged(info.firmware && info.firmware.web);
   showSafeMode(info.device);
+  showProfileProblem(info);
   return info;
 }
 
@@ -193,6 +208,9 @@ live.on((msg) => {
     catalog.data = null;
     catalog.pg = msg.pg;
   }
+  // Another profile: does it work?
+  if (profilePg !== null && msg.pg !== profilePg) askInfo().catch(() => {});
+  profilePg = msg.pg;
 });
 
 window.addEventListener('hashchange', show);

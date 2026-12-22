@@ -1,6 +1,7 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
-//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe] [--elsewhere]
+//   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe[=novalues]]
+//        [--no-profile] [--elsewhere]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
 // the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -9,9 +10,10 @@
 // sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
 // is active, so a profile that does not fit shows it. --silent accepts the WebSocket but
 // never sends on it, as a dashboard whose live messages do not arrive. --safe starts in safe
-// mode (after crashes in a row, with the report of the last one), until a save or a restart. --elsewhere answers as to a device on
-// another network than the dashboard's own Wi-Fi: the page is closed there until it is opened with
-// a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
+// mode (after crashes in a row, with the report of the last one), until a save or a restart;
+// --safe=novalues after more of them, without a profile. --no-profile: it is not known which profile
+// was in use, until one is chosen. --elsewhere answers as to a device on another network than the
+// dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
 // dependencies.
 
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
@@ -58,6 +60,7 @@ async function webBuild() {
 const WEB_BUILD = await webBuild();
 const args = process.argv.slice(2);
 const PORT = Number(args.find((a) => /^\d+$/.test(a)) ?? 8466);
+let safeMode = { '--safe': 'standard', '--safe=novalues': 'novalues' }[args.find((a) => a.startsWith('--safe'))] || '';  // as app::safeStage(): a save or a restart leaves it
 const option = (name, dflt) => (args.find((a) => a.startsWith(`--${name}=`)) || `=${dflt}`).split('=')[1];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const FS_TOTAL = 10354688;
@@ -68,6 +71,7 @@ const MAX_FILE = 4 * 1024 * 1024;
 const store = new Map();   // id -> Map(file name -> Buffer)
 const staged = new Map();  // "id/name" -> Buffer
 const index = { active: 'me442', order: [] };
+const NO_PROFILE = { id: '', profile: {}, signals: { messages: [] }, mapping: normalizeMapping({}) };  // as app::Runtime::hasProfile()
 const PROFILE_FILES = ['profile.json', 'signals.json', 'mapping.json', 'source.dbc'];
 
 // The seed profiles of the firmware (profiles/seeds.json), as a new dashboard has them.
@@ -82,7 +86,7 @@ async function seed() {
     store.set(id, new Map(files));
     index.order.push(id);
   }
-  index.active = SEED_IDS[0];
+  index.active = args.includes('--no-profile') ? '' : SEED_IDS[0];
 }
 await seed();
 
@@ -91,6 +95,7 @@ let activeCache = null;
 
 // The active profile, parsed.
 function active() {
+  if (safeMode === 'novalues' || !index.active) return NO_PROFILE;
   if (activeCache && activeCache.id === index.active) return activeCache;
   const files = store.get(index.active);
   const profile = jsonOf(files.get('profile.json'));
@@ -102,7 +107,7 @@ function active() {
 }
 
 function profileChanged() {
-  safeMode = false;  // a saved profile change: the stored files are used again
+  safeMode = '';  // a saved profile change: the stored files are used again
   activeCache = null;
   state.pg++;
   state.gen++;
@@ -110,9 +115,17 @@ function profileChanged() {
 
 const fsUsed = () => 61440 + [...store.values()].reduce((n, files) => n + [...files.values()].reduce((m, b) => m + b.length + 4096, 0), 0);
 
-function loadedInfo() {
-  return { id: index.active, fromSeed: false, problem: '', warnings: profileWarnings(active()) };
+function profileProblem() {
+  if (safeMode === 'novalues') return 'Safe mode: the profile is not read, because the dashboard kept crashing.';
+  return index.active ? '' : 'It is not known which profile was in use.';
 }
+
+function loadedInfo() {
+  const p = active();
+  return { id: p.id, fromSeed: false, problem: profileProblem(), warnings: profileWarnings(p) };
+}
+
+const crashes = () => ({ standard: 3, novalues: 6 })[safeMode] || 0;
 
 // Mapped channels whose signal is missing, as the firmware reports them.
 function profileWarnings(p) {
@@ -134,7 +147,6 @@ const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
 const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
 const SILENT = args.includes('--silent');
 let elsewhere = args.includes('--elsewhere');  // not web::onOwnWifi()
-let safeMode = args.includes('--safe');  // as app::safeMode(): a save or a restart leaves it
 // As dash::crashReportText writes it.
 const MOCK_CRASH = {
   version: '0.4.0-dev',
@@ -721,7 +733,7 @@ const routes = {
     return {
       gen: state.gen, pg: state.pg,
       profile: {
-        id: p.id, name: p.profile.name, fromSeed: false, problem: '', bitrate: can.bitrate,
+        id: p.id, name: p.profile.name || '', fromSeed: false, problem: profileProblem(), bitrate: can.bitrate,
         autoBitrate: can.bitrateMode !== 'fixed', warnings: profileWarnings(p),
       },
       values,
@@ -790,6 +802,7 @@ const routes = {
     const id = url.searchParams.get('id') || '';
     if (!store.has(id)) return [400, { ok: false, error: `There is no profile '${id}'.` }];
     if (id === index.active) return [400, { ok: false, error: 'This is the active profile. Switch to another profile first.' }];
+    if (!index.active) return [400, { ok: false, error: 'No profile is in use. Choose the one the dashboard must use first.' }];
     store.delete(id);
     index.order = index.order.filter((x) => x !== id);
     return { ok: true };
@@ -843,12 +856,15 @@ const routes = {
       return { ok: true };
     }],
   ])),
-  'GET /api/screen': () => ({ gen: state.gen, config: state.screen, warnings: [] }),
+  'GET /api/screen': () => ({
+    gen: state.gen, config: state.screen,
+    warnings: safeMode ? ['Safe mode: the dashboard shows the standard pages. These are your stored settings; saving them leaves safe mode.'] : [],
+  }),
   'PUT /api/screen': async (req) => {
     const cfg = await json(req);
     if (!Array.isArray(cfg.pages) || !cfg.pages.length) return [400, { ok: false, error: 'display.json needs at least one page' }];
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
-    safeMode = false;
+    if (safeMode) profileChanged();
     // As the firmware: without one of these the default applies, not what was there before.
     const { units, gaugeLook, stillWhileDriving, signalLostAlert, ...kept } = state.screen;
     state.screen = { ...kept, ...cfg, schema: 1 };
@@ -878,7 +894,7 @@ const routes = {
       settings: l.settings, preview: l.rects.map(rect),
     })),
   }),
-  'GET /api/signals': () => active().signals,
+  'GET /api/signals': () => (active().id ? active().signals : [404, { ok: false, error: 'The profile has no signal list.' }]),
   'GET /api/frames': () => mockFrames(),
   'POST /api/frames/reset': () => { framesResetAt = Date.now(); frameState.clear(); return { ok: true }; },
   'POST /api/page': async (req) => {
@@ -907,9 +923,10 @@ const routes = {
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
     device: {
       chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.bootAt) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
-      psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL, crashesInARow: safeMode ? 3 : 0, safeMode,
-      ...(safeMode ? { safeReason: '3 crashes in a row (the last: a crash)' } : {}), crashReport: !!state.crash,
+      psramFree: 8100000, fsUsed: fsUsed(), fsTotal: FS_TOTAL, crashesInARow: crashes(), safeMode: !!safeMode,
+      ...(safeMode ? { safeReason: `${crashes()} crashes in a row (the last: a crash)`, safeNoValues: safeMode === 'novalues' } : {}), crashReport: !!state.crash,
     },
+    profile: { loaded: !!active().id, fromSeed: false, problem: profileProblem() },
     demo: state.demo, live: state.liveKey, wifi: wifiStatus(),
   }),
   'POST /api/login/challenge': () => {
@@ -1036,7 +1053,7 @@ const routes = {
     return restartInto(version);
   },
   'POST /api/demo': async (req) => { state.demo = !!(await json(req)).on; return { ok: true }; },
-  'POST /api/restart': () => { restartIn(1000, 4000); safeMode = false; return { ok: true }; },
+  'POST /api/restart': () => { restartIn(1000, 4000); if (safeMode) profileChanged(); return { ok: true }; },
   'GET /api/time': () => timeStatus(),
   'POST /api/time': async (req) => {
     const b = await json(req);

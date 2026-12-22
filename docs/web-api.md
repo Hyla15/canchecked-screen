@@ -136,7 +136,7 @@ the Live tab keeps running meanwhile.
 |---|---|
 | `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, the plausible range `min`/`max` of a channel, the default gauge scale `gaugeMin`/`gaugeMax`, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
-| `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). In safe mode the screen shows the standard setup, and `config` is the stored file (a warning says so): saving it leaves safe mode. |
+| `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). In safe mode the screen shows the standard pages, and `config` is the stored file (a warning says so): saving it leaves safe mode. |
 | `PUT /api/screen` | Body: a complete `display.json`. Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |
 | `POST /api/preview?page=N` | Body: a `display.json` (unsaved edits). Answer: `screen` (`w`, `h`, `round`), `layout`, `fallback`, `slots` (`name`, `kind`, `rect`, `key`, `label`, `unit`, `available`, `style` `number`, `gauge` or `both`), `status` rect. For a page with its own layout (`custom`): one slot per value item (`name` `item1`…, `item` its index, `kind` `big` or `value`, `rect` as drawn, without `rect` when it is off the screen), and the `status` and `clock` rects when it has them. Its lines are left out, and so are the shift lights: the page draws those itself (`web/js/model/shift_light.js`). A value that is off is left out: a slot of a fixed layout then has no `key`, an item of a custom page has `available` `false`. |
 | `GET /api/startup/<name>` | A startup animation as the display plays it: built in (`raccoon`, `cat`, `monkey`) or your own (`custom`; 404 when none was uploaded) (`application/octet-stream`, format "DBA1": see `lib/dashcore/src/dashcore/boot_anim.h`). The Display tab shows it. |
@@ -179,15 +179,16 @@ are in [profile-schema.md](profile-schema.md).
 | `DELETE /api/profiles?id=…` | Delete a profile. The active one cannot be deleted. |
 
 Answers that may load a profile include `gen`, `pg` and `loaded` (`id`, `fromSeed`,
-`problem`, `warnings`): what the dashboard runs now. When the profile could not be loaded,
-`fromSeed` is true and the dashboard runs its built-in copy. The page then fetches
-`/api/catalog` again.
+`problem`, `warnings`): what the dashboard runs now. When the stored profile could not be loaded,
+`problem` says why. Then `fromSeed` is true and the dashboard runs its built-in copy of the same
+profile, or, when it has none, `id` is empty and there are no values (`/api/catalog` has none
+either): never the profile of another ECU. The page then fetches `/api/catalog` again.
 
 ## System
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason`; `crashReport`; memory, storage), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason` and `safeNoValues` (after more crashes: the profile and the settings are not read); `crashReport`; memory, storage), `profile` (`loaded`, `fromSeed`, `problem`, as under [Profiles](#profiles); the page asks again when `pg` in the live message changes), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`; `sta`: `enabled`, `networks` (`ssid`, `hasPassword`); `page`: `open`, `hasPassword`; `hostname`), `status`, and `ownWifi`: whether this request came over the dashboard's own Wi-Fi. In `status.sta`: `state` (`off`, `searching`, `connecting`, `connected`, `waiting`), `ssid` (the network it is on, or tried last), `ip`, `rssi`, `problem`, `retryInS`, and `waitsForPhones`: no tries now, as a phone is on the dashboard's own Wi-Fi. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "networks": [{"ssid": "Home"}, {"ssid": "Phone", "password": "..."}]}}`: `networks` is the whole list, three at most. A password that is left out is kept; for a network that was not on the list it means an open one. The dashboard applies the change 0.4 s after the answer, stays on a network that is still on the list, and otherwise tries at once. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. What another network can change: [Security](#security). |
 | `POST /api/wifi/logout` | Every device on another network logs in again: the page gets a new key, its password stays. `409` while the page has no password. Only on the dashboard's own Wi-Fi. |

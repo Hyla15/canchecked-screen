@@ -19,10 +19,27 @@ void test_three_crashes_in_a_row_give_safe_mode() {
     TEST_ASSERT_EQUAL_UINT32(0, n);
     n = after(ResetCause::Crash, n);
     n = after(ResetCause::Crash, n);
-    TEST_ASSERT_FALSE(CrashGuard::safeMode(n));
+    TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::Off);
     n = after(ResetCause::Crash, n);
     TEST_ASSERT_EQUAL_UINT32(3, n);
-    TEST_ASSERT_TRUE(CrashGuard::safeMode(n));
+    TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::Standard);
+}
+
+// It can be the profile or an alert that crashes: safe mode does not try those for ever.
+void test_three_more_give_no_values() {
+    uint32_t n = 3;
+    for (int i = 0; i < 2; ++i) {
+        n = after(ResetCause::Crash, n);
+        TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::Standard);
+    }
+    for (int i = 0; i < 5; ++i) {
+        n = after(ResetCause::Crash, n);
+        TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::NoValues);
+        n = after(ResetCause::Brownout, n);  // starting the engine is no way out
+        TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::NoValues);
+    }
+    TEST_ASSERT_TRUE(CrashGuard::stage(after(ResetCause::Software, n)) == SafeStage::Off);
+    TEST_ASSERT_TRUE(CrashGuard::stage(0xFFFFu) == SafeStage::NoValues);
 }
 
 void test_a_brownout_neither_counts_nor_clears() {
@@ -59,6 +76,7 @@ void test_rtc_count() {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_three_crashes_in_a_row_give_safe_mode);
+    RUN_TEST(test_three_more_give_no_values);
     RUN_TEST(test_a_brownout_neither_counts_nor_clears);
     RUN_TEST(test_a_restart_or_reset_pin_starts_again);
     RUN_TEST(test_a_crash_after_power_on_counts_one);

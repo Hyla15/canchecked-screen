@@ -28,9 +28,9 @@ bool parseProfileIndex(const std::string& text, ProfileIndex& out, int& schema, 
 
 std::string serializeProfileIndex(const ProfileIndex& index);
 
-// For a list that is built again from the profiles that are `there` (at least one): which was
-// active, as far as the damaged text still says; otherwise `standard`, or else the first.
-std::string activeBeforeDamage(const std::string& damaged, const std::vector<ProfileIndexEntry>& there,
-                               const std::string& standard);
+// For a list that is built again from the profiles that are `there`: which was active, as far as the
+// damaged text still says, or the only one there is. "" when it cannot be known: a guess could show
+// the values of another ECU.
+std::string activeBeforeDamage(const std::string& damaged, const std::vector<ProfileIndexEntry>& there);
 
 }  // namespace dash

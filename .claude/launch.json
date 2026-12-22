@@ -30,6 +30,18 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["tools/mock_server.mjs", "8470", "--elsewhere"],
       "port": 8470
+    },
+    {
+      "name": "web-mock-novalues",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/mock_server.mjs", "8471", "--safe=novalues"],
+      "port": 8471
+    },
+    {
+      "name": "web-mock-no-profile",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/mock_server.mjs", "8472", "--no-profile"],
+      "port": 8472
     }
   ]
 }

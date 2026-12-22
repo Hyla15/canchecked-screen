@@ -145,7 +145,11 @@ test('what goes wrong is said', async () => {
     json: { ok: true, loaded: { fromSeed: true, problem: 'mapping.json is damaged.' }, warnings: ['rpm: not found'] },
   };
   press(actions(second.name), 'Use this profile');
-  await bench.toasted(`The dashboard uses "${second.name}" now. The dashboard could not load the profile and uses its built-in one. mapping.json is damaged. rpm: not found`);
+  await bench.toasted(`The dashboard uses "${second.name}" now. The dashboard could not load the profile and uses its built-in copy, without changes of your own. mapping.json is damaged. rpm: not found`);
+  await idle();
+  dash.answers['POST /api/profiles/active'] = { json: { ok: true, loaded: { id: '', fromSeed: false, problem: "Files of profile 'x' are missing." } } };
+  press(actions(second.name), 'Use this profile');
+  await until(() => bench.toasts.some(([t]) => /so there are no values and NO ALERTS\. Files of profile 'x' are missing\./.test(t)), 'the message');
 });
 
 test('export a profile and import it again', async () => {

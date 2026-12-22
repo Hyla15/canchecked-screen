@@ -39,7 +39,8 @@
 // An alert of a value that the page does not have shows in a strip over the lowest values
 // (AlertStripWidget), as long as it is on. An alert can also be only for the pages with its value.
 // A signal that is gone while the engine runs is an alert too (display.json "signalLostAlert"), and
-// so is a bus where nothing comes in any more, which shows in the strip on every page.
+// so is a bus where nothing comes in any more, which shows in the strip on every page. When there is no
+// such alert, the strip says what is wrong with the dashboard itself (app::Runtime::notice).
 //
 // A value whose place has the style "gauge" or "both" (a page's "styles", a custom item's
 // "style") is an analog dial in the design of its look (a custom item's "look", otherwise

@@ -172,7 +172,7 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `config`, `reboot` | show configuration, restart |
 | `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
 | `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
-| `test crash` | test: crash now; three in a row start safe mode |
+| `test crash` | test: crash now; three in a row start safe mode, six start without values |
 | `test readfail` | test: the next piece of a page background that is read fails, as when its file is gone; what it shows stays, still |
 
 When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
@@ -185,10 +185,18 @@ dashboard (measured pauses stay below 1.5 s, in a stress test; `stats` shows the
 
 **Safe mode.** After three crashes in a row (a crash or a watchdog; a brownout such as starting
 the engine does not count, five minutes without a crash start the count again) the dashboard
-starts with its built-in profile and the standard screen, writes neither your screen settings
-nor your profiles (the console's `layout` and `shift` refuse) and skips the automatic update
-check. The status line shows "SAFE" and the web page a banner. Your
-settings are all kept: save a change on the web page, or restart, to leave safe mode.
+starts with the standard screen: your own profile, your values with their alerts, and nothing else
+of your screen settings. It writes neither those nor your profiles (the console's `layout` and
+`shift` refuse) and skips the automatic update check. The status line shows "SAFE" and the web page
+a banner. When it crashes three more times like that, it can be the profile or an alert that does it:
+then it starts without reading them, so without values and alerts, and says so in a red strip. It
+never takes the profile of another ECU instead. Your settings are all kept: save a change on the web
+page, or restart, to leave safe mode.
+
+**A profile that cannot be read** (damaged files): the dashboard uses its built-in copy of that same
+profile when it has one. Otherwise it shows no values, with "Profile error: no values" on the screen
+and why on the web page, until you choose or upload one on the Profiles tab. A wrong value looks as
+real as a right one.
 
 <a id="crash-report"></a>
 **Crash report.** The first start after a crash makes a short text of it: the firmware, the task, the

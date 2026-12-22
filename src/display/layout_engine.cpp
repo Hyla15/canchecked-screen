@@ -394,8 +394,10 @@ void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) 
     }
     const int index = alerts_.offPage();
     if (index < 0) {
-        strip_.hide();
         stripValue_ = -1;
+        if (rt_->notice.empty()) return strip_.hide();
+        c.text = rt_->notice;
+        show(dash::kNoDataColor);
         return;
     }
     if (index != stripValue_) {
@@ -464,7 +466,7 @@ void LayoutEngine::updateStatus(uint32_t nowMs, const dash::Behind& behind) {
                 break;
         }
     }
-    if (app::safeMode()) {  // the standard screen and the built-in profile: say why
+    if (app::safeMode()) {  // the standard screen: say why
         char safe[sizeof text + 8];  // "SAFE " and the text; cut to `text` below
         snprintf(safe, sizeof safe, "SAFE %s", text);
         strlcpy(text, safe, sizeof text);

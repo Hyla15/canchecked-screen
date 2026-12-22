@@ -220,6 +220,10 @@ struct ScreenConfig {
 // Defaults: every channel in order of importance, pages "big1small4" and "grid6".
 ScreenConfig defaultScreenConfig();
 
+// The standard screen of safe mode: the pages and colours of defaultScreenConfig(), with the values
+// of `yours`, their alerts and their units.
+ScreenConfig safeScreenConfig(const ScreenConfig& yours);
+
 // Accepts files of older firmware (fields added later are optional, so the schema stays 1
 // and an older firmware after a rollback can still read what a newer one wrote).
 bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
