@@ -119,6 +119,17 @@ without asking.
       down "hashing the page's password took ... ms". The screen and the values go on meanwhile.
 - [ ] **Log in on the phone** with it and time "Logging in…". More than about 3 seconds is worth another
       look at the number of rounds.
+- [ ] **After the update every device logs in once more**, with the same password. The log says so at the
+      first start. After that it is remembered.
+- [ ] **A restart with the page open** on the home network, on a phone and a laptop: it connects again and
+      works without asking for the password. Change something on the Display tab right after it.
+- [ ] **Two tabs** on the laptop and the phone at once, each changing something: no messages.
+- [ ] **A large GIF** (1 to 2 MB) uploaded from the home network. Then once more with the power cut while it
+      is saved: after the restart it is there, or the page says what to do. No other message.
+- [ ] **Log out every device** (on the dashboard's own Wi-Fi): the phone and the laptop ask for the password.
+- [ ] **The own Wi-Fi goes off:** Network tab, "After start only", 10 minutes. With no phone on it, it is gone
+      after 10 minutes, and back after the ignition was off and on. With a phone on it, it stays; the phone's
+      Wi-Fi off, and on again within 10 minutes: it is still there.
 - [ ] **The strict page policy:** open every tab on the iPhone and, if there is one, an Android phone, at
       `http://192.168.4.1/` and at `http://mx5dash.local/`. It says "Connected", the drawings of the
       gauges look right, and saving a backup and uploading a picture work.

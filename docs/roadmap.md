@@ -537,7 +537,7 @@ Decided without the user, the most careful choice each time:
   to the firmware that is on the dashboard already.
 - **What is left:** the key still travels in plain text, so whoever overhears it can change the
   settings that are open there (pages, values, brightness, profiles) until the page gets a new
-  password or every device is logged out.
+  password or every device is logged out. Solved on 2026-12-22, see "A code for every request" below.
 - **Log out every device** (asked the same day), on the Network tab, only on the dashboard's own
   Wi-Fi: a new key, the same password. Chosen over keys that expire, one key per device and a list
   of devices, as a website with a login has: those need the date (the dashboard only knows it with
@@ -728,6 +728,45 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
   on the serial console, which also resets the Wi-Fi settings. The page that is closed on the home network
   says it too, as the own Wi-Fi is the only place to open it.
 - **What goes on without it:** the home network or hotspot, with the page there when that is open.
+
+## A code for every request from another network (asked 2026-12-22)
+
+- **Asked:** on a home network or hotspot every request carried the same key, readable. Whoever caught it
+  could operate the dashboard. Now nothing that crosses the network lets somebody else send a request or
+  repeat one, and the page must stay as quick as it was. How it works is in [web-api.md](web-api.md),
+  Security.
+- **A secret that never crosses the network** (`dash::deviceSecret`): made on both sides of the hash of the
+  password and `devices`, a random value in `wifi.json`. The browser keeps only that. It survives a restart
+  of the dashboard, which happens with every drive; a new password and "Log out every device" change it for
+  every device at once. No list of devices, as before.
+- **`devices` is only given after a right password**, though it is no secret. If the challenge had it,
+  starting a session would be a second way to try passwords, one without the pause after five wrong ones; and
+  a pause there would let anybody keep out the devices that have logged in. This way wrong codes and proofs
+  can be free.
+- **The challenge for a session comes with the refusal**, not from a request of its own: one request less
+  each time the dashboard has restarted.
+- **The dashboard keeps no challenges that it gives out.** It kept four, so whoever asked for five in a row
+  kept others from logging in. Now a challenge has its time and a code of the dashboard in it; only those
+  that were answered right are remembered, for the half minute that they last.
+- **A session per tab, in the memory of the page and not in `sessionStorage`**: a tab that is duplicated
+  takes that along, and two tabs would then count with the same numbers.
+- **256 numbers of room** for requests that overtake each other; the page has at most a few under way.
+- **The content is compared before the last piece of it reaches a handler**, in the one place where all
+  content comes in. So no handler can forget it. An uploaded profile file now has a name of its own until it
+  is whole: before, a broken one stood where a commit looks for it until it was removed.
+- **A second one of the same request is told what came of the first.** Chrome sends a `PUT` again by itself
+  when the connection died. Without this the page would say that something went wrong with a picture that was
+  saved. It is only for the last 8 changes, and gives nothing that was not on the network already.
+- **Everybody logs in once more** after this update. The key in `wifi.json` was readable on the network, so
+  nothing is made of it and it leaves the file. `devices` is a new field and not another use of `key`:
+  firmware up to 0.9.1 takes `key` for a secret, and would have let everybody in who knows the value that is
+  now public. Without a `key` it keeps the page closed on other networks.
+- **What it costs** (Chromium on a PC with the mock server, 2026-12-22): 0.01 ms for the code of a request,
+  20 ms for the content of a 4 MB file, 4 ms to start a session and ask again, 67 ms for logging in, as
+  before. The firmware takes 2 KB more of internal RAM (63.3 KB in use) and 0.5 % more of its flash slot.
+  **Still to measure:** a phone, and the dashboard itself.
+- **Not solved:** reading along, and changing the page while it loads. That takes HTTPS, which every device
+  would warn about.
 
 ## Later
 
