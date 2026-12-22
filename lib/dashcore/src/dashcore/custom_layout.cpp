@@ -38,6 +38,7 @@ const char* customItemTypeName(CustomItemType t) {
         case CustomItemType::Clock: return "clock";
         case CustomItemType::Line: return "line";
         case CustomItemType::GMeter: return "gmeter";
+        case CustomItemType::Graph: return "graph";
         case CustomItemType::Value: break;
     }
     return "value";
@@ -49,6 +50,7 @@ size_t customItemLimit(CustomItemType t) {
     switch (t) {
         case CustomItemType::Line: return kMaxCustomLines;
         case CustomItemType::GMeter: return 1;
+        case CustomItemType::Graph: return kMaxCustomGraphs;
         default: return kMaxCustomItems;
     }
 }

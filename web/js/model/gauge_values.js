@@ -50,7 +50,7 @@ export function filledParts(item) {
 }
 
 // The keys of the values an item shows.
-export const keysOf = (item) => (item.type === 'value' ? [item.key, ...normalizeParts(item.parts, item.look).slice(1).map((p) => p.key).filter(Boolean)] : []);
+export const keysOf = (item) => (item.type === 'graph' ? [item.key, item.helpKey].filter(Boolean) : item.type === 'value' ? [item.key, ...normalizeParts(item.parts, item.look).slice(1).map((p) => p.key).filter(Boolean)] : []);
 
 // The first of `wanted` that is offered and not taken, else any that is not; '' without one.
 function pick(wanted, offered, taken) {

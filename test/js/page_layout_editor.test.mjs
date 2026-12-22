@@ -50,6 +50,7 @@ beforeEach(() => {
     defaultLook: () => defaultLook,
     setDefaultLook: (look) => { defaultLook = look; },
     wantPeak: (key) => peaks.push(key),
+    helpValues: (key) => (key === 'afr' ? [{ key: 'clt', label: 'CLT' }] : []),
   });
   document.getElementById('view').append(editor.el);
   edit([
@@ -631,6 +632,43 @@ test('a G-meter: one on a page, with its settings and colours', () => {
   assert.deepEqual(item().look, { colors: { needle: '#00FF00' } });
   press(editor.el, 'Undo');
   assert.ok(!('look' in item()));
+});
+
+test('a graph: its value, time, scale and dashed line, and the other plate', () => {
+  edit([]);
+  chip('Graph').fire('keydown', { key: 'Enter' });
+  const item = () => custom.items[0];
+  assert.equal(item().type, 'graph');
+  assert.equal(item().seconds, 30);
+  assert.ok(hasText(editor.el, 'button', '+ RPM'), 'its value can be on the page as well');
+  assert.ok(svgEl().querySelector('.graph-line'));
+  enter(control(panel(), 'Value'), 'afr');
+  assert.equal(item().key, 'afr');
+  enter(control(panel(), 'Time'), '45');
+  assert.equal(item().seconds, 45);
+  enter(control(panel(), 'Scale from'), '10');
+  enter(control(panel(), 'Scale to'), '9');
+  assert.deepEqual([item().min, item().max], [10, undefined], 'not upside down');
+  enter(control(panel(), 'Scale to'), '20');
+  assert.equal(item().max, 20);
+  enter(control(panel(), 'Scale from'), '');
+  assert.ok(!('min' in item()));
+  press(panel(), 'A number');
+  assert.ok(Number.isFinite(item().helpAt));
+  enter(control(panel(), 'Dashed line at'), '14.7');
+  assert.equal(item().helpAt, 14.7);
+  press(panel(), 'A value');
+  assert.equal(item().helpKey, 'clt');
+  assert.ok(!('helpAt' in item()));
+  press(panel(), 'None');
+  assert.ok(!('helpKey' in item()));
+
+  Object.assign(item(), { x: 2, y: 2, w: 462, h: 462 });
+  press(panel(), 'Rectangle');
+  assert.equal(item().wide, true);
+  assert.ok(item().w < 462, 'its corners would be off the round screen');
+  enter(control(panel(), 'Value'), 'rpm');
+  assert.ok(!('max' in item()), 'the scale was that of another value');
 });
 
 // ---- around the items --------------------------------------------------------------------------------

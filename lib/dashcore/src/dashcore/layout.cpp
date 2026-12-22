@@ -167,7 +167,7 @@ std::vector<AssignedValue> assignCustom(const CustomLayout& layout, const Screen
     std::vector<AssignedValue> out(layout.items.size());
     for (size_t i = 0; i < layout.items.size(); ++i) {
         const CustomItem& item = layout.items[i];
-        if (item.type == CustomItemType::Value) out[i] = namedValue(item.key, screen, catalog);
+        if (hasValue(item.type)) out[i] = namedValue(item.key, screen, catalog);
     }
     return out;
 }

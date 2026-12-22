@@ -542,9 +542,11 @@ PlacedText placeText(TextPainter& painter, const GaugeText& at, const std::strin
 
 // ---- the gauge ---------------------------------------------------------------------------
 
-void PlateScene::begin(const PlateCanvas& canvas, const PlateInks& inks) {
+void PlateScene::begin(const PlateCanvas& canvas, const PlateInks& inks, PlateLayer* layer) {
     canvas_ = canvas;
     inks_ = inks;
+    layer_ = layer;
+    if (layer_ != nullptr) layer_->begin(canvas);
     grid_.begin(canvas.area.w, canvas.area.h);
     drawn_ = false;
 }
@@ -555,6 +557,7 @@ void PlateScene::setDial(const std::vector<GaugeShape>& dial) {
 }
 
 void PlateScene::findChanges(const std::vector<GaugeShape>& moving, const std::vector<PlacedText>& texts, TextPainter& painter) {
+    if (layer_ != nullptr) layer_->takeChanges(grid_);
     if (!drawn_) {
         grid_.add(Rect{0, 0, canvas_.area.w, canvas_.area.h});
         return;
@@ -593,6 +596,7 @@ void PlateScene::paint(const Rect& part) {
         fillRow(row_.data(), part.w, panelColor(inks_.nothing));
         dial_.paintRow(y, row);
         front_.paintRow(y, row);
+        if (layer_ != nullptr) layer_->paintRow(y, part.x, part.right(), row);
         std::memcpy(canvas_.pixels.at(part.x, y), row_.data(), row_.size() * sizeof(uint16_t));
     }
 }

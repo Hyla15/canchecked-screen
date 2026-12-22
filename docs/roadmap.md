@@ -899,6 +899,23 @@ The G-meter and the graph are designs 1 and 3 of [gauge-designs.svg](gauge-desig
 - **Its number is the value `g_total`**, so an alert on that value works on the G-meter too.
 - **The most in each direction** counts on every page and starts again with the highest and lowest values.
 
+### Graph
+
+- **The lowest and highest per column** are kept, not every reading: a peak of one update still shows, and a graph of a
+  minute takes 1.6 KB. A column is never shorter than two updates of the screen, so nothing moves more often than that.
+- **Nothing is shifted.** When a column is full, the edges of the line are worked out again for each column of pixels and
+  only the areas where they differ are drawn. A line that is level costs nothing. Shifting the pixels would read and write
+  all of them in PSRAM, thirty times a second at worst.
+- **The line is drawn with a round pen** around the lowest and highest, so it has the same thickness when it is steep, and a
+  peak is as high as it was.
+- **The memory is for all pages**, in PSRAM, whatever page is up. Two graphs with the same value, time and size share one.
+- **The automatic scale goes around the dashed line too**, keeps round ends, and does not go below 0 for a value that does not.
+  It shrinks only when half of it would do: otherwise it would breathe.
+- **The dashed line is level**, also with a second value: it is where that value is now. Its past would be a second graph.
+- **Two plates**: round as in the drawing, and a rectangle for a wide place. It is a choice, not something that follows from
+  the shape of the item.
+- **At most four on a page**, besides the twelve other items.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

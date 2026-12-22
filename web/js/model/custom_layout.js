@@ -1,5 +1,5 @@
 // A page laid out by hand (layout "custom"): where each value, the CAN status line, the clock,
-// the dividing lines and the G-meter go, in screen pixels. Plain data and pure functions; the editor is
+// the dividing lines, the G-meter and the graphs go, in screen pixels. Plain data and pure functions; the editor is
 // pages/layout_editor.js.
 //
 // Two modes:
@@ -13,6 +13,7 @@
 // room; it may cross other lines and stick out of the round screen, which cuts it off.
 
 import { gMeterOptions } from './g_meter.js';
+import { MIN_WIDE, graphOptions } from './graph.js';
 import { PANEL_IDS, gaugeGeometry, hasDial, normalizeStyle } from './gauge.js';
 import { storedLook, storedPanelLook } from './gauge_design.js';
 import { fitKey, fitParts, keysOf, normalizeParts } from './gauge_values.js';
@@ -21,7 +22,7 @@ import { normalizeAlign } from './label_align.js';
 export const CUSTOM_ID = 'custom';
 export const MAX_ITEMS = 12;          // as the firmware (kMaxCustomItems): values, status and clock together
 // The other kinds have a limit of their own (customItemLimit()).
-export const MAX_OF = { line: 12, gmeter: 1 };
+export const MAX_OF = { line: 12, gmeter: 1, graph: 4 };
 export const LINE_THICKNESS = { min: 2, max: 20 };  // even
 export const LINE_COLOR = '#808080';
 const LINE_MIN_LENGTH = 24;
@@ -29,17 +30,17 @@ const LINE_CELLS = 12;                // the length of a new line, in grid cells
 export const GRID = 24;               // easy mode: grid lines per side
 export const EDGE = 2;                // kept free at the screen edge (pixel shift)
 export const MIN_SIZE = {
-  easy: { value: { w: 60, h: 40 }, status: { w: 60, h: 18 }, clock: { w: 60, h: 24 }, gmeter: { w: 96, h: 96 } },
-  free: { value: { w: 32, h: 24 }, status: { w: 32, h: 16 }, clock: { w: 32, h: 16 }, gmeter: { w: 76, h: 76 } },
+  easy: { value: { w: 60, h: 40 }, status: { w: 60, h: 18 }, clock: { w: 60, h: 24 }, gmeter: { w: 96, h: 96 }, graph: { w: 96, h: 96 }, wideGraph: { w: 96, h: 64 } },
+  free: { value: { w: 32, h: 24 }, status: { w: 32, h: 16 }, clock: { w: 32, h: 16 }, gmeter: { w: 76, h: 76 }, graph: { w: 76, h: 76 }, wideGraph: MIN_WIDE },
 };
 export const DEFAULT_SIZE = {  // in grid cells
-  value: [8, 4], big: [14, 7], gauge: [9, 9], status: [10, 2], clock: [8, 3], gmeter: [12, 12],
+  value: [8, 4], big: [14, 7], gauge: [9, 9], status: [10, 2], clock: [8, 3], gmeter: [12, 12], graph: [12, 12], wideGraph: [16, 7],
 };
 
 // Items of which a page has at most one (as the firmware).
 const SINGLE = new Set(['status', 'clock', 'gmeter']);
-const TYPES = new Set(['value', 'status', 'clock', 'line', 'gmeter']);
-const sizeKind = (item) => (item.type in MIN_SIZE.easy ? item.type : 'value');
+const TYPES = new Set(['value', 'status', 'clock', 'line', 'gmeter', 'graph']);
+const sizeKind = (item) => (item.type === 'graph' && item.wide ? 'wideGraph' : item.type in MIN_SIZE.easy ? item.type : 'value');
 
 const even = (v) => Math.round(v / 2) * 2;
 
@@ -92,6 +93,10 @@ export function normalizeItem(it) {
     const own = storedPanelLook(it.look, 'gmeter');
     return { type: 'gmeter', ...rect, ...gMeterOptions(it), ...(own ? { look: own } : {}) };
   }
+  if (it.type === 'graph') {
+    const own = storedPanelLook(it.look, 'graph');
+    return { type: 'graph', key: String(it.key || ''), ...rect, ...graphOptions(it), ...(own ? { look: own } : {}) };
+  }
   const barMin = Number(it.barMin);
   const barMax = Number(it.barMax);
   const style = normalizeStyle(it.style);
@@ -124,7 +129,7 @@ export function normalizeCustom(c, screen) {
     if (isFull(out, it)) continue;
     const n = normalizeItem(it);
     if (isLine(n) ? Math.max(n.w, n.h) < 16 : n.w < 16 || n.h < 16) continue;
-    if (n.type === 'value' && !n.key) continue;
+    if ((n.type === 'value' || n.type === 'graph') && !n.key) continue;
     if (SINGLE.has(n.type) && seen.has(n.type)) continue;
     seen.add(n.type);
     out.items.push(n);
@@ -174,11 +179,14 @@ export function inTheWay(a, b) {
   return overlaps(core, { x: b.x + EDGE, y: b.y + EDGE, w: b.w - 2 * EDGE, h: b.h - 2 * EDGE });
 }
 
-// The circle that a gauge with a round dial of its own look stays in, or a G-meter; or null: there is
+// The circle that a gauge with a round dial of its own look stays in, a G-meter or a round graph; or null: there is
 // nothing to see in the corners of its place.
 function dialCircle(it) {
-  if (it.type !== 'gmeter' && (it.type !== 'value' || !it.look || !hasDial(it.style))) return null;
-  const g = it.type === 'gmeter' ? gaugeGeometry(it.w, it.h, 'both', { design: 'gmeter' }) : gaugeGeometry(it.w, it.h, it.style, it.look);
+  let g;
+  if (it.type === 'gmeter') g = gaugeGeometry(it.w, it.h, 'both', { design: 'gmeter' });
+  else if (it.type === 'graph' && !it.wide) g = gaugeGeometry(it.w, it.h, 'both', { design: 'graph' });
+  else if (it.type === 'value' && it.look && hasDial(it.style)) g = gaugeGeometry(it.w, it.h, it.style, it.look);
+  else return null;
   return g.valid && !g.half ? { x: it.x + g.cx, y: it.y + g.cy, r: g.r } : null;
 }
 
@@ -493,10 +501,12 @@ export function hasGMeter(c) {
 
 // What a custom page shows, for the page list: "5 values, 2 lines, the CAN status and the clock".
 export function itemSummary(c) {
-  const values = c.items.flatMap(keysOf).length;
+  const values = c.items.filter((it) => it.type !== 'graph').flatMap(keysOf).length;
   const lines = c.items.filter(isLine).length;
+  const graphs = c.items.filter((it) => it.type === 'graph').length;
   const parts = [`${values} value${values === 1 ? '' : 's'}`];
   if (lines) parts.push(`${lines} line${lines === 1 ? '' : 's'}`);
+  if (graphs) parts.push(`${graphs} graph${graphs === 1 ? '' : 's'}`);
   if (hasGMeter(c)) parts.push('the G-meter');
   if (hasStatus(c)) parts.push('the CAN status');
   if (hasClock(c)) parts.push('the clock');

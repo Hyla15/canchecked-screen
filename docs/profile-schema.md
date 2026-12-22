@@ -391,12 +391,12 @@ dragging; see [Layouts](#your-own-layout).
   another size the items are scaled to fit. Missing or out of range: the items are in the
   screen's own pixels.
 - **`items`**, in drawing order: a later item is drawn on top of an earlier one. At most 12 values, status line and
-  clock together; besides those 12 lines and one G-meter.
+  clock together; besides those 12 lines, one G-meter and four graphs.
   - `x`, `y`, `w`, `h`: the item's rectangle. Parts outside the screen (with a 2-pixel
     margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
   - `type`: `value` (default), `status` (the CAN status line), `clock` (the time of day),
-    `line` (a dividing line) or `gmeter` (see [G-meter](#g-meter)). At most one status line, one clock and one
-    G-meter.
+    `line` (a dividing line), `gmeter` (see [G-meter](#g-meter)) or `graph` (see [Graph](#graph)). At most one status
+    line, one clock and one G-meter.
   - `key`: the value key. A value that is off in `values` is left out: its alerts are off
     too. One that the profile cannot decode shows `--`.
   - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
@@ -450,6 +450,33 @@ pixels.
   `digits` (the number, `#FFFFFF`) and `label` (the most in each direction, `#B3B3B3`).
 - The number is the value `g_total`: its unit, decimals and alerts come from `values`, also when it is off in there.
   An alert colours the number, the plate or the screen.
+
+#### Graph
+
+```json
+{ "type": "graph", "key": "afr", "x": 2, "y": 2, "w": 462, "h": 462, "seconds": 30, "wide": false,
+  "min": 10, "max": 20, "helpKey": "afr_tgt", "look": { "band": "thick", "colors": { "fill": "#00FF00" } } }
+```
+
+The value `key` over the last seconds, with its number, and a dashed line to compare with (number 3 of
+[gauge-designs.svg](gauge-designs.svg)). It needs 76 × 76 pixels, or 90 × 60 with `wide`.
+
+- `seconds`: 10 to 60 (default 30).
+- `wide`: `false` (default) a round plate, `true` a rectangle that fills the item.
+- `min`, `max` (optional, in the value's own unit): the ends of the scale. One that is missing goes around what the line and
+  the dashed line do, between round numbers; it gets larger at once, and smaller when the line fills less than half of
+  it. It is never less than a tenth of the value's gauge scale. With `min` not below `max` neither counts. What is off the
+  scale runs along its edge.
+- `helpAt` (optional, in the value's own unit): the dashed line is at this number. `helpKey` (optional): it is at what that
+  value is now, one of the same kind; `helpAt` goes first. A dashed line that is off the scale is not drawn.
+- `look` (optional): only `colors`, `opacity` and `band`, as in a [gauge's look](#gauge-designs), and only what is different.
+  Roles: `face`, `rim`, `digits` and `label` as on the G-meter, `fill` (the line, `#F0997B`) and `major` (the dashed line,
+  `#878787`). `band` is the thickness of the line: `thin`, `normal` or `thick`.
+- **What it remembers:** the graph is made of columns, two or three pixels wide, and never shorter than 66 ms. Each has the lowest and
+  the highest that the value was in that time, as the screen saw it (30 times a second). Without a fresh value there is a gap.
+- **It goes on while another page is up**, and after saving the settings as long as its value, time and size stay. It starts
+  again with another profile, when the demo starts or ends, and after a restart.
+- The number, its alerts and its gradient are those of the value in `values`. A value that is off there is left out.
 
 ### Analog gauges
 
@@ -942,8 +969,8 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 
 ### Older firmware
 
-- The item type `gmeter` is optional. Firmware before it (up to 0.9) leaves it out, with a warning, and drops it when it
-  saves the file itself.
+- The item types `gmeter` and `graph` are optional. Firmware before them (up to 0.9) leaves them out, with a warning, and
+  drops them when it saves the file itself.
 - `differences` and the keys `diff1` … `diff8`, `g_lat`, `g_long` and `g_total` are optional. Firmware before them
   (up to 0.9) leaves those values out, with a warning, and drops them when it saves the file itself.
 - `signalLostAlert` is optional. Firmware before it (up to 0.9.1) has no such alarm, and drops the
@@ -1058,14 +1085,16 @@ shift) and free of overlap.
 The layout `custom` (format above) has no slots: each item has its own rectangle.
 
 - **Easy mode** (web editor): a grid of 24 × 24 cells. Items snap to the grid lines, keep
-  a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24, G-meter 96 × 96), cannot overlap and stay inside
+  a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24, G-meter and graph 96 × 96, a
+  rectangular graph 96 × 64), cannot overlap and stay inside
   the visible area, on a round screen inside the circle. An item dropped where it does
   not fit goes to the nearest place where it does.
   A line lies with its middle on a grid line, or halfway between two items less than a cell apart.
   It may cross other lines and stick out of a round screen, which cuts it off, but not run
   through an item: where something is in its way it gets shorter.
 - **Advanced mode:** placement to the pixel (even numbers), minimum 32 × 24 pixels (status
-  line and clock 32 × 16, a line 24 long, G-meter 76 × 76), overlap allowed. The editor marks items that overlap or stick out.
+  line and clock 32 × 16, a line 24 long, G-meter and graph 76 × 76, a rectangular graph
+  90 × 60), overlap allowed. The editor marks items that overlap or stick out.
 - Switching from Advanced to Easy moves only the items that do not fit, to the nearest
   free place (smaller if needed), after asking.
 - **Drawing:** every item draws in a sprite of its own, only what is different. The screen is

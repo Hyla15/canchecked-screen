@@ -63,6 +63,9 @@ void lookOver(const GaugeLook& look, const LookColors& set, const Behind& behind
 
 constexpr uint32_t kStaleColor = 0x424242;  // "--"
 
+// The label with a unit behind it that has no place beside the number.
+std::string labelWithUnit(const ValueDisplay& d);
+
 // Colours for them to be drawn in, over `behind` on average: close to what they look like, as the
 // soft edges of what lies on them fade into it, but none of `used`. `nothing`: the see-through one.
 PlateInks chooseInks(uint16_t nothing, const PlateVeil& face, const PlateVeil& track, uint32_t behind, std::vector<uint32_t> used);

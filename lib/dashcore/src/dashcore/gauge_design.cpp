@@ -477,6 +477,7 @@ bool designHasNeedle(GaugeDesign d) {
 
 bool designHasBand(GaugeDesign d) {
     switch (d) {
+        case GaugeDesign::Graph:  // the thickness of its line
         case GaugeDesign::Ring:
         case GaugeDesign::Segments:
         case GaugeDesign::Zones:

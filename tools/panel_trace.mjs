@@ -1,7 +1,7 @@
 // Writes test/fixtures/panels.json: the shapes and texts that the web page draws for the items of a page
-// that are no gauge of a value: the G-meter (web/js/model/g_meter.js). The firmware's test
-// (test/test_g_meter) compares lib/dashcore's results with it, and test/js/g_meter.test.mjs checks that it
-// is up to date, so the previews and the screen draw the same.
+// that are no gauge of a value: the G-meter (web/js/model/g_meter.js) and the graphs (graph.js). The
+// firmware's tests (test/test_g_meter, test/test_graph) compare lib/dashcore's results with it, and
+// test/js/g_meter.test.mjs checks that it is up to date, so the previews and the screen draw the same.
 //
 //   node tools/panel_trace.mjs
 
@@ -9,6 +9,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ballPlace, gMeterBall, gMeterDial, gMeterTexts } from '../web/js/model/g_meter.js';
 import { gaugeGeometry } from '../web/js/model/gauge.js';
+import { graphDial, graphHelp, graphPlace, graphScale } from '../web/js/model/graph.js';
 import { lookColors, normalizeLook } from '../web/js/model/gauge_design.js';
 import { isMain, root } from './cli.mjs';
 import { THEME, n3, shapeOut } from './gauge_trace.mjs';
@@ -42,7 +43,32 @@ export function gMeterCases() {
   return out;
 }
 
-export const buildPanelTrace = () => ({ theme: THEME, gMeters: gMeterCases() });
+const GRAPH_LOOKS = [{ design: 'graph' }, { design: 'graph', band: 'thick', colors: { face: '#081018', rim: 'none', major: '#30E0FF' }, opacity: { face: 60 } }];
+
+export function graphCases() {
+  const out = [];
+  for (const [w, h, wide] of [[462, 462, false], [200, 260, false], [80, 80, false], [440, 150, true], [120, 200, true], [90, 60, true]]) {
+    for (const seconds of [10, 30, 60]) {
+      const look = normalizeLook(GRAPH_LOOKS[out.length % 2]);
+      const g = graphPlace(w, h, { seconds, wide }, look);
+      const c = lookColors(look, THEME);
+      out.push({
+        w, h, wide, seconds, look, plot: g.plot, columns: g.columns, columnPx: g.columnPx, half: n3(g.half),
+        number: textOut(g.number), label: textOut(g.label), dial: graphDial(g, c).map(shapeOut), help: graphHelp(g, c, 0.4).map(shapeOut),
+      });
+    }
+  }
+  return out;
+}
+
+// [lowest, highest, least height] and the scale around it.
+const SCALES = [[12.1, 14.9, 1], [14.7, 14.7, 1], [0, 6500, 800], [-0.4, 0.35, 0.2], [88, 88.4, 8], [-40, -40, 8], [0, 0, 0], [99999, 100001, 0]];
+export const scaleCases = () => SCALES.map(([low, high, least]) => {
+  const s = graphScale(low, high, least);
+  return { low, high, least, min: n3(s.min), max: n3(s.max) };
+});
+
+export const buildPanelTrace = () => ({ theme: THEME, gMeters: gMeterCases(), graphs: graphCases(), scales: scaleCases() });
 
 if (isMain(import.meta.url)) {
   const path = join(root, 'test/fixtures/panels.json');

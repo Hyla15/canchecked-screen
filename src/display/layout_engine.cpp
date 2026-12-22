@@ -27,6 +27,7 @@ constexpr uint16_t kBlue = 0x3D9F;
 constexpr uint32_t kShiftIntervalMs = 3 * 60 * 1000;
 constexpr int8_t kShifts[][2] = {{0, 0},  {2, 0},   {2, 2},   {0, 2}, {-2, 2},
                                  {-2, 0}, {-2, -2}, {0, -2}, {2, -2}};
+constexpr int16_t kShiftRoom = 2;  // on each side of a custom page
 
 // A large background is read on after an update until this long after its start: what is left of
 // the period, but for the rest of the display task's loop and the CAN task, which can come first.
@@ -161,11 +162,64 @@ void LayoutEngine::addGMeter(const Rect& r, const dash::CustomItem& how) {
     meters_.push_back(std::move(meter));
 }
 
+void LayoutEngine::addGraph(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how) {
+    const dash::GraphPlace at = dash::graphPlace(r.w, r.h, how.graph, how.look);
+    auto graph = std::make_unique<GraphItem>();
+    const auto memory = findGraph(graphMemory_, how, at.columns);
+    if (memory == graphMemory_.end()) return;  // no room for it
+    graph->memory = memory->get();
+    graph->value = sourceFor(a, false);
+    if (!how.graph.helpKey.empty()) graph->helpSlot = dash::namedValue(how.graph.helpKey, rt_->screen, rt_->profile.catalog).slot;
+    if (!graph->widget.setup(display_, r, at, how.look, rt_->screen.theme, how.graph, graph->value.display, graph->value.gradient)) return;
+    widgets_.push_back(&graph->widget);
+    graphs_.push_back(std::move(graph));
+}
+
+LayoutEngine::GraphMemories::iterator LayoutEngine::findGraph(GraphMemories& in, const dash::CustomItem& item, size_t columns) {
+    return std::find_if(in.begin(), in.end(), [&](const std::unique_ptr<GraphMemory>& m) {
+        return m->key == item.key && m->seconds == item.graph.seconds && m->log.columns() == columns;
+    });
+}
+
+// Memory for the graphs of all pages. One that was there already goes on, unless its numbers are those of
+// another profile.
+void LayoutEngine::configureGraphs() {
+    GraphMemories before = std::move(graphMemory_);
+    graphMemory_.clear();
+    if (graphSource_ != rt_->profileGeneration) before.clear();
+    graphSource_ = rt_->profileGeneration;
+    for (const dash::PageConfig& page : rt_->screen.pages) {
+        if (!page.isCustom()) continue;
+        const std::vector<Rect> placed = dash::arrangeCustom(page.custom, display_->viewport(), kShiftRoom);
+        for (size_t i = 0; i < placed.size(); ++i) {
+            const dash::CustomItem& it = page.custom.items[i];
+            if (it.type != dash::CustomItemType::Graph || placed[i].empty()) continue;
+            const size_t columns = dash::graphPlace(placed[i].w, placed[i].h, it.graph, it.look).columns;
+            if (columns == 0 || findGraph(graphMemory_, it, columns) != graphMemory_.end()) continue;
+            const auto known = findGraph(before, it, columns);
+            std::unique_ptr<GraphMemory> m = known != before.end() ? std::move(*known) : std::make_unique<GraphMemory>();
+            if (known != before.end()) {
+                before.erase(known);
+            } else {
+                m->key = it.key;
+                m->seconds = it.graph.seconds;
+                m->columns = psram::alloc<dash::GraphColumn>(columns);
+                if (!m->columns) {
+                    app::logf("[display] not enough memory for a graph");
+                    continue;
+                }
+                m->log.begin(m->columns.get(), columns, uint32_t(m->seconds) * 1000);
+            }
+            m->slot = rt_->profile.catalog.findKey(m->key);
+            graphMemory_.push_back(std::move(m));
+        }
+    }
+}
+
 // The widgets of a custom page, at their places shifted by (dx, dy).
 void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy) {
     const dash::CustomLayout& custom = page.custom;
-    // Two pixels of room on each side for the pixel shift.
-    const std::vector<Rect> placed = dash::arrangeCustom(custom, display_->viewport(), 2);
+    const std::vector<Rect> placed = dash::arrangeCustom(custom, display_->viewport(), kShiftRoom);
     const std::vector<dash::AssignedValue> assigned = dash::assignCustom(custom, rt_->screen, rt_->profile.catalog);
 
     // A value that is off, or that the profile does not know, is left out.
@@ -192,7 +246,8 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
             addGMeter(r, it);
         } else {
             if (assigned[i].slot < 0) continue;
-            addItem(assigned[i], r, it);
+            if (it.type == dash::CustomItemType::Graph) addGraph(assigned[i], r, it);
+            else addItem(assigned[i], r, it);
         }
     }
 }
@@ -263,6 +318,7 @@ void LayoutEngine::rebuild() {
     items_.clear();
     plates_.clear();
     meters_.clear();
+    graphs_.clear();
     lines_.clear();
     occupied_.clear();
     status_.setup(display_, Rect{}, &fonts::DejaVu24);  // a page that has them sets them up
@@ -280,6 +336,8 @@ void LayoutEngine::rebuild() {
     alerts_.configure(screen.values, catalog);
     peaks_.configure(screen.values, catalog, rt_->profileGeneration);
     for (size_t i = 0; i < dash::kMotionCount; ++i) motionSlots_[i] = catalog.findKey(dash::ValueSource::ofMotion(dash::Motion(i)).key());
+
+    configureGraphs();
 
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
@@ -300,6 +358,7 @@ void LayoutEngine::rebuild() {
     for (const auto& item : items_) isOnPage(*item);
     for (const auto& plate : plates_) std::for_each(plate->sources.begin(), plate->sources.end(), isOnPage);
     for (const auto& meter : meters_) isOnPage(meter->total);
+    for (const auto& graph : graphs_) isOnPage(graph->value);
     alerts_.setPage(onPage);
     strip_.setup(display_);  // over the values
     stripValue_ = -1;
@@ -319,6 +378,7 @@ void LayoutEngine::rebuild() {
     for (const auto& item : items_) item->widget.setBehind(page_.color, used);
     for (const auto& plate : plates_) plate->widget.setBehind(page_.color, used);
     for (const auto& meter : meters_) meter->widget.setBehind(page_.color, used);
+    for (const auto& graph : graphs_) graph->widget.setBehind(page_.color, used);
     for (CanvasWidget* w : widgets_) {
         memoryOk = w->addTo(compositor_) && memoryOk;
     }
@@ -399,11 +459,15 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     if (switched) {
         signals_.reset();
         clearPeaks();
+        for (const auto& m : graphMemory_) m->log.clear();
     }
     signals_.update(app::values, nowMs, app::kStaleAfterMs);
     alerts_.update(app::values, nowMs, app::kStaleAfterMs, rt_->screen.signalLostAlert ? &signals_ : nullptr);
     if (switched) return;
     peaks_.update(app::values, nowMs, app::kStaleAfterMs);
+    for (const auto& m : graphMemory_) {
+        m->log.add(m->slot < 0 ? dash::ValueReading{} : app::values.read(size_t(m->slot), nowMs, app::kStaleAfterMs), nowMs);
+    }
     motionPeaks_.update(motionNow(dash::Motion::Lateral, nowMs), motionNow(dash::Motion::Longitudinal, nowMs));
 }
 
@@ -459,6 +523,12 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
         now.total = readingOf(meter->total, nowMs);
         now.peaks = &motionPeaks_;
         meter->widget.update(now, behind, nowMs);
+    }
+    for (auto& graph : graphs_) {
+        dash::Graph::Reading now;
+        now.value = readingOf(graph->value, nowMs);
+        if (graph->helpSlot >= 0) now.help = app::values.read(size_t(graph->helpSlot), nowMs, app::kStaleAfterMs);
+        graph->widget.update(now, graph->memory->log, behind);
     }
 }
 

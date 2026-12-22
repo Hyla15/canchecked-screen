@@ -22,13 +22,12 @@ bool sameLetters(const std::string& a, const std::string& b) {
            });
 }
 
-// The label with a unit behind it that has no place beside the number.
-std::string withUnit(const ValueDisplay& d) {
+}  // namespace
+
+std::string labelWithUnit(const ValueDisplay& d) {
     if (d.unit.empty() || sameLetters(d.label, d.unit)) return d.label;
     return d.label.empty() ? d.unit : d.label + " " + d.unit;
 }
-
-}  // namespace
 
 uint8_t shareOf(uint8_t percent) { return uint8_t((percent * kWholeShare + 50) / 100); }
 
@@ -261,7 +260,7 @@ void PlateGauge::texts(TextPainter& painter, std::vector<PlacedText>& out) const
             case What::Label:
             case What::LabelUnit:
             case What::LabelPeak:
-                text = at.what == What::Name || (beside && at.what != What::LabelUnit) ? d.label : withUnit(d);
+                text = at.what == What::Name || (beside && at.what != What::LabelUnit) ? d.label : labelWithUnit(d);
                 if (hasAlert) {
                     text = s.alertText;
                     color = alertColor;

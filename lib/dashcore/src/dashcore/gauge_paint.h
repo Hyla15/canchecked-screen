@@ -137,11 +137,23 @@ private:
     std::vector<uint32_t> rows_;
 };
 
+// Something that is not made of shapes, over those that move and under the texts: the line of a graph.
+class PlateLayer {
+public:
+    virtual ~PlateLayer() = default;
+    // Where it goes; everything is drawn after this.
+    virtual void begin(const PlateCanvas& canvas) = 0;
+    // Adds where it looks different from the last time that this was called.
+    virtual void takeChanges(AreaGrid& grid) = 0;
+    // Its pixels from x0 to x1 in row y of the panel, over what is in `row` (row[x] is the pixel at (x, y)).
+    virtual void paintRow(int y, int x0, int x1, uint16_t* row) const = 0;
+};
+
 // A gauge on a plate as it is in its widget.
 class PlateScene {
 public:
     // A widget without anything in it, and the plate that comes in it.
-    void begin(const PlateCanvas& canvas, const PlateInks& inks);
+    void begin(const PlateCanvas& canvas, const PlateInks& inks, PlateLayer* layer = nullptr);
     void setDial(const std::vector<GaugeShape>& dial);
     // Draws `moving` over the dial and `texts` over that; of the shapes, texts (the numbers of a
     // scale that moves) join those. Returns the parts of the widget that are different.
@@ -154,6 +166,7 @@ private:
     PlateCanvas canvas_;
     PlateInks inks_;
     ShapePainter dial_, front_;
+    PlateLayer* layer_ = nullptr;  // over front_
     bool drawn_ = false;
     std::vector<uint16_t> row_;       // small enough for internal RAM
     std::vector<GaugeShape> moving_;  // as drawn

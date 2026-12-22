@@ -63,7 +63,7 @@ function slicePath(cx, cy, r, y0, y1) {
 }
 
 // A line that is t0 wide (half width) at one end and t1 at the other, with round ends (or flat).
-function wedge(s, ox, oy) {
+function wedge(s, ox, oy, seen) {
   const x0 = s.x0 + ox;
   const y0 = s.y0 + oy;
   const x1 = s.x1 + ox;
@@ -72,7 +72,7 @@ function wedge(s, ox, oy) {
   const nx = -(y1 - y0) / len;
   const ny = (x1 - x0) / len;
   const pts = [[x0 + nx * s.t0, y0 + ny * s.t0], [x1 + nx * s.t1, y1 + ny * s.t1], [x1 - nx * s.t1, y1 - ny * s.t1], [x0 - nx * s.t0, y0 - ny * s.t0]];
-  const line = svg('polygon', { points: pts.map((p) => `${f1(p[0])},${f1(p[1])}`).join(' '), fill: s.color });
+  const line = svg('polygon', { points: pts.map((p) => `${f1(p[0])},${f1(p[1])}`).join(' '), fill: s.color, ...seen });
   if (s.flat) return [line];
   return [
     line,
@@ -107,7 +107,7 @@ export function shapesSvg(shapes, g, ox, oy, opacity = {}) {
     } else if (s.k === 'disc') {
       out.push(svg('circle', { cx: f1(cx), cy: f1(cy), r: f1(s.r), fill: s.color, ...seen }));
     } else if (s.k === 'line') {
-      out.push(...wedge(s, ox, oy));
+      out.push(...wedge(s, ox, oy, s.plate ? seen : {}));
     } else if (s.k === 'rect') {
       out.push(svg('rect', { x: f1(s.x + ox), y: f1(s.y + oy), width: f1(Math.max(0, s.w)), height: f1(Math.max(0, s.h)), fill: s.color, ...seen }));
     } else if (s.k === 'num' || s.k === 'text') {

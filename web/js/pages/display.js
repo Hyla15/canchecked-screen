@@ -19,6 +19,7 @@ import { filledParts, keysOf } from '../model/gauge_values.js';
 import { gradientTints } from '../model/gradient.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
 import { motionOf, motionState } from '../model/motion.js';
+import { differenceChoices } from '../model/own_values.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
@@ -412,6 +413,7 @@ export async function mount(view, ctx) {
         clockStatus: () => api('GET', '/api/time'),
         shiftLights: shownLamps,
         theme: () => themeOf(st.draft),
+        helpValues: (key) => differenceChoices(st.draft, st.cat, key).map((e) => ({ key: e.key, label: valueDisplay(e.key, st.draft, st.cat).label })),
         motionNote: () => {
           const m = motionOf(st.device);
           return !m || motionState(m).good ? '' : `${motionState(m).text} See "Motion sensor" at the bottom of this page.`;

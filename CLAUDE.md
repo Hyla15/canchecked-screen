@@ -38,7 +38,7 @@ This file adds what is easy to get wrong.
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs, the shift lights, the animals, the values that do not come from the CAN bus (`own_value.h`,
   `model/own_values.js`; examples in `test/fixtures/own_values.json`), the units a person can choose (`shown_unit.h`,
-  `profile/units.js`; examples in `test/fixtures/shown_units.json`) and the colour gradients (`gradient.h`, `model/gradient.js`; `test/fixtures/gradients.json`), the G-meter (`g_meter.h`, `model/g_meter.js`; `test/fixtures/panels.json`); also the encoder (the simulator in C++, the mock server in
+  `profile/units.js`; examples in `test/fixtures/shown_units.json`) and the colour gradients (`gradient.h`, `model/gradient.js`; `test/fixtures/gradients.json`), the G-meter and the graphs (`g_meter.h`, `graph.h`, `model/g_meter.js`, `model/graph.js`; `test/fixtures/panels.json`); also the encoder (the simulator in C++, the mock server in
   JS), and logging in with the codes of requests from another network (`page_session.h`,
   `model/page_session.js`, and a third time with Node's crypto in `tools/mock_access.mjs`; examples in
   `test/fixtures/page_session.json`). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
@@ -67,7 +67,7 @@ This file adds what is easy to get wrong.
     `test/js/mock_dashboard.mjs` the mock server behind it (`pageBench` opens one tab).
 - The scripts in `tools/` share `tools/cli.mjs` (`root`, `isMain`).
 - Firmware: the screen is put together by `dash::Compositor` (`compositor.h`): background,
-  widgets, shift lights (each a `LightShape`). Something on a plate is a `PlateContent` in a `SceneWidget`. Widgets derive from `CanvasWidget`
+  widgets, shift lights (each a `LightShape`). Something on a plate is a `PlateContent` in a `SceneWidget`; what a graph shows is remembered outside its widget (`GraphLog`), for every page. Widgets derive from `CanvasWidget`
   (`src/display/widgets/canvas_widget.h`), draw in their own sprite and call `drawn()` after
   it; nothing but the compositor writes to the panel while a page is shown. HTTP handlers use
   `src/web/http.h`, picture and animation uploads `src/web/animation_upload.h`; one that reads the

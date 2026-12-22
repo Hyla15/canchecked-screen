@@ -88,7 +88,7 @@ const ROLE_LABELS = {
   rings: { track: 'Empty arcs' }, bars: { track: 'Empty bars' },
   level: { track: 'Edge of the glass', fill: 'Liquid', tip: 'Surface' }, rolling: { track: 'Line', needle: 'Pointer' },
   gmeter: { major: 'Outer circle', minor: 'Inner circle and cross', fill: 'Trail', needle: 'Ball', digits: 'G-forces together', label: 'Most in each direction' },
-  graph: { major: 'Guide line', fill: 'Line', digits: 'Number' },
+  graph: { major: 'Dashed line', fill: 'Line', digits: 'Number' },
 };
 
 // Defaults per design. A colour is "#RRGGBB", "none" (the dial only: see-through) or a theme
@@ -177,7 +177,7 @@ export function designRoles(design) {
 // A needle or a pointer whose thickness can be chosen.
 export const hasNeedle = (design) => ['classic', 'sport', 'vintage', 'zones', 'rays', 'rolling'].includes(design);
 // An arc or blocks whose thickness can be chosen.
-export const hasBand = (design) => designValues(design) > 1 || ['ring', 'segments', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays'].includes(design);
+export const hasBand = (design) => designValues(design) > 1 || ['ring', 'segments', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'graph'].includes(design);
 // Ticks with numbers, and an arc to choose.
 export const hasTicks = (design) => !hasPlate(design) || design === 'rolling';
 export const hasArc = (design) => !['gmeter', 'graph', 'level', 'rolling', 'halves', 'trio', 'bars', 'quarters'].includes(design);

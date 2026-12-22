@@ -126,7 +126,7 @@ export function lookPanel(look, theme, { onInput, onChange }) {
     opts.push(h('div', { class: 'field' }, h('span', null, hasPlate(n.design) ? 'Pointer' : 'Needle'), segmented(THICKNESS, n.needle, (v) => onChange(withOption(n, 'needle', v)))));
   }
   if (hasBand(n.design)) {
-    opts.push(h('div', { class: 'field' }, h('span', null, 'Band thickness'),
+    opts.push(h('div', { class: 'field' }, h('span', null, n.design === 'graph' ? 'Thickness of the line' : 'Band thickness'),
       segmented(THICKNESS, n.band, (v) => onChange(withOption(n, 'band', v)))));
   }
   return h('div', { class: 'stack look-panel' },

@@ -194,6 +194,12 @@ The G-meter (motion sensor):
 - [ ] A click on the knob starts the most in each direction again.
 - [ ] Meanwhile: touch works, the clock runs, and the Live tab shows no missed frames.
 
+The graph:
+
+- [ ] A graph of the AFR with the target as its dashed line: a short lift of the throttle shows as a peak.
+- [ ] Turn to another page for ten seconds and back: the line has gone on.
+- [ ] Ignition off and on with the dashboard still powered: a gap in the line, no line down to 0.
+
 ## Afterwards
 
 The results go into "Bench results" of [simulator.md](simulator.md), the two times into

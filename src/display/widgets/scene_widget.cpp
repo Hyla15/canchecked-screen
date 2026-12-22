@@ -42,7 +42,7 @@ void SceneWidget::drawContent(bool dialChanged) {
             canvas.rotation = display_->rotation();
             canvas.panelW = display_->panelShape().width();
             canvas.panelH = display_->panelShape().height();
-            scene_.begin(canvas, inks_);
+            scene_.begin(canvas, inks_, over_);
         }
         content_.dial(shapes_);
         scene_.setDial(shapes_);

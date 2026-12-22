@@ -323,6 +323,17 @@ void readGMeter(JsonObjectConst o, GMeterOptions& out) {
     out.peaks = jsonFlag(o["peaks"], d.peaks);
 }
 
+void readGraph(JsonObjectConst o, GraphOptions& out) {
+    const GraphOptions d;
+    out.seconds = uint8_t(clampRound(jsonNumber(o["seconds"], d.seconds), d.kMinSeconds, d.kMaxSeconds));
+    out.wide = jsonFlag(o["wide"], d.wide);
+    out.min = float(jsonNumber(o["min"], NAN));
+    out.max = float(jsonNumber(o["max"], NAN));
+    if (out.min >= out.max) out.min = out.max = NAN;  // no scale
+    out.helpAt = float(jsonNumber(o["helpAt"], NAN));
+    out.helpKey = o["helpKey"] | "";
+}
+
 // "custom" of a page. Items that make no sense are dropped with a warning; positions are
 // not limited to the canvas (the firmware clips them to the screen).
 void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& where,
@@ -364,6 +375,9 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
             parseHexColor(it["color"].as<const char*>(), item.color);
         } else if (item.type == CustomItemType::GMeter) {
             readGMeter(it, item.meter);
+        } else if (item.type == CustomItemType::Graph) {
+            item.key = it["key"] | "";
+            readGraph(it, item.graph);
         }
         if (lookOfItem(item.type) != GaugeDesign::Classic) readLook(it["look"].as<JsonObjectConst>(), lookOfItem(item.type), item.look);
         const auto coord = [&](const char* k) {
@@ -379,7 +393,7 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         if (line) item.rect = lineRect(item.rect);
         const bool tooSmall = line ? std::max(item.rect.w, item.rect.h) < kCustomMinSide
                                    : item.rect.w < kCustomMinSide || item.rect.h < kCustomMinSide;
-        const bool noValue = item.type == CustomItemType::Value && item.key.empty();
+        const bool noValue = hasValue(item.type) && item.key.empty();
         const bool second = (item.type == CustomItemType::Status || item.type == CustomItemType::Clock || item.type == CustomItemType::GMeter) &&
                             count[size_t(item.type)] > 0;
         if (tooSmall || noValue || second) {
@@ -403,7 +417,7 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
     }
     if (dropped > 0) {
         warnings.push_back("display.json: " + where + ": " + std::to_string(dropped) +
-                           " item(s) ignored (unknown, without a value, too small, or a second status line, clock or G-meter)");
+                           " item(s) ignored (unknown, without a value, too small, a second status line, clock or G-meter, or a fifth graph)");
     }
 }
 
@@ -415,7 +429,7 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
     for (const CustomItem& item : c.items) {
         JsonObject it = items.add<JsonObject>();
         it["type"] = customItemTypeName(item.type);
-        if (item.type == CustomItemType::Value) it["key"] = item.key;
+        if (hasValue(item.type)) it["key"] = item.key;
         it["x"] = item.rect.x;
         it["y"] = item.rect.y;
         it["w"] = item.rect.w;
@@ -442,6 +456,17 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
             it["trail"] = item.meter.trail;
             it["flip"] = item.meter.flip;
             it["peaks"] = item.meter.peaks;
+        } else if (item.type == CustomItemType::Graph) {
+            const GraphOptions& g = item.graph;
+            it["seconds"] = g.seconds;
+            it["wide"] = g.wide;
+            const auto optional = [&](const char* name, float v) {
+                if (std::isfinite(v)) it[name] = v;
+            };
+            optional("min", g.min);
+            optional("max", g.max);
+            optional("helpAt", g.helpAt);
+            if (!g.helpKey.empty()) it["helpKey"] = g.helpKey;
         }
         const GaugeDesign design = lookOfItem(item.type);
         if (design != GaugeDesign::Classic && item.look != defaultLook(design)) writeLook(it["look"].to<JsonObject>(), item.look);
@@ -554,8 +579,9 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     for (const PageConfig& p : pages) {
         if (p.isCustom()) {
             for (const CustomItem& item : p.custom.items) {
-                if (item.type != CustomItemType::Value) continue;
+                if (!hasValue(item.type)) continue;
                 addKey(item.key);
+                addKey(item.graph.helpKey);
                 for (const GaugePart& part : item.parts) addKey(part.key);
             }
         } else {

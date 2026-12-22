@@ -128,6 +128,9 @@ export function removeDifference(cfg, key) {
     for (const old of Object.values(page.saved || {})) if (old.assign !== undefined) old.assign = clear(old.assign);
     if (!page.custom?.items) continue;
     page.custom.items = page.custom.items.filter((it) => it.key !== key);
-    for (const it of page.custom.items) for (const part of it.parts || []) if (part.key === key) delete part.key;
+    for (const it of page.custom.items) {
+      for (const part of it.parts || []) if (part.key === key) delete part.key;
+      if (it.helpKey === key) delete it.helpKey;
+    }
   }
 }

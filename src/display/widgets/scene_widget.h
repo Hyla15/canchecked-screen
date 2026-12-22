@@ -18,7 +18,8 @@ public:
     void setBehind(uint32_t color, const std::vector<uint32_t>& used);
 
 protected:
-    explicit SceneWidget(const dash::PlateContent& content) : content_(content) {}
+    // `over`: what it has over its shapes, or nullptr.
+    explicit SceneWidget(const dash::PlateContent& content, dash::PlateLayer* over = nullptr) : content_(content), over_(over) {}
     // Draws what is different now; `dialChanged`: also in what does not move.
     void drawContent(bool dialChanged);
 
@@ -33,6 +34,7 @@ private:
     static int unitGap(const std::string& unit, float size);
 
     const dash::PlateContent& content_;
+    dash::PlateLayer* const over_;
     dash::PlateScene scene_;
     dash::PlateInks inks_;
     uint32_t faceColor_ = 0;  // that the inks were chosen for
