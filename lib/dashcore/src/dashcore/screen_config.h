@@ -148,6 +148,9 @@ struct PageConfig : LayoutState {
         return slot < labelAligns.size() ? labelAligns[slot] : LabelAlign::Center;
     }
 
+    // Whether it shows an uploaded picture: as its background, or on a page of your own.
+    bool usesFiles() const;
+
     // Makes `id` the page's layout. The current assignment, settings, styles and labels go to `saved`;
     // those saved earlier for `id` come back, otherwise it starts with automatic assignment.
     void switchLayout(const std::string& id);

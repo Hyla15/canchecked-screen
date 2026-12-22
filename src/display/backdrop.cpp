@@ -18,12 +18,7 @@ constexpr size_t kSpritePixels = size_t(dash::kCritterSprite) * dash::kCritterSp
 // A file up to this size is read at once, and of a larger one what its first frame needs, when that
 // is no more: a moment without new numbers (0.1 s) is better then than a page that changes its looks
 // twice.
-constexpr size_t kAtOnceBytes = 192 * 1024;
-// The rest is read after each update, in the time that is left of it. Reading takes about 0.65 ms
-// per KB (measured). A little at least, so that it goes on also when drawing takes all the time.
-constexpr uint32_t kReadUsPerKb = 650;
-constexpr size_t kLeastPieceBytes = 8 * 1024;
-constexpr size_t kMostPieceBytes = 48 * 1024;
+constexpr size_t kAtOnceBytes = 192 * 1024;  // the rest: storage::pieceUntil()
 
 }  // namespace
 
@@ -151,10 +146,8 @@ void Backdrop::readOn() {
 
 bool Backdrop::loadMore(uint32_t untilUs) {
     if (!reader_.active()) return false;
-    const int32_t leftUs = int32_t(untilUs - micros());
-    const size_t fits = leftUs > 0 ? size_t(leftUs) * 1024 / kReadUsPerKb : 0;
     std::string why;
-    if (!reader_.next(std::clamp(fits, kLeastPieceBytes, kMostPieceBytes), why)) {
+    if (!reader_.next(storage::pieceUntil(untilUs), why)) {
         app::logf("[display] background %u %s", unsigned(fileId_), why.c_str());
         anim_.data = nullptr;  // its data are gone: what is shown stays, still
         return false;
@@ -183,7 +176,9 @@ bool Backdrop::placePicture(int16_t dx, int16_t dy) {
         return false;
     }
     for (size_t i = 0; i < dash::kBootAnimMaxPalette; ++i) {  // once, not for every pixel
-        palette_[i] = dash::panelColor(darkened(anim_.palette[i]));
+        // Where a picture for a place on a page is see-through, the page has its colour.
+        const uint32_t seen = anim_.seen && i < anim_.paletteCount ? (anim_.seen[i] * dash::kWholeShare + 127) / 255 : dash::kWholeShare;
+        palette_[i] = dash::panelColor(dash::blendColor(color_, darkened(anim_.palette[i]), seen));
     }
 
     const int16_t scale = int16_t(std::min(screen_.width() / anim_.width, screen_.height() / anim_.height));

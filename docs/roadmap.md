@@ -916,6 +916,30 @@ The G-meter and the graph are designs 1 and 3 of [gauge-designs.svg](gauge-desig
   the shape of the item.
 - **At most four on a page**, besides the twelve other items.
 
+### Texts, icons and pictures
+
+- **One layer for all three** (`InkBlock` in `pixels.h`): a byte per pixel, the number of a colour with how much of it is
+  seen. A sprite has two bytes per pixel and two see-through colours at most. It takes no reading where there is nothing
+  to see, and is drawn once.
+- **Soft edges:** the board's fonts have hard ones, so a text is drawn twice as large first; an icon comes from a mask of
+  128 pixels.
+- **What the fonts do not have is left out**, never a box, and the web page says which characters while they are
+  typed. It turns the curly quotes and long dashes that phones type into plain ones. `°` works: it is a ring.
+- **DBA1 got flags in a field that was always 0**, with the table before the first frame, where older firmware does not
+  look. A new format would have needed other uploads, checks and backups. A file without see-through parts is the same as before,
+  byte for byte.
+- **A picture is made for the size of its item** on the phone, so the screen shows it pixel for pixel. When the item gets
+  another size, its panel says that choosing it again makes it sharp.
+- **Pictures are read after the page is up**, a piece after each update, before a large background: the numbers go on. They
+  stay in memory for the pixel shift, and go with the page.
+- **The 32 places are shared** with the backgrounds. A picture on any page is in use: an upload does not take its place, a
+  backup has it, and removing it says which pages lose it.
+- **Limits: 8 texts, 8 icons, 4 pictures**, besides the twelve other items. Memory (PSRAM), for each a byte per
+  pixel of its place: 24 KB for a picture of 155 × 155, 217 KB for one over the whole screen, so 0.9 MB for four of those. A page with everything at
+  its limit has 49 items.
+- **display.json may be 96 KB, was 64.** The 55 KB of eight busy pages with gauges, and 32 KB for a G-meter and all graphs,
+  texts, icons and pictures on each of them.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

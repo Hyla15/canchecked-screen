@@ -98,6 +98,40 @@ struct EnlargedPicture {
 };
 void enlargePixels(const PixelBlock& dst, const EnlargedPicture& picture);
 
+// A colour of which a share (0..kWholeShare) goes over what lies below.
+struct Ink {
+    uint16_t color = 0;
+    uint8_t share = 0;
+};
+
+// A picture of w x h pixels, each the number of an ink, stretched over `area`.
+struct InkPicture {
+    const uint8_t* px = nullptr;  // nullptr: nothing to see
+    const Ink* inks = nullptr;
+    int16_t w = 0, h = 0;
+    Rect area;
+};
+
+// Lays such a picture over other pixels. It notes for each of its rows where there is something to see,
+// and reads no more than that.
+class InkBlock {
+public:
+    InkBlock() = default;
+    explicit InkBlock(const InkPicture& picture);
+    const Rect& area() const { return picture_.area; }
+    // The pixels or the inks are different now.
+    void look();
+    void layOver(const PixelBlock& dst) const;
+
+private:
+    struct Span {
+        int16_t from = 0, to = 0;  // pixels of a row of the area
+    };
+    InkPicture picture_;
+    std::vector<uint16_t> columns_;  // which pixel of the picture each pixel of a row shows
+    std::vector<Span> seen_;         // per row of the picture
+};
+
 // A filled circle: every pixel with its middle within `r` of (cx, cy).
 void discPixels(const PixelBlock& dst, float cx, float cy, float r, uint16_t color);
 

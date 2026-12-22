@@ -15,7 +15,9 @@
 #include "dashcore/value_smoother.h"
 #include "backdrop.h"
 #include "display_driver.h"
+#include "item_pictures.h"
 #include "widgets/alert_strip_widget.h"
+#include "widgets/art_widget.h"
 #include "widgets/clock_widget.h"
 #include "widgets/g_meter_widget.h"
 #include "widgets/graph_widget.h"
@@ -33,8 +35,8 @@
 // together from the page's background, the widgets in their order and the shift lights, and
 // sends only what changed.
 //
-// A custom page (layout "custom") places its items itself, and may have a clock and dividing
-// lines. Items may overlap: a later one lies on top, and what it does not cover shows the one
+// A custom page (layout "custom") places its items itself, and may have a clock, dividing
+// lines, texts, icons and pictures (ArtWidget). Items may overlap: a later one lies on top, and what it does not cover shows the one
 // below.
 //
 // The shift lights (display.json "shiftLight") are dots or a band along the edge (or a part of
@@ -164,6 +166,8 @@ private:
     StatusWidget status_;
     ClockWidget clock_;
     std::vector<std::unique_ptr<LineWidget>> lines_;
+    std::vector<std::unique_ptr<ArtWidget>> art_;
+    ItemPictures pictures_;        // of the items of the page
     AlertStripWidget strip_;
     int stripValue_ = -1;          // the value in it, as in display.json "values"; -1: none
     int stripSlot_ = -1;

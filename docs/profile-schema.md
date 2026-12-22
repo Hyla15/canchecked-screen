@@ -391,11 +391,12 @@ dragging; see [Layouts](#your-own-layout).
   another size the items are scaled to fit. Missing or out of range: the items are in the
   screen's own pixels.
 - **`items`**, in drawing order: a later item is drawn on top of an earlier one. At most 12 values, status line and
-  clock together; besides those 12 lines, one G-meter and four graphs.
+  clock together; besides those 12 lines, one G-meter, four graphs, eight texts, eight icons and four pictures.
   - `x`, `y`, `w`, `h`: the item's rectangle. Parts outside the screen (with a 2-pixel
     margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
   - `type`: `value` (default), `status` (the CAN status line), `clock` (the time of day),
-    `line` (a dividing line), `gmeter` (see [G-meter](#g-meter)) or `graph` (see [Graph](#graph)). At most one status
+    `line` (a dividing line), `gmeter` (see [G-meter](#g-meter)), `graph` (see [Graph](#graph)), or
+    `text`, `icon` or `picture` (see [Texts, icons and pictures](#texts-icons-and-pictures)). At most one status
     line, one clock and one G-meter.
   - `key`: the value key. A value that is off in `values` is left out: its alerts are off
     too. One that the profile cannot decode shows `--`.
@@ -477,6 +478,28 @@ The value `key` over the last seconds, with its number, and a dashed line to com
 - **It goes on while another page is up**, and after saving the settings as long as its value, time and size stay. It starts
   again with another profile, when the demo starts or ends, and after a restart.
 - The number, its alerts and its gradient are those of the value in `values`. A value that is off there is left out.
+
+#### Texts, icons and pictures
+
+```json
+{ "type": "text", "text": "OIL 90°C", "x": 160, "y": 20, "w": 150, "h": 32, "align": "left", "color": "#FF8000", "opacity": 60 }
+{ "type": "icon", "icon": "oil", "x": 40, "y": 200, "w": 60, "h": 60, "color": "#FFB000" }
+{ "type": "picture", "file": "5", "x": 150, "y": 150, "w": 160, "h": 120, "opacity": 50 }
+```
+
+- `opacity` (optional): 0 to 100 percent (default 100). What lies below shows through the rest.
+- `text`: at most 48 bytes of UTF-8. The screen has the printable ASCII characters and draws `°` itself; it leaves out what it does
+  not have, and the web page says so. The text is as large as fits in the height and the width of the item.
+  `align`: `left`, `center` (default) or `right`. `color`: default `#FFFFFF`.
+- `icon`: `oil`, `water`, `battery`, `fuel`, `turbo`, `temperature` or `warning` (also for a name that is not known). As large as fits, in
+  the middle. `color`: default `#FFFFFF`. The drawings are in `web/js/model/item_icons.js`; the firmware has them as
+  `assets/icons/icons.anim`, made by `tools/make_icons.mjs`.
+- `file`: one of the 32 places for uploaded pictures and GIFs, which it shares with the [page backgrounds](#page-background); of a GIF the
+  first frame. As large as fits, in its own shape, in the middle. `color` (optional): all of the picture in this
+  colour; without it, its own. An empty place, or a file that is not there, shows nothing.
+- The web page makes a picture as large as its item when it is uploaded, at most 256 colours, and keeps what is
+  see-through. Another size later stretches it.
+- Without a text, or without a file, an item is left out.
 
 ### Analog gauges
 
@@ -703,6 +726,11 @@ tried.
   2, 4 or 8 frames, each shown that much longer. On the screen it is enlarged by whole pixels
   and centred. A GIF file is packed tighter than this format (the dashboard has to unpack it
   quickly), so a GIF of a few hundred KB can reach the limit.
+- **See-through files:** the last field of the DBA1 header, 0 in every file until now, holds flags. With flag 1 a
+  table follows the frame table: per colour of the palette how much of it is seen (0 to 255). Only pictures made for an
+  item of [your own layout](#texts-icons-and-pictures) have it. Behind a page such a picture shows the page's colour where it
+  is see-through. Older firmware looks at neither the flags nor what lies before the first frame: it accepts such
+  a file, and shows black where it is see-through.
 - **Drawing:** the background lies under everything else; how the screen is put together is
   under [Your own layout](#your-own-layout). It moves with the pixel shift.
   - The frame of a GIF is kept in its own size (a byte per pixel), and enlarged and coloured
@@ -969,7 +997,7 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 
 ### Older firmware
 
-- The item types `gmeter` and `graph` are optional. Firmware before them (up to 0.9) leaves them out, with a warning, and
+- The item types `gmeter`, `graph`, `text`, `icon` and `picture` are optional. Firmware before them (up to 0.9) leaves them out, with a warning, and
   drops them when it saves the file itself.
 - `differences` and the keys `diff1` … `diff8`, `g_lat`, `g_long` and `g_total` are optional. Firmware before them
   (up to 0.9) leaves those values out, with a warning, and drops them when it saves the file itself.
@@ -1086,7 +1114,7 @@ The layout `custom` (format above) has no slots: each item has its own rectangle
 
 - **Easy mode** (web editor): a grid of 24 × 24 cells. Items snap to the grid lines, keep
   a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24, G-meter and graph 96 × 96, a
-  rectangular graph 96 × 64), cannot overlap and stay inside
+  rectangular graph 96 × 64, text 36 × 18, icon and picture 24 × 24), cannot overlap and stay inside
   the visible area, on a round screen inside the circle. An item dropped where it does
   not fit goes to the nearest place where it does.
   A line lies with its middle on a grid line, or halfway between two items less than a cell apart.
@@ -1094,7 +1122,7 @@ The layout `custom` (format above) has no slots: each item has its own rectangle
   through an item: where something is in its way it gets shorter.
 - **Advanced mode:** placement to the pixel (even numbers), minimum 32 × 24 pixels (status
   line and clock 32 × 16, a line 24 long, G-meter and graph 76 × 76, a rectangular graph
-  90 × 60), overlap allowed. The editor marks items that overlap or stick out.
+  90 × 60, text, icon and picture 16 × 16), overlap allowed. The editor marks items that overlap or stick out.
 - Switching from Advanced to Easy moves only the items that do not fit, to the nearest
   free place (smaller if needed), after asking.
 - **Drawing:** every item draws in a sprite of its own, only what is different. The screen is

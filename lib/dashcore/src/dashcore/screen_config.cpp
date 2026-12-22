@@ -284,6 +284,12 @@ void writeParts(JsonArray a, const std::vector<GaugePart>& parts) {
     }
 }
 
+// The place of an uploaded picture ("12"); 0 when it is none.
+uint8_t readFileId(JsonVariantConst file) {
+    const int id = file.is<const char*>() ? std::atoi(file.as<const char*>()) : (file | 0);
+    return id >= 1 && id <= kBackgroundFiles ? uint8_t(id) : 0;
+}
+
 // A page's "background"; what this firmware does not know is left at the default.
 void readBackground(JsonObjectConst o, PageBackground& out, const std::string& where,
                     std::vector<std::string>& warnings) {
@@ -293,9 +299,7 @@ void readBackground(JsonObjectConst o, PageBackground& out, const std::string& w
     if (!backgroundTypeFromName(type, out.type)) {
         warnings.push_back("display.json: " + where + ": unknown background \"" + type + "\"");
     }
-    JsonVariantConst file = o["file"];
-    const int id = file.is<const char*>() ? std::atoi(file.as<const char*>()) : (file | 0);
-    if (id >= 1 && id <= kBackgroundFiles) out.file = uint8_t(id);
+    out.file = readFileId(o["file"]);
     const double darken = jsonNumber(o["darken"], 0);
     out.darken = uint8_t(clampRound(darken, 0, kMaxDarken));
     const char* animal = o["animal"] | "";
@@ -332,6 +336,35 @@ void readGraph(JsonObjectConst o, GraphOptions& out) {
     if (out.min >= out.max) out.min = out.max = NAN;  // no scale
     out.helpAt = float(jsonNumber(o["helpAt"], NAN));
     out.helpKey = o["helpKey"] | "";
+}
+
+// A text, an icon or a picture.
+void readArt(JsonObjectConst o, CustomItem& item) {
+    item.opacity = uint8_t(clampRound(jsonNumber(o["opacity"], 100), 0, 100));
+    item.color = item.type == CustomItemType::Picture ? kNoColor : kArtDefaultColor;
+    parseHexColor(o["color"].as<const char*>(), item.color);
+    if (item.type == CustomItemType::Text) {
+        item.text = o["text"] | "";
+        cutUtf8(item.text, kMaxTextBytes);
+        labelAlignFromName(o["align"] | "center", item.labelAlign);
+    } else if (item.type == CustomItemType::Icon) {
+        itemIconFromName(o["icon"] | "", item.icon);  // unknown: the warning sign
+    } else {
+        item.file = readFileId(o["file"]);
+    }
+}
+
+void writeArt(JsonObject o, const CustomItem& item) {
+    if (item.type == CustomItemType::Text) {
+        o["text"] = item.text;
+        if (item.labelAlign != LabelAlign::Center) o["align"] = labelAlignName(item.labelAlign);
+    } else if (item.type == CustomItemType::Icon) {
+        o["icon"] = itemIconName(item.icon);
+    } else {
+        o["file"] = std::to_string(item.file);
+    }
+    if (item.color != kNoColor) o["color"] = colorText(item.color);
+    if (item.opacity != 100) o["opacity"] = item.opacity;
 }
 
 // "custom" of a page. Items that make no sense are dropped with a warning; positions are
@@ -378,6 +411,8 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         } else if (item.type == CustomItemType::Graph) {
             item.key = it["key"] | "";
             readGraph(it, item.graph);
+        } else if (isArt(item.type)) {
+            readArt(it, item);
         }
         if (lookOfItem(item.type) != GaugeDesign::Classic) readLook(it["look"].as<JsonObjectConst>(), lookOfItem(item.type), item.look);
         const auto coord = [&](const char* k) {
@@ -393,7 +428,8 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         if (line) item.rect = lineRect(item.rect);
         const bool tooSmall = line ? std::max(item.rect.w, item.rect.h) < kCustomMinSide
                                    : item.rect.w < kCustomMinSide || item.rect.h < kCustomMinSide;
-        const bool noValue = hasValue(item.type) && item.key.empty();
+        const bool noValue = (hasValue(item.type) && item.key.empty()) || (item.type == CustomItemType::Text && item.text.empty()) ||
+                             (item.type == CustomItemType::Picture && item.file == 0);
         const bool second = (item.type == CustomItemType::Status || item.type == CustomItemType::Clock || item.type == CustomItemType::GMeter) &&
                             count[size_t(item.type)] > 0;
         if (tooSmall || noValue || second) {
@@ -406,8 +442,8 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         }
         if (sofar >= customItemLimit(item.type)) {
             if (!full) {
-                warnings.push_back("display.json: " + where + " has more than " + std::to_string(kMaxCustomItems) +
-                                   " items or " + std::to_string(kMaxCustomLines) + " lines, the rest is ignored");
+                warnings.push_back("display.json: " + where + " has more than " + std::to_string(customItemLimit(item.type)) + " " +
+                                   (sharesItemLimit(item.type) ? "item" : customItemTypeName(item.type)) + "s, the rest is ignored");
             }
             full = true;
             continue;
@@ -417,7 +453,7 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
     }
     if (dropped > 0) {
         warnings.push_back("display.json: " + where + ": " + std::to_string(dropped) +
-                           " item(s) ignored (unknown, without a value, too small, a second status line, clock or G-meter, or a fifth graph)");
+                           " item(s) ignored (unknown, empty, too small, or a second status line, clock or G-meter)");
     }
 }
 
@@ -467,6 +503,8 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
             optional("max", g.max);
             optional("helpAt", g.helpAt);
             if (!g.helpKey.empty()) it["helpKey"] = g.helpKey;
+        } else if (isArt(item.type)) {
+            writeArt(it, item);
         }
         const GaugeDesign design = lookOfItem(item.type);
         if (design != GaugeDesign::Classic && item.look != defaultLook(design)) writeLook(it["look"].to<JsonObject>(), item.look);
@@ -490,6 +528,12 @@ void writeLayoutState(JsonObject o, const LayoutState& state) {
 
 uint32_t refreshIntervalMs(uint8_t level) {
     return kRefreshMs[level > kRefreshMax ? kRefreshMax : level];
+}
+
+bool PageConfig::usesFiles() const {
+    if (background.usesFile()) return true;
+    if (!isCustom()) return false;
+    return std::any_of(custom.items.begin(), custom.items.end(), [](const CustomItem& it) { return it.type == CustomItemType::Picture; });
 }
 
 void PageConfig::switchLayout(const std::string& id) {

@@ -19,7 +19,7 @@ public:
     }
 
     // Makes its sprite, as the next layer of `screen`. False without memory.
-    bool addTo(dash::Compositor& screen);
+    virtual bool addTo(dash::Compositor& screen);
     bool active() const { return allocated_; }
 
     // What its sprite is filled with behind the text or the gauge from now on: the compositor's

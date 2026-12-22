@@ -1,6 +1,7 @@
 // Writes test/fixtures/panels.json: the shapes and texts that the web page draws for the items of a page
-// that are no gauge of a value: the G-meter (web/js/model/g_meter.js) and the graphs (graph.js). The
-// firmware's tests (test/test_g_meter, test/test_graph) compare lib/dashcore's results with it, and
+// that are no gauge of a value: the G-meter (web/js/model/g_meter.js), the graphs (graph.js), and the texts,
+// icons and pictures (item_art.js, boot_anim.js). The firmware's tests (test/test_g_meter, test/test_graph,
+// test/test_item_art) compare lib/dashcore's results with it, and
 // test/js/g_meter.test.mjs checks that it is up to date, so the previews and the screen draw the same.
 //
 //   node tools/panel_trace.mjs
@@ -9,6 +10,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ballPlace, gMeterBall, gMeterDial, gMeterTexts } from '../web/js/model/g_meter.js';
 import { gaugeGeometry } from '../web/js/model/gauge.js';
+import { encodeAnimation, firstFrameFile } from '../web/js/model/boot_anim.js';
+import { fitInside, shownText } from '../web/js/model/item_art.js';
 import { graphDial, graphHelp, graphPlace, graphScale } from '../web/js/model/graph.js';
 import { lookColors, normalizeLook } from '../web/js/model/gauge_design.js';
 import { isMain, root } from './cli.mjs';
@@ -68,7 +71,22 @@ export const scaleCases = () => SCALES.map(([low, high, least]) => {
   return { low, high, least, min: n3(s.min), max: n3(s.max) };
 });
 
-export const buildPanelTrace = () => ({ theme: THEME, gMeters: gMeterCases(), graphs: graphCases(), scales: scaleCases() });
+const TEXTS = ['OIL', 'Water 90°C', 'Café € 5', 'Привет', '100% ~ok~', '温度', '🏎 go', 'tab\there'];
+export const textCases = () => TEXTS.map((text) => ({ text, shown: shownText(text) }));
+
+const FITS = [[0, 0, 100, 50, 200, 200], [10, 20, 80, 80, 300, 100], [4, 4, 33, 90, 7, 5], [0, 0, 466, 466, 1, 400], [6, 8, 60, 40, 60, 40]];
+export const fitCases = () => FITS.map(([x, y, w, h, pw, ph]) => ({ area: { x, y, w, h }, w: pw, h: ph, place: fitInside({ x, y, w, h }, pw, ph) }));
+
+// A file of 3 x 2 pixels with a see-through one, one that is seen half, and the rest; and that of its first frame.
+export function seeThroughCase() {
+  const red = 0xf800;
+  const half = 127 * 0x10000 + 0x07e0;
+  const none = 255 * 0x10000;
+  const file = encodeAnimation({ width: 3, height: 2, frameMs: 1000, frames: [[none, red, red, half, none, none], [red, red, red, red, red, red]] });
+  return { file: [...file], first: [...firstFrameFile(file)] };
+}
+
+export const buildPanelTrace = () => ({ theme: THEME, gMeters: gMeterCases(), graphs: graphCases(), scales: scaleCases(), texts: textCases(), fits: fitCases(), seeThrough: seeThroughCase() });
 
 if (isMain(import.meta.url)) {
   const path = join(root, 'test/fixtures/panels.json');

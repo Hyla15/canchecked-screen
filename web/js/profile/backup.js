@@ -4,6 +4,7 @@
 //
 // Not in it: Wi-Fi settings (the dashboard never gives a password away) and pictures and GIFs.
 
+import { filesOf } from '../model/item_art.js';
 import { checkName, readExportDoc, VALID_ID } from './files.js';
 import { sha256Hex } from './sha256.js';
 import { MAX_TURN, motionOf } from '../model/motion.js';
@@ -97,8 +98,7 @@ export function readBackup(text) {
   };
 }
 
-/** The page backgrounds (ids "1" to "32") that `screen` shows, without doubles. */
+/** The pictures and GIFs (ids "1" to "32") that the pages of `screen` need, without doubles. */
 export function backgroundFiles(screen) {
-  const used = screen.pages.map((p) => p && p.background).filter((b) => b && b.file && ['picture', 'gif'].includes(b.type));
-  return [...new Set(used.map((b) => String(b.file)))];
+  return [...new Set(screen.pages.flatMap(filesOf))];
 }

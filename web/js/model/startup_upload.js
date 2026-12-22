@@ -62,7 +62,7 @@ export function placement(sw, sh, w, h, fit, round) {
 // For each target pixel along one axis: the source pixels [from, to) it shows, or null
 // outside the picture. Smaller: the average of what it covers; larger: the nearest pixel,
 // so pixel art stays sharp.
-function spans(n, offset, scale, size) {
+export function spans(n, offset, scale, size) {
   const out = new Array(n).fill(null);
   for (let i = 0; i < n; i++) {
     const centre = (i + 0.5 - offset) / scale;
@@ -112,32 +112,24 @@ export function fitFrame(rgba, sw, sh, w, h, place) {
   return out;
 }
 
-// At most `max` colours over all frames (the file has one palette of 256). Median cut: the
-// box of colours with the widest spread is split at its middle until there are enough;
-// every colour then becomes the nearest box average. Black stays exactly black (the screen
-// around the picture), so it gets an entry of its own.
-export function reduceColors(frames, max = 256) {
-  const counts = new Map();
-  for (const f of frames) for (const c of f) counts.set(c, (counts.get(c) || 0) + 1);
-  if (counts.size <= max) return frames;
-  const hasBlack = counts.has(0);
-  const colors = [];
-  for (const [c, n] of counts) if (c !== 0) colors.push({ c, n, rgb: rgbFrom565(c) });
+// At most `target` colours for `items` ({ v: [channels, 0..255], n: how often }). Median cut: the box of
+// colours with the widest spread is split at its middle until there are enough; returns the average of each.
+export function medianCut(items, target) {
+  const channels = items[0].v.length;
   const spread = (box) => {
     let best = { ch: 0, range: -1 };
-    for (let ch = 0; ch < 3; ch++) {
+    for (let ch = 0; ch < channels; ch++) {
       let lo = 255;
       let hi = 0;
       for (const e of box) {
-        if (e.rgb[ch] < lo) lo = e.rgb[ch];
-        if (e.rgb[ch] > hi) hi = e.rgb[ch];
+        if (e.v[ch] < lo) lo = e.v[ch];
+        if (e.v[ch] > hi) hi = e.v[ch];
       }
       if (hi - lo > best.range) best = { ch, range: hi - lo };
     }
     return best;
   };
-  const boxes = [{ items: colors, ...spread(colors), weight: colors.reduce((a, e) => a + e.n, 0) }];
-  const target = max - (hasBlack ? 1 : 0);
+  const boxes = [{ items: [...items], ...spread(items), weight: items.reduce((a, e) => a + e.n, 0) }];
   while (boxes.length < target) {
     let pick = -1;
     let score = 0;
@@ -150,7 +142,7 @@ export function reduceColors(frames, max = 256) {
     });
     if (pick < 0) break;
     const box = boxes[pick];
-    box.items.sort((a, b) => a.rgb[box.ch] - b.rgb[box.ch]);
+    box.items.sort((a, b) => a.v[box.ch] - b.v[box.ch]);
     let half = 0;
     let cut = 1;
     for (let i = 0; i < box.items.length - 1; i++) {
@@ -158,31 +150,47 @@ export function reduceColors(frames, max = 256) {
       cut = i + 1;
       if (half * 2 >= box.weight) break;
     }
-    const parts = [box.items.slice(0, cut), box.items.slice(cut)].map((items) => ({
-      items, ...spread(items), weight: items.reduce((a, e) => a + e.n, 0),
+    const parts = [box.items.slice(0, cut), box.items.slice(cut)].map((part) => ({
+      items: part, ...spread(part), weight: part.reduce((a, e) => a + e.n, 0),
     }));
     boxes.splice(pick, 1, ...parts);
   }
-  const palette = boxes.map(({ items, weight }) => {
-    const sum = [0, 0, 0];
-    for (const e of items) for (let ch = 0; ch < 3; ch++) sum[ch] += e.rgb[ch] * e.n;
+  return boxes.map(({ items: inBox, weight }) => {
+    const sum = new Array(channels).fill(0);
+    for (const e of inBox) for (let ch = 0; ch < channels; ch++) sum[ch] += e.v[ch] * e.n;
     return sum.map((s) => Math.round(s / weight));
   });
+}
+
+// The one of `palette` that is closest to `v`.
+export function nearestColor(palette, v) {
+  let best = 0;
+  let dist = Infinity;
+  palette.forEach((p, i) => {
+    let d = 0;
+    for (let ch = 0; ch < v.length; ch++) d += (p[ch] - v[ch]) ** 2;
+    if (d < dist) {
+      dist = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
+// At most `max` colours over all frames (the file has one palette of 256); every colour becomes the
+// nearest of medianCut(). Black stays exactly black (the screen around the picture), so it gets an entry
+// of its own.
+export function reduceColors(frames, max = 256) {
+  const counts = new Map();
+  for (const f of frames) for (const c of f) counts.set(c, (counts.get(c) || 0) + 1);
+  if (counts.size <= max) return frames;
+  const hasBlack = counts.has(0);
+  const colors = [];
+  for (const [c, n] of counts) if (c !== 0) colors.push({ n, v: rgbFrom565(c) });
+  const palette = medianCut(colors, max - (hasBlack ? 1 : 0));
   if (hasBlack) palette.push([0, 0, 0]);
   const map = new Map();
-  for (const c of counts.keys()) {
-    const [r, g, b] = rgbFrom565(c);
-    let best = 0;
-    let dist = Infinity;
-    palette.forEach((p, i) => {
-      const d = (p[0] - r) ** 2 + (p[1] - g) ** 2 + (p[2] - b) ** 2;
-      if (d < dist) {
-        dist = d;
-        best = i;
-      }
-    });
-    map.set(c, rgb565(...palette[best]));
-  }
+  for (const c of counts.keys()) map.set(c, rgb565(...palette[nearestColor(palette, rgbFrom565(c))]));
   return frames.map((f) => f.map((c) => map.get(c)));
 }
 

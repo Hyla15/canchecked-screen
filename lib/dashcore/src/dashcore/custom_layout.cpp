@@ -39,6 +39,9 @@ const char* customItemTypeName(CustomItemType t) {
         case CustomItemType::Line: return "line";
         case CustomItemType::GMeter: return "gmeter";
         case CustomItemType::Graph: return "graph";
+        case CustomItemType::Text: return "text";
+        case CustomItemType::Icon: return "icon";
+        case CustomItemType::Picture: return "picture";
         case CustomItemType::Value: break;
     }
     return "value";
@@ -51,6 +54,9 @@ size_t customItemLimit(CustomItemType t) {
         case CustomItemType::Line: return kMaxCustomLines;
         case CustomItemType::GMeter: return 1;
         case CustomItemType::Graph: return kMaxCustomGraphs;
+        case CustomItemType::Text: return kMaxCustomTexts;
+        case CustomItemType::Icon: return kMaxCustomIcons;
+        case CustomItemType::Picture: return kMaxCustomPictures;
         default: return kMaxCustomItems;
     }
 }

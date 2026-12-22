@@ -253,6 +253,51 @@ void SparseBlock::layOver(const PixelBlock& dst) const {
     }
 }
 
+InkBlock::InkBlock(const InkPicture& picture) : picture_(picture) {
+    if (picture_.px == nullptr || picture_.w <= 0 || picture_.h <= 0 || picture_.area.empty()) {
+        picture_ = InkPicture{};
+        return;
+    }
+    const int width = picture_.area.w;
+    columns_.resize(size_t(width));
+    for (int x = 0; x < width; ++x) columns_[size_t(x)] = uint16_t((2 * x + 1) * picture_.w / (2 * width));
+    look();
+}
+
+void InkBlock::look() {
+    if (picture_.px == nullptr) return;
+    seen_.assign(size_t(picture_.h), Span{});
+    const int width = picture_.area.w;
+    for (int y = 0; y < picture_.h; ++y) {
+        const uint8_t* const row = picture_.px + ptrdiff_t(y) * picture_.w;
+        const auto nothing = [&](int x) { return picture_.inks[row[columns_[size_t(x)]]].share == 0; };
+        int from = 0, to = width;
+        while (from < to && nothing(from)) ++from;
+        while (to > from && nothing(to - 1)) --to;
+        seen_[size_t(y)] = Span{int16_t(from), int16_t(to)};
+    }
+}
+
+void InkBlock::layOver(const PixelBlock& dst) const {
+    if (picture_.px == nullptr) return;
+    const Rect& area = picture_.area;
+    const Rect c = intersection(dst.area, area);
+    for (int y = c.y; y < c.bottom(); ++y) {
+        const int from = (2 * (y - area.y) + 1) * picture_.h / (2 * area.h);
+        const Span& seen = seen_[size_t(from)];
+        const int x0 = std::max<int>(c.x - area.x, seen.from), x1 = std::min<int>(c.right() - area.x, seen.to);
+        if (x1 <= x0) continue;
+        const uint8_t* const row = picture_.px + ptrdiff_t(from) * picture_.w;
+        const uint16_t* at = columns_.data() + x0;
+        uint16_t* d = dst.at(area.x + x0, y);
+        for (int n = x1 - x0; n > 0; --n, ++d) {
+            const Ink& ink = picture_.inks[row[*at++]];
+            if (ink.share == kWholeShare) *d = ink.color;
+            else if (ink.share != 0) *d = panelColor(blendColor(panelColor(*d), panelColor(ink.color), ink.share));
+        }
+    }
+}
+
 void enlargePixels(const PixelBlock& dst, const EnlargedPicture& p) {
     const Rect c = intersection(dst.area, p.area());
     int drawn = -1;  // the picture's row in the dst row above this one

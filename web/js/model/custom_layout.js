@@ -1,5 +1,5 @@
 // A page laid out by hand (layout "custom"): where each value, the CAN status line, the clock,
-// the dividing lines, the G-meter and the graphs go, in screen pixels. Plain data and pure functions; the editor is
+// the dividing lines, the G-meter, the graphs, the texts, the icons and the pictures go, in screen pixels. Plain data and pure functions; the editor is
 // pages/layout_editor.js.
 //
 // Two modes:
@@ -14,6 +14,7 @@
 
 import { gMeterOptions } from './g_meter.js';
 import { MIN_WIDE, graphOptions } from './graph.js';
+import { ART_TYPES, artOptions, hasArt } from './item_art.js';
 import { PANEL_IDS, gaugeGeometry, hasDial, normalizeStyle } from './gauge.js';
 import { storedLook, storedPanelLook } from './gauge_design.js';
 import { fitKey, fitParts, keysOf, normalizeParts } from './gauge_values.js';
@@ -22,7 +23,7 @@ import { normalizeAlign } from './label_align.js';
 export const CUSTOM_ID = 'custom';
 export const MAX_ITEMS = 12;          // as the firmware (kMaxCustomItems): values, status and clock together
 // The other kinds have a limit of their own (customItemLimit()).
-export const MAX_OF = { line: 12, gmeter: 1, graph: 4 };
+export const MAX_OF = { line: 12, gmeter: 1, graph: 4, text: 8, icon: 8, picture: 4 };
 export const LINE_THICKNESS = { min: 2, max: 20 };  // even
 export const LINE_COLOR = '#808080';
 const LINE_MIN_LENGTH = 24;
@@ -30,21 +31,23 @@ const LINE_CELLS = 12;                // the length of a new line, in grid cells
 export const GRID = 24;               // easy mode: grid lines per side
 export const EDGE = 2;                // kept free at the screen edge (pixel shift)
 export const MIN_SIZE = {
-  easy: { value: { w: 60, h: 40 }, status: { w: 60, h: 18 }, clock: { w: 60, h: 24 }, gmeter: { w: 96, h: 96 }, graph: { w: 96, h: 96 }, wideGraph: { w: 96, h: 64 } },
-  free: { value: { w: 32, h: 24 }, status: { w: 32, h: 16 }, clock: { w: 32, h: 16 }, gmeter: { w: 76, h: 76 }, graph: { w: 76, h: 76 }, wideGraph: MIN_WIDE },
+  easy: { value: { w: 60, h: 40 }, status: { w: 60, h: 18 }, clock: { w: 60, h: 24 }, gmeter: { w: 96, h: 96 }, graph: { w: 96, h: 96 }, wideGraph: { w: 96, h: 64 }, text: { w: 36, h: 18 }, icon: { w: 24, h: 24 }, picture: { w: 24, h: 24 } },
+  free: { value: { w: 32, h: 24 }, status: { w: 32, h: 16 }, clock: { w: 32, h: 16 }, gmeter: { w: 76, h: 76 }, graph: { w: 76, h: 76 }, wideGraph: MIN_WIDE, text: { w: 16, h: 16 }, icon: { w: 16, h: 16 }, picture: { w: 16, h: 16 } },
 };
 export const DEFAULT_SIZE = {  // in grid cells
   value: [8, 4], big: [14, 7], gauge: [9, 9], status: [10, 2], clock: [8, 3], gmeter: [12, 12], graph: [12, 12], wideGraph: [16, 7],
+  text: [8, 2], icon: [4, 4], picture: [8, 8],
 };
 
 // Items of which a page has at most one (as the firmware).
 const SINGLE = new Set(['status', 'clock', 'gmeter']);
-const TYPES = new Set(['value', 'status', 'clock', 'line', 'gmeter', 'graph']);
+const TYPES = new Set(['value', 'status', 'clock', 'line', 'gmeter', 'graph', ...ART_TYPES]);
 const sizeKind = (item) => (item.type === 'graph' && item.wide ? 'wideGraph' : item.type in MIN_SIZE.easy ? item.type : 'value');
 
 const even = (v) => Math.round(v / 2) * 2;
 
 export const isLine = (item) => item.type === 'line';
+export const isArt = (item) => ART_TYPES.includes(item.type);
 export const isVertical = (line) => line.h > line.w;
 export const thicknessOf = (line) => Math.min(line.w, line.h);
 
@@ -97,6 +100,7 @@ export function normalizeItem(it) {
     const own = storedPanelLook(it.look, 'graph');
     return { type: 'graph', key: String(it.key || ''), ...rect, ...graphOptions(it), ...(own ? { look: own } : {}) };
   }
+  if (isArt(it)) return { type: it.type, ...rect, ...artOptions(it) };
   const barMin = Number(it.barMin);
   const barMax = Number(it.barMax);
   const style = normalizeStyle(it.style);
@@ -130,6 +134,7 @@ export function normalizeCustom(c, screen) {
     const n = normalizeItem(it);
     if (isLine(n) ? Math.max(n.w, n.h) < 16 : n.w < 16 || n.h < 16) continue;
     if ((n.type === 'value' || n.type === 'graph') && !n.key) continue;
+    if (isArt(n) && !hasArt(n)) continue;
     if (SINGLE.has(n.type) && seen.has(n.type)) continue;
     seen.add(n.type);
     out.items.push(n);
@@ -503,10 +508,12 @@ export function hasGMeter(c) {
 export function itemSummary(c) {
   const values = c.items.filter((it) => it.type !== 'graph').flatMap(keysOf).length;
   const lines = c.items.filter(isLine).length;
-  const graphs = c.items.filter((it) => it.type === 'graph').length;
   const parts = [`${values} value${values === 1 ? '' : 's'}`];
   if (lines) parts.push(`${lines} line${lines === 1 ? '' : 's'}`);
-  if (graphs) parts.push(`${graphs} graph${graphs === 1 ? '' : 's'}`);
+  for (const type of ['graph', ...ART_TYPES]) {
+    const n = c.items.filter((it) => it.type === type).length;
+    if (n) parts.push(`${n} ${type}${n === 1 ? '' : 's'}`);
+  }
   if (hasGMeter(c)) parts.push('the G-meter');
   if (hasStatus(c)) parts.push('the CAN status');
   if (hasClock(c)) parts.push('the clock');

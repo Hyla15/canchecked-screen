@@ -30,7 +30,6 @@ private:
 
     int width(const std::string& text, const std::string& unit, float size) override;
     void draw(const dash::PlacedText& text, const Rect& clip) override;
-    void useFont(float size);
     static int unitGap(const std::string& unit, float size);
 
     const dash::PlateContent& content_;

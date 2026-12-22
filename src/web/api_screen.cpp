@@ -27,8 +27,9 @@ namespace web {
 namespace {
 
 // A display.json as the web page sends it. Eight pages with six gauges of five values each, every
-// colour changed, and 30 values with a gradient and two alerts take 55 KB.
-constexpr size_t kMaxScreenJson = 64 * 1024;
+// colour changed, and 30 values with a gradient and two alerts take 55 KB; on each page also a G-meter and
+// all graphs, texts, icons and pictures that it can have, 87 KB.
+constexpr size_t kMaxScreenJson = 96 * 1024;
 
 const char* kindName(dash::WidgetKind k) { return k == dash::WidgetKind::BigValue ? "big" : "value"; }
 

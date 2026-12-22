@@ -59,6 +59,9 @@ public:
     size_t addLayer(const PixelBlock& layer);
     // One with veils (RGB565, as every colour here); an ink that is the see-through colour is none.
     size_t addLayer(const PixelBlock& layer, const Veil (&veils)[kVeils]);
+    // A picture in inks as the next layer (its area on the panel), and another one in its place.
+    size_t addPicture(const InkPicture& picture);
+    void setPicture(size_t layer, const InkPicture& picture);
     // Shows veil `i` as `veil` from now on. With another ink the layer has to be drawn again.
     void setVeil(size_t layer, size_t i, const Veil& veil);
     // Adds a light, off.
@@ -87,6 +90,13 @@ private:
         void paint(const PixelBlock& strip) const;
     };
 
+    // A block of pixels, or a picture in inks.
+    struct Layer {
+        SparseBlock pixels;
+        InkBlock picture;
+        bool inked = false;
+    };
+
     Rect toPanel(const Rect& area) const { return rotateToPanel(area, rotation_, panel_.width(), panel_.height()); }
     Rect whole() const { return Rect{0, 0, panel_.width(), panel_.height()}; }
     void changedOnPanel(const Rect& area);
@@ -100,7 +110,7 @@ private:
     uint16_t seeThrough_ = 0;
     bool plain_ = false;  // color_ instead of the background
     uint16_t color_ = 0;
-    std::vector<SparseBlock> layers_;
+    std::vector<Layer> layers_;
     std::vector<Light> lights_;
     std::vector<Rect> changed_;  // on the panel
 };

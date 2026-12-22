@@ -26,7 +26,7 @@ export function builtSummary(b, screen) {
 
 // Reads the chosen file: a GIF by our own reader (its frames for at most `gifMs`; 0: the first
 // one), anything else by the browser (one picture), at most twice the screen size.
-async function readPicture(file, screen, gifMs) {
+export async function readPicture(file, screen, gifMs) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.length >= 6 && String.fromCharCode(...bytes.subarray(0, 3)) === 'GIF') {
     return decodeGif(bytes, { maxMs: gifMs || 1 });

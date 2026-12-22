@@ -402,6 +402,7 @@ export async function mount(view, ctx) {
         scaleOf: (key, part) => gaugeScale(key, st.draft, st.cat, part),
         wantPeak,
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
+        pictures: lookCard.pictures,
         defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,
         setDefaultLook: (look) => {
           const stored = storedLook(look);

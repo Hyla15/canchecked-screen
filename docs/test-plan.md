@@ -200,6 +200,11 @@ The graph:
 - [ ] Turn to another page for ten seconds and back: the line has gone on.
 - [ ] Ignition off and on with the dashboard still powered: a gap in the line, no line down to 0.
 
+Texts, icons and pictures:
+
+- [ ] A logo (PNG) with see-through parts over a picture as the background: the background shows through it.
+- [ ] Turn to that page and back a few times: the logo is there within a moment, and the numbers go on.
+
 ## Afterwards
 
 The results go into "Bench results" of [simulator.md](simulator.md), the two times into

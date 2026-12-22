@@ -54,7 +54,7 @@ async function changeElsewhere(change) {
 }
 
 test('settings that are too large are refused', async () => {
-  const answer = await fetch('/api/screen', { method: 'PUT', body: JSON.stringify({ ...original, x: 'x'.repeat(64 * 1024) }), headers: JSON_TYPE });
+  const answer = await fetch('/api/screen', { method: 'PUT', body: JSON.stringify({ ...original, x: 'x'.repeat(96 * 1024) }), headers: JSON_TYPE });
   assert.equal(answer.status, 413);
   assert.deepEqual((await (await fetch('/api/screen')).json()).config, original);
 });
@@ -1193,6 +1193,45 @@ test('a GIF that pages use can be removed too: those pages get their colour, sav
   assert.equal(byText(look(), 'button', 'GIF').getAttribute('aria-pressed'), 'true', 'the list that was looked at stays');
   assert.equal(savebar().hidden, false, 'the new page is still to be saved');
   assert.ok(!hasText(view, 'p', /changed somewhere else/) && !hasText(view, 'div', /changed somewhere else/), 'no question about a change elsewhere');
+});
+
+test('a picture between the values: choose, upload, count it as in use, and remove', async () => {
+  const { background: _, ...plain } = original.pages[0];
+  const own = { ...plain, layout: 'custom', custom: { mode: 'free', w: 466, h: 466, items: [{ type: 'value', key: 'rpm', x: 100, y: 20, w: 200, h: 80 }] } };
+  await changeElsewhere({ pages: [own, plain] });
+  const before = (await (await fetch('/api/background')).json()).files.map((f) => f.id);
+  await open(['Background and colours']);
+  const chip = () => byText(view, 'button', '+ Picture');
+  await until(chip, 'the editor');
+  chip().fire('keydown', { key: 'Enter' });
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  assert.equal(savebar().hidden, true, 'none without a picture');
+
+  chip().fire('keydown', { key: 'Enter' });
+  choose(await bench.dialog(), photo(600, 300));
+  await until(() => !document.body.querySelector('.overlay'), 'the upload');
+  const item = () => draft().pages[0].custom.items[1];
+  const { file } = item();
+  assert.ok(item().type === 'picture' && !before.includes(file));
+  const there = (await (await fetch('/api/background')).json()).files.find((f) => f.id === file);
+  assert.deepEqual([there.width, there.height, there.frames], [item().w, item().w / 2, 1], 'made for its place');
+  await save();
+  assert.equal(saved().pages[0].custom.items[1].file, file);
+
+  // The next upload does not take its place, and removing it says who has it.
+  press(look(), 'Page 2');
+  press(look(), 'Picture');
+  await until(() => hasText(look(), 'button', 'Choose a picture'));
+  const tile = () => [...look().querySelectorAll('.bg-file')].find((f) => f.textContent.startsWith(`Picture ${file}`));
+  await until(tile, 'its tile');
+  press(tile(), 'Remove');
+  const dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'p', 'Page 1 has it between the values: it is taken off. It is deleted from the dashboard.'), dialog.textContent);
+  press(dialog, 'Remove');
+  await until(() => !tile(), 'the picture to go');
+  assert.deepEqual(saved().pages[0].custom.items.map((it) => it.type), ['value']);
+  assert.ok(!(await (await fetch('/api/background')).json()).files.some((f) => f.id === file));
 });
 
 test('colour, pictures and GIFs are tabs to look at; the small previews get the first frame only', async () => {

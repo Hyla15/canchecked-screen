@@ -20,22 +20,26 @@ const wholes = new Map();  // "<id>@<version>" -> all of it, once it is there
 const firsts = new Map();  // "<id>@<version>" -> promise of its first frame only (count 1)
 const pendingFirsts = new Set();
 
-// One frame (RGB565 pixels) as a canvas; `transparentBlack`: colour 0 is see-through.
-export function frameCanvas(px, w, h, transparentBlack = false) {
+function canvasOf(w, h, fill) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d');
   const img = ctx.createImageData(w, h);
+  fill(img);
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+// One frame (RGB565 pixels) as a canvas; `transparentBlack`: colour 0 is see-through.
+export const frameCanvas = (px, w, h, transparentBlack = false) => canvasOf(w, h, (img) => {
   for (let i = 0; i < px.length; i++) {
     const v = px[i];
     if (transparentBlack && !v) continue;
     const [r, g, b] = rgbFrom565(v);
     img.data.set([r, g, b, 255], i * 4);
   }
-  ctx.putImageData(img, 0, 0);
-  return c;
-}
+});
 
 // Up to 2 MB, which takes a while on a weak Wi-Fi.
 const fetchBytes = (url, signal = null) => download(url, { timeout: 120000, signal });
@@ -62,7 +66,7 @@ function pictureOf(bytes) {
   return {
     width: anim.width, height: anim.height, frameMs: anim.frameMs, count: anim.frameCount,
     frame(i) {
-      if (!canvases[i]) canvases[i] = frameCanvas(anim.frame(i), anim.width, anim.height, false);
+      if (!canvases[i]) canvases[i] = canvasOf(anim.width, anim.height, (img) => img.data.set(anim.rgba(i)));
       return canvases[i];
     },
   };

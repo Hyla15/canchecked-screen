@@ -6,11 +6,12 @@
 #include <vector>
 
 #include "gauge_look.h"
+#include "item_art.h"
 #include "viewport.h"
 #include "widget_style.h"
 
 // A page the user lays out by hand (layout id "custom"): values, the CAN status line, a clock,
-// dividing lines, a G-meter and graphs placed anywhere, in any size. The web page edits it in two modes:
+// dividing lines, a G-meter, graphs, texts, icons and pictures placed anywhere, in any size. The web page edits it in two modes:
 //  - easy: snapped to a grid, no overlap, inside the visible area;
 //  - free: any position, overlap allowed (later items are drawn on top).
 // The firmware draws what is stored in either mode; the mode only matters to the editor.
@@ -22,11 +23,15 @@ constexpr const char* kCustomLayoutId = "custom";
 constexpr size_t kMaxCustomItems = 12;   // values, status line and clock together; the others have their own
 constexpr size_t kMaxCustomLines = 12;
 constexpr size_t kMaxCustomGraphs = 4;
+constexpr size_t kMaxCustomTexts = 8;
+constexpr size_t kMaxCustomIcons = 8;
+constexpr size_t kMaxCustomPictures = 4;
 constexpr int16_t kCustomMinSide = 16;   // smaller items in display.json are ignored
 constexpr int16_t kCustomMaxCanvas = 2048;
 constexpr int16_t kLineMinThickness = 2;  // the panel takes even places and sizes only
 constexpr int16_t kLineMaxThickness = 20;
 constexpr uint32_t kLineDefaultColor = 0x808080;
+constexpr uint32_t kArtDefaultColor = 0xFFFFFF;  // of a text and an icon; a picture has its own
 
 // A number that may be left out (NAN: it is).
 inline bool sameOrUnset(float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); }
@@ -74,8 +79,8 @@ struct GraphOptions {
     }
 };
 
-enum class CustomItemType : uint8_t { Value, Status, Clock, Line, GMeter, Graph };
-constexpr size_t kCustomItemTypes = 6;
+enum class CustomItemType : uint8_t { Value, Status, Clock, Line, GMeter, Graph, Text, Icon, Picture };
+constexpr size_t kCustomItemTypes = 9;
 const char* customItemTypeName(CustomItemType t);
 bool customItemTypeFromName(const char* name, CustomItemType& out);
 // How many of them a page can have. The kinds that share kMaxCustomItems give that.
@@ -87,6 +92,8 @@ constexpr bool sharesItemLimit(CustomItemType t) {
 constexpr GaugeDesign lookOfItem(CustomItemType t) {
     return t == CustomItemType::GMeter ? GaugeDesign::GMeter : (t == CustomItemType::Graph ? GaugeDesign::Graph : GaugeDesign::Classic);
 }
+// A text, an icon or a picture (item_art.h).
+constexpr bool isArt(CustomItemType t) { return t == CustomItemType::Text || t == CustomItemType::Icon || t == CustomItemType::Picture; }
 // Whether `key` of an item is the value that it shows.
 constexpr bool hasValue(CustomItemType t) { return t == CustomItemType::Value || t == CustomItemType::Graph; }
 
@@ -96,7 +103,7 @@ struct CustomItem {
     Rect rect;               // in the canvas of the CustomLayout
     bool big = false;        // big-number style: larger digits, never slowed down
     WidgetStyle style = WidgetStyle::Number;  // Value: digits, a gauge, or both
-    LabelAlign labelAlign = LabelAlign::Center;  // Value: where its label is (Number style only)
+    LabelAlign labelAlign = LabelAlign::Center;  // Value: where its label is (Number style only); Text: where it is
     bool hasLook = false;    // Value: the gauge has a look of its own ("look"); else the default look
     GaugeLook look;          // GMeter, Graph: its colours
     // Value, in its own unit; NAN: not chosen (placeOnScale() in plate_gauge.h).
@@ -108,7 +115,11 @@ struct CustomItem {
     float barMax = 7500.0f;
     bool seconds = false;    // Clock: "14:05:09" instead of "14:05"
     bool hour12 = false;     // Clock: "2:05 PM" instead of "14:05"
-    uint32_t color = kLineDefaultColor;  // Line: 0xRRGGBB
+    uint32_t color = kLineDefaultColor;  // Line, Text, Icon: 0xRRGGBB; Picture: all of it in this one, or kNoColor
+    uint8_t opacity = 100;   // Text, Icon, Picture: percent
+    std::string text;        // Text: UTF-8, at most kMaxTextBytes
+    ItemIcon icon = ItemIcon::Warning;  // Icon
+    uint8_t file = 0;        // Picture: 1..kBackgroundFiles
     GMeterOptions meter;     // GMeter
     GraphOptions graph;      // Graph
 
@@ -119,7 +130,7 @@ struct CustomItem {
                sameOrUnset(zoneLow, o.zoneLow) && sameOrUnset(zoneHigh, o.zoneHigh) && sameOrUnset(middle, o.middle) &&
                parts == o.parts &&
                bar == o.bar && barMin == o.barMin && barMax == o.barMax && seconds == o.seconds &&
-               hour12 == o.hour12 && color == o.color;
+               hour12 == o.hour12 && color == o.color && opacity == o.opacity && text == o.text && icon == o.icon && file == o.file;
     }
 };
 

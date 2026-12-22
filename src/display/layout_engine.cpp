@@ -221,6 +221,11 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
     const dash::CustomLayout& custom = page.custom;
     const std::vector<Rect> placed = dash::arrangeCustom(custom, display_->viewport(), kShiftRoom);
     const std::vector<dash::AssignedValue> assigned = dash::assignCustom(custom, rt_->screen, rt_->profile.catalog);
+    std::vector<uint8_t> files;
+    for (const dash::CustomItem& it : custom.items) {
+        if (it.type == dash::CustomItemType::Picture) files.push_back(it.file);
+    }
+    pictures_.show(files, backgrounds_, display_->rotation());
 
     // A value that is off, or that the profile does not know, is left out.
     for (size_t i = 0; i < placed.size(); ++i) {
@@ -244,6 +249,10 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
             widgets_.push_back(&clock_);
         } else if (it.type == dash::CustomItemType::GMeter) {
             addGMeter(r, it);
+        } else if (dash::isArt(it.type)) {
+            art_.push_back(std::make_unique<ArtWidget>());
+            art_.back()->setup(display_, r, it, it.type == dash::CustomItemType::Picture ? pictures_.find(it.file) : nullptr);
+            widgets_.push_back(art_.back().get());
         } else {
             if (assigned[i].slot < 0) continue;
             if (it.type == dash::CustomItemType::Graph) addGraph(assigned[i], r, it);
@@ -320,6 +329,7 @@ void LayoutEngine::rebuild() {
     meters_.clear();
     graphs_.clear();
     lines_.clear();
+    art_.clear();
     occupied_.clear();
     status_.setup(display_, Rect{}, &fonts::DejaVu24);  // a page that has them sets them up
     clock_.setup(display_, Rect{}, "00:00");
@@ -342,6 +352,7 @@ void LayoutEngine::rebuild() {
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
     std::string name = "custom layout";
+    if (!page.isCustom()) pictures_.show({}, backgrounds_, display_->rotation());
     if (page.isCustom()) {
         buildCustom(page, dx, dy);
     } else if (const dash::Layout* layout = buildLayout(page, dx, dy)) {
@@ -402,7 +413,7 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
     const uint32_t files = app::requests.backgrounds.load();
     if (files != backgrounds_) {
         backgrounds_ = files;
-        if (rt_->screen.page().background.usesFile()) return true;
+        if (rt_->screen.page().usesFiles()) return true;
     }
     if (!rt_->screen.pixelShift || !dash::msElapsed(nowMs, lastShiftMs_, kShiftIntervalMs)) return false;
     lastShiftMs_ = nowMs;
@@ -428,7 +439,12 @@ void LayoutEngine::update(uint32_t nowMs) {
     updateShiftLights(nowMs);
     updateBackground(nowMs, animationWaits);
     compositor_.flush();
-    backdropIn_ = backdrop_.loadMore(fromUs + kReadUntilUs);
+    // The small pictures of the items first, then what is behind them.
+    if (pictures_.loadMore(fromUs + kReadUntilUs)) {
+        for (const auto& art : art_) art->show();
+    } else {
+        backdropIn_ = backdrop_.loadMore(fromUs + kReadUntilUs);
+    }
 }
 
 // Puts the colour of an alert over the whole screen in the place of the page's background: one

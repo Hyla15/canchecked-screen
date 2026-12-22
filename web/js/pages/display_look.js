@@ -15,6 +15,7 @@ import {
   ANIMALS as CRITTER_ANIMALS, ANIMAL_SIZES, BACKGROUND_FILES, BACKGROUND_TYPES, MAX_DARKEN,
   normalizeBackground, storedBackground, usesFile,
 } from '../model/background.js';
+import { dropPicture, filesOf } from '../model/item_art.js';
 import { ask, field, h, replace, segmented, switchRow } from '../ui.js';
 import { DEFAULT_THEME, canonical, clone, themeOf } from '../model/screen.js';
 import { shownUnit } from '../model/shown_unit.js';
@@ -101,14 +102,13 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     return bgFiles;
   }
 
-  // The file ids other pages use (in the draft and as saved), not counting page `index`.
+  // The file ids that are in use, in the draft and as saved, as a background or as an item; not counting the
+  // background of page `index` (-1: all of them).
   function filesInUse(index) {
     const used = new Set();
     for (const cfg of [st.draft, st.base]) {
       (cfg && cfg.pages || []).forEach((p, j) => {
-        if (cfg === st.draft && j === index) return;
-        const b = normalizeBackground(p.background);
-        if (usesFile(b)) used.add(b.file);
+        for (const id of filesOf(cfg === st.draft && j === index ? { custom: p.custom } : p)) used.add(id);
       });
     }
     return used;
@@ -122,7 +122,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     const there = new Set(((bgFiles && bgFiles.files) || []).map((f) => f.id));
     const empty = BACKGROUND_FILES.find((id) => !used.has(id) && !there.has(id));
     if (empty) return empty;
-    const mine = normalizeBackground(st.draft.pages[index].background).file;
+    const mine = index >= 0 ? normalizeBackground(st.draft.pages[index].background).file : '';
     if (mine && !used.has(mine)) return mine;
     return BACKGROUND_FILES.find((id) => !used.has(id)) || null;
   }
@@ -378,12 +378,15 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
       return usesFile(b) && b.file === f.id;
     });
     const n = pages.length;
-    const names = n === 1 ? `Page ${pages[0] + 1}`
-      : `Pages ${pages.slice(0, -1).map((j) => j + 1).join(', ')} and ${pages[n - 1] + 1}`;
+    const placed = dropPicture(clone(d), f.id);
+    const pageNames = (list) => (list.length === 1 ? `Page ${list[0] + 1}`
+      : `Pages ${list.slice(0, -1).map((j) => j + 1).join(', ')} and ${list[list.length - 1] + 1}`);
     const yes = await ask({
       title: `Remove ${kindOf(f) === 'gif' ? 'GIF' : 'Picture'} ${f.id}?`,
-      body: n === 0 ? 'No page uses it. It is deleted from the dashboard.'
-        : `${names} ${n === 1 ? 'shows' : 'show'} it. ${n === 1 ? 'That page gets' : 'Those pages get'} the background colour instead. It is deleted from the dashboard.`,
+      body: `${[
+        n ? `${pageNames(pages)} ${n === 1 ? 'shows' : 'show'} it. ${n === 1 ? 'That page gets' : 'Those pages get'} the background colour instead.` : '',
+        placed.length ? `${pageNames(placed)} ${placed.length === 1 ? 'has' : 'have'} it between the values: it is taken off.` : '',
+      ].filter(Boolean).join(' ') || 'No page uses it.'} It is deleted from the dashboard.`,
       ok: 'Remove',
       danger: true,
     });
@@ -411,14 +414,15 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     forgetBackgroundFile(f.id);
     bgVersions.set(f.id, (bgVersions.get(f.id) || 0) + 1);
     await loadBgFiles(true);  // first: drawn with the old list, its small preview would ask for it
-    changed({ pages: false, editor: false, look: true });  // also when only what is saved changed
+    changed({ pages: placed.length > 0, editor: placed.length > 0, look: true });  // also when only what is saved changed
     for (const j of pages) showBackground(j);
     showBackground(st.bgPage);
   }
 
-  // The pages of `cfg` that show file `id` get their colour, an animal stays. True when one did.
+  // The pages of `cfg` that show file `id` get their colour, an animal stays; items with it are taken off.
+  // True when there was one.
   function dropFile(cfg, id) {
-    let any = false;
+    let any = dropPicture(cfg, id).length > 0;
     for (const p of (cfg && cfg.pages) || []) {
       const b = normalizeBackground(p.background);
       if (!usesFile(b) || b.file !== id) continue;
@@ -430,6 +434,27 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     return any;
   }
 
+  // File `id` is another one now.
+  async function uploaded(id) {
+    forgetBackgroundFile(id);
+    bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
+    await loadBgFiles(true);
+  }
+
+  // The pictures on the dashboard, for those that are placed on a page (item_art.js).
+  const pictures = {
+    screen: () => screenOf(st.device),
+    // A promise of the pictures that are there: [{ id, ... }].
+    list: async () => {
+      await loadBgFiles();
+      if (bgFiles.error) throw new Error('The pictures on the dashboard could not be listed.');
+      return bgFiles.files.filter((f) => kindOf(f) === 'picture');
+    },
+    version: (id) => bgVersions.get(id) || 0,
+    freePlace: () => uploadTarget(-1),
+    uploaded,
+  };
+
   async function uploadBackground(index) {
     await loadBgFiles();
     const type = bgPick.state.gif ? 'gif' : 'picture';
@@ -439,9 +464,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
       return;
     }
     if (!(await bgPick.send(`/api/background/${id}`))) return;
-    forgetBackgroundFile(id);
-    bgVersions.set(id, (bgVersions.get(id) || 0) + 1);
-    await loadBgFiles(true);
+    await uploaded(id);
     chooseBackground(index, { type, file: id });
     toast('Uploaded. Save to show it on the screen.', 'ok');
   }
@@ -481,5 +504,5 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
         ...stillParts()));
   }
 
-  return { el, render, backdrop, stale: () => backgroundsKey() !== drawnFor };
+  return { el, render, backdrop, pictures, stale: () => backgroundsKey() !== drawnFor };
 }

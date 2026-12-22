@@ -719,7 +719,7 @@ async function json(req) {
 
 // A display.json, or the answer to one that is larger than the dashboard takes (api_screen.cpp
 // kMaxScreenJson).
-const MAX_SCREEN_JSON = 64 * 1024;
+const MAX_SCREEN_JSON = 96 * 1024;
 async function screenJson(req) {
   const bytes = await body(req);
   if (bytes.length > MAX_SCREEN_JSON) return { refused: [413, { ok: false, error: 'The request is too large.' }] };

@@ -18,13 +18,15 @@ import { filledParts, fitParts, keysOf, normalizeParts } from '../model/gauge_va
 import { LABEL_ALIGNS, normalizeAlign } from '../model/label_align.js';
 import { unofferedLabel } from '../model/screen.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
+import { ICONS } from '../model/item_icons.js';
 import { gaugeSvg } from './gauge_svg.js';
+import { NEW_ICON, NEW_TEXT, artParts, artSvg, choosePicture } from './item_art.js';
 import { gMeterParts, gMeterSvg, newGMeter } from './item_gmeter.js';
 import { graphParts, graphSvg, newGraph } from './item_graph.js';
 import { lampsSvg, numberSvg, screenShape } from './screen_svg.js';
 import {
   LINE_THICKNESS, MAX_ITEMS, MAX_OF, clampFree, cell, defaultRect, endedAt, fitsEasy, freeSpot, gridLines, handlesOf, hasClock,
-  hasGMeter, hasProblems, hasStatus, isFull, isLine, isVertical, lower, minSize, moved, nearestFit, newLine, normalizeItem, problems,
+  hasGMeter, hasProblems, hasStatus, isArt, isFull, isLine, isVertical, lower, minSize, moved, nearestFit, newLine, normalizeItem, problems,
   raise, resized, thicknessOf, tidyForEasy, withThickness,
 } from '../model/custom_layout.js';
 
@@ -57,6 +59,8 @@ const UNDO_MAX = 30;
 // (an element to put behind the items; occupied: where the items are, in screen pixels).
 // `theme()`: the theme colours. `motionNote()`: what the motion sensor needs before a G-meter works, or ''.
 // `helpValues(key)`: the values that the dashed line of a graph of `key` can follow, { key, label }.
+// `pictures`: the uploaded pictures, { screen(), list(), version(id), freePlace(), uploaded(id) } (display_look.js); without
+// it none can be placed.
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
 // every gauge without a look of its own, on every page. `wantPeak(key)`: a design is chosen that
 // shows the value's peak.
@@ -64,7 +68,7 @@ export function createLayoutEditor({
   screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
   gaugeValues = () => [], scaleOf = () => ({ min: 0, max: 100 }),
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
-  wantPeak = () => {}, theme = () => ({}), motionNote = () => '', helpValues = () => [],
+  wantPeak = () => {}, theme = () => ({}), motionNote = () => '', helpValues = () => [], pictures = null,
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
   // scales them to the screen it has.
@@ -175,7 +179,7 @@ export function createLayoutEditor({
     commit();
   }
 
-  const NAMES = { line: 'lines', graph: 'graphs' };
+  const NAMES = { line: 'lines', graph: 'graphs', text: 'texts', icon: 'icons', picture: 'pictures' };
   const fullText = (item) => (item.type in NAMES
     ? `A page holds at most ${MAX_OF[item.type]} ${NAMES[item.type]}.` : `A page holds at most ${MAX_ITEMS} items.`);
 
@@ -204,6 +208,7 @@ export function createLayoutEditor({
     if (it.type === 'gmeter') return start ? 'The G-meter' : 'the G-meter';
     if (it.type === 'graph') return `${start ? 'The' : 'the'} graph of ${describe(it.key).label}`;
     if (isLine(it)) return start ? 'The line' : 'a line';
+    if (isArt(it)) return it.type === 'text' ? `${start ? 'The' : 'the'} text "${it.text}"` : `${start ? 'The' : 'the'} ${it.type}`;
     return describe(it.key).label;
   }
 
@@ -214,6 +219,9 @@ export function createLayoutEditor({
     if (it.type === 'gmeter') return 'G-meter';
     if (it.type === 'graph') return `Graph of ${describe(it.key).label}`;
     if (isLine(it)) return isVertical(it) ? 'Vertical line' : 'Horizontal line';
+    if (it.type === 'text') return 'Text';
+    if (it.type === 'icon') return `Icon: ${ICONS[it.icon].label}`;
+    if (it.type === 'picture') return `Picture ${it.file}`;
     return describe(it.key).label;
   }
 
@@ -364,6 +372,16 @@ export function createLayoutEditor({
         rect = null;  // a gauge gets a square place
       }
     }
+    if (item.type === 'picture') {
+      const spot = rect || placeFor(item, near);
+      if (!spot) {
+        toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
+        return;
+      }
+      const file = await choosePicture({ w: (spot.w * screen.w) / W, h: (spot.h * screen.h) / H }, pictures);
+      if (!file) return;
+      it = { ...item, file };
+    }
     const at = rect || placeFor(it, near);
     if (at) addItem(it, at);
     else toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
@@ -471,6 +489,9 @@ export function createLayoutEditor({
       kids.push(svg('rect', { class: `slot dial${d.available && !d.off ? '' : ' missing'} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
       kids.push(graphSvg(r, it, theme(), d, gauge(it.key)?.scale || { min: 0, max: 100 }, (v) => shownNumber(unit, v))
         || svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2, style: 'font-size:14px' }, 'Too small'));
+    } else if (isArt(it)) {
+      kids.push(svg('rect', { class: `slot art ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      if (it.type !== 'picture' || (pictures && it.file !== '0')) kids.push(artSvg(r, it, pictures, pictureCame));
     } else if (isLine(it)) {
       const around = (n) => ({ x: r.x - n, y: r.y - n, width: r.w + 2 * n, height: r.h + 2 * n });
       kids.push(svg('rect', { class: 'line-grip', ...around(Math.max(0, (LINE_GRIP - thicknessOf(r)) / 2)) }));
@@ -489,6 +510,12 @@ export function createLayoutEditor({
       if (barH) kids.push(svg('rect', { class: 'bar', x: r.x + r.w * 0.06, y: r.y + r.h - barH - 2, width: r.w * 0.88, height: barH }));
     }
     return svg('g', { 'data-item': i, class: 'item' }, kids);
+  }
+
+  // A picture that is shown has come from the dashboard.
+  function pictureCame() {
+    renderSoon();
+    if (selected >= 0 && custom.items[selected]?.type === 'picture' && !picking) renderPanel();
   }
 
   function handlesSvg(i, r) {
@@ -591,8 +618,10 @@ export function createLayoutEditor({
     const graphed = new Set(custom.items.filter((it) => it.type === 'graph').map((it) => it.key));
     const next = values().find((v) => !graphed.has(v.key) && v.key !== 'g_total') || values()[0];
     if (next) chips.push(['Graph', newGraph(next.key)]);
+    chips.push(['Text', NEW_TEXT], ['Icon', NEW_ICON]);
+    if (pictures) chips.push(['Picture', { type: 'picture' }]);
     chips.push(['Horizontal line', newLine(custom, false)], ['Vertical line', newLine(custom, true)]);
-    const full = [{ type: 'value' }, { type: 'line' }, { type: 'graph' }].filter((item) => isFull(custom, item)).map(fullText);
+    const full = ['value', ...Object.keys(NAMES)].map((type) => ({ type })).filter((item) => isFull(custom, item)).map(fullText);
     const how = left.length
       ? 'Drag a value onto the screen, or tap it to put it where there is room. Values come from the value list below.'
       : 'Every value of the value list is on this page. Add more values to the list below.';
@@ -877,6 +906,7 @@ export function createLayoutEditor({
       parts.push(switchRow('12-hour clock', it.hour12, (on) => edit(() => { it.hour12 = on; }), 'Shows 2:05 PM instead of 14:05.'));
       parts.push(clockInfo());
     }
+    if (isArt(it)) parts.push(...artParts(it, { edit, editFrom, live, pictures, again: pictureCame }));
     if (it.type === 'graph') {
       const unit = unitOf(it.key);
       const scale = gauge(it.key)?.scale || { min: 0, max: 100 };

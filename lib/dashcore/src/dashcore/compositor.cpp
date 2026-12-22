@@ -36,18 +36,30 @@ void Compositor::begin(StripPanel& out, const Viewport& panel, uint8_t rotation,
 }
 
 size_t Compositor::addLayer(const PixelBlock& layer) {
-    layers_.emplace_back(layer, seeThrough_);
+    layers_.push_back(Layer{SparseBlock(layer, seeThrough_), InkBlock(), false});
     return layers_.size() - 1;
 }
 
 size_t Compositor::addLayer(const PixelBlock& layer, const Veil (&veils)[kVeils]) {
     const size_t added = addLayer(layer);
-    for (size_t i = 0; i < kVeils; ++i) layers_[added].setVeil(i, onPanel(veils[i]));
+    for (size_t i = 0; i < kVeils; ++i) layers_[added].pixels.setVeil(i, onPanel(veils[i]));
     return added;
 }
 
+size_t Compositor::addPicture(const InkPicture& picture) {
+    layers_.push_back(Layer{SparseBlock(PixelBlock{}, seeThrough_), InkBlock(picture), true});
+    return layers_.size() - 1;
+}
+
+void Compositor::setPicture(size_t layer, const InkPicture& picture) {
+    InkBlock& p = layers_[layer].picture;
+    if (!p.area().empty()) changedOnPanel(p.area());
+    p = InkBlock(picture);
+    if (!p.area().empty()) changedOnPanel(p.area());
+}
+
 void Compositor::setVeil(size_t layer, size_t i, const Veil& veil) {
-    SparseBlock& l = layers_[layer];
+    SparseBlock& l = layers_[layer].pixels;
     const Veil now = onPanel(veil);
     if (now == l.veil(i)) return;
     l.setVeil(i, now);
@@ -114,7 +126,7 @@ void Compositor::changed(const Rect& area) {
 
 void Compositor::changedLayer(size_t layer, const Rect& area) {
     if (area.empty()) return;
-    layers_[layer].look(toPanel(area));
+    layers_[layer].pixels.look(toPanel(area));
     changed(area);
 }
 
@@ -137,7 +149,10 @@ void Compositor::paint(const PixelBlock& strip) const {
     } else {
         background_->paint(strip);
     }
-    for (const SparseBlock& l : layers_) l.layOver(strip);
+    for (const Layer& l : layers_) {
+        if (l.inked) l.picture.layOver(strip);
+        else l.pixels.layOver(strip);
+    }
     for (const Light& l : lights_) {
         if (l.on && intersects(l.area, strip.area)) l.paint(strip);
     }
