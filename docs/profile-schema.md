@@ -328,7 +328,8 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "shiftLight": { "enabled": true, "rpm": 6500 },
   "startup": { "animation": "raccoon", "seconds": 3 },
   "gaugeLook": { "design": "sport", "colors": { "rim": "#1E6BFF" } },
-  "stillWhileDriving": { "enabled": true, "speed": 10, "rpm": 2500 }
+  "stillWhileDriving": { "enabled": true, "speed": 10, "rpm": 2500 },
+  "signalLostAlert": false
 }
 ```
 
@@ -696,12 +697,34 @@ If the file is missing, the defaults apply.
     strip has one colour: that of the strongest, `flash`, then `screen`, `background` and `number`.
     The text is that of the strongest one that has a text.
   - An alert stays on for 1 s after the value is back, against flicker.
-  - Missing data or a value that is switched off never alerts.
+  - A value that does not come in is not above or below anything: the alert ends at once, and
+    `signalLostAlert` has an alarm for that. A value that is switched off never alerts.
   - Alerts react to the raw readings, not to the averaged ones (see `refresh`).
   - A click on the knob (or the middle button on the Live tab) takes the alerts that are on off
     the whole screen. They stay visible as a coloured background until they end, unless another alert
     colours that value already; an alert that comes back later takes the screen again.
+- **`signalLostAlert`** (optional, default `true`): an alarm when a signal is lost while the engine
+  runs. `false` turns it off; `true` is not written. See below.
 - **Pages:** at most 8; more are ignored with a warning.
+
+### A signal that is lost
+
+- **What is watched:** the signal of every value in `values` that is on and has `alerts`, the value in
+  the `if` of those alerts (without it such an alert never comes on), and whether any CAN data comes
+  in at all, also without any alerts.
+- **How it shows:** as an alert of the value it belongs to, with the text `Oil P signal lost`, in the
+  style and colour of the strongest alert that needs the signal; on every page, whatever
+  `otherPages` says. No CAN data at all is one alarm for everything: the screen flashes red and the
+  strip says `No CAN data`, on every page. A click takes both off the whole screen, as with any alert.
+- **When:** while the engine runs, which is from 5 s after the RPM has come to 500 (the same rule as
+  for the lowest value), and only for a signal that did come in: at least four times since the start,
+  the last change of profile, the demo or a restart of CAN that was asked for. It is lost after 0.5 s,
+  or three and a half times the usual time between its readings when that is longer. One that comes
+  less than once a minute is not watched.
+- **How long:** as long as the RPM says that the engine runs. Without an RPM that is not certain, as
+  the ignition may be off: then 30 s at most, and again only when something came in and is gone once
+  more. In a profile without an RPM, or with an ECU that never sends it, that is always so.
+- A sensor that is broken while its ECU goes on sending a value is not seen by this.
 
 ### Units
 
@@ -744,6 +767,8 @@ Temperatures, pressures and the speed can be shown in another unit:
 
 ### Older firmware
 
+- `signalLostAlert` is optional. Firmware before it (up to 0.9.1) has no such alarm, and drops the
+  field when it saves the file itself; the alarm is on again after the next update.
 - `peak` is optional. Firmware before it shows the value alone, and drops it when it saves the file
   itself.
 - `units` and `showIn` are optional. Firmware before them shows °C, kPa and km/h, with the same alerts,

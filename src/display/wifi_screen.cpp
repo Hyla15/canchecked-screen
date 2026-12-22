@@ -6,6 +6,8 @@
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "dashcore/alerts.h"
+#include "dashcore/engine_run.h"
 #include "net/wifi_manager.h"
 
 namespace {
@@ -14,11 +16,16 @@ using Shows = dash::WifiNotice::Shows;
 
 constexpr uint16_t kWhite = 0xFFFF;
 constexpr uint16_t kGrey = 0xBDF7;
+// Longer than the alarm that all data is gone, which comes on when the slowest value is late.
+constexpr uint32_t kUnsureMs = dash::kSignalLostShowMs + 5000;
 
+// Also for a while after the RPM stopped coming in: the pages have an alarm for that.
 bool engineRuns(uint32_t nowMs) {
     const auto rt = app::runtime();
-    float rpm = 0;
-    return rt && app::readFresh(rt->profile.catalog.findChannel(dash::Channel::Rpm), nowMs, rpm) && rpm > 0;
+    const int slot = rt ? rt->profile.catalog.findChannel(dash::Channel::Rpm) : -1;
+    if (slot < 0) return false;
+    return dash::mayStillTurn(app::values.read(size_t(slot), nowMs, app::kStaleAfterMs), app::framesComeIn(nowMs),
+                              kUnsureMs);
 }
 
 // `text` in the middle of `place`, smaller when it does not fit.

@@ -65,19 +65,58 @@ void AlertEvaluator::configure(const std::vector<ScreenValue>& values, const Val
     for (size_t i = 0; i < values.size(); ++i) {
         if (!values[i].enabled || values[i].alerts.empty()) continue;  // a value that is off never alerts
         next[i].slot = catalog.findKey(values[i].key);
-        for (size_t j = 0; j < values[i].alerts.size(); ++j) {
+        for (const AlertRule& rule : values[i].alerts) {
             Rule r;
-            r.rule = values[i].alerts[j];
-            // Same rule at the same place: keep its state, so a page switch or the pixel
-            // shift does not restart an acknowledged flash.
-            if (i < values_.size() && j < values_[i].rules.size() && values_[i].rules[j].rule == r.rule) {
-                r = values_[i].rules[j];
-            }
-            r.conditionSlot = r.rule.onlyIf.key.empty() ? -1 : catalog.findKey(r.rule.onlyIf.key);
+            r.rule = rule;
+            r.conditionSlot = rule.onlyIf.key.empty() ? -1 : catalog.findKey(rule.onlyIf.key);
             next[i].rules.push_back(r);
+        }
+        addLostRules(next[i], values, catalog);
+        // Same rule at the same place: keep its state, so a page switch or the pixel
+        // shift does not restart an acknowledged flash.
+        for (size_t j = 0; i < values_.size() && j < next[i].rules.size() && j < values_[i].rules.size(); ++j) {
+            const Rule& had = values_[i].rules[j];
+            Rule& r = next[i].rules[j];
+            if (had.rule != r.rule || had.lostSlot != r.lostSlot) continue;
+            const int conditionSlot = r.conditionSlot;
+            r = had;
+            r.conditionSlot = conditionSlot;
         }
     }
     values_ = std::move(next);
+}
+
+// A rule for each signal that the rules of `w` need: the value's own, and those of their conditions.
+void AlertEvaluator::addLostRules(Watched& w, const std::vector<ScreenValue>& values, const ValueCatalog& catalog) {
+    const size_t own = w.rules.size();
+    const auto need = [&](int slot, const AlertRule& by) {
+        if (slot < 0) return;
+        Rule* r = nullptr;
+        for (size_t j = own; j < w.rules.size(); ++j) {
+            if (w.rules[j].lostSlot == slot) r = &w.rules[j];
+        }
+        if (r == nullptr) {
+            w.rules.emplace_back();
+            r = &w.rules.back();
+            r->lostSlot = slot;
+            std::string name = catalog[size_t(slot)].label;
+            for (const ScreenValue& v : values) {
+                if (!v.label.empty() && catalog.findKey(v.key) == slot) name = v.label;
+            }
+            r->rule.text = name + " signal lost";
+        } else if (uint8_t(by.style) < uint8_t(r->rule.style)) {
+            return;  // of two as severe, the last one in the list
+        }
+        r->rule.style = by.style;
+        r->rule.color = by.color;
+    };
+    // Its own signal last: of two as severe, that is the text that shows.
+    for (const bool ofItself : {false, true}) {
+        for (size_t j = 0; j < own; ++j) {
+            const AlertRule by = w.rules[j].rule;  // a copy: the list grows
+            need(ofItself ? w.slot : w.rules[j].conditionSlot, by);
+        }
+    }
 }
 
 void AlertEvaluator::setPage(const std::vector<size_t>& indexes) {
@@ -89,6 +128,10 @@ void AlertEvaluator::setPage(const std::vector<size_t>& indexes) {
 
 size_t AlertEvaluator::acknowledge() {
     size_t n = 0;
+    if (noData() && !noData_.acked) {
+        noData_.acked = true;
+        ++n;
+    }
     for (Watched& w : values_) {
         for (Rule& r : w.rules) {
             if (w.shows(r) && coversScreen(r.rule.style) && !r.acked) {
@@ -100,7 +143,36 @@ size_t AlertEvaluator::acknowledge() {
     return n;
 }
 
-void AlertEvaluator::update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs) {
+// Brings a rule up to date: `now` it is true. `mayHold`: it can stay on for a moment after that;
+// `hasRoom`: the page that is up shows it; `showMs`: how long it shows at most (0: until it is over).
+void AlertEvaluator::advance(Rule& r, bool now, bool mayHold, bool hasRoom, uint32_t showMs, uint32_t nowMs) {
+    if (now && !r.isTrue) r.trueSinceMs = nowMs;
+    r.isTrue = now;
+    // Long enough; one that is on already does not have to wait again.
+    const bool on = now && (r.active || msElapsed(nowMs, r.trueSinceMs, r.rule.forMs));
+    if (on) r.lastTrueMs = nowMs;
+    if (on && !r.active) r.activeSinceMs = nowMs;
+    const bool held = mayHold && r.active && (!msElapsed(nowMs, r.lastTrueMs, kAlertHoldMs) ||
+                                              !msElapsed(nowMs, r.activeSinceMs, r.rule.keepMs));
+    r.active = on || held;
+    if (!r.active) r.acked = r.seen = r.timeUp = false;  // the next time it is new again
+    // Its time starts when it can be seen: not on a page that does not show it.
+    if (r.active && !r.seen && hasRoom) {
+        r.seen = true;
+        r.seenSinceMs = nowMs;
+    }
+    if (r.seen && showMs > 0 && msElapsed(nowMs, r.seenSinceMs, showMs)) r.timeUp = true;
+}
+
+// A rule for a signal that is gone. Its time is only limited while it is not sure that the engine
+// runs, and starts to count when it came on: also when that was before it became unsure.
+void AlertEvaluator::advanceLost(Rule& r, bool now, const SignalWatch* watch, uint32_t nowMs) {
+    const bool sure = watch != nullptr && watch->engineSure();
+    r.timeUp = r.timeUp && !sure;
+    advance(r, now, /*mayHold=*/true, /*hasRoom=*/true, sure ? 0 : kSignalLostShowMs, nowMs);
+}
+
+void AlertEvaluator::update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs, const SignalWatch* watch) {
     const auto read = [&](int slot) {
         return slot >= 0 ? table.read(size_t(slot), nowMs, staleAfterMs) : ValueReading{};
     };
@@ -109,31 +181,22 @@ void AlertEvaluator::update(const ValueTable& table, uint32_t nowMs, uint32_t st
         const ValueReading reading = read(w.slot);
         const bool fresh = usable(reading);
         for (Rule& r : w.rules) {
+            if (r.lostSlot >= 0) {
+                advanceLost(r, watch != nullptr && watch->lost(r.lostSlot), watch, nowMs);
+                continue;
+            }
             bool now = fresh && matches(r.rule.when, r.rule.limit, r.rule.bit, reading.value);
             const AlertCondition& c = r.rule.onlyIf;
             if (now && !c.key.empty()) {
                 const ValueReading other = read(r.conditionSlot);
                 now = usable(other) && matches(c.when, c.limit, 0, other.value);
             }
-            if (now && !r.isTrue) r.trueSinceMs = nowMs;
-            r.isTrue = now;
-            // Long enough; one that is on already does not have to wait again.
-            const bool on = now && (r.active || msElapsed(nowMs, r.trueSinceMs, r.rule.forMs));
-            if (on) r.lastTrueMs = nowMs;
-            if (on && !r.active) r.activeSinceMs = nowMs;
-            const bool held = r.active && (!msElapsed(nowMs, r.lastTrueMs, kAlertHoldMs) ||
-                                           !msElapsed(nowMs, r.activeSinceMs, r.rule.keepMs));
-            // Missing data ends an alert at once: "--" in alarm colours would be misleading.
-            r.active = fresh && (on || held);
-            if (!r.active) r.acked = r.seen = r.timeUp = false;  // the next time it is new again
-            // Its time starts when it can be seen: not on a page that does not show it.
-            if (r.active && !r.seen && w.hasRoomFor(r)) {
-                r.seen = true;
-                r.seenSinceMs = nowMs;
-            }
-            if (r.seen && r.rule.showMs > 0 && msElapsed(nowMs, r.seenSinceMs, r.rule.showMs)) r.timeUp = true;
+            // Missing data ends an alert at once: "--" does not say that the limit is still passed.
+            // That it is gone is an alarm of its own (lostSlot).
+            advance(r, now, /*mayHold=*/fresh, w.hasRoomFor(r), r.rule.showMs, nowMs);
         }
     }
+    advanceLost(noData_, watch != nullptr && watch->allLost(), watch, nowMs);
 }
 
 AlertState AlertEvaluator::state(size_t index) const {
@@ -155,6 +218,7 @@ AlertState AlertEvaluator::state(size_t index) const {
             out.color = r.rule.color;
             out.text = r.rule.text.empty() ? nullptr : r.rule.text.c_str();
             out.bit = r.rule.when == AlertWhen::Bit ? r.rule.bit : -1;
+            out.signalLost = r.lostSlot >= 0;
         }
         out.acknowledged = out.acknowledged || r.acked;
     }
@@ -173,6 +237,10 @@ AlertState AlertEvaluator::state(size_t index) const {
 }
 
 bool AlertEvaluator::firstWith(AlertStyle style, uint32_t& color) const {
+    if (style == AlertStyle::Flash && noData() && !noData_.acked) {
+        color = kNoDataColor;
+        return true;
+    }
     for (size_t i = 0; i < values_.size(); ++i) {
         const uint32_t c = state(i)[style];
         if (c != kNoColor) {

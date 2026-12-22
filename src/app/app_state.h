@@ -82,6 +82,9 @@ extern QueueHandle_t rawLogQueue;  // dash::CanFrame items, filled only in LogMo
 extern Status status;
 extern Requests requests;
 
+// Whether CAN frames come in now: of any message, also one that the profile does not know.
+bool framesComeIn(uint32_t nowMs);
+
 // The reading of `slot` (-1: none) into `value`, when it is fresh.
 bool readFresh(int slot, uint32_t nowMs, float& value);
 

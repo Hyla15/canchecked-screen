@@ -108,7 +108,7 @@ channel. Time counts from when the scenario was chosen.
 | `alerts` | in turn, 10 s each: coolant up to 125 °C, oil pressure down to 0 kPa, battery down to 10.5 V; each gets there in 5 s, stays 2 s, then 3 s normal | the three alert strengths, stopping the flashing |
 | `flags` | each named bit of the bit-mask signals (such as `EPS_Ev_Msk`) on in turn, 2 s each | bit alerts with the names from the DBC |
 | `limits` | in turn, one channel 10 % above its plausible range for 4 s out of 8 | the Live tab's plausibility marker |
-| `dropout` | `drive`, and in every 20 s one message stays away for the last 5 s, in turn | `--` for stale values, and back |
+| `dropout` | `drive`, and in every 20 s one message stays away for the last 5 s, in turn | `--` for stale values, and back; the alarm for a lost signal |
 | `fixed` | values set with `set <channel> <value>`, idle for the others | anything by hand |
 
 The **BOOT button** goes to the next scenario. The **LED** blinks while frames go out,
@@ -247,6 +247,17 @@ What the bench showed:
     time: two browsers and two live pages reading, another page every few seconds, a profile
     stored and deleted every minute, and update checks; no value may go stale.
 11. **Phone:** the web interface on a phone while the simulator sends.
+12. **A signal that is lost**, ME442 `drive`, with a flashing alert on the oil pressure ("only if RPM
+    is above 500"), on a page without it:
+    - `skip <id>` of its message: within a second the screen flashes and the strip says "Oil P signal
+      lost"; a click stops the flashing, the strip stays; `skip none`: gone after a second. The same for
+      the RPM's message ("RPM signal lost", 30 s at most).
+    - Both CAN wires out: "No CAN data" and a flashing screen for 30 s, then only `--`. Also with the
+      dashboard's Wi-Fi password not used yet: the alarm goes before the password screen.
+    - `stop`, as the ignition off: the same, and nothing after 30 s.
+    - `rate <id> 0.3` for that message (one in 3.3 s): no alarm in ten minutes.
+    - No alarm at: another profile, demo on and off, `listen off` in the dashboard's console (CAN starts again), a GIF
+      of 1.6 MB uploaded, a profile saved.
 
 ## Bench results
 

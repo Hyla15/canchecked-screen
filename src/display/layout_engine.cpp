@@ -211,8 +211,10 @@ void LayoutEngine::rebuild() {
 
     // Alerts cover every value with rules, also those on other pages: a flash shows on
     // whatever page is up.
-    alerts_.configure(screen.values, rt_->profile.catalog);
-    peaks_.configure(screen.values, rt_->profile.catalog, rt_->profileGeneration);
+    const dash::ValueCatalog& catalog = rt_->profile.catalog;
+    signals_.configure(catalog.size(), catalog.findChannel(dash::Channel::Rpm), rt_->profileGeneration);
+    alerts_.configure(screen.values, catalog);
+    peaks_.configure(screen.values, catalog, rt_->profileGeneration);
 
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
@@ -280,9 +282,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     if (needsRebuild(nowMs) || backdropIn) rebuild();
     if (!rt_) return;  // nothing loaded yet
 
-    // Alerts react to the raw readings, not to the averaged ones.
-    alerts_.update(app::values, nowMs, app::kStaleAfterMs);
-    updatePeaks(nowMs);
+    updateAlerts(nowMs);
     bool animationWaits = false;
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
     updateValues(nowMs, behind);
@@ -312,16 +312,21 @@ dash::Behind LayoutEngine::showAlertColor(uint32_t nowMs, bool& animationWaits) 
     return behind;
 }
 
-// The highest and lowest values, also of values that are not on the page. Those of the demo do not
-// stay behind when it ends.
-void LayoutEngine::updatePeaks(uint32_t nowMs) {
+// The alerts, the signals that are gone, and the highest and lowest values, also of values that are
+// not on the page. They look at the raw readings, not at the averaged ones.
+void LayoutEngine::updateAlerts(uint32_t nowMs) {
+    // The CAN task blanks the values of the demo, or the real ones before it, by the next update:
+    // that is no signal that is lost, and the peaks do not stay behind.
     const bool demo = app::requests.demo.load();
-    if (demo != demo_) {
-        demo_ = demo;
+    const bool switched = demo != demo_;
+    demo_ = demo;
+    if (switched) {
+        signals_.reset();
         peaks_.clear();
-        return;  // the CAN task blanks the demo's values by the next update
     }
-    peaks_.update(app::values, nowMs, app::kStaleAfterMs);
+    signals_.update(app::values, nowMs, app::kStaleAfterMs);
+    alerts_.update(app::values, nowMs, app::kStaleAfterMs, rt_->screen.signalLostAlert ? &signals_ : nullptr);
+    if (!switched) peaks_.update(app::values, nowMs, app::kStaleAfterMs);
 }
 
 // The values, over `behind`.
@@ -374,6 +379,19 @@ void LayoutEngine::updateClock(const dash::Behind& behind) {
 }
 
 void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) {
+    AlertStripWidget::Content c;
+    const auto show = [&](uint32_t alert) {
+        const dash::ValueColors colors = dash::stripColors(alert, behind);
+        c.fill = dash::toRgb565(colors.fill);
+        c.color = dash::toRgb565(colors.number);
+        strip_.show(c);
+    };
+    if (alerts_.noData()) {
+        stripValue_ = -1;
+        c.text = "No CAN data";
+        show(dash::kNoDataColor);
+        return;
+    }
     const int index = alerts_.offPage();
     if (index < 0) {
         strip_.hide();
@@ -391,12 +409,10 @@ void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) 
         stripSmoother_.setInterval(dash::refreshIntervalMs(screen.refresh));
     }
     const dash::AlertState a = alerts_.state(size_t(index));
-    AlertStripWidget::Content c;
     c.text = a.text != nullptr ? a.text : stripDisplay_.label;
-    const dash::ValueColors colors = dash::stripColors(a.color, behind);
-    c.fill = dash::toRgb565(colors.fill);
-    c.color = dash::toRgb565(colors.number);
-    if (a.bit < 0) {
+    if (a.signalLost) {
+        // The text says it all.
+    } else if (a.bit < 0) {
         stripSmoother_.feed(stripDisplay_.reading(app::values.read(size_t(stripSlot_), nowMs, app::kStaleAfterMs)), nowMs);
         c.value = dash::valueText(stripSmoother_.shown(), stripDisplay_.decimals);
         c.unit = stripDisplay_.unit;
@@ -404,7 +420,7 @@ void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) 
     } else if (a.text == nullptr) {
         c.value = "bit " + std::to_string(a.bit);
     }
-    strip_.show(c);
+    show(a.color);
 }
 
 void LayoutEngine::updateStatus(uint32_t nowMs, const dash::Behind& behind) {
@@ -412,8 +428,7 @@ void LayoutEngine::updateStatus(uint32_t nowMs, const dash::Behind& behind) {
     uint16_t dot = kRed;
     const auto state = app::CanState(app::status.canState.load());
     const unsigned kbps = unsigned(app::status.bitrate.load() / 1000);
-    const bool frames = app::status.anyFrame.load() &&
-                        dash::msSince(nowMs, app::status.lastFrameMs.load()) <= int32_t(app::kStaleAfterMs);
+    const bool frames = app::framesComeIn(nowMs);
 
     if (app::requests.demo.load()) {
         strlcpy(text, "DEMO", sizeof text);

@@ -583,6 +583,37 @@ Decided without the user, the most careful choice each time:
   only that changes the page. The tab that is looked at belongs to one page: another page, also one
   chosen in the list of pages, opens with its own background.
 
+## Alarms you can trust, and a quiet bus (asked 2026-12-22)
+
+Six points from a review of what can go wrong in the car. What decides in case of doubt: the driver
+must be able to trust the alarms, and the dashboard never disturbs the ECU.
+
+### A signal that is lost
+
+- **Why:** when a sensor's message or the whole bus was gone, an alert that was on stopped and the
+  number became `--`; on another page nothing showed.
+- **One switch for the whole screen**, on unless it is turned off, also in a file from before it. It
+  watches every value with alerts, and all CAN data together, also without any alerts. What exactly
+  is in [profile-schema.md](profile-schema.md), "A signal that is lost".
+- **Also the value in an alert's condition:** "oil pressure, only if the RPM is above 500" is blind
+  without the RPM.
+- **It looks like the value's own strongest alert**, so there is nothing more to set, with one text
+  that says which signal. All data gone is one red alarm, not one per value.
+- **Whether the engine runs** is the rule that the lowest values had already (`dash::EngineRun`), and
+  what it was at the last RPM counts when that is gone too.
+- **The ignition off can look exactly like a broken wire** when the ECU stops at once. So without an
+  RPM an alarm shows 30 s at most; while the RPM still comes in it stays until the signal is back or
+  you stop the engine. A click takes it off the whole screen as with any alarm.
+- **No false alarms:** only a signal that did come in can be lost (four readings), a slow message gets
+  three and a half of its own periods, and another profile, the demo or a restart of CAN that was
+  asked for starts from nothing. A CAN controller that has to start again by itself is no reason to
+  keep quiet.
+- **The Wi-Fi password screen waits for it:** that screen thought the engine was off as soon as the
+  RPM was gone, and would have covered the alarm.
+- **Not seen by this:** a broken sensor whose ECU goes on sending a value. `ME1_4.dbc` has no bit for
+  a sensor fault: `EPS_Ev_Msk` (0x305, bits 0 to 6: oil temperature, oil pressure, fuel pressure,
+  lambda, EGT, knock, overboost) says which engine protection came into action.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

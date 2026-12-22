@@ -350,6 +350,7 @@ void canTask(void*) {
             rt = std::move(next);
         }
         if (restart) {
+            app::values.clearAll();  // asked for, so what stops coming in meanwhile is not lost
             bc = BusControl(rt->profile.meta);
             startBus(d, bc, /*allowAuto=*/true);
         }

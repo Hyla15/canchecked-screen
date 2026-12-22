@@ -28,6 +28,10 @@ struct LogLine {
 };
 }  // namespace
 
+bool framesComeIn(uint32_t nowMs) {
+    return status.anyFrame.load() && dash::msSince(nowMs, status.lastFrameMs.load()) <= int32_t(kStaleAfterMs);
+}
+
 bool readFresh(int slot, uint32_t nowMs, float& value) {
     if (slot < 0) return false;
     const dash::ValueReading r = values.read(size_t(slot), nowMs, kStaleAfterMs);

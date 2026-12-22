@@ -1,0 +1,519 @@
+// Native tests for a signal that is gone while the engine runs: whether the engine runs
+// (dashcore/engine_run.h), which signals are lost (signal_watch.h) and the alarm for them
+// (alerts.h, display.json "signalLostAlert").
+
+#include <unity.h>
+
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include <dashcore/alerts.h>
+#include <dashcore/engine_run.h>
+#include <dashcore/ms_time.h>
+#include <dashcore/signal_watch.h>
+
+#include "../support/screen.h"
+
+using namespace dash;
+using testsupport::Screen;
+
+void setUp() {}
+void tearDown() {}
+
+namespace {
+
+constexpr uint32_t kStale = 500;
+constexpr uint32_t kFrameMs = 33;  // an update of the screen
+
+// What the ECU sends in a slot: `value` every `everyMs` (0: not at all).
+struct Message {
+    uint32_t everyMs = 20;
+    float value = 0;
+    uint32_t nextMs = 0;
+};
+
+// A dashboard with an ECU on the bus. Slot 0 is the RPM, 1 the oil pressure, 2 the coolant.
+struct Bench {
+    enum : size_t { kRpm, kOil, kClt };
+
+    Screen screen;
+    ValueTable values;
+    SignalWatch watch;
+    AlertEvaluator alerts;
+    std::vector<Message> ecu;
+    uint32_t now = 1000;
+    bool on = true;  // the setting
+    uint32_t source = 1;
+
+    explicit Bench(const std::string& list, const std::vector<const char*>& channels = {"rpm", "oil_press", "clt"})
+        : screen("{\"values\":[" + list + "]}", channels), values(channels.size()), ecu(channels.size()) {
+        ecu[kRpm].value = 3000;
+        ecu[kOil].value = 300;
+        if (ecu.size() > kClt) ecu[kClt].value = 90;
+        configure();
+    }
+    void configure() {
+        watch.configure(screen.catalog.size(), screen.catalog.findChannel(Channel::Rpm), source);
+        alerts.configure(screen.cfg.values, screen.catalog);
+    }
+    void tick() {
+        now += kFrameMs;
+        for (size_t i = 0; i < ecu.size(); ++i) {
+            if (ecu[i].everyMs == 0 || !due(ecu[i])) continue;
+            values.set(i, ecu[i].value, now);
+            ecu[i].nextMs = now + ecu[i].everyMs;
+        }
+        watch.update(values, now, kStale);
+        alerts.update(values, now, kStale, on ? &watch : nullptr);
+    }
+    bool due(const Message& m) const { return m.nextMs == 0 || msReached(now, m.nextMs); }
+    void run(uint32_t ms) {
+        for (const uint32_t until = now + ms; int32_t(until - now) > 0;) tick();
+    }
+    // Runs for `ms` and says for how long of it (ms) something about a signal showed.
+    uint32_t alarmed(uint32_t ms) {
+        uint32_t shown = 0;
+        for (const uint32_t until = now + ms; int32_t(until - now) > 0;) {
+            tick();
+            if (anything()) shown += kFrameMs;
+        }
+        return shown;
+    }
+    bool anything() const {
+        for (size_t i = 0; i < screen.cfg.values.size(); ++i) {
+            if (alerts.state(i).signalLost) return true;
+        }
+        return alerts.noData();
+    }
+    bool flashes() const {
+        uint32_t color = 0;
+        return alerts.flash(color);
+    }
+    void silence() {
+        for (Message& m : ecu) m.everyMs = 0;
+    }
+};
+
+const char* const kOilFlashes =
+    R"({"key":"oil_press","alerts":[{"when":"below","limit":100,"style":"flash","color":"#FF0000","text":"OIL PRESSURE"}]})";
+const char* const kOilAndClt =
+    R"({"key":"oil_press","label":"Oil","alerts":[
+         {"when":"below","limit":200,"style":"number","color":"#FFA500"},
+         {"when":"below","limit":100,"style":"flash","color":"#FF0000"}]},
+       {"key":"clt","alerts":[{"when":"above","limit":105,"style":"background","color":"#0000FF"}]})";
+
+}  // namespace
+
+// ---- whether the engine runs -------------------------------------------------------------
+
+void test_the_engine_runs_after_a_moment() {
+    ValueTable t(1);
+    EngineRun e;
+    TEST_ASSERT_TRUE(e.update(t, 0, kStale) == EngineState::Unknown);  // the profile has no RPM
+    TEST_ASSERT_FALSE(e.hasRpm());
+    e.configure(0);
+    TEST_ASSERT_TRUE(e.hasRpm());
+    TEST_ASSERT_TRUE(e.update(t, 0, kStale) == EngineState::Unknown);  // none came in yet
+    const auto rpm = [&](float v, uint32_t at) {
+        t.set(0, v, at);
+        return e.update(t, at, kStale);
+    };
+    TEST_ASSERT_TRUE(rpm(0, 1000) == EngineState::Off);
+    TEST_ASSERT_TRUE(rpm(kEngineRpm - 1, 1100) == EngineState::Off);
+    TEST_ASSERT_TRUE(rpm(900, 1200) == EngineState::Off);
+    TEST_ASSERT_TRUE(rpm(900, 1200 + kEngineAfterMs - 1) == EngineState::Off);
+    TEST_ASSERT_TRUE(rpm(900, 1200 + kEngineAfterMs) == EngineState::Runs);
+
+    // The RPM is gone: what it said last counts, but it is not sure.
+    const uint32_t now = 1200 + kEngineAfterMs + ValueTable::kMaxStaleAfterMs + 1;
+    TEST_ASSERT_TRUE(e.update(t, now, kStale) == EngineState::Unknown);
+    TEST_ASSERT_TRUE(rpm(900, now + 60000) == EngineState::Runs);  // back: it does not start again
+    TEST_ASSERT_TRUE(rpm(0, now + 60100) == EngineState::Off);
+    TEST_ASSERT_TRUE(e.update(t, now + 70000, kStale) == EngineState::Off);  // gone after it stood still
+    TEST_ASSERT_TRUE(rpm(NAN, now + 80000) == EngineState::Off);
+
+    rpm(900, now + 90000);
+    TEST_ASSERT_TRUE(rpm(900, now + 100000) == EngineState::Runs);
+    t.clearAll();
+    TEST_ASSERT_TRUE(e.update(t, now + 100010, kStale) == EngineState::Unknown);
+    TEST_ASSERT_TRUE(rpm(900, now + 100020) == EngineState::Off);  // from the start again
+}
+
+// The Wi-Fi password makes room for the pages, also just after the RPM is gone.
+void test_the_engine_may_still_turn() {
+    ValueReading r;
+    TEST_ASSERT_FALSE(mayStillTurn(r, true, 35000));
+    r.state = ValueState::Fresh;
+    TEST_ASSERT_FALSE(mayStillTurn(r, true, 35000));  // it stands still
+    r.value = 200;                                    // the starter motor
+    TEST_ASSERT_TRUE(mayStillTurn(r, true, 35000));
+    r.state = ValueState::Stale;
+    r.ageMs = 34999;
+    TEST_ASSERT_TRUE(mayStillTurn(r, false, 35000));
+    r.ageMs = 35000;
+    TEST_ASSERT_FALSE(mayStillTurn(r, false, 35000));
+    TEST_ASSERT_TRUE(mayStillTurn(r, true, 35000));  // only the RPM is gone
+    r.value = NAN;
+    TEST_ASSERT_FALSE(mayStillTurn(r, true, 35000));
+}
+
+// ---- one signal ----------------------------------------------------------------------------
+
+void test_a_lost_signal_with_an_alert() {
+    Bench b(kOilFlashes);
+    TEST_ASSERT_EQUAL(0, b.alarmed(10000));
+
+    // Its alert is on when the signal goes: that ends, and the alarm takes its place at once.
+    b.ecu[Bench::kOil].value = 50;
+    b.run(1000);
+    TEST_ASSERT_EQUAL_STRING("OIL PRESSURE", b.alerts.state(0).text);
+    b.ecu[Bench::kOil].everyMs = 0;
+    for (uint32_t t = 0; t < 1000; t += kFrameMs) {
+        b.tick();
+        TEST_ASSERT_TRUE(b.flashes());
+    }
+    AlertState s = b.alerts.state(0);
+    TEST_ASSERT_TRUE(s.signalLost);
+    TEST_ASSERT_EQUAL_STRING("Oil P signal lost", s.text);
+    TEST_ASSERT_TRUE(s.style == AlertStyle::Flash);
+    TEST_ASSERT_FALSE(b.alerts.noData());
+
+    // On a page with another value too, for as long as the engine runs.
+    TEST_ASSERT_EQUAL(0, b.alerts.offPage());
+    b.alerts.setPage({0});
+    TEST_ASSERT_EQUAL(-1, b.alerts.offPage());
+    b.run(120000);
+    TEST_ASSERT_TRUE(b.flashes());
+
+    // The knob takes it off the whole screen; it stays until the signal is back.
+    TEST_ASSERT_EQUAL(1, b.alerts.acknowledge());
+    TEST_ASSERT_FALSE(b.flashes());
+    b.run(5000);
+    s = b.alerts.state(0);
+    TEST_ASSERT_TRUE(s.active && s.acknowledged && s.signalLost);
+    TEST_ASSERT_TRUE(s.style == AlertStyle::Background);
+    TEST_ASSERT_EQUAL(0, b.alerts.acknowledge());
+    b.ecu[Bench::kOil].everyMs = 20;
+    b.ecu[Bench::kOil].value = 300;
+    b.run(kAlertHoldMs + 200);
+    TEST_ASSERT_FALSE(b.alerts.state(0).active);
+    b.ecu[Bench::kOil].everyMs = 0;  // and the next time it flashes again
+    b.run(1500);
+    TEST_ASSERT_TRUE(b.flashes());
+
+    b.ecu[Bench::kRpm].value = 0;  // the engine stops
+    b.run(kAlertHoldMs + 200);
+    TEST_ASSERT_FALSE(b.anything());
+}
+
+void test_as_severe_as_the_alerts_of_the_value() {
+    Bench b(kOilAndClt);
+    b.run(10000);
+    b.ecu[Bench::kClt].everyMs = 0;
+    b.run(1500);
+    AlertState s = b.alerts.state(1);
+    TEST_ASSERT_TRUE(s.signalLost);
+    TEST_ASSERT_TRUE(s.style == AlertStyle::Background);
+    TEST_ASSERT_EQUAL_HEX32(0x0000FF, s.color);
+    TEST_ASSERT_EQUAL_STRING("CLT signal lost", s.text);
+    TEST_ASSERT_FALSE(b.flashes());
+    TEST_ASSERT_EQUAL(0, b.alerts.acknowledge());  // nothing to take off the screen
+    TEST_ASSERT_EQUAL(1, b.alerts.offPage());
+
+    b.ecu[Bench::kOil].everyMs = 0;
+    b.run(1500);
+    TEST_ASSERT_EQUAL(0, b.alerts.offPage());  // the most severe one
+    TEST_ASSERT_EQUAL_STRING("Oil signal lost", b.alerts.state(0).text);  // by the user's own name
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000, b.alerts.state(0).color);
+}
+
+// Without the RPM, "only if RPM is above 500" never comes true: that alert is blind.
+void test_the_signal_of_a_condition() {
+    Bench b(R"({"key":"oil_press","alerts":[
+        {"when":"below","limit":100,"style":"flash","color":"#FF0000","text":"OIL","if":{"key":"rpm","when":"above","limit":500}},
+        {"when":"below","limit":200,"style":"number","color":"#FFA500","text":"LOW"}]})");
+    b.ecu[Bench::kOil].value = 150;
+    b.run(10000);
+    TEST_ASSERT_EQUAL_STRING("LOW", b.alerts.state(0).text);
+    b.ecu[Bench::kRpm].everyMs = 0;
+    b.run(1500);
+    AlertState s = b.alerts.state(0);
+    TEST_ASSERT_TRUE(s.signalLost);
+    TEST_ASSERT_EQUAL_STRING("RPM signal lost", s.text);
+    TEST_ASSERT_TRUE(b.flashes());
+    TEST_ASSERT_EQUAL_HEX32(0xFFA500, s[AlertStyle::Number]);  // its other alert still works
+
+    // The engine may have been switched off, with something else still on the bus.
+    b.run(kSignalLostShowMs);
+    TEST_ASSERT_FALSE(b.anything());
+    TEST_ASSERT_EQUAL_STRING("LOW", b.alerts.state(0).text);
+
+    // Another signal that goes then has its own time; the value's own signal is the one to name.
+    b.ecu[Bench::kOil].everyMs = 0;
+    b.run(1500);
+    TEST_ASSERT_EQUAL_STRING("Oil P signal lost", b.alerts.state(0).text);
+    b.run(kSignalLostShowMs);
+    TEST_ASSERT_FALSE(b.anything());
+
+    // The RPM is back, and the engine runs: the oil pressure is still gone.
+    b.ecu[Bench::kRpm].everyMs = 20;
+    b.run(200);
+    TEST_ASSERT_EQUAL_STRING("Oil P signal lost", b.alerts.state(0).text);
+    b.run(3 * kSignalLostShowMs);
+    TEST_ASSERT_TRUE(b.flashes());
+}
+
+void test_what_is_not_watched() {
+    Bench b(R"({"key":"oil_press"},
+               {"key":"clt","enabled":false,"alerts":[{"when":"above","limit":105,"style":"flash","color":"#FF0000"}]})");
+    b.run(10000);
+    b.ecu[Bench::kOil].everyMs = b.ecu[Bench::kClt].everyMs = 0;  // no alerts, or off
+    TEST_ASSERT_EQUAL(0, b.alarmed(20000));
+
+    Bench off(kOilFlashes);
+    off.on = false;
+    off.run(10000);
+    off.ecu[Bench::kOil].everyMs = 0;
+    TEST_ASSERT_EQUAL(0, off.alarmed(20000));
+    off.silence();
+    TEST_ASSERT_EQUAL(0, off.alarmed(20000));
+}
+
+// A message that this ECU never sends, or only a few times at the start.
+void test_what_never_came_in() {
+    Bench b(kOilFlashes);
+    b.ecu[Bench::kOil].everyMs = 0;
+    TEST_ASSERT_EQUAL(0, b.alarmed(30000));
+    for (int i = 0; i < SignalWatch::kKnownAfter - 1; ++i) {
+        b.values.set(Bench::kOil, 300, b.now);
+        TEST_ASSERT_EQUAL(0, b.alarmed(1000));
+    }
+    TEST_ASSERT_EQUAL(0, b.alarmed(60000));
+}
+
+void test_not_before_the_engine_runs() {
+    Bench b(kOilFlashes);
+    b.ecu[Bench::kRpm].value = 0;
+    b.run(5000);
+    b.ecu[Bench::kOil].everyMs = 0;
+    TEST_ASSERT_EQUAL(0, b.alarmed(20000));
+    b.ecu[Bench::kRpm].value = 250;  // the starter motor: the ECU loses its voltage for a moment
+    b.run(500);
+    b.silence();
+    TEST_ASSERT_EQUAL(0, b.alarmed(2000));
+    b.ecu[Bench::kRpm].everyMs = 20;
+    b.ecu[Bench::kRpm].value = 900;
+    TEST_ASSERT_EQUAL(0, b.alarmed(kEngineAfterMs - 100));
+    b.run(300);
+    TEST_ASSERT_TRUE(b.flashes());  // it runs, and the oil pressure has not come back
+}
+
+// However slow a message is, it does not come and go; when it is really gone the alarm comes.
+void test_slow_messages_do_not_flicker() {
+    for (const uint32_t every : {200u, 1000u, 2900u, 4000u, 10000u, 45000u}) {
+        Bench b(kOilFlashes);
+        b.ecu[Bench::kOil].everyMs = every;
+        TEST_ASSERT_EQUAL_MESSAGE(0, b.alarmed(every * 12 + 10000), std::to_string(every).c_str());
+        b.ecu[Bench::kOil].nextMs += every;  // one lost frame
+        TEST_ASSERT_EQUAL_MESSAGE(0, b.alarmed(every * 6), std::to_string(every).c_str());
+        b.ecu[Bench::kOil].everyMs = 0;
+        b.run(every * 5 + kStale + 100);
+        TEST_ASSERT_TRUE_MESSAGE(b.flashes(), std::to_string(every).c_str());
+    }
+    // Less than once a minute: no telling when it is late.
+    Bench b(kOilFlashes);
+    b.ecu[Bench::kOil].everyMs = 100000;
+    TEST_ASSERT_EQUAL(0, b.alarmed(1500000));
+}
+
+// After a long time without it the signal is soon known again.
+void test_a_signal_that_comes_and_goes() {
+    Bench b(kOilFlashes);
+    b.run(10000);
+    for (int i = 0; i < 3; ++i) {
+        b.ecu[Bench::kOil].everyMs = 0;
+        b.run(90000);
+        TEST_ASSERT_TRUE(b.flashes());
+        b.ecu[Bench::kOil].everyMs = 20;
+        b.run(2000);
+        TEST_ASSERT_FALSE(b.anything());
+        b.ecu[Bench::kOil].everyMs = 0;
+        b.run(kStale + 300);
+        TEST_ASSERT_TRUE(b.flashes());
+    }
+}
+
+// ---- all of them -----------------------------------------------------------------------------
+
+void test_no_can_data_at_all() {
+    Bench b("");  // also without any alerts
+    TEST_ASSERT_EQUAL(0, b.alarmed(10000));
+    b.silence();
+    b.run(kStale + 100);
+    TEST_ASSERT_TRUE(b.alerts.noData());
+    uint32_t color = 0;
+    TEST_ASSERT_TRUE(b.alerts.flash(color));
+    TEST_ASSERT_EQUAL_HEX32(kNoDataColor, color);
+    TEST_ASSERT_EQUAL(1, b.alerts.acknowledge());
+    TEST_ASSERT_FALSE(b.flashes());
+    TEST_ASSERT_TRUE(b.alerts.noData());  // the strip stays
+    TEST_ASSERT_EQUAL(0, b.alerts.acknowledge());
+
+    // The ignition can be off: it does not go on for ever.
+    b.run(kSignalLostShowMs);
+    TEST_ASSERT_FALSE(b.anything());
+    TEST_ASSERT_EQUAL(0, b.alarmed(600000));
+
+    // The data is back and gone again: at once, the engine was running.
+    for (Message& m : b.ecu) m.everyMs = 20;
+    b.run(1500);
+    b.silence();
+    b.run(kStale + 100);
+    TEST_ASSERT_TRUE(b.flashes());
+}
+
+void test_all_data_gone_is_one_alarm() {
+    Bench b(kOilAndClt);
+    b.run(10000);
+    b.silence();
+    b.run(kStale + kAlertHoldMs + 200);
+    TEST_ASSERT_TRUE(b.alerts.noData());
+    TEST_ASSERT_FALSE(b.alerts.state(0).active);
+    TEST_ASSERT_FALSE(b.alerts.state(1).active);
+    // Together never longer than the one time, also with a slow value among them.
+    b.run(kSignalLostShowMs);
+    TEST_ASSERT_FALSE(b.anything());
+
+    Bench slow(kOilAndClt);
+    slow.ecu[Bench::kClt].everyMs = 1000;
+    slow.run(20000);
+    slow.silence();
+    slow.run(kStale + 100);
+    TEST_ASSERT_TRUE(slow.flashes());  // the oil pressure, before it is sure that all is gone
+    slow.run(ValueTable::kMaxStaleAfterMs);
+    TEST_ASSERT_TRUE(slow.alerts.noData());
+    TEST_ASSERT_LESS_OR_EQUAL(kSignalLostShowMs, slow.alarmed(600000));
+}
+
+// Switching the ignition off: the ECU sends that the engine stands still, or stops at once.
+void test_ignition_off() {
+    Bench b(kOilFlashes);
+    b.run(10000);
+    b.ecu[Bench::kRpm].value = 0;
+    b.run(100);
+    b.silence();
+    TEST_ASSERT_EQUAL(0, b.alarmed(600000));
+
+    Bench cut(kOilFlashes);
+    cut.run(10000);
+    cut.silence();
+    const uint32_t shown = cut.alarmed(3600000);
+    TEST_ASSERT_GREATER_THAN(kSignalLostShowMs - 1000, shown);
+    TEST_ASSERT_LESS_THAN(kSignalLostShowMs + 2000, shown);
+}
+
+// Only slow messages: they do not make all data come and go either.
+void test_a_slow_bus() {
+    Bench b(kOilFlashes);
+    for (Message& m : b.ecu) m.everyMs = 5000;
+    b.run(20000);
+    TEST_ASSERT_EQUAL(0, b.alarmed(200000));
+    b.silence();
+    b.run(5000 * 4);
+    TEST_ASSERT_TRUE(b.alerts.noData());
+}
+
+// Another profile, the demo and a CAN start that was asked for clear the values, or start again.
+void test_no_alarm_when_the_values_are_cleared() {
+    Bench b(kOilFlashes);
+    b.run(10000);
+    b.values.clearAll();
+    b.silence();
+    TEST_ASSERT_EQUAL(0, b.alarmed(20000));
+
+    Bench other(kOilFlashes);
+    other.run(10000);
+    other.source = 2;  // the slots mean something else now
+    other.configure();
+    other.ecu[Bench::kOil].everyMs = 0;
+    TEST_ASSERT_EQUAL(0, other.alarmed(20000));
+
+    Bench same(kOilFlashes);  // another page, or the pixel shift
+    same.run(10000);
+    same.ecu[Bench::kOil].everyMs = 0;
+    same.run(1500);
+    same.alerts.acknowledge();
+    same.configure();
+    same.run(100);
+    TEST_ASSERT_TRUE(same.alerts.state(0).signalLost);
+    TEST_ASSERT_FALSE(same.flashes());
+
+    Bench demo(kOilFlashes);
+    demo.run(10000);
+    demo.watch.reset();
+    demo.silence();
+    TEST_ASSERT_EQUAL(0, demo.alarmed(20000));
+}
+
+// Without an RPM there is no telling whether the engine runs: an alarm, with an end.
+void test_without_an_rpm() {
+    Bench b(R"({"key":"clt","alerts":[{"when":"above","limit":105,"style":"flash","color":"#FF0000"}]})", {"clt", "oil_press"});
+    b.run(5000);
+    b.ecu[0].everyMs = 0;
+    b.run(1500);
+    TEST_ASSERT_TRUE(b.flashes());
+    b.run(kSignalLostShowMs);
+    TEST_ASSERT_FALSE(b.anything());
+
+    Bench never(kOilFlashes);  // the profile has one, but this ECU never sends it
+    never.ecu[Bench::kRpm].everyMs = 0;
+    never.run(5000);
+    never.ecu[Bench::kOil].everyMs = 0;
+    never.run(1500);
+    TEST_ASSERT_TRUE(never.flashes());
+}
+
+// millis() starts again after 49.7 days.
+void test_when_the_clock_wraps() {
+    Bench b(kOilFlashes);
+    b.now = 0xFFFFFFFFu - 12000;
+    TEST_ASSERT_EQUAL(0, b.alarmed(20000));
+    b.ecu[Bench::kOil].everyMs = 0;
+    b.run(1500);
+    TEST_ASSERT_TRUE(b.flashes());
+}
+
+void test_the_setting_in_the_file() {
+    TEST_ASSERT_TRUE(ScreenConfig{}.signalLostAlert);
+    const Screen without(R"({"values":[{"key":"clt"}]})", {});  // a file from before the setting
+    TEST_ASSERT_TRUE(without.cfg.signalLostAlert);
+    TEST_ASSERT_TRUE(serializeScreenConfig(without.cfg).find("signalLostAlert") == std::string::npos);
+    const Screen off(R"({"values":[{"key":"clt"}],"signalLostAlert":false})", {});
+    TEST_ASSERT_FALSE(off.cfg.signalLostAlert);
+    TEST_ASSERT_FALSE(Screen(serializeScreenConfig(off.cfg), {}).cfg.signalLostAlert);
+    TEST_ASSERT_TRUE(Screen(R"({"signalLostAlert":"no"})", {}).cfg.signalLostAlert);  // no choice at all
+}
+
+int main(int, char**) {
+    UNITY_BEGIN();
+    RUN_TEST(test_the_engine_runs_after_a_moment);
+    RUN_TEST(test_the_engine_may_still_turn);
+    RUN_TEST(test_a_lost_signal_with_an_alert);
+    RUN_TEST(test_as_severe_as_the_alerts_of_the_value);
+    RUN_TEST(test_the_signal_of_a_condition);
+    RUN_TEST(test_what_is_not_watched);
+    RUN_TEST(test_what_never_came_in);
+    RUN_TEST(test_not_before_the_engine_runs);
+    RUN_TEST(test_slow_messages_do_not_flicker);
+    RUN_TEST(test_a_signal_that_comes_and_goes);
+    RUN_TEST(test_no_can_data_at_all);
+    RUN_TEST(test_all_data_gone_is_one_alarm);
+    RUN_TEST(test_ignition_off);
+    RUN_TEST(test_a_slow_bus);
+    RUN_TEST(test_no_alarm_when_the_values_are_cleared);
+    RUN_TEST(test_without_an_rpm);
+    RUN_TEST(test_when_the_clock_wraps);
+    RUN_TEST(test_the_setting_in_the_file);
+    return UNITY_END();
+}

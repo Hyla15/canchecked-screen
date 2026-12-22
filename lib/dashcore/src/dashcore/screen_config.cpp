@@ -626,6 +626,8 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         cfg.stillWhileDriving.rpm = uint16_t(clampRound(rpm, 0, kStillRpmMax));
     }
 
+    cfg.signalLostAlert = jsonFlag(root["signalLostAlert"], true);
+
     JsonObjectConst units = root["units"];
     cfg.units.temperature = readShownUnit(units["temperature"], Quantity::Temperature, "units.temperature", warnings);
     cfg.units.pressure = readShownUnit(units["pressure"], Quantity::Pressure, "units.pressure", warnings);
@@ -769,6 +771,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         still["speed"] = cfg.stillWhileDriving.speed;
         still["rpm"] = cfg.stillWhileDriving.rpm;
     }
+    if (!cfg.signalLostAlert) doc["signalLostAlert"] = false;
     std::string out;
     serializeJsonPretty(doc, out);
     out.push_back('\n');

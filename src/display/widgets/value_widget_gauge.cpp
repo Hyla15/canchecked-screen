@@ -239,8 +239,8 @@ void ValueWidget::drawDesignDial(lgfx::LGFX_Sprite& s) {
 // The label, or an alert's text in the number's colour; a gauge without digits has its unit
 // beside it.
 void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s) {
-    const bool alertText = alertText_[0] != '\0';
-    const char* label = alertText ? alertText_ : label_;
+    const bool alertText = !alertText_.empty();
+    const char* label = alertText ? alertText_.c_str() : label_;
     if (label[0] == '\0') return;
     const bool withUnit = gaugeStyle_ == dash::WidgetStyle::Gauge && !alertText && unit_[0];
     s.setFont(style_.labelFont);

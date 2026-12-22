@@ -10,6 +10,7 @@
 #include "dashcore/layout.h"
 #include "dashcore/peaks.h"
 #include "dashcore/shift_light.h"
+#include "dashcore/signal_watch.h"
 #include "dashcore/value_smoother.h"
 #include "backdrop.h"
 #include "display_driver.h"
@@ -37,6 +38,8 @@
 //
 // An alert of a value that the page does not have shows in a strip over the lowest values
 // (AlertStripWidget), as long as it is on. An alert can also be only for the pages with its value.
+// A signal that is gone while the engine runs is an alert too (display.json "signalLostAlert"), and
+// so is a bus where nothing comes in any more, which shows in the strip on every page.
 //
 // A value whose place has the style "gauge" or "both" (a page's "styles", a custom item's
 // "style") is an analog dial in the design of its look (a custom item's "look", otherwise
@@ -81,7 +84,7 @@ private:
     void addShiftLights(int16_t dx, int16_t dy);
     bool needsRebuild(uint32_t nowMs);
     dash::Behind showAlertColor(uint32_t nowMs, bool& animationWaits);
-    void updatePeaks(uint32_t nowMs);
+    void updateAlerts(uint32_t nowMs);
     void updateValues(uint32_t nowMs, const dash::Behind& behind);
     void updateStatus(uint32_t nowMs, const dash::Behind& behind);
     void updateClock(const dash::Behind& behind);
@@ -115,9 +118,10 @@ private:
     dash::ShiftLight shiftLight_;
     std::vector<int> lampLights_;  // per light of the compositor: which shift light it is a part of
     int rpmSlot_ = -1;             // catalog slot of the RPM channel, -1: no shift lights
+    dash::SignalWatch signals_;
     dash::AlertEvaluator alerts_;
     dash::PeakKeeper peaks_;
-    bool demo_ = false;            // the peaks are of made-up values
+    bool demo_ = false;            // what the signals and the peaks saw is made up
     std::vector<Rect> changed_;    // by the background's animation
     int speedSlot_ = -1;           // catalog slots the animal reacts to, -1: none
     int moodRpmSlot_ = -1;

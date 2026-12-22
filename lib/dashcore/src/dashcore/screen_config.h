@@ -205,6 +205,9 @@ struct ScreenConfig {
     // fixed layouts and custom items without "look".
     GaugeLook gaugeLook;
     StillWhileDriving stillWhileDriving;  // animated backgrounds stand still while driving
+    // An alarm when a signal that alerts look at is gone while the engine runs, or all of them
+    // (dash::SignalWatch). On unless it was turned off, also in a file without it.
+    bool signalLostAlert = true;
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }

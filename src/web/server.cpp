@@ -166,8 +166,7 @@ std::string buildLive(uint32_t now) {
     appendNumber(s, now / 1000);
 
     const auto state = app::CanState(app::status.canState.load());
-    const bool data = app::status.anyFrame.load() &&
-                      dash::msSince(now, app::status.lastFrameMs.load()) <= int32_t(app::kStaleAfterMs);
+    const bool data = app::framesComeIn(now);
     s += ",\"can\":{\"state\":\"";
     s += app::canStateName(state);
     s += "\",\"kbps\":";

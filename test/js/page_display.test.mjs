@@ -263,6 +263,29 @@ test('show a page on the screen, saving first when there is something to save', 
   assert.equal(saved().pixelShift, false);
 });
 
+test('the alarm for a lost signal: on unless turned off, also in settings from before it', async () => {
+  assert.equal('signalLostAlert' in original, false);
+  await open(['Values (']);
+  const values = () => card('Values (');
+  const toggle = () => control(values(), 'Alarm when a signal is lost');
+  assert.equal(toggle().checked, true);
+  assert.ok(!hasText(values(), 'p', /has no RPM/));
+  toggle().click();
+  assert.equal((await save()).signalLostAlert, false);
+  assert.equal(toggle().checked, false);
+  toggle().click();
+  assert.equal('signalLostAlert' in (await save()), false);
+  assert.equal((await (await fetch('/api/screen')).json()).config.signalLostAlert, undefined, 'on again on the dashboard');
+});
+
+test('the alarm for a lost signal says what it cannot know without an RPM', async () => {
+  const cat = await (await fetch('/api/catalog')).json();
+  cat.channels.find((c) => c.id === 'rpm').mapped = false;
+  dash.answers['GET /api/catalog'] = { json: cat };
+  await open(['Values (']);
+  assert.ok(hasText(card('Values ('), 'p', /has no RPM/));
+});
+
 test('a save that fails keeps the changes; notes of the dashboard are shown', async () => {
   await open();
   control(view, 'Pixel shift').click();

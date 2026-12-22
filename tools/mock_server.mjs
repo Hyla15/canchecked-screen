@@ -850,7 +850,7 @@ const routes = {
     const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
     safeMode = false;
     // As the firmware: without one of these the default applies, not what was there before.
-    const { units, gaugeLook, stillWhileDriving, ...kept } = state.screen;
+    const { units, gaugeLook, stillWhileDriving, signalLostAlert, ...kept } = state.screen;
     state.screen = { ...kept, ...cfg, schema: 1 };
     state.screen.shiftLight = storedShiftLight(state.screen.shiftLight);
     state.screen.startup = normalizeStartup(state.screen.startup);
