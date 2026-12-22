@@ -782,7 +782,11 @@ file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
   pixel from its place, any part of a gauge can be drawn again on its own, which a native test checks for
   every design in all four rotations. LovyanGFX still draws the texts.
 - **No second sprite with the dial.** A part that changed is painted from the plate up. That reads nothing from
-  PSRAM, and leaves 430 KB of it free for a gauge as large as the screen.
+  PSRAM, and leaves 430 KB of it free for a gauge as large as the screen. It is put together a row at a time in
+  internal RAM, so PSRAM gets each pixel once.
+- **No division, `sqrtf()`, `floorf()` or `ceilf()` per row or pixel.** The ESP32-S3 has no instruction for them, and
+  each is a call of 100 cycles or more; `fast_math.h` has what takes their place. Nor `std::memcpy` for the bits of
+  a number: ESP-IDF builds with `-fno-builtin-memcpy`, so that is a call too.
 - **What changed is kept in a grid of cells of 16 by 8 pixels**, and not in a list of rectangles: on the
   rolling scale some sixty things move at once, and putting that many rectangles together two by two takes
   longer than painting them.
@@ -818,6 +822,42 @@ file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
   it comes from PSRAM (`ARDUINOJSON_POOL_CAPACITY` in `platformio.ini`).
 - **Zones follow the limits of the alerts** unless the item has its own, so a gauge with sensible zones is there
   at once and the limits are in one place.
+- **An open serial port slows the screen down.** While a program on the PC has the dashboard's port open, the PC asks
+  for data some 150,000 times a second. Each time is an interrupt on the core that draws, and together they take half
+  of its time (found with a loop that only counts: 50 % of core 1 gone, 2 % of core 0, the same with the CAN bus quiet).
+  The Rolling scale made 21 updates a second with the port open and 30 with it closed. In the car there is no PC. So
+  the script closes the port while it measures; the speeds further up on this page were probably measured with it open.
+- **Measured on the board**, A/B against main (c92576b) with the port closed: one gauge over the whole screen, 10 s
+  each, the simulator's `sweep` (`drive` for the designs with more values). The aim is 30 updates a second.
+
+  | Gauge | Updates/s | Over 33 ms | Longest |
+  | --- | --- | --- | --- |
+  | Classic, Sport, Ring, Segments, Vintage: before | 30 | 0 % | 21 to 37 ms |
+  | The same five: after | 30 | 0 % | 22 to 36 ms |
+  | Zones, Peak, From the middle, On a picture | 30 | 0 % | 12 to 15 ms |
+  | Swell, Rays, Level | 30 | 0 % | 20 to 23 ms |
+  | Rolling scale | 30 | 2 % | 54 ms |
+  | The six with more values | 30 | 0 % | 9 to 21 ms |
+  | Ring, Swell, Rays, Level with a gradient | 30 | 4 to 8 % | 51 to 148 ms |
+
+  Over a GIF of 20 frames a second as large as the screen, all of them show its 20 frames:
+
+  | Gauge over the GIF | Updates/s | Over 33 ms | Longest |
+  | --- | --- | --- | --- |
+  | Ring: before | 30 | 10 % | 52 ms |
+  | Ring: after | 30 | 9 % | 53 ms |
+  | On a picture | 30 | 1 % | 46 ms |
+  | Level | 30 | 3 % | 43 ms |
+  | Zones, plate and track half see-through | 30 | 32 % | 74 ms |
+  | Rolling scale | 30 | 65 % | 73 ms |
+
+  So only the Rolling scale and a half see-through plate, over a fast GIF, are later than Ring there. An update that
+  is late is made up for by the next ones.
+- **Checked on the board** by copying what was sent to the panel (a temporary build): in 19 pictures, of all fourteen
+  designs and Ring, with a picture behind them, half see-through, with an alert and with a gradient, what was drawn
+  piece by piece while the values moved is the same to the pixel as drawn at once. The needles swing in 1.1 s in 34
+  steps, with values and without any; the numbers stay what they are, or `--`. Settings of 130 KB, which is how the 55 KB
+  above are stored, are read with 77 KB of internal RAM free. Sending them to the board over the network was not tried.
 
 ## Later
 

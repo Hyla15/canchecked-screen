@@ -96,6 +96,8 @@ This file adds what is easy to get wrong.
 - Judge a speed change only by an A/B measurement on the board: build the old commit in a
   temporary worktree, flash it, run the same measurement, flash the new one, run it again.
   Older logs are not comparable. The console command `stats` shows how the screen keeps up.
+  Close the serial port in between: while a PC has it open, its USB interrupts take half of the
+  display's core. `fast_math.h` has the root, division and rounding for loops per pixel.
 
 ## Git and releases
 
