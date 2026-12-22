@@ -218,6 +218,8 @@ What the bench showed:
 
 ## Bench test list
 
+What is still open of it after the changes of 2026-12-22, step by step: [test-plan.md](test-plan.md).
+
 1. **Wiring and basics:** about 60 Ω between CANH and CANL; the simulator's `status` shows
    frames sent and no ACK errors; the dashboard's CAN tab shows every ID at the right rate.
 2. **Dashboard off the bus:** unplug its CANH/CANL; the simulator reports ACK errors; plug
@@ -260,7 +262,8 @@ What the bench showed:
     - Both CAN wires out: "No CAN data" and a flashing screen for 30 s, then only `--`. Also with the
       dashboard's Wi-Fi password not used yet: the alarm goes before the password screen.
     - `stop`, as the ignition off: the same, and nothing after 30 s.
-    - `rate <id> 0.3` for that message (one in 3.3 s): no alarm in ten minutes.
+    - `rate <id> 0.3` for that message (one in 3.3 s) and a restart of the dashboard: no alarm in ten
+      minutes. Without the restart one may come in the first ten seconds, until it knows the new rate.
     - No alarm at: another profile, demo on and off, `listen off` in the dashboard's console (CAN starts again), a GIF
       of 1.6 MB uploaded, a profile saved.
 13. **Safe mode:** with a profile of your own and a flashing alert, `test crash` three times: the

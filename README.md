@@ -21,7 +21,8 @@ See also:
 - [docs/profile-schema.md](docs/profile-schema.md): the file formats;
 - [docs/web-api.md](docs/web-api.md): the web interface's API and the update procedure;
 - [docs/roadmap.md](docs/roadmap.md): the phases as agreed;
-- [docs/simulator.md](docs/simulator.md): the bench simulator, a second ESP32 that sends ECU frames.
+- [docs/simulator.md](docs/simulator.md): the bench simulator, a second ESP32 that sends ECU frames;
+- [docs/test-plan.md](docs/test-plan.md): what still has to be tried on the board and in the car.
 
 ## Web interface
 
