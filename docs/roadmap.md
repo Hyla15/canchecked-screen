@@ -811,6 +811,11 @@ file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
   dial has nothing there.
 - **The needles swing from where they are** to the end of the scale and back to where they are, not from zero:
   so nothing jumps when it is over. Any alert ends it, also one of another page.
+- **display.json may be 64 KB, was 32.** Worked out as the web page sends it: 24 KB for eight pages with three gauges
+  of three values, 55 KB for eight pages with six gauges of five values, all colours changed, and 30 values with a
+  gradient and two alerts. With everything at its limit (12 such gauges and 12 lines on each page, 64 values with four
+  alerts) it would be 152 KB: that is refused, and no screen this size has room for it. The memory to read
+  it comes from PSRAM (`ARDUINOJSON_POOL_CAPACITY` in `platformio.ini`).
 - **Zones follow the limits of the alerts** unless the item has its own, so a gauge with sensible zones is there
   at once and the limits are in one place.
 

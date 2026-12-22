@@ -53,6 +53,12 @@ async function changeElsewhere(change) {
   dash.requests.length = 0;
 }
 
+test('settings that are too large are refused', async () => {
+  const answer = await fetch('/api/screen', { method: 'PUT', body: JSON.stringify({ ...original, x: 'x'.repeat(64 * 1024) }), headers: JSON_TYPE });
+  assert.equal(answer.status, 413);
+  assert.deepEqual((await (await fetch('/api/screen')).json()).config, original);
+});
+
 // ---- pages ---------------------------------------------------------------------------------------
 
 test('opens with the pages, the first one selected, and nothing to save', async () => {
