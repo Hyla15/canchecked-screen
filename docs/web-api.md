@@ -201,7 +201,7 @@ the Live tab keeps running meanwhile.
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, the plausible range `min`/`max` of a channel, the default gauge scale `gaugeMin`/`gaugeMax`, and the CAN signal behind it: `msg`, `ext`, `signal`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
+| `GET /api/catalog` | Profile (`id`, `name`, `warnings`, ...), `values` (slot order: `key`, `label`, `unit`, `decimals`, `available`, `channel`, the plausible range `min`/`max` of a channel, the default gauge scale `gaugeMin`/`gaugeMax`, and the CAN signal behind it: `msg`, `ext`, `signal`; last come the values that do not come from the CAN bus: the G-forces, and the `differences` of `display.json`) and all logical `channels` (`id`, `label`, `unit`, `decimals`, `mapped`). |
 | `GET /api/signals` | `signals.json` of the active profile, as stored. |
 | `GET /api/screen` | `{gen, config, warnings}`: `config` is `/config/display.json` (see [profile-schema.md](profile-schema.md)). In safe mode the screen shows the standard pages, and `config` is the stored file (a warning says so): saving it leaves safe mode. |
 | `PUT /api/screen` | Body: a complete `display.json`, at most 64 KB (413 above that; so has `POST /api/preview`). Checked, saved and shown at once. Answer `{ok, gen, warnings}`. |

@@ -14,7 +14,7 @@ import { gaugeSvg } from './gauge_svg.js';
 import { pickFromGallery } from './gauge_gallery.js';
 import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
 import { DEFAULT_LOOK, DESIGNS, storedLook } from '../model/gauge_design.js';
-import { GAUGE_MIDDLES, STYLES, designOf, designValues, gaugeFraction, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
+import { STYLES, designOf, designValues, gaugeFraction, gaugeMiddle, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
 import { filledParts, keysOf } from '../model/gauge_values.js';
 import { gradientTints } from '../model/gradient.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
@@ -315,7 +315,7 @@ export async function mount(view, ctx) {
     const v = st.draft.values.find((x) => x.key === key);
     const unit = shownUnit(key, st.draft);
     const place = (n) => (Number.isFinite(n) ? gaugeFraction(shownNumber(unit, n), scale) : undefined);
-    const autoMiddle = place(GAUGE_MIDDLES[key]);
+    const autoMiddle = place(gaugeMiddle(key));
     return {
       tints: tintsOf(key),
       scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft),

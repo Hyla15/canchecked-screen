@@ -263,6 +263,8 @@ The screen configuration and the value catalog use one text key per value:
 | `rpm`, `clt`, … | logical channel (list below) |
 | `768:RPM` | signal `RPM` in the standard frame 768 (decimal) |
 | `x419360254:Name` | signal `Name` in the extended frame 419360254 |
+| `diff1` … `diff8` | one value minus another, see [Values that do not come from the CAN bus](#values-that-do-not-come-from-the-can-bus) |
+| `g_lat`, `g_long`, `g_total` | a G-force from the dashboard's own sensor, idem |
 
 ## Logical channels
 
@@ -338,7 +340,8 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "startup": { "animation": "raccoon", "seconds": 3 },
   "gaugeLook": { "design": "sport", "colors": { "rim": "#1E6BFF" } },
   "stillWhileDriving": { "enabled": true, "speed": 10, "rpm": 2500 },
-  "signalLostAlert": false
+  "signalLostAlert": false,
+  "differences": [ { "id": 1, "a": "afr", "b": "afr_target" } ]
 }
 ```
 
@@ -802,6 +805,29 @@ If the file is missing, the defaults apply.
   runs. `false` turns it off; `true` is not written. See below.
 - **Pages:** at most 8; more are ignored with a warning.
 
+### Values that do not come from the CAN bus
+
+They are used as any other value: in `values` with a label, unit, decimals, alerts, a gradient and a
+peak, in the slots of a page and in an item of your own layout. In the value table they have eleven places of
+their own after the 64 of the CAN bus, so they are never cut off.
+
+- **`differences`** (root, optional): at most eight values that are one minus another, `a` minus `b`. The
+  `id` (1 to 8) gives the key: `diff1` to `diff8`.
+  - `a` and `b` are keys of values from the CAN bus, and **of the same kind**: two channels that measure the same
+    (AFR and AFR tgt, two temperatures), or else the same unit; for two signals without a unit that is up to you.
+    With two kinds it never has a number, and the profile gets a warning. In a profile without one of the two it
+    shows `--`.
+  - It is worked out a hundred times a second, and shows `--` as soon as `a` or `b` does.
+  - Without a `label`, `unit` and `decimals` in `values` it is called "AFR - AFR tgt", with the unit of `a` and the
+    decimals of the one that has the most. Its gauges go as far from 0 on both sides as half of the usual scale of `a`.
+  - **Units:** it follows `units`, or has a `showIn`, as its `a` would. A temperature goes to °F with × 1.8 only: 10 °C
+    more is 18 °F more, not 50. Its limits and gauge ends in this file are in °C, kPa or km/h, as always.
+- **`g_lat`, `g_long`, `g_total`:** the G-force to the sides (to the right, in a right-hand bend, is positive), forwards
+  (while the car accelerates is positive) and in any direction, in g. They are there in any profile and without
+  CAN, and show `--` when the sensor does not answer.
+- **`signalLostAlert`** looks at the `a` and `b` of a difference, and not at the G-forces: that is no signal.
+- An incomplete difference, or one with an `id` that is taken, is ignored with a warning.
+
 ### A signal that is lost
 
 - **What is watched:** the signal of every value in `values` that is on and has `alerts`, the value in
@@ -882,6 +908,8 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 
 ### Older firmware
 
+- `differences` and the keys `diff1` … `diff8`, `g_lat`, `g_long` and `g_total` are optional. Firmware before them
+  (up to 0.9) leaves those values out, with a warning, and drops them when it saves the file itself.
 - `signalLostAlert` is optional. Firmware before it (up to 0.9.1) has no such alarm, and drops the
   field when it saves the file itself; the alarm is on again after the next update.
 - `peak` is optional. Firmware before it shows the value alone, and drops it when it saves the file

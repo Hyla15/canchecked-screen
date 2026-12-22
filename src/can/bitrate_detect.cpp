@@ -4,7 +4,7 @@
 
 namespace bitrate {
 
-Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs, uint32_t minFrames) {
+Result detect(CanDriver& driver, int txPin, int rxPin, void (*meanwhile)(), uint32_t windowMs, uint32_t minFrames) {
     Result r;
     for (uint32_t candidate : kCandidates) {
         if (r.probeCount >= kMaxProbes) break;
@@ -19,6 +19,7 @@ Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs, uint32
         dash::CanFrame f;
         while (!dash::msElapsed(millis(), t0, windowMs)) {
             if (driver.receive(f, pdMS_TO_TICKS(10))) ++p.frames;
+            meanwhile();
             // Stop early once the evidence is clear either way.
             const CanDriver::Counters c = driver.counters();
             if (c.busErrors > 20) break;

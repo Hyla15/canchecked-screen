@@ -260,7 +260,7 @@ void LayoutEngine::rebuild() {
     // Alerts cover every value with rules, also those on other pages: a flash shows on
     // whatever page is up.
     const dash::ValueCatalog& catalog = rt_->profile.catalog;
-    signals_.configure(catalog.size(), catalog.findChannel(dash::Channel::Rpm), rt_->profileGeneration);
+    signals_.configure(catalog.fromCan(), catalog.findChannel(dash::Channel::Rpm), rt_->profileGeneration);
     alerts_.configure(screen.values, catalog);
     peaks_.configure(screen.values, catalog, rt_->profileGeneration);
 

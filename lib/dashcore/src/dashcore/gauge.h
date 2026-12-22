@@ -34,10 +34,12 @@ struct GaugeScale {
 bool defaultGaugeScale(Channel ch, GaugeScale& out);
 
 // Where the arc of the design Middle starts for a value without a choice, in its own unit: what
-// the mixture should be, for the AFR and lambda; false: the middle of the scale.
+// the mixture should be, for the AFR and lambda, and 0 for a difference or a G-force with two
+// directions; false: the middle of the scale.
 bool defaultGaugeMiddle(const ValueSource& source, float& out);
 
-// Default scale of a value: the channel's, else its plausible range, else 0-100.
+// Default scale of a value: the channel's (or its own, of one that does not come from the CAN bus),
+// else its plausible range, else 0-100.
 GaugeScale defaultGaugeScale(const CatalogEntry& e);
 
 // The scale of a value with the display.json overrides ("gaugeMin", "gaugeMax") applied;

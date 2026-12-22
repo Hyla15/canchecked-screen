@@ -1,0 +1,39 @@
+{
+  "comment": "Values that do not come from the CAN bus: the same examples for lib/dashcore (test/test_own_value) and the web page (test/js/own_values.test.mjs). A signal (\"768:...\") has the unit and decimals of 'signals'. 'a' and 'b' are what comes in, in their own units; 'text' is what the screen shows for the difference, 'scale' where its gauges begin and end.",
+  "signals": {
+    "768:Pump": { "unit": "kPa", "decimals": 1 },
+    "769:Rail": { "unit": "kPa", "decimals": 0 },
+    "770:Count1": { "unit": "", "decimals": 0 },
+    "771:Count2": { "unit": "", "decimals": 2 }
+  },
+  "differences": [
+    { "of": ["afr", "afr_target"], "label": "AFR - AFR tgt", "unit": "", "scale": [-5, 5], "a": 12.9, "b": 12.5, "text": "0.4" },
+    { "of": ["afr_target", "afr"], "label": "AFR tgt - AFR", "unit": "", "scale": [-5, 5], "a": 12.5, "b": 12.9, "text": "-0.4" },
+    { "of": ["lambda", "lambda_target"], "label": "Lambda - Lam tgt", "unit": "λ", "scale": [-0.3, 0.3], "a": 0.9, "b": 0.88, "text": "0.02" },
+    { "of": ["oil_temp", "clt"], "label": "Oil T - CLT", "unit": "°C", "scale": [-60, 60], "a": 100, "b": 90, "text": "10" },
+    { "of": ["oil_temp", "clt"], "units": { "temperature": "degF" }, "label": "Oil T - CLT", "unit": "°F", "scale": [-100, 100], "a": 100, "b": 90, "text": "18" },
+    { "of": ["clt", "oil_temp"], "units": { "temperature": "degF" }, "label": "CLT - Oil T", "unit": "°F", "scale": [-80, 80], "a": 90, "b": 100, "text": "-18" },
+    { "of": ["oil_temp", "clt"], "value": { "showIn": "degF" }, "label": "Oil T - CLT", "unit": "°F", "scale": [-100, 100], "a": 90, "b": 90, "text": "0" },
+    { "of": ["oil_temp", "clt"], "units": { "temperature": "degF" }, "value": { "unit": "K", "label": "Warmer", "decimals": 1 }, "label": "Warmer", "unit": "K", "scale": [-60, 60], "a": 100, "b": 90, "text": "10.0" },
+    { "of": ["fuel_press", "map"], "units": { "pressure": "bar" }, "label": "Fuel P - MAP", "unit": "bar", "scale": [-3, 3], "a": 400, "b": 150, "text": "2.5" },
+    { "of": ["map", "oil_press"], "units": { "pressure": "bar" }, "label": "MAP - Oil P", "unit": "bar", "scale": [-1, 1], "a": 150, "b": 100, "text": "0.50" },
+    { "of": ["768:Pump", "map"], "units": { "pressure": "bar" }, "label": "Pump - MAP", "unit": "kPa", "scale": [-50, 50], "a": 400.5, "b": 150, "text": "250.5" },
+    { "of": ["768:Pump", "769:Rail"], "label": "Pump - Rail", "unit": "kPa", "scale": [-50, 50], "a": 400, "b": 150, "text": "250.0" },
+    { "of": ["770:Count1", "771:Count2"], "label": "Count1 - Count2", "unit": "", "scale": [-50, 50], "a": 3, "b": 1, "text": "2.00" }
+  ],
+  "notTheSameKind": [
+    ["afr", "lambda"],
+    ["afr", "afr"],
+    ["clt", "map"],
+    ["rpm", "speed"],
+    ["protection_flags", "protection_flags"],
+    ["768:Pump", "clt"],
+    ["770:Count1", "afr"],
+    ["768:Pump", "770:Count1"]
+  ],
+  "motion": [
+    { "key": "g_lat", "label": "G lat", "unit": "g", "decimals": 2, "scale": [-1, 1] },
+    { "key": "g_long", "label": "G long", "unit": "g", "decimals": 2, "scale": [-1, 1] },
+    { "key": "g_total", "label": "G total", "unit": "g", "decimals": 2, "scale": [0, 1] }
+  ]
+}

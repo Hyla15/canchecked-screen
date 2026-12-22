@@ -90,7 +90,7 @@ void AlertEvaluator::configure(const std::vector<ScreenValue>& values, const Val
 // A rule for each signal that the rules of `w` need: the value's own, and those of their conditions.
 void AlertEvaluator::addLostRules(Watched& w, const std::vector<ScreenValue>& values, const ValueCatalog& catalog) {
     const size_t own = w.rules.size();
-    const auto need = [&](int slot, const AlertRule& by) {
+    const auto needSignal = [&](int slot, const AlertRule& by) {
         if (slot < 0) return;
         Rule* r = nullptr;
         for (size_t j = own; j < w.rules.size(); ++j) {
@@ -110,6 +110,14 @@ void AlertEvaluator::addLostRules(Watched& w, const std::vector<ScreenValue>& va
         }
         r->rule.style = by.style;
         r->rule.color = by.color;
+    };
+    const auto need = [&](int slot, const AlertRule& by) {
+        if (slot < 0) return;
+        const CatalogEntry& e = catalog[size_t(slot)];
+        if (e.source.fromCan()) return needSignal(slot, by);
+        if (e.source.kind != ValueSource::Kind::Difference || !e.available) return;
+        needSignal(e.partB, by);
+        needSignal(e.partA, by);
     };
     // Its own signal last: of two as severe, that is the text that shows.
     for (const bool ofItself : {false, true}) {

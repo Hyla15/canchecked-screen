@@ -87,7 +87,7 @@ void loadProfile() {
     const dash::ProfileRuntime& p = rt->profile;
     if (loaded) {
         Serial.printf("Profile:  %s%s, %u values, CAN %lu kbit/s %s\n", p.meta.name.c_str(),
-                      rt->profileFromSeed ? " (built-in copy)" : "", unsigned(p.catalog.size()),
+                      rt->profileFromSeed ? " (built-in copy)" : "", unsigned(p.catalog.fromCan()),
                       (unsigned long)(p.meta.bitrate / 1000), p.meta.autoBitrate ? "auto" : "fixed");
     } else {
         Serial.printf("Profile:  NONE, no values: %s\n", err.c_str());

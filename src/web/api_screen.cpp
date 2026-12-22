@@ -89,7 +89,7 @@ esp_err_t getCatalog(httpd_req_t* req) {
         o["decimals"] = e.decimals;
         o["available"] = e.available;
         o["channel"] = e.source.kind == dash::ValueSource::Kind::Channel;
-        if (e.hasRange) {  // plausible range: the page warns about values outside it
+        if (e.hasRange && e.source.fromCan()) {  // plausible range: the page warns about values outside it
             o["min"] = e.rangeMin;
             o["max"] = e.rangeMax;
         }

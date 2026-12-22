@@ -198,7 +198,7 @@ void printProfile() {
                   p.meta.autoBitrate ? "auto-detect at start" : "fixed");
     Serial.printf("Decoding: %u signals in %u messages, %u of %u slots\n",
                   unsigned(p.table.entryCount()), unsigned(p.table.messageCount()),
-                  unsigned(p.catalog.size()), unsigned(app::kSlotCount));
+                  unsigned(p.catalog.fromCan()), unsigned(app::kSlotCount));
     for (const dash::CatalogEntry& e : p.catalog.entries()) {
         Serial.printf("  %-24s %-10s %s%s\n", e.source.key().c_str(), e.label.c_str(), e.unit.c_str(),
                       e.available ? "" : "  (not in profile)");

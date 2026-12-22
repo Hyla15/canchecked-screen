@@ -109,6 +109,39 @@ ShownUnit readShownUnit(JsonVariantConst v, Quantity q, const std::string& where
     return ShownUnit::Own;
 }
 
+// The "differences": A minus B, of values from the CAN bus.
+void readDifferences(JsonArrayConst a, std::vector<Difference>& out, std::vector<std::string>& warnings) {
+    for (JsonObjectConst o : a) {
+        Difference d;
+        const int id = o["id"] | 0;
+        d.a = o["a"] | "";
+        d.b = o["b"] | "";
+        const auto fromCan = [](const std::string& key) {
+            ValueSource s;
+            return ValueSource::fromKey(key, s) && s.fromCan();
+        };
+        const bool known = std::any_of(out.begin(), out.end(), [&](const Difference& had) { return had.id == id; });
+        if (id < 1 || id > kMaxDifferences || known || !fromCan(d.a) || !fromCan(d.b)) {
+            warnings.push_back("display.json: a difference needs an \"id\" of its own from 1 to " + std::to_string(kMaxDifferences) +
+                               ", and an \"a\" and \"b\" from the CAN bus; ignored");
+            continue;
+        }
+        d.id = uint8_t(id);
+        out.push_back(d);
+    }
+}
+
+// What a value measures, as far as its key says; Count for what has no choice of units.
+Quantity quantityOf(const std::string& key, const std::vector<Difference>& differences) {
+    ValueSource s;
+    if (!ValueSource::fromKey(key, s)) return Quantity::Count;
+    if (s.kind == ValueSource::Kind::Channel) return channelInfo(s.channel).quantity;
+    for (const Difference& d : differences) {
+        if (s == ValueSource::ofDifference(d.id)) return quantityOf(d.a, {});
+    }
+    return Quantity::Count;
+}
+
 // A time in milliseconds, cut to `most`; 0 for what is not one.
 uint32_t readMs(JsonVariantConst v, uint32_t most) {
     const double ms = jsonNumber(v, 0);
@@ -501,7 +534,7 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     std::vector<ValueSource> out;
     auto addKey = [&](const std::string& key) {
         ValueSource src;
-        if (!ValueSource::fromKey(key, src)) return;
+        if (!ValueSource::fromKey(key, src) || !src.fromCan()) return;
         for (const ValueSource& s : out) {
             if (s == src) return;
         }
@@ -521,6 +554,10 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     }
     for (const ScreenValue& v : values) {
         for (const AlertRule& r : v.alerts) addKey(r.onlyIf.key);
+    }
+    for (const Difference& d : differences) {
+        addKey(d.a);
+        addKey(d.b);
     }
     return out;
 }
@@ -544,6 +581,7 @@ ScreenConfig safeScreenConfig(const ScreenConfig& yours) {
     ScreenConfig cfg = defaultScreenConfig();
     const bool any = std::any_of(yours.values.begin(), yours.values.end(), [](const ScreenValue& v) { return v.enabled; });
     if (any) cfg.values = yours.values;
+    cfg.differences = yours.differences;
     cfg.units = yours.units;
     cfg.signalLostAlert = yours.signalLostAlert;
     return cfg;
@@ -556,6 +594,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     JsonObjectConst root = doc.as<JsonObjectConst>();
 
     ScreenConfig cfg = defaultScreenConfig();
+    readDifferences(root["differences"].as<JsonArrayConst>(), cfg.differences, warnings);
     if (root["values"].is<JsonArrayConst>()) {
         cfg.values.clear();
         for (JsonObjectConst o : root["values"].as<JsonArrayConst>()) {
@@ -570,9 +609,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             v.label = o["label"] | "";
             v.unit = o["unit"] | "";
             if (!o["showIn"].isNull()) {
-                const Quantity q = probe.kind == ValueSource::Kind::Channel ? channelInfo(probe.channel).quantity
-                                                                            : Quantity::Count;
-                v.showIn = readShownUnit(o["showIn"], q, "the unit of " + v.key, warnings);
+                v.showIn = readShownUnit(o["showIn"], quantityOf(v.key, cfg.differences), "the unit of " + v.key, warnings);
             }
             int d = o["decimals"] | -1;
             v.decimals = int8_t(d < -1 ? -1 : (d > 6 ? 6 : d));
@@ -863,6 +900,15 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         still["rpm"] = cfg.stillWhileDriving.rpm;
     }
     if (!cfg.signalLostAlert) doc["signalLostAlert"] = false;
+    if (!cfg.differences.empty()) {
+        JsonArray differences = doc["differences"].to<JsonArray>();
+        for (const Difference& d : cfg.differences) {
+            JsonObject o = differences.add<JsonObject>();
+            o["id"] = d.id;
+            o["a"] = d.a;
+            o["b"] = d.b;
+        }
+    }
     std::string out;
     serializeJsonPretty(doc, out);
     out.push_back('\n');

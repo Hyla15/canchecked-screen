@@ -6,7 +6,8 @@
 
 namespace app {
 
-dash::ValueTable values(kSlotCount);
+dash::ValueTable values(kSlotCount + dash::kMaxOwnValues);
+dash::Latest<dash::MotionReading> motion;
 dash::FrameStats frameStats(128, 1000);
 SemaphoreHandle_t statsMutex = nullptr;
 QueueHandle_t rawLogQueue = nullptr;

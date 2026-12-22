@@ -5,6 +5,8 @@
 // Angles are in degrees: 0 points right and they grow clockwise (the y axis points down).
 
 import { shownNumber } from '../profile/units.js';
+import { GAUGE_DEFAULTS, GAUGE_MIDDLES } from './gauge_defaults.js';
+import { ownEntry, ownMiddle } from './own_values.js';
 import { shownUnit } from './shown_unit.js';
 
 export const STYLES = [
@@ -19,20 +21,13 @@ export function normalizeStyle(style) {
   return STYLES.some((s) => s.value === style) ? style : 'number';
 }
 
-// The scale a channel's gauge starts with (gauge.cpp kDefaultScales).
-export const GAUGE_DEFAULTS = {
-  rpm: [0, 8000], tps: [0, 100], map: [0, 200], clt: [40, 120], iat: [0, 80], afr: [10, 20],
-  lambda: [0.7, 1.3], afr_target: [10, 20], lambda_target: [0.7, 1.3], batt: [10, 16], ign_adv: [-10, 50],
-  oil_press: [0, 700], oil_temp: [40, 160], fuel_press: [0, 600], egt1: [0, 1000], gear: [0, 6], speed: [0, 200],
-};
-
 // The scale of a value: display.json's "gaugeMin"/"gaugeMax" over the dashboard's default
 // (catalog "gaugeMin"/"gaugeMax", else the table above, else 0-100). An override that
 // would end the scale at or below its start is ignored. In another unit its ends become round
 // numbers: 0-1200 kPa is 0-180 psi, not 174. An override that is a short number in that unit
 // stays as it is: someone typed it. `own`: the ends that a gauge has of its own, the same way.
 export function gaugeScale(key, cfg, catalog, own = {}) {
-  const entry = catalog?.values?.find((v) => v.key === key);
+  const entry = ownEntry(key, cfg, catalog) || catalog?.values?.find((v) => v.key === key);
   let def = { min: 0, max: 100 };
   if (entry && Number.isFinite(entry.gaugeMin) && Number.isFinite(entry.gaugeMax)) def = { min: entry.gaugeMin, max: entry.gaugeMax };
   else if (GAUGE_DEFAULTS[key]) def = { min: GAUGE_DEFAULTS[key][0], max: GAUGE_DEFAULTS[key][1] };
@@ -89,8 +84,9 @@ export const DESIGN_MIN_RADIUS = {
 };
 
 // Where the arc of "From the middle" starts for a value without a choice, in its own unit: what the
-// mixture should be; for another value the middle of its scale.
-export const GAUGE_MIDDLES = { afr: 14.7, afr_target: 14.7, lambda: 1, lambda_target: 1 };
+// mixture should be, 0 for a difference or a G-force with two directions; undefined for another value:
+// the middle of its scale.
+export const gaugeMiddle = (key) => GAUGE_MIDDLES[key] ?? ownMiddle(key);
 
 export const designOf = (look) => (DESIGN_IDS.includes(look && look.design) ? look.design : 'classic');
 export const arcOf = (look) => (ARC_IDS.includes(String(look && look.arc)) ? String(look.arc) : 'auto');

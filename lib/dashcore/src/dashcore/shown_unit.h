@@ -38,6 +38,9 @@ const ShownUnitInfo* shownUnitInfo(ShownUnit u);
 const char* shownUnitName(ShownUnit u);  // "" for Own
 bool shownUnitFromName(const char* name, ShownUnit& out);
 
+// The same unit for the difference of two values: 10 °C more is 18 °F more, not 50.
+ShownUnitInfo forDifference(const ShownUnitInfo& u);
+
 // How many decimals a channel has in `u`: those of the unit, and for the MAP in bar one more.
 uint8_t shownDecimals(Channel ch, const ShownUnitInfo& u);
 

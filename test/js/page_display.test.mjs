@@ -607,6 +607,56 @@ test('the list of values: order, off, remove and add', async () => {
   assert.ok((await save()).values.some((v) => v.key === signal));
 });
 
+// The value of the list whose second line begins with `text`.
+const itemOf = (text) => [...list().querySelectorAll('.item')].find((it) => hasText(it, 'div', text));
+
+test('one value minus another: added, changed, used as any other value, and removed everywhere', async () => {
+  await open(['Values (']);
+  press(list(), '+ One value minus another');
+  assert.deepEqual(draft().differences, [{ id: 1, a: 'afr', b: 'afr_target' }]);
+  assert.equal(draft().values.at(-1).key, 'diff1');
+  assert.ok(hasText(list(), 'div', /^AFR minus AFR tgt/));
+  assert.ok(!hasText(itemOf(/^AFR minus/), 'span', 'No data'), 'the profile has both');
+
+  enter(control(list(), 'The value'), 'oil_temp');
+  assert.deepEqual(draft().differences, [{ id: 1, a: 'oil_temp', b: 'clt' }], 'and something that goes with it');
+  enter(control(list(), 'The value that is taken off'), 'iat');
+  enter(control(list(), 'Label'), 'Oil over air');
+  enter(control(list(), 'Unit'), 'degF');
+  enter(control(list(), 'Decimals'), '1');
+  press(list(), '+ Add alert');
+  enter(control(list(), 'Limit'), '90');
+  const cfg = await save();
+  assert.deepEqual(cfg.differences, [{ id: 1, a: 'oil_temp', b: 'iat' }]);
+  const { alerts, ...value } = cfg.values.at(-1);
+  assert.deepEqual(value, { key: 'diff1', label: 'Oil over air', showIn: 'degF', decimals: 1 });
+  assert.equal(alerts[0].limit, 50, '90 degrees Fahrenheit more is 50 degrees Celsius more');
+  const cat = await (await fetch('/api/catalog')).json();
+  assert.deepEqual(cat.values.slice(-4).map((v) => v.key), ['g_lat', 'g_long', 'g_total', 'diff1']);
+
+  byText(list(), 'button', /^RPMrpm/).click();
+  press(list(), '+ Add alert');
+  enter(control(list(), 'Condition'), 'diff1');
+  byText(list(), 'button', /^Oil over air/).click();
+  press(list(), 'Remove', 'button');
+  // Of its alert first, then of the value itself.
+  assert.equal(draft().differences.length, 1);
+  [...list().querySelectorAll('button')].filter((b) => b.textContent === 'Remove').at(-1).click();
+  await until(() => hasText(document.body, 'button', 'Cancel'), 'the question');
+  press(document.body.querySelector('.overlay'), 'Remove');
+  await until(() => !draft().values.some((v) => v.key === 'diff1'), 'it to go');
+  assert.equal(draft().differences, undefined);
+  assert.equal(draft().values.find((v) => v.key === 'rpm').alerts[0].if, undefined);
+  assert.equal((await save()).differences, undefined);
+});
+
+test('the G-forces of the dashboard are values to add, also without CAN', async () => {
+  await open(['Values (']);
+  enter(control(list(), 'Value to add'), 'g_lat');
+  assert.ok(!hasText(itemOf(/^g_lat/), 'span', 'No data'));
+  assert.ok((await save()).values.some((v) => v.key === 'g_lat'));
+});
+
 test('alerts: limits, bits, texts and colours', async () => {
   await open(['Values (']);
   const alerts = () => draft().values.find((v) => v.key === 'clt').alerts;

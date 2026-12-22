@@ -859,6 +859,29 @@ file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
   steps, with values and without any; the numbers stay what they are, or `--`. Settings of 130 KB, which is how the 55 KB
   above are stored, are read with 77 KB of internal RAM free. Sending them to the board over the network was not tried.
 
+## G-meter, graph, texts, icons and pictures (asked 2026-12-22)
+
+The G-meter and the graph are designs 1 and 3 of [gauge-designs.svg](gauge-designs.svg).
+
+### Values of the dashboard's own
+
+- **They are values like any other.** A difference ("AFR minus its target") and the G-forces are sources in the
+  value catalog, so numbers, gauges, alerts, peaks and gradients needed no change for them.
+- **The CAN task stays the only one that writes the value table.** The task that reads the sensor leaves its newest
+  reading in a box with three copies (`latest.h`): neither task ever waits for the other. The CAN task takes it from
+  there in each round, at most 5 ms later, also while it looks for the bitrate and while CAN does not work.
+- **After the table is cleared** (demo, another profile, a CAN start) the next reading is there within 10 ms, so nothing
+  has to be kept for that.
+- **Eleven places on top of the 64**, not some of those: a full value list never pushes the G-forces out.
+- **A difference is worked out in the CAN task** too, from what is in the table. It is written again while A and B are
+  there and taken out when one is not, so it is never older than they are.
+- **Label, unit and decimals of a difference are those of the value list**, not a second set in `differences`: one place
+  for each setting.
+- **Only values from the CAN bus can be A or B.** A difference of differences would need an order to work them out in,
+  and one G-force minus another means nothing.
+- **Removing one takes it off every page and out of every alert**, after a question: the next one gets its number.
+- **"No CAN data" does not look at them:** otherwise the sensor would hide that the bus is silent.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

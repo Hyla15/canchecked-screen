@@ -195,6 +195,9 @@ constexpr size_t kMaxPages = 8;
 
 struct ScreenConfig {
     std::vector<ScreenValue> values;
+    // The values that are A minus B (JSON "differences"). Their labels, units, alerts and so on are
+    // in `values`, as those of any value; the key there is differenceKey(id).
+    std::vector<Difference> differences;
     std::vector<PageConfig> pages;
     uint8_t activePage = 0;
     bool pixelShift = true;  // move the picture a few pixels now and then (AMOLED burn-in)
@@ -213,10 +216,12 @@ struct ScreenConfig {
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }
-    // Value sources that are not plain mapped channels and must be decoded as well: the
+    // Value sources from the CAN bus that are not plain mapped channels and must be decoded as well: the
     // value list, the explicit assignments of every page, the values of custom pages (not the
-    // saved layouts) and what alerts look at.
+    // saved layouts), what alerts look at, and the A and B of the differences.
     std::vector<ValueSource> sources() const;
+    // Whether `o` needs the same values in the same places of the value table.
+    bool sameSources(const ScreenConfig& o) const { return differences == o.differences && sources() == o.sources(); }
 };
 
 // Defaults: every channel in order of importance, pages "big1small4" and "grid6".

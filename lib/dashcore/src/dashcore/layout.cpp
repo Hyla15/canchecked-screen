@@ -192,11 +192,27 @@ std::string makeSample(const CatalogEntry& e, uint8_t decimals, const Conversion
     return s;
 }
 
-// The unit a person chose for a channel; nullptr: none.
-const ShownUnitInfo* chosenUnit(const CatalogEntry& e, const ScreenConfig& screen, const ScreenValue* v) {
-    if (e.source.kind != ValueSource::Kind::Channel || (v != nullptr && !v->unit.empty())) return nullptr;
-    const ShownUnit forAll = screen.units.of(channelInfo(e.source.channel).quantity);
-    return shownUnitInfo(v != nullptr && v->showIn != ShownUnit::Own ? v->showIn : forAll);
+// The channel whose unit a value has: its own, or that of the A of a difference. False: none.
+bool unitChannel(const CatalogEntry& e, const ValueCatalog& catalog, Channel& out) {
+    const bool difference = e.source.kind == ValueSource::Kind::Difference;
+    if (difference && e.partA < 0) return false;
+    const ValueSource& source = difference ? catalog[size_t(e.partA)].source : e.source;
+    if (source.kind != ValueSource::Kind::Channel) return false;
+    out = source.channel;
+    return true;
+}
+
+// The unit a person chose for a value. False: none, so it is not converted.
+bool chosenUnit(const CatalogEntry& e, const ScreenConfig& screen, const ValueCatalog& catalog, const ScreenValue* v,
+                ShownUnitInfo& out, uint8_t& decimals) {
+    Channel ch;
+    if ((v != nullptr && !v->unit.empty()) || !unitChannel(e, catalog, ch)) return false;
+    const ShownUnit forAll = screen.units.of(channelInfo(ch).quantity);
+    const ShownUnitInfo* info = shownUnitInfo(v != nullptr && v->showIn != ShownUnit::Own ? v->showIn : forAll);
+    if (info == nullptr) return false;
+    out = e.source.kind == ValueSource::Kind::Difference ? forDifference(*info) : *info;
+    decimals = shownDecimals(ch, *info);
+    return true;
 }
 
 }  // namespace
@@ -211,10 +227,10 @@ ValueDisplay displayFor(const AssignedValue& a, const ScreenConfig& screen,
     d.decimals = e.decimals;
     const bool listed = a.screenValue >= 0 && size_t(a.screenValue) < screen.values.size();
     const ScreenValue* v = listed ? &screen.values[size_t(a.screenValue)] : nullptr;
-    const ShownUnitInfo* chosen = chosenUnit(e, screen, v);
+    ShownUnitInfo unit;
+    const ShownUnitInfo* const chosen = chosenUnit(e, screen, catalog, v, unit, d.decimals) ? &unit : nullptr;
     if (chosen != nullptr) {
         d.unit = chosen->text;
-        d.decimals = shownDecimals(e.source.channel, *chosen);
         d.shown = chosen->shown;
     }
     if (v != nullptr) {
