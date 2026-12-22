@@ -15,6 +15,7 @@ import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
 import { DEFAULT_LOOK, storedLook } from '../model/gauge_design.js';
 import { GAUGE_MIDDLES, STYLES, designOf, designValues, gaugeFraction, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
 import { filledParts } from '../model/gauge_values.js';
+import { gradientTints } from '../model/gradient.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
@@ -315,11 +316,19 @@ export async function mount(view, ctx) {
     const place = (n) => (Number.isFinite(n) ? gaugeFraction(shownNumber(unit, n), scale) : undefined);
     const autoMiddle = place(GAUGE_MIDDLES[key]);
     return {
+      tints: tintsOf(key),
       scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft),
       look: own || st.draft.gaugeLook || DEFAULT_LOOK,
       values: item && designValues(designOf(item.look)) > 1 ? gaugeValues(item) : undefined,
       low: place(item?.zoneLow), high: place(item?.zoneHigh), middle: place(item?.middle) ?? autoMiddle, autoMiddle,
     };
+  }
+
+  // The colours that the gradient of a value gives it at a number as it is shown.
+  function tintsOf(key) {
+    const g = st.draft.values.find((x) => x.key === key)?.gradient;
+    const unit = shownUnit(key, st.draft);
+    return g ? (shown) => gradientTints(g, ownNumber(unit, shown)) : undefined;
   }
 
   // The values of a gauge with more than one, for gaugeSvg(). One that the screen leaves out is not used.
@@ -329,7 +338,7 @@ export async function mount(view, ctx) {
       if (!d || d.off || !d.available) return { used: false };
       const scale = gaugeScale(part.key, st.draft, st.cat, part);
       const alerts = st.draft.values.find((x) => x.key === part.key)?.alerts;
-      return { ...d, label: part.label || d.label, scale, zones: gaugeZones(alerts, scale, shownUnit(part.key, st.draft)), fill: part.color };
+      return { ...d, label: part.label || d.label, scale, zones: gaugeZones(alerts, scale, shownUnit(part.key, st.draft)), fill: part.color, tints: tintsOf(part.key) };
     });
   }
 

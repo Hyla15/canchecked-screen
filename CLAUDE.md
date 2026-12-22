@@ -37,7 +37,7 @@ This file adds what is easy to get wrong.
   pace of an animation), `wifi_join.h` (which network to join, and when), `retry.h` (when to try a start that failed again), `fast_code.h` (include it last in a file with loops per pixel).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs, the shift lights, the animals and the units a person can choose (`shown_unit.h`,
-  `profile/units.js`; examples in `test/fixtures/shown_units.json`); also the encoder (the simulator in C++, the mock server in
+  `profile/units.js`; examples in `test/fixtures/shown_units.json`) and the colour gradients (`gradient.h`, `model/gradient.js`; `test/fixtures/gradients.json`); also the encoder (the simulator in C++, the mock server in
   JS), and logging in with the codes of requests from another network (`page_session.h`,
   `model/page_session.js`, and a third time with Node's crypto in `tools/mock_access.mjs`; examples in
   `test/fixtures/page_session.json`). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,

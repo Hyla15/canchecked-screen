@@ -437,6 +437,25 @@ test('a value gets its own label, unit, decimals and gauge range', async () => {
   assert.ok(!hasText(list(), 'span', 'Label'), 'closed again');
 });
 
+test('a value gets a colour gradient, and loses it again', async () => {
+  await open(['Values (']);
+  const value = () => draft().values.find((v) => v.key === 'clt');
+  byText(list(), 'button', /^CLTclt/).click();
+  const toggle = () => control(list(), 'Colour gradient');
+  toggle().checked = true;
+  toggle().fire('change');
+  assert.equal(value().gradient.points.length, 3);
+  enter(control(list(), 'Point 1: value'), '35');
+  enter(control(list(), 'Point 1: colour'), '#0000ff');
+  press(list(), 'Meter');
+  assert.deepEqual([value().gradient.on, value().gradient.points[0]], ['meter', { at: 35, color: '#0000FF' }]);
+  const now = value().gradient;
+  assert.deepEqual((await save()).values.find((v) => v.key === 'clt').gradient, now);
+  toggle().checked = false;
+  toggle().fire('change');
+  assert.ok(!('gradient' in value()));
+});
+
 // Limits and gauge ends are typed in the unit a value is shown in; what is saved stays in °C,
 // kPa and km/h, so another unit changes no alert.
 test('units: for the whole dashboard, and for one value', async () => {

@@ -8,6 +8,7 @@
 #include "gauge.h"
 #include "gauge_design.h"
 #include "gauge_paint.h"
+#include "gradient.h"
 #include "layout.h"
 #include "pixels.h"
 #include "value_table.h"
@@ -28,6 +29,7 @@ struct PlateValue {
     ValueDisplay display;
     GaugeValue gauge;           // its scale, zones, limits, middle and colour; the rest comes from a reading
     const char* peakWord = "";  // "max", "min", or nothing: no peak
+    ValueGradient gradient;     // in the unit it is shown in
 };
 
 // And as it is now, in the unit it is shown in.
@@ -94,6 +96,7 @@ private:
         std::string number, peak;
         std::string alertText;
         AlertState alert;
+        uint32_t tint = kNoColor;    // the number's colour in its gradient
         bool onFace = false;         // its texts lie on the plate itself
         uint32_t behind = kNoColor;  // an alert's colour behind its texts
         bool fresh = false;

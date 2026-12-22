@@ -669,7 +669,8 @@ If the file is missing, the defaults apply.
   override the defaults, and so does `showIn` (see [Units](#units)). `unit` is only a text behind the
   number. `gaugeMin` and `gaugeMax` set the scale of its gauges
   (see [Analog gauges](#analog-gauges)). `peak` (optional, `"max"` or `"min"`) also shows the highest
-  or the lowest the value has been (see [Highest and lowest value](#highest-and-lowest-value)). A
+  or the lowest the value has been (see [Highest and lowest value](#highest-and-lowest-value)).
+  `gradient` lets its colour go along with it (see [Colour gradients](#colour-gradients)). A
   channel that the active profile does not provide is
   allowed: it is skipped, or shows `--` when it is assigned explicitly.
 - **`assign`:**
@@ -829,7 +830,7 @@ Temperatures, pressures and the speed can be shown in another unit:
 - **`showIn`** (per value, optional): the same names, for this value alone. Without it the value
   follows `units`; without either it shows °C, kPa or km/h.
 - **Every number in this file stays in °C, kPa and km/h**, whatever is shown: `gaugeMin` and
-  `gaugeMax`, the `limit` of an alert and of its `if`, `barMin` and `barMax`, and `speed` of
+  `gaugeMax`, `at` of a gradient, the `limit` of an alert and of its `if`, `barMin` and `barMax`, and `speed` of
   `stillWhileDriving`. So are the readings the alerts look at. The web page converts what it shows
   and what is typed.
 - **Decimals:** one in bar (the MAP two), otherwise none; `decimals` of the value wins.
@@ -837,6 +838,26 @@ Temperatures, pressures and the speed can be shown in another unit:
   that already. The web page offers the text only for values without a choice of units, and takes it
   away when a unit is chosen.
 - An unknown name, or one for another kind of value, counts as no choice, with a warning.
+
+### Colour gradients
+
+`gradient` of a value lets its colour go along with it: blue when the engine is cold, white when it is warm,
+red when it gets hot. It works on every page, for numbers and for every gauge design.
+
+```json
+{ "key": "clt", "gradient": { "on": "both",
+  "points": [ { "at": 40, "color": "#378ADD" }, { "at": 90, "color": "#FFFFFF" }, { "at": 110, "color": "#E24B4A" } ] } }
+```
+
+- **`points`:** two to four, each a value (`at`, in the channel's own unit) with its colour (`#RRGGBB`). They are
+  kept from low to high. Below the first and above the last the colour stays the same, and in between there
+  are sixteen tints from one point to the next.
+- **`on`:** what has the colour: `number`, `meter` (the needle, arc, blocks or bar) or `both` (the default, not
+  written). A meter with coloured zones then has one colour.
+- **An alert's colour comes first**, as long as it is active. A stale value is grey. Where an alert's colour
+  behind the value would hide a tint, that is black or white.
+- With fewer than two usable points there is no gradient, and saving gives a warning. Older firmware (up to
+  0.9) ignores it, and drops it at the next save from its own settings.
 
 ### Highest and lowest value
 

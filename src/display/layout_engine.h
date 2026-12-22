@@ -76,6 +76,7 @@ private:
         size_t slot = 0;
         int screenValue = -1;     // index in display.json "values" (alert rules), -1: none
         dash::ValueDisplay display;  // label, unit and how a reading becomes what it shows
+        dash::ValueGradient gradient;  // in that unit
     };
     struct Item : Source {
         ValueWidget widget;

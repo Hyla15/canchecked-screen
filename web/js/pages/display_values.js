@@ -7,6 +7,7 @@ import { gaugeScale } from '../model/gauge.js';
 import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.js';
 import { shownNumber } from '../profile/units.js';
 import { field, focusOn, h, replace, switchRow } from '../ui.js';
+import { gradientEditor } from './gradient_editor.js';
 import {
   ALERT_SHOW_S, ALERT_STYLES, PEAKS, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT,
   addAlert, addValue, addableValues,
@@ -79,6 +80,10 @@ export function createValuesCard({ st, changed }) {
           field('Also show', peak, 'A number has it behind its label, a gauge as a mark on its scale. A click on the knob, a double tap on the screen or the middle button on the Live tab starts it again.'),
           h('div', null, h('div', { class: 'grid2' },
             field('Gauge from', gaugeEnd('gaugeMin', now.min, scale.min)), field('Gauge to', gaugeEnd('gaugeMax', now.max, scale.max))), scaleNote),
+          gradientEditor({
+            gradient: v.gradient, unit: shownIn, text: disp.unit, scale: own,
+            onChange: (g, live) => { if (g) v.gradient = g; else delete v.gradient; changed({ pages: false, editor: true, values: !live }); },
+          }),
           alertsEditor(i, disp.unit),
           h('div', { class: 'row' },
             h('button', { class: 'small', disabled: i === 0, onclick: () => { moveItem(d.values, i, -1); changed({ values: true }); } }, '↑ Earlier'),

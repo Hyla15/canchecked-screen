@@ -144,6 +144,7 @@ bool PlateGauge::update(const std::vector<PlateReading>& now, const Behind& behi
         s.onFace = colors_[LookRole::Face] != kNoColor && !behind.covered && fill == kNoColor;
         s.fresh = r.number.state == ValueState::Fresh;
         s.number = valueText(r.number, values_[i].display.decimals);
+        s.tint = s.fresh ? values_[i].gradient.forNumber(r.number.value) : kNoColor;
         s.behind = valueColors(r.alert, digitsColor(), behind, s.onFace).alertBehind;
         s.alertText = r.alert.active && r.alert.text != nullptr ? r.alert.text : "";
         s.peak.clear();
@@ -156,7 +157,12 @@ bool PlateGauge::update(const std::vector<PlateReading>& now, const Behind& behi
         g.fresh = r.meter.state == ValueState::Fresh && std::isfinite(r.meter.value);
         g.fraction = g.fresh ? place(r.meter) : 0;
         g.peak = s.peak.empty() ? -1.0f : place(r.peak);
+        // An alert's colour, or the one in its gradient where that can be seen.
         g.color = r.alert.active ? r.alert[AlertStyle::Number] : kNoColor;
+        if (g.color == kNoColor && g.fresh) {
+            g.color = values_[i].gradient.forMeter(r.meter.value);
+            if (g.color != kNoColor && s.behind != kNoColor) g.color = readableOn(g.color, s.behind);
+        }
         g.fill = behind.covered ? readableOn(fills_[i], behind.color) : fills_[i];
     }
 
@@ -209,7 +215,8 @@ void PlateGauge::texts(TextPainter& painter, std::vector<PlacedText>& out) const
         const uint32_t base = at.own ? fills_[at.value] : colors_[at.color];
         const auto numberIn = [&](uint32_t color) { return valueColors(s.alert, color, behind_, s.onFace).number; };
         const uint32_t plain = readable(base, behind);
-        const uint32_t number = s.fresh ? numberIn(base) : readable(kStale, behind);
+        const bool coloured = s.tint != kNoColor || (s.alert.active && s.alert[AlertStyle::Number] != kNoColor);  // the unit with it
+        const uint32_t number = s.fresh ? numberIn(s.tint != kNoColor ? s.tint : base) : readable(kStale, behind);
         // An alert's text beside its colour has that colour itself.
         const uint32_t alertColor = at.onPatch || v.gauge.patch == kNoColor ? numberIn(digitsColor()) : readable(v.gauge.patch, colors_[LookRole::Face]);
 
@@ -224,7 +231,7 @@ void PlateGauge::texts(TextPainter& painter, std::vector<PlacedText>& out) const
                 widest = d.sample;
                 if (beside) unit = d.unit;
                 color = unitColor = number;
-                if (s.fresh && v.gauge.color == kNoColor && colors_[LookRole::Unit] != kNoColor) unitColor = readable(colors_[LookRole::Unit], behind);
+                if (s.fresh && !coloured && colors_[LookRole::Unit] != kNoColor) unitColor = readable(colors_[LookRole::Unit], behind);
                 break;
             case What::Plain:
             case What::Degrees:

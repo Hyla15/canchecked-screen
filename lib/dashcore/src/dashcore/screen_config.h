@@ -9,6 +9,7 @@
 #include "boot_anim.h"
 #include "custom_layout.h"
 #include "gauge_look.h"
+#include "gradient.h"
 #include "shift_light.h"
 #include "shown_unit.h"
 #include "value_catalog.h"
@@ -98,6 +99,7 @@ struct ScreenValue {
     bool hasGaugeMax = false;
     float gaugeMin = 0.0f;
     float gaugeMax = 0.0f;
+    ValueGradient gradient;  // a colour that goes along with it
 };
 
 // Layout settings: numbers by key (booleans as 0/1). Unknown keys are kept, so a setting

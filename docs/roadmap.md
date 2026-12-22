@@ -798,6 +798,10 @@ file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
 - **A label and a scale for one gauge.** A small ring has less room for a name than a line in the list, and a
   scale that suits a large dial may not suit a bar. Units, decimals, alerts and peaks stay in one place, the
   value list.
+- **A gradient belongs to the value, not to the gauge** (`values[].gradient`), as its alerts do: one place for
+  each setting, and the temperature is blue or red on every page. Its points are in the channel's own unit.
+- **Sixteen tints from one point to the next**, not a colour for every reading: each new colour means drawing the
+  whole number or meter again.
 - **A look with more values cannot be the default look**: a gauge on a fixed page has one value.
 - **Small names were added** to Two rings, Half rings, Gear and blocks and Four quarters, which have none in the
   drawing for some of their values: with values that you choose yourself, a number alone says too little.

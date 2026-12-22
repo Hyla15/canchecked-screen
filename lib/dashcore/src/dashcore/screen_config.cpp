@@ -132,6 +132,30 @@ bool readCondition(JsonVariantConst v, AlertCondition& out) {
     return true;
 }
 
+// A value's "gradient". What is no point is left out; with fewer than two there is none.
+void readGradient(JsonObjectConst o, const std::string& key, ValueGradient& out, std::vector<std::string>& warnings) {
+    if (o.isNull()) return;
+    gradientOnFromName(o["on"] | "both", out.on);
+    for (JsonVariantConst v : o["points"].as<JsonArrayConst>()) {
+        GradientPoint p;
+        if (!v["at"].is<double>() || !parseHexColor(v["color"].as<const char*>(), p.color)) continue;
+        p.at = float(jsonNumber(v["at"], NAN));
+        out.points.push_back(p);
+    }
+    tidyGradient(out);
+    if (out.empty()) warnings.push_back("display.json: the gradient of " + key + " needs two points or more, each with a colour; it has none now");
+}
+
+void writeGradient(JsonObject o, const ValueGradient& g) {
+    if (g.on != GradientOn::Both) o["on"] = gradientOnName(g.on);
+    JsonArray points = o["points"].to<JsonArray>();
+    for (const GradientPoint& p : g.points) {
+        JsonObject to = points.add<JsonObject>();
+        to["at"] = p.at;
+        to["color"] = colorText(p.color);
+    }
+}
+
 // A gauge's look ("look" of an item, "gaugeLook" of the root). Unknown names fall back to the
 // defaults, as the web page reads them.
 void readLook(JsonObjectConst o, GaugeLook& out) {
@@ -561,6 +585,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 warnings.push_back("display.json: the gauge scale of " + v.key + " must end above its start; the default applies");
                 v.hasGaugeMin = v.hasGaugeMax = false;
             }
+            readGradient(o["gradient"].as<JsonObjectConst>(), v.key, v.gradient, warnings);
             for (JsonObjectConst a : o["alerts"].as<JsonArrayConst>()) {
                 if (v.alerts.size() >= kMaxAlertsPerValue) {
                     warnings.push_back("display.json: " + v.key + " has more than " +
@@ -761,6 +786,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         if (v.peak != PeakKind::None) o["peak"] = peakName(v.peak);
         if (v.hasGaugeMin) o["gaugeMin"] = v.gaugeMin;
         if (v.hasGaugeMax) o["gaugeMax"] = v.gaugeMax;
+        if (!v.gradient.empty()) writeGradient(o["gradient"].to<JsonObject>(), v.gradient);
         if (!v.alerts.empty()) {
             JsonArray alerts = o["alerts"].to<JsonArray>();
             for (const AlertRule& r : v.alerts) {

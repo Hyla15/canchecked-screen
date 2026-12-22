@@ -497,6 +497,58 @@ void test_a_plate_with_more_values() {
     for (const PlacedText& t : texts) TEST_ASSERT_EQUAL_HEX16(0x0000, t.color);
 }
 
+// A gradient colours the number, the meter or both, and an alert's colour comes before it.
+void test_a_gradient_on_a_plate() {
+    const auto meterHas = [](const PlateGauge& g, uint32_t color) {
+        std::vector<GaugeShape> shapes;
+        g.moving(shapes);
+        return std::any_of(shapes.begin(), shapes.end(), [&](const GaugeShape& s) { return s.color == color; });
+    };
+    const uint32_t blue = 0x2050FF, green = 0x00FF00;
+    std::vector<PlacedText> texts;
+    PlateGauge g;
+    PlateValue v = plateValue("Water", "\xC2\xB0" "C", 40, 120);
+    for (const GradientOn on : {GradientOn::Both, GradientOn::Number, GradientOn::Meter}) {
+        v.gradient.on = on;
+        v.gradient.points = {{60, blue}, {110, green}};
+        TEST_ASSERT_TRUE(g.configure(300, 300, WidgetStyle::Both, defaultLook(GaugeDesign::Peak), Theme{}, {v}));
+        g.update({now(50)}, Behind{});
+        said(g, &texts);
+        TEST_ASSERT_EQUAL_HEX16(on == GradientOn::Meter ? 0xFFFF : toRgb565(blue), texts[0].color);
+        TEST_ASSERT_TRUE(meterHas(g, blue) == (on != GradientOn::Number));
+        TEST_ASSERT_FALSE(g.update({now(115)}, Behind{}));  // the plate itself stays
+        said(g, &texts);
+        TEST_ASSERT_EQUAL_HEX16(on == GradientOn::Meter ? 0xFFFF : toRgb565(green), texts[0].color);
+        TEST_ASSERT_TRUE(meterHas(g, green) == (on != GradientOn::Number));
+
+        PlateReading r = now(115);
+        r.alert = alert(AlertStyle::Number, kRed);
+        g.update({r}, Behind{});
+        said(g, &texts);
+        TEST_ASSERT_EQUAL_HEX16(toRgb565(kRed), texts[0].color);
+        TEST_ASSERT_TRUE(meterHas(g, kRed) && !meterHas(g, green));
+        r.alert = alert(AlertStyle::Background, green);  // the colour it has: that would not show
+        g.update({r}, Behind{});
+        said(g, &texts);
+        TEST_ASSERT_NOT_EQUAL(toRgb565(green), texts[0].color);
+        TEST_ASSERT_FALSE(meterHas(g, green));
+
+        PlateReading gone;
+        gone.meter.state = gone.number.state = ValueState::Stale;
+        g.update({gone}, Behind{});
+        said(g, &texts);
+        TEST_ASSERT_EQUAL_HEX16(toRgb565(0x424242), texts[0].color);
+        TEST_ASSERT_FALSE(meterHas(g, blue) || meterHas(g, green));
+    }
+
+    // Each value has its own.
+    std::vector<PlateValue> all = {plateValue("RPM", "rpm", 0, 8000), v, plateValue("Oil", "\xC2\xB0" "C", 40, 160)};
+    for (size_t i = 0; i < all.size(); ++i) all[i].gauge.fill = designValueColor(GaugeDesign::Halves, i);
+    TEST_ASSERT_TRUE(g.configure(300, 300, WidgetStyle::Both, defaultLook(GaugeDesign::Halves), Theme{}, all));
+    g.update({now(4200), now(115), now(96)}, Behind{});
+    TEST_ASSERT_TRUE(meterHas(g, green) && meterHas(g, 0xD85A30) && !meterHas(g, 0x85B7EB));
+}
+
 // What an alert does to the plate: one behind the value colours it, one over the whole screen
 // shows through it, and all that is on it stays readable.
 void test_alerts_and_the_plate() {
@@ -588,6 +640,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_what_a_plate_says);
     RUN_TEST(test_a_plate_with_more_values);
+    RUN_TEST(test_a_gradient_on_a_plate);
     RUN_TEST(test_alerts_and_the_plate);
     RUN_TEST(test_shares_of_plate_and_track);
     RUN_TEST(test_places_on_the_scale);

@@ -57,6 +57,7 @@ std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen) {
     std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
     for (const dash::ScreenValue& v : screen.values) {
         for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
+        v.gradient.colors(out);
     }
     for (const dash::CustomItem& item : screen.page().custom.items) {
         if (item.type == dash::CustomItemType::Line) out.push_back(item.color);
@@ -82,6 +83,7 @@ LayoutEngine::Source LayoutEngine::sourceFor(const dash::AssignedValue& a, bool 
     s.display = dash::displayFor(a, rt_->screen, rt_->profile.catalog, part);
     s.slot = size_t(a.slot);
     s.screenValue = a.screenValue;
+    if (a.screenValue >= 0) s.gradient = rt_->screen.values[size_t(a.screenValue)].gradient.shown(s.display.shown);
     s.smoother.setInterval(big ? 0 : dash::refreshIntervalMs(rt_->screen.refresh));
     return s;
 }
@@ -134,6 +136,7 @@ bool LayoutEngine::addPlate(const dash::AssignedValue& a, const Rect& r, const d
         v.gauge = dash::placeOnScale(s.display, zonesOf(s), how.zoneLow, how.zoneHigh, middle);
         v.gauge.fill = part && part->color != dash::kNoColor ? part->color : dash::designValueColor(look.design, i);
         v.peakWord = peakWordOf(s);
+        v.gradient = s.gradient;
         plate->sources.push_back(std::move(s));
     }
     const dash::WidgetStyle style = places > 1 ? dash::WidgetStyle::Both : how.style;
@@ -401,6 +404,11 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
         item->widget.setColors(dash::valueColors(a, dash::toRgb888(item->baseValue), behind, item->widget.onFace()),
                                seeThrough_);
         item->widget.setAlertText(a.active ? a.text : nullptr);
+        const auto tint = [&](const dash::ValueReading& r, bool meter) {
+            if (r.state != dash::ValueState::Fresh) return dash::kNoColor;
+            return meter ? item->gradient.forMeter(r.value) : item->gradient.forNumber(r.value);
+        };
+        item->widget.setTints(tint(now.number, false), tint(item->widget.gauge() ? now.meter : now.number, true));
         item->widget.update(now.number, item->widget.gauge() ? &now.meter : nullptr, now.peak);
     }
     for (auto& plate : plates_) {

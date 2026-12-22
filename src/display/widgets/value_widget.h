@@ -72,6 +72,10 @@ public:
     // changes something, update() draws all of it.
     void setColors(const dash::ValueColors& c, uint16_t seeThrough);
     void setAlertText(const char* text);
+    // The colours that its gradient gives the number and the meter (needle, band or bar) now;
+    // kNoColor: none. An alert's colour for the number comes before them. Only what has such a
+    // colour is drawn again when it changes.
+    void setTints(uint32_t number, uint32_t meter);
 
     // Redraws when the formatted text, its freshness, the bar length or the needle's position
     // changed. A gauge's needle follows `needle` when given (the raw reading, while the digits
@@ -117,6 +121,8 @@ private:
     uint16_t lookColor(dash::LookRole r) const;
     uint16_t shapeColor(const dash::GaugeShape& s) const;
     uint16_t readable(uint16_t color) const;
+    uint16_t numberColor(uint16_t own) const;
+    uint16_t meterColor(uint16_t own) const;
     bool setAlertBehind(uint32_t color);
     void needleParts(int16_t position, std::vector<Rect>& parts) const;
     int16_t scalePosition(const dash::ValueReading& reading) const;
@@ -124,7 +130,9 @@ private:
     Rect bandBox(int16_t from, int16_t to) const;
     GaugeChange gaugeChange(bool everything) const;
     float needleFraction(int16_t position) const;
-    bool textChanged() const { return drawnFresh_ != shownFresh_ || std::strcmp(drawnText_, shown_) != 0; }
+    bool textChanged() const {
+        return drawnFresh_ != shownFresh_ || tints_.number != drawnTints_.number || std::strcmp(drawnText_, shown_) != 0;
+    }
     int16_t barHeight() const;
     int16_t barWidth() const;
     int16_t barPixels(const dash::ValueReading& reading) const;
@@ -146,6 +154,10 @@ private:
     bool drawnFresh_ = false;
     std::string alertText_;
     uint32_t alertBehind_ = dash::kNoColor;  // dash::ValueColors
+    struct Tints {
+        uint32_t number = dash::kNoColor, meter = dash::kNoColor;
+    };
+    Tints tints_, drawnTints_;    // setTints(), and in the sprite
     Rect digits_;                 // where the number is in the sprite (Number only)
     const char* peakWord_ = "";   // setPeak()
     Rect peakBox_;                // behind the label (Number only); empty: an alert's text is there
