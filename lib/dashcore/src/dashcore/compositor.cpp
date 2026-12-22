@@ -18,6 +18,8 @@ void directionOnPanel(float angle, uint8_t rotation, float& x, float& y) {
     y = -std::cos(a);
 }
 
+Veil onPanel(const Veil& v) { return Veil{panelColor(v.ink), panelColor(v.color), v.share}; }
+
 }  // namespace
 
 void Compositor::begin(StripPanel& out, const Viewport& panel, uint8_t rotation, const PixelSource& background,
@@ -36,6 +38,20 @@ void Compositor::begin(StripPanel& out, const Viewport& panel, uint8_t rotation,
 size_t Compositor::addLayer(const PixelBlock& layer) {
     layers_.emplace_back(layer, seeThrough_);
     return layers_.size() - 1;
+}
+
+size_t Compositor::addLayer(const PixelBlock& layer, const Veil (&veils)[kVeils]) {
+    const size_t added = addLayer(layer);
+    for (size_t i = 0; i < kVeils; ++i) layers_[added].setVeil(i, onPanel(veils[i]));
+    return added;
+}
+
+void Compositor::setVeil(size_t layer, size_t i, const Veil& veil) {
+    SparseBlock& l = layers_[layer];
+    const Veil now = onPanel(veil);
+    if (now == l.veil(i)) return;
+    l.setVeil(i, now);
+    changedOnPanel(l.area());
 }
 
 void Compositor::addLight(const LightShape& shape, uint16_t color) {

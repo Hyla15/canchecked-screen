@@ -46,7 +46,7 @@ Family familyOf(GaugeDesign d) {
         case GaugeDesign::Vintage: return Family::Face;
         case GaugeDesign::Ring:
         case GaugeDesign::Segments: return Family::Band;
-        case GaugeDesign::Classic: break;
+        default: break;
     }
     return Family::Classic;
 }
@@ -79,6 +79,19 @@ const TextBoxes kText[3][2] = {
     {{{-0.30f, 0.24f, 0.58f}, {0.30f, 0.52f, 0.40f}, {-0.16f, 0.16f, 0.50f}},
      {{-0.56f, -0.04f, 0.58f}, {0.06f, 0.32f, 0.80f}, {-0.40f, -0.08f, 0.55f}}},
 };
+
+// The scale on a plate: 270°, unless the look or the design says otherwise.
+void plateScale(GaugeDesign design, GaugeArc arc, float& start, float& sweep) {
+    if (design == GaugeDesign::Rolling) {
+        start = 192;
+        sweep = 156;
+    } else if (arc == GaugeArc::A180 || (arc == GaugeArc::Auto && design == GaugeDesign::Middle)) {
+        start = sweep = 180;
+    } else {
+        start = arc == GaugeArc::A240 ? 150 : 135;
+        sweep = arc == GaugeArc::A240 ? 240 : 270;
+    }
+}
 
 Rect box(float cx, float y0, float y1, float halfW) {
     const int16_t x = int16_t(std::lround(cx - halfW));
@@ -129,6 +142,17 @@ bool defaultGaugeScale(Channel ch, GaugeScale& out) {
     return false;
 }
 
+bool defaultGaugeMiddle(const ValueSource& source, float& out) {
+    if (source.kind != ValueSource::Kind::Channel) return false;
+    switch (source.channel) {
+        case Channel::Afr:
+        case Channel::AfrTarget: out = 14.7f; return true;
+        case Channel::Lambda:
+        case Channel::LambdaTarget: out = 1.0f; return true;
+        default: return false;
+    }
+}
+
 GaugeScale defaultGaugeScale(const CatalogEntry& e) {
     GaugeScale s;
     if (e.source.kind == ValueSource::Kind::Channel && defaultGaugeScale(e.source.channel, s)) return s;
@@ -172,6 +196,14 @@ GaugeGeometry gaugeGeometry(int16_t w, int16_t h, WidgetStyle style, GaugeDesign
     const float width = float(w) - 2 * kPad;
     const float height = float(h) - 2 * kPad;
     if (width <= 0 || height <= 0) return g;
+    if (designHasPlate(design)) {
+        g.cx = float(w) / 2;
+        g.cy = float(h) / 2;
+        g.r = std::floor(std::fmin(width, height) / 2);
+        g.bottom = 1;
+        plateScale(design, arc, g.start, g.sweep);
+        return g;
+    }
     const Family family = familyOf(design);
     const bool digits = style == WidgetStyle::Both;
     const float open = openBelow(family);

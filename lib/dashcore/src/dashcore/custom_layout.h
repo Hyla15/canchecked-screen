@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -26,6 +27,9 @@ constexpr int16_t kLineMinThickness = 2;  // the panel takes even places and siz
 constexpr int16_t kLineMaxThickness = 20;
 constexpr uint32_t kLineDefaultColor = 0x808080;
 
+// A number that may be left out (NAN: it is).
+inline bool sameOrUnset(float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); }
+
 enum class CustomItemType : uint8_t { Value, Status, Clock, Line };
 
 struct CustomItem {
@@ -37,6 +41,9 @@ struct CustomItem {
     LabelAlign labelAlign = LabelAlign::Center;  // Value: where its label is (Number style only)
     bool hasLook = false;    // Value: the gauge has a look of its own ("look"); else the default look
     GaugeLook look;
+    // Value, in its own unit; NAN: not chosen (placeOnScale() in plate_gauge.h).
+    float zoneLow = NAN, zoneHigh = NAN;  // design Zones: where the middle zone begins and ends
+    float middle = NAN;      // design Middle: where the arc starts
     bool bar = false;        // bar along the bottom, from barMin to barMax (Number style only)
     float barMin = 0.0f;
     float barMax = 7500.0f;
@@ -48,6 +55,7 @@ struct CustomItem {
         return type == o.type && key == o.key && rect.x == o.rect.x && rect.y == o.rect.y &&
                rect.w == o.rect.w && rect.h == o.rect.h && big == o.big && style == o.style &&
                labelAlign == o.labelAlign && hasLook == o.hasLook && (!hasLook || look == o.look) &&
+               sameOrUnset(zoneLow, o.zoneLow) && sameOrUnset(zoneHigh, o.zoneHigh) && sameOrUnset(middle, o.middle) &&
                bar == o.bar && barMin == o.barMin && barMax == o.barMax && seconds == o.seconds &&
                hour12 == o.hour12 && color == o.color;
     }

@@ -17,6 +17,7 @@
 #include "widgets/alert_strip_widget.h"
 #include "widgets/clock_widget.h"
 #include "widgets/line_widget.h"
+#include "widgets/plate_widget.h"
 #include "widgets/status_widget.h"
 #include "widgets/value_widget.h"
 
@@ -45,7 +46,8 @@
 // A value whose place has the style "gauge" or "both" (a page's "styles", a custom item's
 // "style") is an analog dial in the design of its look (a custom item's "look", otherwise
 // display.json "gaugeLook"): its needle follows the raw reading every frame, its digits the
-// averaged one, and the value's above/below alert limits colour its scale.
+// averaged one, and the value's above/below alert limits colour its scale. The designs on a round
+// plate have a widget of their own (PlateWidget).
 //
 // An alert can colour the whole screen, flashing or for as long as it is on: that colour takes
 // the place of the page's background.
@@ -68,13 +70,22 @@ public:
     size_t clearPeaks() { return peaks_.clear(); }
 
 private:
-    struct Item {
-        ValueWidget widget;
+    // A value on the page: where it comes from, and what is shown of it.
+    struct Source {
         dash::ValueSmoother smoother;  // display.json "refresh"; the big value is never slowed
         size_t slot = 0;
         int screenValue = -1;     // index in display.json "values" (alert rules), -1: none
-        uint16_t baseValue = 0;   // number colour without an alert
         dash::ValueDisplay display;  // label, unit and how a reading becomes what it shows
+    };
+    struct Item : Source {
+        ValueWidget widget;
+        uint16_t baseValue = 0;   // number colour without an alert
+    };
+    // A gauge on a plate.
+    struct Plate {
+        PlateWidget widget;
+        std::vector<Source> sources;
+        std::vector<dash::PlateReading> now;  // one per source
     };
 
     void rebuild();
@@ -82,11 +93,16 @@ private:
     const dash::Layout* buildLayout(const dash::PageConfig& page, int16_t dx, int16_t dy);
     // Adds a value at `r`, drawn as `how` says (its key and rect are not looked at).
     void addItem(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how);
+    bool addPlate(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how, const dash::GaugeLook& look);
+    Source sourceFor(const dash::AssignedValue& a, bool big) const;
+    std::vector<dash::GaugeZone> zonesOf(const Source& s) const;
+    const char* peakWordOf(const Source& s) const;
     void addShiftLights(int16_t dx, int16_t dy);
     bool needsRebuild(uint32_t nowMs);
     dash::Behind showAlertColor(uint32_t nowMs, bool& animationWaits);
     void updateAlerts(uint32_t nowMs);
     void updateValues(uint32_t nowMs, const dash::Behind& behind);
+    dash::PlateReading readingOf(Source& s, uint32_t nowMs);
     void updateStatus(uint32_t nowMs, const dash::Behind& behind);
     void updateClock(const dash::Behind& behind);
     void updateAlertStrip(uint32_t nowMs, const dash::Behind& behind);
@@ -103,6 +119,7 @@ private:
     dash::Behind page_;            // the backdrop, as the alerts see it
     uint16_t seeThrough_ = 0;      // what the widgets are filled with where the background shows
     std::vector<std::unique_ptr<Item>> items_;
+    std::vector<std::unique_ptr<Plate>> plates_;
     StatusWidget status_;
     ClockWidget clock_;
     std::vector<std::unique_ptr<LineWidget>> lines_;

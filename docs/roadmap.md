@@ -770,6 +770,31 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **Not solved:** reading along, and changing the page while it loads. That takes HTTPS, which every device
   would warn about.
 
+## More gauge designs (asked 2026-12-22)
+
+Seventeen designs were drawn first, in [gauge-designs.svg](gauge-designs.svg); fourteen of them are built. The
+file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
+
+- **The five older designs stay as they are**, to the pixel. The new ones have their own geometry
+  (`gauge_plate.cpp`), painter (`gauge_paint.h`) and widget (`PlateWidget`), next to `ValueWidget`.
+- **They paint their own pixels.** LovyanGFX rounds the middle, the radius and the ends of an arc to whole
+  pixels, and does not draw a part of an arc the same way as all of it. With a painter that works out each
+  pixel from its place, any part of a gauge can be drawn again on its own, which a native test checks for
+  every design in all four rotations. LovyanGFX still draws the texts.
+- **No second sprite with the dial.** A part that changed is painted from the plate up. That reads nothing from
+  PSRAM, and leaves 430 KB of it free for a gauge as large as the screen.
+- **What changed is kept in a grid of cells of 16 by 8 pixels**, and not in a list of rectangles: on the
+  rolling scale some sixty things move at once, and putting that many rectangles together two by two takes
+  longer than painting them.
+- **Two reserved colours per layer** (`dash::Veil`) for what is half see-through: the plate and the track. The
+  compositor lays their colour over what is below for a fixed share. It keeps where a layer has only the
+  plate, 16 pixels at a time, so most of a plate takes no reading at all. Such a part has no soft edges: a
+  mix of its reserved colour with another one would stand for nothing.
+- **An alert over the whole screen shows through the plate.** A plate as large as the screen would hide the
+  flash. The older designs with a dial of their own (Sport, Vintage) still do.
+- **Zones follow the limits of the alerts** unless the item has its own, so a gauge with sensible zones is there
+  at once and the limits are in one place.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

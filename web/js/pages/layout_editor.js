@@ -2,7 +2,7 @@
 //  - Drag an item to move it, a corner of the selected item (an end of a line) to resize it.
 //  - Drag a value (or the CAN status, the clock or a line) from the list below onto the screen
 //    to add it (or tap it), and an item off the screen to remove it.
-//  - A value added is asked "Show as": the number or one of the five gauge designs (the last
+//  - A value added is asked "Show as": the number or one of the gauge designs (the last
 //    choice is preselected; tapping beside the question gives the number).
 //  - Easy mode snaps to a grid and keeps items apart and on the screen; Advanced places
 //    freely and lets items overlap (later ones on top).
@@ -13,6 +13,7 @@ import { designTiles, lookPanel } from './look_editor.js';
 import { DESIGNS, normalizeLook, sameLook } from '../model/gauge_design.js';
 import { clockText } from '../model/clock.js';
 import { STYLES, hasDial } from '../model/gauge.js';
+import { placesOnScale } from '../model/gauge_plate.js';
 import { LABEL_ALIGNS, normalizeAlign } from '../model/label_align.js';
 import { unofferedLabel } from '../model/screen.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
@@ -46,15 +47,17 @@ const TAP_PX = 4;      // canvas pixels a pointer may move and still count as a 
 const LINE_GRIP = 32;  // canvas pixels across a line that take hold of it
 const UNDO_MAX = 30;
 
-// `clockStatus()`: a promise of GET /api/time, for the clock's panel. `gauge(key, look)`: the
-// scale, zones, theme and look of a value's dial. `shiftLights()`: the lights on the screen
+// `clockStatus()`: a promise of GET /api/time, for the clock's panel. `gauge(key, look, item)`:
+// the scale, zones, theme and look of a value's dial, and where the item puts its limits. `shiftLights()`: the lights on the screen
 // (shiftLamps). `backdrop(occupied)`: the page's background
 // (an element to put behind the items; occupied: where the items are, in screen pixels).
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
-// every gauge without a look of its own, on every page.
+// every gauge without a look of its own, on every page. `wantPeak(key)`: a design is chosen that
+// shows the value's peak.
 export function createLayoutEditor({
   screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
+  wantPeak = () => {},
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
   // scales them to the screen it has.
@@ -337,6 +340,7 @@ export function createLayoutEditor({
         it = { ...item, style: 'both' };
         // The design of the default look: the gauge follows the default look (and its colours).
         if (choice !== normalizeLook(defaultLook()).design) it.look = { design: choice };
+        if (choice === 'peak') wantPeak(item.key);
         rect = null;  // a gauge gets a square place
       }
     }
@@ -346,9 +350,9 @@ export function createLayoutEditor({
   }
 
   // What the previews of the designs show for value `key` (look_editor.js).
-  function sampleOf(key) {
+  function sampleOf(key, item = null) {
     const { label, unit, decimals } = describe(key);
-    return { ...gauge(key, null), label, unit, decimals };
+    return { ...gauge(key, null, item), label, unit, decimals };
   }
 
   // "Show as": the number or a gauge design. Resolves to "number" or a design id; tapping
@@ -359,7 +363,7 @@ export function createLayoutEditor({
     return modal(`Show ${sample.label} as`, 'number', (done) => {
       const tiles = designTiles(last, sample, done, { number: true });
       return {
-        body: [tiles, h('p', { class: 'small muted' }, 'A number, or a gauge in one of five designs. You can change it later under "Show as", and its colours under "Colours and options".')],
+        body: [tiles, h('p', { class: 'small muted' }, 'A number, or a gauge in one of these designs. You can change it later under "Show as", and its colours under "Colours and options".')],
         focus: () => (tiles.querySelector('.on') || tiles.firstChild).focus(),
       };
     }).then((v) => {
@@ -430,7 +434,7 @@ export function createLayoutEditor({
       if (cls) kids.push(svg('rect', { class: `line-frame ${cls}`, ...around(6) }));
     } else {
       const d = describe(it.key);
-      const look = hasDial(it.style) ? gauge(it.key, it.look) : null;
+      const look = hasDial(it.style) ? gauge(it.key, it.look, it) : null;
       const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals, peak: d.peak }) : null;
       kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available && !d.off ? '' : ' missing'}${dial ? ' dial' : ''} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
       if (dial) return svg('g', { 'data-item': i, class: 'item' }, kids, dial);
@@ -606,11 +610,16 @@ export function createLayoutEditor({
   function lookParts(it) {
     const own = !!it.look;
     const look = own ? it.look : defaultLook();
-    const sample = sampleOf(it.key);
+    const sample = sampleOf(it.key, it);
     const design = normalizeLook(look).design;
-    const setLook = (next) => edit(() => { it.look = next; });
+    const setLook = (next) => {
+      const at = document.activeElement?.dataset?.look;  // a slider moved with the keys keeps them
+      edit(() => { it.look = next; });
+      if (at) focusOn(panel.querySelector(`[data-look="${at}"]`));
+    };
     const tiles = designTiles(design, sample, (v) => {
       if (v === design) return;
+      if (v === 'peak') wantPeak(it.key);
       setLook({ design: v });
     }, { style: it.style });
     const details = h('details', { class: 'look-details' },
@@ -625,6 +634,7 @@ export function createLayoutEditor({
         h('div', { class: 'small muted', style: { marginTop: '4px' } }, own
           ? `Its own look: ${DESIGNS.find((x) => x.value === design).label}${usesDefault ? ', the same as the default look' : ''}.`
           : `The default look (${DESIGNS.find((x) => x.value === design).label}), which every gauge without a look of its own has, on every page. A change below gives this gauge its own look; "Make this the default look" then makes it the default.`)),
+      ...limitParts(it, design, sample),
       details,
       h('div', { class: 'row wrap-row' },
         h('button', { class: 'small', onclick: () => setLook({ design }) }, 'Reset to design defaults'),
@@ -650,6 +660,38 @@ export function createLayoutEditor({
           }),
         }, 'Make this the default look') : null),
     ];
+  }
+
+  // A number in the value's unit that may be left empty: then it is `auto` (a fraction of the scale).
+  function optionalNumber(it, k, label, sample, auto) {
+    const unit = unitOf(it.key);
+    const text = unit ? unit.text : describe(it.key).unit;
+    const { min, max } = sample.scale;
+    const own = Number.isFinite(it[k]) ? String(shownNumber(unit, it[k])) : '';
+    const input = h('input', {
+      type: 'number', inputMode: 'decimal', step: 'any', value: own, placeholder: String(Number((min + (max - min) * auto).toPrecision(3))),
+      onchange: () => {
+        const v = Number(input.value);
+        if (input.value !== '' && !Number.isFinite(v)) input.value = own;
+        else edit(() => { if (input.value === '') delete it[k]; else it[k] = ownNumber(unit, v); });
+      },
+    });
+    return field(text ? `${label} (${text})` : label, input);
+  }
+
+  // Where the zones or the middle of a design lie on the scale.
+  function limitParts(it, design, sample) {
+    const auto = placesOnScale(sample.zones || []);
+    if (design === 'zones') {
+      return [h('div', { class: 'grid2' },
+        optionalNumber(it, 'zoneLow', 'Low zone ends at', sample, auto.low), optionalNumber(it, 'zoneHigh', 'High zone starts at', sample, auto.high)),
+      h('p', { class: 'small muted' }, 'Left empty, the zones follow the limits of this value\'s alerts. Their colours are under "Colours and options".')];
+    }
+    if (design === 'middle') {
+      return [optionalNumber(it, 'middle', 'Middle: the arc starts here', sample, sample.autoMiddle ?? auto.middle),
+        h('p', { class: 'small muted' }, 'Left empty: 14.7 for the AFR, 1 for lambda, and halfway the scale for other values.')];
+    }
+    return [];
   }
 
   // The colour and the thickness of a line.

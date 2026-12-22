@@ -33,6 +33,10 @@ struct GaugeScale {
 // (the protection bit mask).
 bool defaultGaugeScale(Channel ch, GaugeScale& out);
 
+// Where the arc of the design Middle starts for a value without a choice, in its own unit: what
+// the mixture should be, for the AFR and lambda; false: the middle of the scale.
+bool defaultGaugeMiddle(const ValueSource& source, float& out);
+
 // Default scale of a value: the channel's, else its plausible range, else 0-100.
 GaugeScale defaultGaugeScale(const CatalogEntry& e);
 
@@ -52,7 +56,7 @@ struct GaugeGeometry {
     bool half = false;     // a 180° dial with the text under it
     float bottom = 0;      // how far below the centre the dial's own drawing reaches (x r)
     Rect number;           // style Both: the digits and unit, relative to the widget
-    Rect label;            // the label (style Gauge: label and unit)
+    Rect label;            // the label (style Gauge: label and unit). On a plate: plateTexts()
     GaugeDesign design = GaugeDesign::Classic;
     float minRadius = kGaugeMinRadius;
 
@@ -63,7 +67,8 @@ struct GaugeGeometry {
 // goes in the opening; 240° ends higher), or in a wide area a 180° dial with the text under
 // it, whichever is larger (Auto), or the arc asked for. A dial whose whole circle fits sits
 // in the middle, so a square area on a round screen gets a dial that follows the screen's
-// edge. Without a design: Classic, Auto.
+// edge. A design on a plate is always round, and as large as the area allows; its arc is only
+// how much of that the scale takes. Without a design: Classic, Auto.
 GaugeGeometry gaugeGeometry(int16_t w, int16_t h, WidgetStyle style);
 GaugeGeometry gaugeGeometry(int16_t w, int16_t h, WidgetStyle style, GaugeDesign design, GaugeArc arc);
 

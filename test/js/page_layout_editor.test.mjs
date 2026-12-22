@@ -26,6 +26,7 @@ let defaultLook;
 let backdrops;
 let shift;
 let time;
+let peaks;
 
 beforeEach(() => {
   browser = installBrowser({ page: true, speed: 10 });
@@ -34,6 +35,7 @@ beforeEach(() => {
   defaultLook = { design: 'classic' };
   backdrops = [];
   shift = [];
+  peaks = [];
   time = async () => ({ valid: false, rtc: false });
   editor = createLayoutEditor({
     screen: SCREEN,
@@ -47,6 +49,7 @@ beforeEach(() => {
     backdrop: (occupied) => { backdrops.push(occupied); return null; },
     defaultLook: () => defaultLook,
     setDefaultLook: (look) => { defaultLook = look; },
+    wantPeak: (key) => peaks.push(key),
   });
   document.getElementById('view').append(editor.el);
   edit([
@@ -515,9 +518,18 @@ test('the colours and options of a gauge; a colour picked is one step to undo', 
   assert.equal(panel().querySelector('.look-details').open, true, 'stays open');
   assert.ok(panel().querySelector('.own-mark'));
 
-  const see = control(panel(), 'See-through dial');
-  if (see.checked) see.click();
-  control(panel(), 'See-through dial').click();
+  // How much the dial hides: half see-through, and gone.
+  const slide = (to) => enter(control(panel(), 'Dial: how much it hides'), to);
+  assert.equal(control(panel(), 'Dial: how much it hides').value, '0', 'Classic has none');
+  slide(60);
+  assert.deepEqual(look().opacity, { face: 60 });
+  assert.match(look().colors.face, /^#/);
+  assert.ok(hasText(panel(), '.amount', '60 %'));
+  slide(100);
+  assert.equal(look().opacity, undefined);
+  assert.ok(hasText(panel(), '.amount', 'Full'));
+  slide(0);
+  assert.equal(look().colors.face, undefined);
   press(panel(), '180°');
   for (const name of ['Scale numbers', 'Minor ticks']) byText(panel(), '.switch', name).querySelector('input').click();
   press(panel(), 'Thick');
@@ -528,6 +540,41 @@ test('the colours and options of a gauge; a colour picked is one step to undo', 
   assert.ok(hasText(panel(), 'span', 'Band thickness'));
   press(panel(), 'Thin');
   assert.equal(look().band, 'thin');
+});
+
+test('a design on a plate: what can be chosen of it', () => {
+  edit([{ type: 'value', key: 'clt', x: 98, y: 98, w: 232, h: 232, style: 'both' }]);
+  tap(0);
+  const item = () => custom.items[0];
+  choice(panel(), 'zones').click();
+  assert.deepEqual(item().look, { design: 'zones' });
+  assert.ok(itemEl(0).querySelector('.plate-text'));
+  assert.ok(!hasText(panel(), 'span', 'Scale numbers') && hasText(panel(), 'span', 'Pointer'));
+  const low = () => control(panel(), 'Low zone ends at (°C)');
+  assert.equal(low().value, '');
+  assert.equal(low().placeholder, '25.9', 'where it is by itself');
+  enter(low(), 60);
+  enter(control(panel(), 'High zone starts at (°C)'), 95.5);
+  assert.deepEqual([item().zoneLow, item().zoneHigh], [60, 95.5]);
+  enter(low(), '');
+  assert.ok(!('zoneLow' in item()));
+
+  const rim = control(panel(), 'Rim: shown');
+  assert.equal(rim.checked, true);
+  rim.click();
+  assert.equal(item().look.colors.rim, 'none');
+  assert.equal(control(panel(), 'Rim: shown').checked, false);
+
+  choice(panel(), 'middle').click();
+  enter(control(panel(), 'Middle: the arc starts here (°C)'), 90);
+  assert.equal(item().middle, 90);
+  assert.deepEqual(peaks, []);
+  choice(panel(), 'peak').click();
+  assert.deepEqual(peaks, ['clt'], 'the value keeps its peak');
+  choice(panel(), 'level').click();
+  assert.ok(!hasText(panel(), 'span', 'Arc') && !hasText(panel(), 'span', 'Band thickness'));
+  choice(panel(), 'rolling').click();
+  assert.ok(hasText(panel(), '.switch', /Scale numbers/));
 });
 
 // ---- around the items --------------------------------------------------------------------------------

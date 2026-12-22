@@ -78,6 +78,11 @@ GaugeLook lookOf(JsonObjectConst o) {
         const char* c = kv.value().as<const char*>();
         l.setColor(r, std::strcmp(c, "none") == 0 ? kNoColor : hexOf(c));
     }
+    for (JsonPairConst kv : o["opacity"].as<JsonObjectConst>()) {
+        LookRole r;
+        TEST_ASSERT_TRUE(lookRoleFromName(kv.key().c_str(), r));
+        l.setOpacity(r, kv.value().as<int>());
+    }
     return l;
 }
 
@@ -128,6 +133,8 @@ void expectShapes(JsonArrayConst want, const std::vector<GaugeShape>& got, const
         expectNear(o, "h", s.h, at);
         expectNear(o, "r0", s.r0, at);
         expectNear(o, "r1", s.r1, at);
+        expectNear(o, "r2", s.r2, at);
+        if (s.cut) expectNear(o, "y0", s.y0, at);
         expectNear(o, "a0", s.a0, at);
         expectNear(o, "a1", s.a1, at);
         expectNear(o, "a", s.a, at);
@@ -140,7 +147,38 @@ void expectShapes(JsonArrayConst want, const std::vector<GaugeShape>& got, const
         TEST_ASSERT_EQUAL_MESSAGE(o["cap1"] | 0, s.cap1 ? 1 : 0, at.c_str());
         TEST_ASSERT_EQUAL_MESSAGE(o["hole"] | 0, s.hole ? 1 : 0, at.c_str());
         TEST_ASSERT_EQUAL_MESSAGE(o["block"] | -1, s.block, at.c_str());
+        TEST_ASSERT_EQUAL_MESSAGE(o["flat"] | 0, s.flat ? 1 : 0, at.c_str());
+        TEST_ASSERT_EQUAL_MESSAGE(o["cut"] | 0, s.cut ? 1 : 0, at.c_str());
+        const char* const veil = s.veil == GaugeShape::Veil::Face ? "face" : (s.veil == GaugeShape::Veil::Track ? "track" : "");
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(o["veil"] | "", veil, at.c_str());
     }
+}
+
+Theme themeOf(JsonObjectConst th) {
+    Theme theme;
+    theme.background = hexOf(th["background"]);
+    theme.value = hexOf(th["value"]);
+    theme.label = hexOf(th["label"]);
+    theme.unit = hexOf(th["unit"]);
+    theme.bar = hexOf(th["bar"]);
+    theme.needle = hexOf(th["needle"]);
+    return theme;
+}
+
+std::vector<GaugeZone> zonesOf(JsonArrayConst list) {
+    std::vector<GaugeZone> zones;
+    for (JsonObjectConst z : list) zones.push_back({z["from"], z["to"], hexOf(z["color"])});
+    return zones;
+}
+
+const char* whatName(GaugeText::What w) {
+    switch (w) {
+        case GaugeText::What::Number: return "number";
+        case GaugeText::What::Label: return "label";
+        case GaugeText::What::LabelUnit: return "labelUnit";
+        case GaugeText::What::Peak: return "peak";
+    }
+    return "";
 }
 
 }  // namespace
@@ -372,7 +410,9 @@ void test_zones_from_alerts() {
 }
 
 void test_design_names_and_defaults() {
-    const char* names[] = {"classic", "sport", "ring", "segments", "vintage"};
+    const char* names[] = {"classic", "sport", "ring",  "segments", "vintage", "zones", "peak",
+                           "middle",  "picture", "swell", "rays",   "level",   "rolling"};
+    TEST_ASSERT_EQUAL(kGaugeDesigns, sizeof names / sizeof names[0]);
     for (int i = 0; i < int(kGaugeDesigns); ++i) {
         GaugeDesign d;
         TEST_ASSERT_TRUE(gaugeDesignFromName(names[i], d));
@@ -388,7 +428,7 @@ void test_design_names_and_defaults() {
         for (size_t r = 0; r < kLookRoles; ++r) {
             const char* c = designDefaultColor(GaugeDesign(i), LookRole(r));
             if (c == nullptr || c[0] != '#') continue;
-            if (LookRole(r) == LookRole::Face) continue;
+            if (LookRole(r) == LookRole::Face || LookRole(r) == LookRole::Track) continue;
             const uint32_t v = hexOf(c);
             const uint32_t brightest = std::max({v >> 16, (v >> 8) & 0xFF, v & 0xFF});
             TEST_ASSERT_TRUE_MESSAGE(brightest >= 0x28, c);
@@ -485,7 +525,7 @@ void test_geometry_matches_the_web() {
         }
         ++n;
     }
-    TEST_ASSERT_EQUAL(320, n);
+    TEST_ASSERT_EQUAL(8 * 2 * 4 * kGaugeDesigns, n);
 }
 
 // The shapes of every design, with its defaults and with a look of its own: as the web.
@@ -493,16 +533,8 @@ void test_shapes_match_the_web() {
     const std::string text = readRepoFile("test/fixtures/gauge_designs.json");
     JsonDocument doc;
     TEST_ASSERT_FALSE(deserializeJson(doc, text));
-    JsonObjectConst th = doc["theme"];
-    Theme theme;
-    theme.background = hexOf(th["background"]);
-    theme.value = hexOf(th["value"]);
-    theme.label = hexOf(th["label"]);
-    theme.unit = hexOf(th["unit"]);
-    theme.bar = hexOf(th["bar"]);
-    theme.needle = hexOf(th["needle"]);
-    std::vector<GaugeZone> zones;
-    for (JsonObjectConst z : doc["zones"].as<JsonArrayConst>()) zones.push_back({z["from"], z["to"], hexOf(z["color"])});
+    const Theme theme = themeOf(doc["theme"]);
+    const std::vector<GaugeZone> zones = zonesOf(doc["zones"]);
     size_t n = 0;
     for (JsonObjectConst c : doc["shapes"].as<JsonArrayConst>()) {
         const GaugeLook look = lookOf(c["look"]);
@@ -530,6 +562,65 @@ void test_shapes_match_the_web() {
         ++n;
     }
     TEST_ASSERT_EQUAL(20, n);
+}
+
+// The designs on a plate: the shapes and texts, for every kind of value, as the web.
+void test_plates_match_the_web() {
+    const std::string text = readRepoFile("test/fixtures/gauge_designs.json");
+    JsonDocument doc;
+    TEST_ASSERT_FALSE(deserializeJson(doc, text));
+    const Theme theme = themeOf(doc["theme"]);
+    size_t n = 0;
+    for (JsonObjectConst p : doc["plates"].as<JsonArrayConst>()) {
+        const GaugeLook look = lookOf(p["look"]);
+        const WidgetStyle style = styleOf(p["style"]);
+        const GaugeGeometry g = gaugeGeometry(p["w"], p["h"], style, look.design, look.arc);
+        TEST_ASSERT_TRUE(g.valid() && designHasPlate(look.design));
+        const LookColors colors = lookColors(look, theme);
+        const std::string where = std::string(gaugeDesignName(look.design)) + " " + (p["style"] | "") + (look.own ? " (own look)" : "");
+
+        const std::vector<GaugeText> texts = plateTexts(g, look, style == WidgetStyle::Both);
+        TEST_ASSERT_EQUAL_MESSAGE(p["texts"].size(), texts.size(), where.c_str());
+        size_t t = 0;
+        for (JsonObjectConst o : p["texts"].as<JsonArrayConst>()) {
+            TEST_ASSERT_EQUAL_STRING_MESSAGE(o["what"] | "", whatName(texts[t].what), where.c_str());
+            TEST_ASSERT_EQUAL_STRING_MESSAGE(o["color"] | "", lookRoleName(texts[t].color), where.c_str());
+            TEST_ASSERT_EQUAL_MESSAGE(o["value"].as<int>(), texts[t].value, where.c_str());
+            expectNear(o, "x", texts[t].x, where);
+            expectNear(o, "baseline", texts[t].baseline, where);
+            expectNear(o, "size", texts[t].size, where);
+            expectNear(o, "room", texts[t].room, where);
+            ++t;
+        }
+
+        int number = 0;
+        for (JsonObjectConst c : p["cases"].as<JsonArrayConst>()) {
+            std::vector<GaugeValue> values;
+            for (JsonObjectConst o : c["values"].as<JsonArrayConst>()) {
+                GaugeValue v;
+                v.scale = GaugeScale{o["scale"]["min"], o["scale"]["max"]};
+                v.zones = zonesOf(o["zones"]);
+                v.low = o["low"] | GaugeValue::kZoneLow;
+                v.high = o["high"] | GaugeValue::kZoneHigh;
+                v.middle = o["middle"] | 0.5f;
+                v.fresh = o["fresh"] | false;
+                v.fraction = o["fraction"] | 0.0f;
+                v.peak = o["peak"] | -1.0f;
+                v.color = hexOf(o["color"] | static_cast<const char*>(nullptr));
+                values.push_back(v);
+            }
+            const std::string at = where + " case " + std::to_string(number++);
+            std::vector<GaugeShape> shapes;
+            dialShapes(g, look, colors, values, shapes);
+            expectShapes(c["dial"], shapes, at + " dial");
+            ValueShapeColors vc;
+            vc.background = theme.background;
+            valueShapes(g, look, colors, values, vc, shapes);
+            expectShapes(c["value"], shapes, at + " value");
+            ++n;
+        }
+    }
+    TEST_ASSERT_EQUAL((kGaugeDesigns - 5) * 4 * 4, n);
 }
 
 void test_ring_and_blocks() {
@@ -619,6 +710,7 @@ int main(int, char**) {
     RUN_TEST(test_classic_is_the_old_dial);
     RUN_TEST(test_geometry_matches_the_web);
     RUN_TEST(test_shapes_match_the_web);
+    RUN_TEST(test_plates_match_the_web);
     RUN_TEST(test_ring_and_blocks);
     RUN_TEST(test_design_minimum_size);
     return UNITY_END();

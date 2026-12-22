@@ -396,6 +396,9 @@ dragging; see [Layouts](#your-own-layout).
   - `look` (optional): the gauge's own design and colours (see
     [Gauge designs](#gauge-designs)). Without it the item uses the default look
     `gaugeLook`.
+  - `zoneLow`, `zoneHigh` and `middle` (optional, finite, in the value's own unit): where the
+    design `zones` has its middle zone, and where the arc of `middle` starts (see
+    [Designs on a plate](#designs-on-a-plate)). Kept with any design; only written when set.
   - `seconds` (clock): `14:05:09` instead of `14:05`. `hour12` (clock): `2:05 PM` instead
     of `14:05`. While the dashboard does not know the time, the clock shows `--:--`.
   - A line is vertical when `h` is more than `w`, else horizontal. The shorter side is its
@@ -461,7 +464,7 @@ Every value on the screen can be a number, an analog gauge or both.
 
 ### Gauge designs
 
-A gauge has one of five designs, with colours and options of its own. The root
+A gauge has one of thirteen designs, with colours and options of its own. The root
 `gaugeLook` is the default look: the fixed layouts use it for every gauge, and so does an
 item of `custom` without its own `look`. Both have the same format. On the web page a
 gauge's look is chosen in the item panel of a "Your own" page (Display tab): a design,
@@ -483,34 +486,73 @@ its colours and options, and "Make this the default look" for `gaugeLook`.
     dimmed (`track`). The number of blocks follows the size (10 to 48).
   - `vintage`: cream dial, dark serif numbers, many fine minor ticks, a thin dark needle
     with a counterweight, and a two-tone metal rim.
+  - `zones`, `peak`, `middle`, `picture`, `swell`, `rays`, `level`, `rolling`: see
+    [Designs on a plate](#designs-on-a-plate).
   - Unknown: `classic`.
 - **`arc`:** `auto` (default: about square gives 270°, clearly wider than high gives a
   half circle), `"270"`, `"240"` or `"180"`. A number is read too.
 - **`scaleNumbers`** (default `true`) and **`minorTicks`** (default on for Classic, Sport
   and Vintage, off for Ring and Segments).
-- **`needle`** (Classic, Sport, Vintage) and **`band`** (the arc or blocks of Ring and
-  Segments): `thin`, `normal` (default) or `thick`.
-- **`colors`:** `#RRGGBB` per part: `face` (the dial; also `"none"`, see-through), `rim`,
-  `track` (empty arc, unlit blocks), `fill` (filled arc, lit blocks), `major` and `minor`
-  (ticks), `numbers` (scale), `needle`, `tip`, `hub`, `digits`, `label`, `unit`. Each
-  design uses some of them; the rest are ignored, as are unknown names and colours that are
+- **`needle`** (Classic, Sport, Vintage, and the pointer of Zones, Rays and Rolling) and
+  **`band`** (the arc or blocks of Ring and Segments, and the arc of the designs on a plate but
+  Level and Rolling): `thin`, `normal` (default) or `thick`.
+- **`colors`:** `#RRGGBB` per part: `face` (the dial), `rim`, `track` (empty arc, unlit
+  blocks), `low` and `high` (the outer zones of Zones), `fill` (filled arc, lit blocks), `major`
+  and `minor` (ticks), `numbers` (scale), `needle`, `tip`, `hub`, `digits`, `label`, `unit`.
+  `"none"` leaves a part out: `face`, `track`, and on a plate the `rim`. Each design uses some of them; the rest are ignored, as are unknown names and colours that are
   not `#RRGGBB`. The defaults of Classic are the theme colours (`needle` for needle and hub,
   `label` and `unit` for rim, ticks and numbers, `value` for the digits); the other designs
   have fixed defaults that read well on black (the table is `kDefaults` in
   `lib/dashcore/src/dashcore/gauge_design.cpp`, the same as `DESIGN_DEFAULTS` in
   `web/js/model/gauge_design.js`).
+- **`opacity`:** how much `face` and `track` hide of what lies behind them, in percent from 1
+  to 100: `{ "face": 60, "track": 45 }`. Default 100, for the track of `picture` 45. The two
+  count together where the track lies on the plate.
 - **Alerts** keep their colours: the alert zones on the scale (and the blocks of Segments
   in a zone) take the colour of the alert rule. An alert that colours the number also
   colours the needle, the filled arc or the lit blocks.
 - **Written:** the design, and only what differs from its defaults. `gaugeLook` is left out
   when it is Classic with every default. An item's `look` is kept even when it equals
   Classic: that item does not follow `gaugeLook`.
-- **Size:** each design has its smallest dial, a radius of 24 pixels (Classic, Ring) or 32
-  pixels (Sport, Segments, Vintage). A smaller place shows the number.
+- **Size:** each design has its smallest dial, a radius of 24 pixels (Classic, Ring), 32
+  pixels (Sport, Segments, Vintage) or 36 pixels (on a plate). A smaller place shows the number.
 - **Drawing:** the dial (with the piece of page background behind it) is drawn once into a
   PSRAM cache. A change redraws only the strip around the old and new needle (Classic,
   Sport, Vintage) or the part of the arc between the old and new value (Ring, Segments),
-  with the needle or value on top.
+  with the needle or value on top. The designs on a plate: see there.
+- **Older firmware** (up to 0.9) does not know the designs on a plate and shows them as Classic with
+  the same value. It ignores `opacity`, `low` and `high`, and a `"none"` for the track, and leaves
+  out what it does not know when it saves the file itself.
+
+#### Designs on a plate
+
+A round black plate with a thin grey rim, a thick flat arc on a dark track, a large white number and
+a small line under it. Their sizes and colours are those of
+[gauge-designs.svg](gauge-designs.svg), which numbers them.
+
+| `design` | In the SVG | What it shows |
+|---|---|---|
+| `zones` | 7 | An arc in three colours (`low`, `fill`, `high`) with a pointer on it. The zones begin and end at `zoneLow` and `zoneHigh` of the item; without them at the limits of the value's alerts, or else at about a quarter and three quarters of the scale. |
+| `peak` | 10 | An arc with a mark (`tip`) at the highest or lowest value, which is also under the number ("max 8120"). It uses the value's own `peak`; the web page turns that on when this design is chosen. |
+| `middle` | 11 | An arc that grows to the left or to the right from the middle: `middle` of the item, otherwise 14.7 for the AFR (and its target), 1 for lambda, and halfway the scale for other values. |
+| `picture` | 12 | A ring without a plate, with a track that is half see-through, for a page with a picture. |
+| `swell` | 13 | An arc that gets thicker to the end of the scale. |
+| `rays` | 14 | 51 rays that light up to the value, and a pointer. |
+| `level` | 15 | A glass that fills with the value. The label is above the number. |
+| `rolling` | 17 | A scale that turns under a fixed pointer, with 42° between two numbers. |
+
+- **`arc`:** `auto` is 270°, and 180° for `middle`; Level and Rolling do not have it. The plate is
+  always a whole circle, as large as its place allows.
+- **The unit** is behind the number when it has one or two characters ("92 °C", "54 %"). A longer one
+  is behind the label ("Oil kPa"), so the number stays large.
+- **Alerts:** one that colours the number also colours the meter. One that colours the background
+  colours the plate. One over the whole screen is seen through the plate for as long as it is on:
+  otherwise a gauge as large as the screen would hide it. In each, what lies on the colour turns black
+  or white where it would be lost.
+- **Without a fresh value:** `--`, an empty meter, and the pointer at the start of the scale.
+- **Drawing:** no cached dial, but every part that changed is painted again from the plate up, by
+  `gauge_paint.h`. The compositor gives the plate and the track their colour and share, so a plate
+  costs no reading of PSRAM where nothing else is on it.
 
 ### Page backgrounds
 

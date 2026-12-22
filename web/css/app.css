@@ -271,6 +271,7 @@ pre.report { overflow-wrap: anywhere; }
 .preview .gauge-tick.minor { stroke: #808080; }
 .preview text.gauge-num { fill: #bdbdbd; font-weight: 500; }
 .preview text.gauge-label { fill: #a0a0a0; font-weight: 500; }
+.preview text.plate-text, .design-pic .plate-text { font-variant-numeric: tabular-nums; pointer-events: none; }
 .preview text.gauge-digits { font-weight: 700; font-variant-numeric: tabular-nums; }
 .preview .gauge-needle { stroke-linecap: round; }
 .screen-stack { position: relative; }
@@ -418,7 +419,9 @@ ul.facts .badge { margin-left: 4px; }
 .look-color { gap: 8px; flex-wrap: nowrap; align-items: center; }
 .look-color .grow { min-width: 0; }
 .look-color input[type="color"]:disabled { opacity: 0.35; }
-.look-color .see-through { gap: 4px; margin-top: 2px; color: var(--muted); }
+.look-color .see-through { gap: 6px; margin-top: 2px; color: var(--muted); flex-wrap: nowrap; }
+.look-color .see-through input[type="range"] { flex: 1; min-width: 0; margin: 0; }
+.look-color .see-through .amount { min-width: 3.2em; }
 .own-mark { color: var(--accent); font-weight: 700; }
 .bg-preview .page-preview { max-width: 220px; }
 .bg-try { justify-content: center; }

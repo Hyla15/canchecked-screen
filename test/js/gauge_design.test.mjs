@@ -1,4 +1,4 @@
-// The five gauge designs in the browser (web/js/model/gauge_design.js) follow the firmware
+// The gauge designs in the browser (web/js/model/gauge_design.js) follow the firmware
 // (lib/dashcore/src/dashcore/gauge_design.cpp): the same defaults per design, the same names,
 // and the recorded shapes in test/fixtures/gauge_designs.json are what the web draws today
 // (test/test_gauge replays them on the firmware side).
@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARC_IDS, DESIGN_IDS, DESIGN_MIN_RADIUS, gaugeGeometry } from '../../web/js/model/gauge.js';
+import { ARC_IDS, DESIGN_IDS, DESIGN_MIN_RADIUS, gaugeGeometry, hasPlate } from '../../web/js/model/gauge.js';
 import {
   ARCS, COLOR_ROLES, DESIGNS, DESIGN_DEFAULTS, THICKNESS, dialShapes, lookColor, lookColors, normalizeLook, sameLook,
   peakShapes, segmentCount, segmentsLit, storedLook, valueShapes,
@@ -21,7 +21,11 @@ const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
 test('designs, arcs and thicknesses have the firmware\'s names', () => {
   assert.deepEqual(DESIGNS.map((d) => d.value), DESIGN_IDS);
-  assert.deepEqual(DESIGN_IDS, ['classic', 'sport', 'ring', 'segments', 'vintage']);
+  assert.deepEqual(DESIGN_IDS, [
+    'classic', 'sport', 'ring', 'segments', 'vintage',
+    'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling',
+  ]);
+  assert.deepEqual(DESIGN_IDS.filter(hasPlate), DESIGN_IDS.slice(5));
   for (const id of DESIGN_IDS.slice(1)) assert.match(cpp, new RegExp(`return "${id}";`));
   assert.deepEqual(ARCS.map((a) => a.value), ARC_IDS);
   for (const a of ARC_IDS.slice(1)) assert.match(cpp, new RegExp(`return "${a}";`));
@@ -46,7 +50,8 @@ test('the default colours per design equal the firmware table', () => {
   for (const id of DESIGN_IDS) assert.equal(DESIGN_DEFAULTS[id].minorTicks, ticks[id], `minor ticks of ${id}`);
   // Each design's smallest dial (the screen shows the number below it).
   assert.match(cpp, /Classic \|\| d == GaugeDesign::Ring \? 24\.0f : 32\.0f/);
-  assert.deepEqual(DESIGN_MIN_RADIUS, { classic: 24, sport: 32, ring: 24, segments: 32, vintage: 32 });
+  assert.match(cpp, /designHasPlate\(d\)\) return 36\.0f/);
+  for (const id of DESIGN_IDS) assert.equal(DESIGN_MIN_RADIUS[id], hasPlate(id) ? 36 : (id === 'classic' || id === 'ring' ? 24 : 32), id);
 });
 
 test('each design reads well on black: its own colours are not black', () => {
@@ -56,11 +61,12 @@ test('each design reads well on black: its own colours are not black', () => {
     const face = c.face;
     for (const role of ['digits', 'numbers', 'label']) {
       const col = c[role];
+      if (role === 'numbers' && hasPlate(id) && id !== 'rolling') { assert.equal(col, null, `${id} has no scale numbers`); continue; }
       assert.ok(col, `${id} ${role}`);
       const v = parseInt(col.slice(1), 16);
       const max = Math.max(v >> 16, (v >> 8) & 255, v & 255);
       // On its own face (Vintage's cream) dark is right; on black it must be light.
-      if (!face) assert.ok(max >= 0x80, `${id} ${role} ${col} is too dark on black`);
+      if (!face || hasPlate(id)) assert.ok(max >= 0x80, `${id} ${role} ${col} is too dark on black`);
     }
   }
 });
@@ -113,7 +119,7 @@ test('ring and segments light up to the value', () => {
 
 test('the mark of a peak lies on the scale, and its colour is not the one behind it', () => {
   const theme = { background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', needle: '#FF4A1C' };
-  for (const { value: design } of DESIGNS) {
+  for (const { value: design } of DESIGNS.filter((d) => !hasPlate(d.value))) {
     const look = { design };
     const g = gaugeGeometry(300, 300, 'both', look);
     const c = lookColors(look, theme);

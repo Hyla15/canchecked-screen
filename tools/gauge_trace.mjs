@@ -8,8 +8,9 @@
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARC_IDS, DESIGN_IDS, gaugeGeometry } from '../web/js/model/gauge.js';
+import { ARC_IDS, DESIGN_IDS, gaugeGeometry, hasPlate } from '../web/js/model/gauge.js';
 import { dialShapes, lookColors, normalizeLook, peakShapes, valueShapes } from '../web/js/model/gauge_design.js';
+import { plateTexts } from '../web/js/model/gauge_plate.js';
 import { isMain, root } from './cli.mjs';
 
 export const THEME = {
@@ -60,7 +61,7 @@ function ownLook(design) {
 
 function shapeOut(s) {
   const o = { k: s.k };
-  for (const f of ['x', 'y', 'r', 'x0', 'y0', 'x1', 'y1', 't0', 't1', 'w', 'h', 'r0', 'r1', 'a0', 'a1', 'a', 'rIn', 'size']) {
+  for (const f of ['x', 'y', 'r', 'x0', 'y0', 'x1', 'y1', 't0', 't1', 'w', 'h', 'r0', 'r1', 'r2', 'a0', 'a1', 'a', 'rIn', 'size']) {
     if (s[f] !== undefined) o[f] = n3(s[f]);
   }
   o.color = s.color ? s.color.toUpperCase() : null;
@@ -70,12 +71,15 @@ function shapeOut(s) {
   if (s.caps && s.caps[1]) o.cap1 = 1;
   if (s.hole) o.hole = 1;
   if (s.block !== undefined) o.block = s.block;
+  if (s.flat) o.flat = 1;
+  if (s.cut) o.cut = 1;
+  if (s.veil) o.veil = s.veil;
   return o;
 }
 
 export function shapeCases() {
   const out = [];
-  for (const design of DESIGN_IDS) {
+  for (const design of DESIGN_IDS.filter((id) => !hasPlate(id))) {
     for (const [w, h, style, scale] of [[300, 300, 'both', { min: 0, max: 8000 }], [220, 140, 'gauge', { min: 40, max: 120 }]]) {
       for (const own of [false, true]) {
         const look = own ? ownLook(design) : { design };
@@ -95,8 +99,50 @@ export function shapeCases() {
   return out;
 }
 
+// The designs on a plate: with the values as they can be, one after the other.
+const PLATE_VALUES = [
+  [{ fresh: true, fraction: 0.37 }],
+  [{ fresh: true, fraction: 0.93, zones: ZONES, peak: 0.95 }],
+  [{ fresh: true, fraction: 0.62, zones: ZONES, peak: 0.7, color: '#FFD000', low: 0.2, high: 0.9, middle: 0.7 }],
+  [{ fresh: false, zones: ZONES, peak: 0.3, low: 0, high: 1, middle: 0.25 }],
+];
+
+// A look with everything different from the design's defaults.
+function ownPlate(design) {
+  const { colors } = normalizeLook({ design, colors: { face: '#081018', track: '#203040', fill: '#FFB000', needle: '#30E0FF', rim: 'none' } });
+  return { design, arc: '240', minorTicks: design !== 'rolling', needle: 'thick', band: 'thin', colors, opacity: { face: 70, track: 30 } };
+}
+
+export function plateCases() {
+  const out = [];
+  for (const design of DESIGN_IDS.filter(hasPlate)) {
+    for (const [w, h, style, scale] of [[300, 300, 'both', { min: 0, max: 8000 }], [180, 240, 'gauge', { min: 40, max: 120 }]]) {
+      for (const look of [{ design }, ownPlate(design)]) {
+        const g = gaugeGeometry(w, h, style, look);
+        const c = lookColors(look, THEME);
+        const n = normalizeLook(look);
+        out.push({
+          w, h, style, look: n,
+          texts: plateTexts(g, n, style === 'both').map((t) => ({
+            ...t, x: n3(t.x), baseline: n3(t.baseline), size: n3(t.size), room: n3(t.room),
+          })),
+          cases: PLATE_VALUES.map((vs) => {
+            const values = vs.map((v) => ({ scale, ...v }));
+            return {
+              values,
+              dial: dialShapes(g, look, c, values).map(shapeOut),
+              value: valueShapes(g, look, c, values, null, { background: THEME.background }).map(shapeOut),
+            };
+          }),
+        });
+      }
+    }
+  }
+  return out;
+}
+
 export function buildTrace() {
-  return { theme: THEME, zones: ZONES, geometry: geometryCases(), shapes: shapeCases() };
+  return { theme: THEME, zones: ZONES, geometry: geometryCases(), shapes: shapeCases(), plates: plateCases() };
 }
 
 if (isMain(import.meta.url)) {

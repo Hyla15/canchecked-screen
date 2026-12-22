@@ -1685,6 +1685,49 @@ void test_designs_and_backgrounds_round_trip() {
     TEST_ASSERT_EQUAL(std::string::npos, def.find("\"look\""));
 }
 
+// A design on a plate: how much the plate and the track hide, and where the item puts its zones and
+// its middle. Only what was chosen is written.
+void test_plate_settings_round_trip() {
+    const char* text = R"({"values":["rpm","clt","afr"],"pages":[{"layout":"custom","custom":{"w":466,"h":466,"items":[
+        {"type":"value","key":"clt","x":2,"y":2,"w":300,"h":300,"style":"both","zoneLow":70,"zoneHigh":105.5,
+         "look":{"design":"zones","needle":"thick","colors":{"rim":"none","low":"#00FF00","track":"#112233"},"opacity":{"face":60,"track":50}}},
+        {"type":"value","key":"afr","x":2,"y":2,"w":300,"h":300,"style":"both","middle":14.7,"zoneLow":"x",
+         "look":{"design":"picture","colors":{"track":"none"},"opacity":{"track":45,"face":0,"rim":20,"what":1}}},
+        {"type":"value","key":"rpm","x":2,"y":2,"w":300,"h":300,"style":"both","look":{"design":"ring","opacity":{"track":900}}},
+        {"type":"value","key":"rpm","x":2,"y":2,"w":300,"h":300,"style":"both","look":{"design":"a newer one"}}]}}]})";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE(parseScreenConfig(text, std::strlen(text), cfg, warnings, err));
+    const std::vector<CustomItem>& items = cfg.pages[0].custom.items;
+    TEST_ASSERT_EQUAL(4, items.size());
+    const CustomItem& zones = items[0];
+    TEST_ASSERT_TRUE(zones.look.design == GaugeDesign::Zones);
+    TEST_ASSERT_EQUAL_FLOAT(70, zones.zoneLow);
+    TEST_ASSERT_EQUAL_FLOAT(105.5f, zones.zoneHigh);
+    TEST_ASSERT_TRUE(std::isnan(zones.middle));
+    TEST_ASSERT_EQUAL(60, zones.look.opacity(LookRole::Face));
+    TEST_ASSERT_EQUAL(100, zones.look.opacity(LookRole::Track));  // it has no track
+    TEST_ASSERT_TRUE(zones.look.hasOwn(LookRole::Rim) && zones.look.hasOwn(LookRole::Low) && !zones.look.hasOwn(LookRole::Track));
+    TEST_ASSERT_TRUE(zones.look.needle == GaugeThickness::Thick);
+    const CustomItem& picture = items[1];
+    TEST_ASSERT_EQUAL_FLOAT(14.7f, picture.middle);
+    TEST_ASSERT_TRUE(std::isnan(picture.zoneLow));
+    TEST_ASSERT_TRUE(picture.look.hasOwn(LookRole::Track));
+    TEST_ASSERT_EQUAL(1, picture.look.opacity(LookRole::Face));
+    TEST_ASSERT_EQUAL(100, items[2].look.opacity(LookRole::Track));
+    TEST_ASSERT_TRUE(items[3].look == defaultLook(GaugeDesign::Classic));  // what older firmware does with these designs
+
+    const std::string saved = serializeScreenConfig(cfg);
+    ScreenConfig back;
+    TEST_ASSERT_TRUE(parseScreenConfig(saved.data(), saved.size(), back, warnings, err));
+    for (size_t i = 0; i < items.size(); ++i) TEST_ASSERT_TRUE(back.pages[0].custom.items[i] == items[i]);
+    TEST_ASSERT_EQUAL_STRING(saved.c_str(), serializeScreenConfig(back).c_str());
+    TEST_ASSERT_EQUAL(1, countOf(saved, "\"zoneLow\""));
+    TEST_ASSERT_EQUAL(1, countOf(saved, "\"middle\": 14.7"));
+    TEST_ASSERT_EQUAL(2, countOf(saved, "\"opacity\""));
+}
+
 // A file from before there were designs and backgrounds reads and writes exactly as before.
 void test_old_files_unchanged() {
     ScreenConfig cfg;
@@ -1998,6 +2041,7 @@ int main(int, char**) {
     RUN_TEST(test_alert_condition_in_the_file);
     RUN_TEST(test_alert_bits_text_and_acknowledge);
     RUN_TEST(test_designs_and_backgrounds_round_trip);
+    RUN_TEST(test_plate_settings_round_trip);
     RUN_TEST(test_old_files_unchanged);
     RUN_TEST(test_still_while_driving);
     RUN_TEST(test_plan_page);

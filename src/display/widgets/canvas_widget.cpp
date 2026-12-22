@@ -22,7 +22,7 @@ bool CanvasWidget::addTo(dash::Compositor& screen) {
     drawnOnce_ = false;
     if (!allocated_) return false;
     screen_ = &screen;
-    layer_ = screen.addLayer(display_->pixelsOf(sprite_, area_));
+    layer_ = addLayer(screen, display_->pixelsOf(sprite_, area_));
     spriteReady();
     return true;
 }

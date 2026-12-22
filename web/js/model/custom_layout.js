@@ -89,9 +89,11 @@ export function normalizeItem(it) {
   const labelAlign = normalizeAlign(it.labelAlign);
   // A gauge's own look (design, colours); none: the default look of the Display tab.
   const look = it.look && typeof it.look === 'object' ? storedLook(it.look) || { design: 'classic' } : null;
+  // Where the zones and the middle of a design are, in the value's own unit; none: automatic.
+  const limits = Object.fromEntries(['zoneLow', 'zoneHigh', 'middle'].filter((k) => Number.isFinite(it[k])).map((k) => [k, it[k]]));
   return {
     type: 'value', key: String(it.key || ''), ...rect, ...(style === 'number' ? {} : { style }),
-    ...(labelAlign === 'center' ? {} : { labelAlign }), ...(look ? { look } : {}),
+    ...(labelAlign === 'center' ? {} : { labelAlign }), ...(look ? { look } : {}), ...limits,
     big: !!it.big, bar: !!it.bar, barMin: Number.isFinite(barMin) ? barMin : 0, barMax: Number.isFinite(barMax) ? barMax : 7500,
   };
 }

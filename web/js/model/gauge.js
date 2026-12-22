@@ -65,15 +65,26 @@ function roundEnds(min, max) {
 
 const PAD = 2;
 
-// The five designs (model/gauge_design.js has their colours and shapes). The geometry only
-// needs their family: Classic as before; Sport and Vintage have a whole round dial with a
-// rim, so they need the room below the centre; Ring and Segments are a thick band with
-// the digits in the middle.
-export const DESIGN_IDS = ['classic', 'sport', 'ring', 'segments', 'vintage'];
+// The designs (model/gauge_design.js has their colours and shapes). The geometry only needs
+// their family: Classic as before; Sport and Vintage have a whole round dial with a rim, so they
+// need the room below the centre; Ring and Segments are a thick band with the digits in the
+// middle; the others lie on a round plate (model/gauge_plate.js).
+export const DESIGN_IDS = [
+  'classic', 'sport', 'ring', 'segments', 'vintage',
+  'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling',
+];
 export const ARC_IDS = ['auto', '270', '240', '180'];
 const FAMILY = { classic: 'classic', sport: 'face', vintage: 'face', ring: 'band', segments: 'band' };
+export const hasPlate = (design) => !(design in FAMILY);
 // Smallest outer radius per design; a smaller place shows the number.
-export const DESIGN_MIN_RADIUS = { classic: 24, sport: 32, ring: 24, segments: 32, vintage: 32 };
+export const DESIGN_MIN_RADIUS = {
+  classic: 24, sport: 32, ring: 24, segments: 32, vintage: 32,
+  ...Object.fromEntries(DESIGN_IDS.filter(hasPlate).map((id) => [id, 36])),
+};
+
+// Where the arc of "From the middle" starts for a value without a choice, in its own unit: what the
+// mixture should be; for another value the middle of its scale.
+export const GAUGE_MIDDLES = { afr: 14.7, afr_target: 14.7, lambda: 1, lambda_target: 1 };
 
 export const designOf = (look) => (DESIGN_IDS.includes(look && look.design) ? look.design : 'classic');
 export const arcOf = (look) => (ARC_IDS.includes(String(look && look.arc)) ? String(look.arc) : 'auto');
@@ -103,6 +114,13 @@ const TEXT = {
   },
 };
 
+// The scale on a plate: 270°, unless the look or the design says otherwise.
+function plateScale(design, arc) {
+  if (design === 'rolling') return { start: 192, sweep: 156 };
+  if (arc === '180' || (arc === 'auto' && design === 'middle')) return { start: 180, sweep: 180 };
+  return arc === '240' ? { start: 150, sweep: 240 } : { start: 135, sweep: 270 };
+}
+
 function box(cx, y0, y1, halfW) {
   const x = Math.round(cx - halfW);
   const y = Math.round(y0);
@@ -115,7 +133,9 @@ function box(cx, y0, y1, halfW) {
 // opening; 240° ends higher), or in a wide area a 180° dial with the text under it, whichever
 // is larger ("auto"), or the arc the look asks for. A dial whose whole circle fits sits in the
 // middle, so a square area on a round screen gets a dial that follows the screen's edge.
-// `bottom` is how far below the centre the dial's own drawing may reach (x r).
+// `bottom` is how far below the centre the dial's own drawing may reach (x r). A design on a plate
+// is always round, and as large as the area allows; its arc is only how much of that the scale
+// takes, and its texts are those of plateTexts().
 export function gaugeGeometry(w, h, style, look) {
   const design = designOf(look);
   const arc = arcOf(look);
@@ -127,6 +147,11 @@ export function gaugeGeometry(w, h, style, look) {
   const width = w - 2 * PAD;
   const height = h - 2 * PAD;
   if (width <= 0 || height <= 0) return g;
+  if (hasPlate(design)) {
+    Object.assign(g, { cx: w / 2, cy: h / 2, r: Math.floor(Math.min(width, height) / 2), bottom: 1, ...plateScale(design, arc) });
+    g.valid = g.r >= DESIGN_MIN_RADIUS[design];
+    return g;
+  }
   const openBelow = OPEN_BELOW[family];
   const below = roomBelow(family, digits);
   const r270 = Math.min(width / 2, height / (1 + openBelow));

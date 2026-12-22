@@ -98,7 +98,27 @@ void ValueWidget::setGauge(dash::WidgetStyle style, const dash::GaugeScale& scal
     if (allocated_) computeFontScale();
 }
 
+void ValueWidget::setBehind(uint32_t color, const std::vector<uint32_t>& used) {
+    if (!gauge_ || (look_.faceOpacity >= 100 && look_.trackOpacity >= 100)) return;
+    dash::lookVeils(look_, colors_, dash::shareOf(look_.faceOpacity), face_, track_);
+    shownColors_ = colors_;
+    if (look_.faceOpacity >= 100) face_ = dash::PlateVeil{};
+    std::vector<uint32_t> taken = used;
+    for (const uint32_t c : colors_.c) {
+        if (c != dash::kNoColor) taken.push_back(c);
+    }
+    inks_ = dash::chooseInks(background_, face_, track_, color, taken);
+    inks_.faceVeil = face_.color != dash::kNoColor;
+}
+
+size_t ValueWidget::addLayer(dash::Compositor& screen, const dash::PixelBlock& pixels) {
+    if (!inks_.faceVeil && !inks_.trackVeil) return screen.addLayer(pixels);
+    const dash::Veil veils[dash::kVeils] = {dash::layerVeil(background_, inks_.face, face_), dash::layerVeil(background_, inks_.track, track_)};
+    return screen.addLayer(pixels, veils);
+}
+
 uint16_t ValueWidget::lookColor(LookRole r) const {
+    if (r == LookRole::Face && inks_.faceVeil) return inks_.face;
     const uint32_t c = shownColors_[r];
     return c == dash::kNoColor ? background_ : to565(c);
 }
@@ -265,9 +285,15 @@ void ValueWidget::drawLabel(lgfx::LGFX_Sprite& s) {
     if (withUnit) drawOwnUnit(s, int16_t(x0 + tw + gap), baseline, lookColor(LookRole::Unit));
 }
 
+uint16_t ValueWidget::shapeColor(const dash::GaugeShape& s) const {
+    if (s.veil == dash::GaugeShape::Veil::Face && inks_.faceVeil) return inks_.face;
+    if (s.veil == dash::GaugeShape::Veil::Track && inks_.trackVeil) return inks_.track;
+    return s.color == dash::kNoColor ? background_ : to565(s.color);
+}
+
 // One shape of dashcore's (widget coordinates).
 void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& sh) {
-    const uint16_t c = sh.color == dash::kNoColor ? background_ : to565(sh.color);
+    const uint16_t c = shapeColor(sh);
     switch (sh.kind) {
         case dash::GaugeShape::Kind::Arc: {
             if (sh.a1 - sh.a0 < 0.05f) break;

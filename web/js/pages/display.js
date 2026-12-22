@@ -13,7 +13,7 @@ import { createLayoutEditor } from './layout_editor.js';
 import { gaugeSvg } from './gauge_svg.js';
 import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
 import { DEFAULT_LOOK, storedLook } from '../model/gauge_design.js';
-import { STYLES, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
+import { GAUGE_MIDDLES, STYLES, gaugeFraction, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
@@ -305,14 +305,27 @@ export async function mount(view, ctx) {
   // ---- rendering ---------------------------------------------------------------------
 
   // What a value's dial looks like: its scale, the zones of its alerts and the needle colour.
-  // `own`: an item's own look; otherwise the default look of the Display tab.
-  function gaugeLook(key, own) {
+  // `own`: an item's own look; otherwise the default look of the Display tab. `item`: where it puts
+  // the zones and the middle of its design.
+  function gaugeLook(key, own, item) {
     const scale = gaugeScale(key, st.draft, st.cat);
     const v = st.draft.values.find((x) => x.key === key);
+    const unit = shownUnit(key, st.draft);
+    const place = (n) => (Number.isFinite(n) ? gaugeFraction(shownNumber(unit, n), scale) : undefined);
+    const autoMiddle = place(GAUGE_MIDDLES[key]);
     return {
-      scale, zones: gaugeZones(v && v.alerts, scale, shownUnit(key, st.draft)), theme: themeOf(st.draft),
+      scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft),
       look: own || st.draft.gaugeLook || DEFAULT_LOOK,
+      low: place(item?.zoneLow), high: place(item?.zoneHigh), middle: place(item?.middle) ?? autoMiddle, autoMiddle,
     };
+  }
+
+  // A design that shows a value's peak was chosen for it: without one it keeps the highest.
+  function wantPeak(key) {
+    const v = st.draft.values.find((x) => x.key === key);
+    if (!v || v.peak) return;
+    v.peak = 'max';
+    toast(`${valueDisplay(key, st.draft, st.cat).label} keeps its highest value now, on every page. Change that in the value list below.`, 'info', 5000);
   }
 
   // "2 gauges", for the page list.
@@ -357,7 +370,8 @@ export async function mount(view, ctx) {
         onChange: () => changed({ pages: true, editor: false }),
         describe: (key) => valueDisplay(key, st.draft, st.cat),
         unitOf: (key) => shownUnit(key, st.draft),
-        gauge: (key, own) => gaugeLook(key, own),
+        gauge: gaugeLook,
+        wantPeak,
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,
         setDefaultLook: (look) => {

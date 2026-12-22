@@ -516,6 +516,69 @@ void test_animation_keeps_its_pace() {
     TEST_ASSERT_EQUAL(1, clock.advance(5100, 16));
 }
 
+// The veils of a layer: each pixel in their ink shows their colour over what lies there, for their
+// share, in whatever parts it is sent; also after another share or colour.
+void test_veils() {
+    constexpr uint16_t kPlate = 0x0841, kTrack = 0x0861, kBlue = 0x001F;
+    std::mt19937 rnd(5);
+    const auto pick = [&](int n) { return int(rnd() % unsigned(n)); };
+    const Viewport vp(466, 466, true);
+    for (uint8_t rotation = 0; rotation < 4; ++rotation) {
+        FakePanel panel(466, 466);
+        const Pattern background;
+        Widget a(Rect{34, 60, 391, 240}, rotation, panel);
+        Compositor c;
+        c.begin(panel, vp, rotation, background, kSeeThrough);
+        Veil veils[kVeils] = {{kPlate, kBlue, 32}, {kTrack, 0xF800, 14}};
+        c.addLayer(a.block, veils);
+        const auto draw = [&](const Rect& part, uint16_t color) {
+            const Rect on = intersection(rotateToPanel(part, rotation, 466, 466), a.block.area);
+            for (int y = on.y; y < on.bottom(); ++y) std::fill_n(a.block.at(on.x, y), on.w, panelColor(color));
+            c.changedLayer(0, part);
+        };
+        draw(a.area, kPlate);
+        for (int turn = 0; turn < 25; ++turn) {
+            const uint16_t inks[] = {veils[0].ink, veils[1].ink, kSeeThrough, 0x8123};
+            for (int i = 0; i < 4; ++i) {
+                draw(Rect{int16_t(34 + pick(360)), int16_t(60 + pick(220)), int16_t(1 + pick(120)), int16_t(1 + pick(40))}, inks[pick(4)]);
+            }
+            if (turn % 4 == 3) {
+                Veil& v = veils[pick(2)];
+                v.share = uint8_t(pick(5) * 8);
+                v.color = uint16_t(rnd());
+                if (pick(3) == 0) {  // another ink: the pixels in it are drawn again
+                    const uint16_t ink = uint16_t(v.ink ^ 0x0800);
+                    for (uint16_t& px : a.px) px = px == panelColor(v.ink) ? panelColor(ink) : px;
+                    v.ink = ink;
+                }
+                c.setVeil(0, size_t(&v - veils), v);
+                c.changedLayer(0, a.area);
+            }
+            c.flush();
+            for (int y = a.area.y; y < a.area.bottom(); ++y) {
+                for (int x = a.area.x; x < a.area.right(); ++x) {
+                    if (std::hypot(x + 0.5 - 233, y + 0.5 - 233) > 231) continue;
+                    int16_t px, py;
+                    rotatePointToPanel(int16_t(x), int16_t(y), rotation, 466, 466, px, py);
+                    const uint16_t ink = panelColor(*a.block.at(px, py)), under = Pattern::colorAt(px, py, 0);
+                    uint16_t want = ink == kSeeThrough ? under : ink;
+                    for (const Veil& v : veils) {
+                        if (ink == v.ink) want = blendColor(under, v.color, v.share);
+                    }
+                    if (want != panel.colorAt(x, y, rotation)) TEST_ASSERT_EQUAL_HEX16(want, panel.colorAt(x, y, rotation));
+                }
+            }
+        }
+        panel.sent = 0;
+        c.setVeil(0, 0, veils[0]);  // as it is
+        c.flush();
+        TEST_ASSERT_EQUAL(0, panel.sent);
+    }
+    TEST_ASSERT_EQUAL_HEX16(0xFFFF, blendColor(0x0000, 0xFFFF, 32));
+    TEST_ASSERT_EQUAL_HEX16(0x1234, blendColor(0x1234, 0xFFFF, 0));
+    TEST_ASSERT_EQUAL_HEX16(0x8410, blendColor(0x0000, 0xFFFF, 16));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_lights_stay_on_top);
@@ -526,6 +589,7 @@ int main(int, char**) {
     RUN_TEST(test_sends_only_what_changed);
     RUN_TEST(test_shares_strips);
     RUN_TEST(test_sparse_block);
+    RUN_TEST(test_veils);
     RUN_TEST(test_enlarged_picture);
     RUN_TEST(test_mapped_picture);
     RUN_TEST(test_disc);

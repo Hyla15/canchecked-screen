@@ -74,6 +74,79 @@ const DefaultColor kDefaults[] = {
     {GaugeDesign::Vintage, LookRole::Digits, "#2B2521"},
     {GaugeDesign::Vintage, LookRole::Label, "#5C5047"},
     {GaugeDesign::Vintage, LookRole::Unit, "#5C5047"},
+
+    {GaugeDesign::Zones, LookRole::Face, "#000000"},
+    {GaugeDesign::Zones, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Zones, LookRole::Low, "#378ADD"},
+    {GaugeDesign::Zones, LookRole::Fill, "#D1D1D1"},
+    {GaugeDesign::Zones, LookRole::High, "#E24B4A"},
+    {GaugeDesign::Zones, LookRole::Needle, "#FFFFFF"},
+    {GaugeDesign::Zones, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Zones, LookRole::Label, "#B3B3B3"},
+    {GaugeDesign::Zones, LookRole::Unit, "#FFFFFF"},
+
+    {GaugeDesign::Peak, LookRole::Face, "#000000"},
+    {GaugeDesign::Peak, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Peak, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Peak, LookRole::Fill, "#378ADD"},
+    {GaugeDesign::Peak, LookRole::Tip, "#F0997B"},
+    {GaugeDesign::Peak, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Peak, LookRole::Label, "#B3B3B3"},
+    {GaugeDesign::Peak, LookRole::Unit, "#FFFFFF"},
+
+    {GaugeDesign::Middle, LookRole::Face, "#000000"},
+    {GaugeDesign::Middle, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Middle, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Middle, LookRole::Fill, "#85B7EB"},
+    {GaugeDesign::Middle, LookRole::Needle, "#FFFFFF"},
+    {GaugeDesign::Middle, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Middle, LookRole::Label, "#B3B3B3"},
+    {GaugeDesign::Middle, LookRole::Unit, "#FFFFFF"},
+
+    {GaugeDesign::Picture, LookRole::Face, "none"},
+    {GaugeDesign::Picture, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Picture, LookRole::Track, "#000000"},
+    {GaugeDesign::Picture, LookRole::Fill, "#F0997B"},
+    {GaugeDesign::Picture, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Picture, LookRole::Label, "#FFFFFF"},
+    {GaugeDesign::Picture, LookRole::Unit, "#FFFFFF"},
+
+    {GaugeDesign::Swell, LookRole::Face, "#000000"},
+    {GaugeDesign::Swell, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Swell, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Swell, LookRole::Fill, "#D85A30"},
+    {GaugeDesign::Swell, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Swell, LookRole::Label, "#B3B3B3"},
+    {GaugeDesign::Swell, LookRole::Unit, "#FFFFFF"},
+
+    {GaugeDesign::Rays, LookRole::Face, "#000000"},
+    {GaugeDesign::Rays, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Rays, LookRole::Track, "#444444"},
+    {GaugeDesign::Rays, LookRole::Fill, "#85B7EB"},
+    {GaugeDesign::Rays, LookRole::Needle, "#FFFFFF"},
+    {GaugeDesign::Rays, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Rays, LookRole::Label, "#B3B3B3"},
+    {GaugeDesign::Rays, LookRole::Unit, "#FFFFFF"},
+
+    {GaugeDesign::Level, LookRole::Face, "#000000"},
+    {GaugeDesign::Level, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Level, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Level, LookRole::Fill, "#0C447C"},
+    {GaugeDesign::Level, LookRole::Tip, "#85B7EB"},
+    {GaugeDesign::Level, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Level, LookRole::Label, "#B3B3B3"},
+    {GaugeDesign::Level, LookRole::Unit, "#FFFFFF"},
+
+    {GaugeDesign::Rolling, LookRole::Face, "#000000"},
+    {GaugeDesign::Rolling, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Rolling, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Rolling, LookRole::Major, "#FFFFFF"},
+    {GaugeDesign::Rolling, LookRole::Minor, "#878787"},
+    {GaugeDesign::Rolling, LookRole::Numbers, "#B3B3B3"},
+    {GaugeDesign::Rolling, LookRole::Needle, "#F0997B"},
+    {GaugeDesign::Rolling, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Rolling, LookRole::Label, "#B3B3B3"},
+    {GaugeDesign::Rolling, LookRole::Unit, "#FFFFFF"},
 };
 
 // Whether a design shows minor ticks unless the look says otherwise (same table in the web).
@@ -82,11 +155,14 @@ const struct {
     bool minorTicks;
 } kMinorTicks[] = {
     {GaugeDesign::Classic, true}, {GaugeDesign::Sport, true},    {GaugeDesign::Ring, false},
-    {GaugeDesign::Segments, false}, {GaugeDesign::Vintage, true},
+    {GaugeDesign::Segments, false}, {GaugeDesign::Vintage, true},  {GaugeDesign::Zones, false},
+    {GaugeDesign::Peak, false},     {GaugeDesign::Middle, false},  {GaugeDesign::Picture, false},
+    {GaugeDesign::Swell, false},    {GaugeDesign::Rays, false},    {GaugeDesign::Level, false},
+    {GaugeDesign::Rolling, true},
 };
 
-const char* const kRoleNames[kLookRoles] = {"face",   "rim",    "track", "fill",   "major", "minor", "numbers",
-                                            "needle", "tip",    "hub",   "digits", "label", "unit"};
+const char* const kRoleNames[kLookRoles] = {"face",    "rim",    "track", "low", "fill",   "high",  "major", "minor",
+                                            "numbers", "needle", "tip",   "hub", "digits", "label", "unit"};
 
 float needleK(GaugeThickness t) { return t == GaugeThickness::Thin ? 0.6f : (t == GaugeThickness::Thick ? 1.6f : 1.0f); }
 float bandK(GaugeThickness t) { return t == GaugeThickness::Thin ? 0.08f : (t == GaugeThickness::Thick ? 0.19f : 0.13f); }
@@ -104,14 +180,6 @@ uint32_t themeColor(const char* name, const Theme& t) {
 }
 
 uint32_t orBlack(uint32_t c) { return c == kNoColor ? 0x000000 : c; }
-
-const GaugeZone* zoneAt(const std::vector<GaugeZone>& zones, float f) {
-    const GaugeZone* hit = nullptr;
-    for (const GaugeZone& z : zones) {
-        if (f >= z.from && f <= z.to) hit = &z;
-    }
-    return hit;
-}
 
 GaugeShape arc(float r0, float r1, float a0, float a1, uint32_t color, bool cap0 = false, bool cap1 = false) {
     GaugeShape s;
@@ -161,11 +229,23 @@ GaugeShape rect(float x, float y, float w, float h, uint32_t color) {
     return s;
 }
 
-// Half dial with a face: the D shape (semicircle and the box under it).
-void dShape(const GaugeGeometry& g, float rOuter, uint32_t color, std::vector<GaugeShape>& out) {
+GaugeShape veiled(GaugeShape s, GaugeShape::Veil veil) {
+    s.veil = veil;
+    return s;
+}
+
+// The face of a dial, if it has one: a disc, or for a half dial the D shape (semicircle and the box
+// under it).
+void faceShapes(const GaugeGeometry& g, float rOuter, float rDisc, uint32_t color, std::vector<GaugeShape>& out) {
+    constexpr auto kFace = GaugeShape::Veil::Face;
+    if (color == kNoColor) return;
+    if (!g.half) {
+        out.push_back(veiled(disc(g.cx, g.cy, rDisc, color), kFace));
+        return;
+    }
     const float bottom = g.cy + g.bottom * g.r - 1;
-    out.push_back(arc(rOuter, 0, 180, 360, color));
-    out.push_back(rect(g.cx - rOuter, g.cy, 2 * rOuter, bottom - g.cy - (g.r - rOuter), color));
+    out.push_back(veiled(arc(rOuter, 0, 180, 360, color), kFace));
+    out.push_back(veiled(rect(g.cx - rOuter, g.cy, 2 * rOuter, bottom - g.cy - (g.r - rOuter), color), kFace));
 }
 
 void dRim(const GaugeGeometry& g, float w, uint32_t color, std::vector<GaugeShape>& out) {
@@ -238,6 +318,14 @@ const char* gaugeDesignName(GaugeDesign d) {
         case GaugeDesign::Ring: return "ring";
         case GaugeDesign::Segments: return "segments";
         case GaugeDesign::Vintage: return "vintage";
+        case GaugeDesign::Zones: return "zones";
+        case GaugeDesign::Peak: return "peak";
+        case GaugeDesign::Middle: return "middle";
+        case GaugeDesign::Picture: return "picture";
+        case GaugeDesign::Swell: return "swell";
+        case GaugeDesign::Rays: return "rays";
+        case GaugeDesign::Level: return "level";
+        case GaugeDesign::Rolling: return "rolling";
         case GaugeDesign::Classic: break;
     }
     return "classic";
@@ -248,6 +336,7 @@ bool gaugeDesignFromName(const char* name, GaugeDesign& out) {
 }
 
 float gaugeDesignMinRadius(GaugeDesign d) {
+    if (designHasPlate(d)) return 36.0f;
     return d == GaugeDesign::Classic || d == GaugeDesign::Ring ? 24.0f : 32.0f;
 }
 
@@ -296,31 +385,61 @@ bool designMinorTicks(GaugeDesign d) {
 }
 
 bool designHasNeedle(GaugeDesign d) {
-    return d == GaugeDesign::Classic || d == GaugeDesign::Sport || d == GaugeDesign::Vintage;
+    switch (d) {
+        case GaugeDesign::Classic:
+        case GaugeDesign::Sport:
+        case GaugeDesign::Vintage:
+        case GaugeDesign::Zones:
+        case GaugeDesign::Rays:
+        case GaugeDesign::Rolling: return true;
+        default: return false;
+    }
 }
 
-bool designHasBand(GaugeDesign d) { return d == GaugeDesign::Ring || d == GaugeDesign::Segments; }
+bool designHasBand(GaugeDesign d) {
+    switch (d) {
+        case GaugeDesign::Ring:
+        case GaugeDesign::Segments:
+        case GaugeDesign::Zones:
+        case GaugeDesign::Peak:
+        case GaugeDesign::Middle:
+        case GaugeDesign::Picture:
+        case GaugeDesign::Swell:
+        case GaugeDesign::Rays: return true;
+        default: return false;
+    }
+}
+
+bool designCanLeaveOut(GaugeDesign d, LookRole r) {
+    if (designDefaultColor(d, r) == nullptr) return false;
+    return roleHasOpacity(r) || (r == LookRole::Rim && designHasPlate(d));
+}
+
+void GaugeLook::setOpacity(LookRole r, int percent) {
+    if (!roleHasOpacity(r) || designDefaultColor(design, r) == nullptr) return;
+    (r == LookRole::Face ? faceOpacity : trackOpacity) = uint8_t(std::max(1, std::min(100, percent)));
+}
 
 void GaugeLook::setColor(LookRole r, uint32_t rgb) {
     const unsigned bit = 1u << unsigned(r);
-    own = uint16_t(own & ~bit);
+    own &= ~bit;
     colors[size_t(r)] = 0;
     const char* def = designDefaultColor(design, r);
     if (def == nullptr) return;
     if (rgb == kNoColor) {
-        if (r != LookRole::Face || std::strcmp(def, "none") == 0) return;
+        if (!designCanLeaveOut(design, r) || std::strcmp(def, "none") == 0) return;
     } else {
         uint32_t d;
         if (parseHexColor(def, d) && d == (rgb & 0xFFFFFF)) return;
         rgb &= 0xFFFFFF;
     }
-    own = uint16_t(own | bit);
+    own |= bit;
     colors[size_t(r)] = rgb;
 }
 
 bool GaugeLook::operator==(const GaugeLook& o) const {
     if (design != o.design || arc != o.arc || scaleNumbers != o.scaleNumbers || minorTicks != o.minorTicks ||
-        own != o.own) {
+        own != o.own || faceOpacity != o.faceOpacity || trackOpacity != o.trackOpacity) {
         return false;
     }
     // The needle and band only count for designs that have them (as display.json stores them).
@@ -336,6 +455,8 @@ GaugeLook defaultLook(GaugeDesign d) {
     GaugeLook l;
     l.design = d;
     l.minorTicks = designMinorTicks(d);
+    l.faceOpacity = designOpacity(d, LookRole::Face);
+    l.trackOpacity = designOpacity(d, LookRole::Track);
     return l;
 }
 
@@ -375,8 +496,33 @@ uint32_t mixColor(uint32_t a, uint32_t b, float t) {
 
 // ---- shapes -----------------------------------------------------------------------------
 
+const GaugeZone* zoneAt(const std::vector<GaugeZone>& zones, float f) {
+    const GaugeZone* hit = nullptr;
+    for (const GaugeZone& z : zones) {
+        if (f >= z.from && f <= z.to) hit = &z;
+    }
+    return hit;
+}
+
+std::vector<ZonePiece> zonePieces(const std::vector<GaugeZone>& zones, float from, float to) {
+    std::vector<float> cuts = {from, to};
+    for (const GaugeZone& z : zones) {
+        for (float x : {z.from, z.to}) {
+            if (x > from && x < to) cuts.push_back(x);
+        }
+    }
+    std::sort(cuts.begin(), cuts.end());
+    std::vector<ZonePiece> out;
+    for (size_t i = 0; i + 1 < cuts.size(); ++i) {
+        if (cuts[i + 1] - cuts[i] < 1e-6f) continue;
+        out.push_back({cuts[i], cuts[i + 1], zoneAt(zones, (cuts[i] + cuts[i + 1]) / 2)});
+    }
+    return out;
+}
+
 GaugeTicks designTicks(GaugeDesign d, const GaugeScale& scale, float r) {
     if (d == GaugeDesign::Sport) return gaugeTicks(scale, r >= 150 ? 8 : (r >= 80 ? 6 : 4));
+    if (d == GaugeDesign::Rolling) return gaugeTicks(scale, 10);  // three or four are seen at once
     GaugeTicks t = gaugeTicks(scale, gaugeMaxIntervals(r));
     if (d == GaugeDesign::Vintage && t.minors > 1) t.minors *= 2;  // many fine ticks
     return t;
@@ -416,10 +562,7 @@ void dialShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c,
     const uint32_t base = orBlack(face);
 
     if (n.design == GaugeDesign::Classic) {
-        if (face != kNoColor) {
-            if (g.half) dShape(g, r, face, out);
-            else out.push_back(disc(g.cx, g.cy, r, face));
-        }
+        faceShapes(g, r, r, face, out);
         for (const GaugeZone& z : zones) {
             out.push_back(arc(r, r * 0.9f, gaugeAngle(g, z.from), gaugeAngle(g, z.to), z.color));
         }
@@ -436,12 +579,11 @@ void dialShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c,
         const bool sport = n.design == GaugeDesign::Sport;
         const uint32_t rim = c[LookRole::Rim];
         const float rimW = rimWidth(r, sport);
+        faceShapes(g, r - rimW, r - rimW + 0.5f, face, out);
         if (g.half) {
-            if (face != kNoColor) dShape(g, r - rimW, face, out);
             dRim(g, rimW, rim, out);
             if (!sport) out.push_back(arc(r - rimW * 0.5f, r - rimW, 180, 360, mixColor(rim, 0x000000, 0.35f)));
         } else {
-            if (face != kNoColor) out.push_back(disc(g.cx, g.cy, r - rimW + 0.5f, face));
             if (sport) {
                 out.push_back(arc(r, r - rimW, 0, 360, rim));
             } else {
@@ -475,12 +617,10 @@ void dialShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c,
     // Ring and Segments: a band with the ticks inside it.
     float rOut, rIn;
     bandRadii(g, n, rOut, rIn);
-    if (face != kNoColor) {
-        if (g.half) dShape(g, r, face, out);
-        else out.push_back(disc(g.cx, g.cy, r, face));
-    }
+    faceShapes(g, r, r, face, out);
+    const uint32_t track = c[LookRole::Track];
     if (n.design == GaugeDesign::Ring) {
-        out.push_back(arc(rOut, rIn, g.start, end, c[LookRole::Track], true, true));
+        if (track != kNoColor) out.push_back(veiled(arc(rOut, rIn, g.start, end, track, true, true), GaugeShape::Veil::Track));
         for (const GaugeZone& z : zones) {
             out.push_back(arc(rOut, rIn, gaugeAngle(g, z.from), gaugeAngle(g, z.to), mixColor(z.color, base, 0.65f),
                               z.from <= 0, z.to >= 1));
@@ -491,8 +631,10 @@ void dialShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c,
             float a0, a1;
             segmentAngles(g, count, i, a0, a1);
             const GaugeZone* z = zoneAt(zones, (float(i) + 0.5f) / float(count));
-            GaugeShape s = arc(rOut, rIn, a0, a1, z ? mixColor(z->color, base, 0.72f) : c[LookRole::Track]);
+            if (z == nullptr && track == kNoColor) continue;
+            GaugeShape s = arc(rOut, rIn, a0, a1, z ? mixColor(z->color, base, 0.72f) : track);
             s.block = int16_t(i);
+            if (z == nullptr) s.veil = GaugeShape::Veil::Track;
             out.push_back(s);
         }
     }
@@ -524,7 +666,7 @@ void valueShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c
         out.push_back(line(bx, by, tx, ty, w, std::max(0.8f, w * 0.3f), color));
         const float hub = std::max(3.0f, std::round(r * 0.075f));
         out.push_back(disc(g.cx, g.cy, hub, !fresh || alert ? color : c[LookRole::Hub]));
-        if (hub >= 6) out.push_back(disc(g.cx, g.cy, std::floor(hub / 3), faceOrBg, true));
+        if (hub >= 6) out.push_back(veiled(disc(g.cx, g.cy, std::floor(hub / 3), faceOrBg, true), GaugeShape::Veil::Face));
         return;
     }
 
@@ -560,24 +702,9 @@ void valueShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c
     bandRadii(g, n, rOut, rIn);
     if (n.design == GaugeDesign::Ring) {
         if (!fresh || f < 0.002f) return;
-        // Pieces of the fill: in a zone's colour where it crosses one.
-        float cuts[2 + 2 * 8];
-        size_t nc = 0;
-        cuts[nc++] = 0;
-        cuts[nc++] = f;
-        for (const GaugeZone& z : zones) {
-            for (float x : {z.from, z.to}) {
-                if (x > 0 && x < f && nc < sizeof cuts / sizeof cuts[0]) cuts[nc++] = x;
-            }
-        }
-        std::sort(cuts, cuts + nc);
-        for (size_t i = 0; i + 1 < nc; ++i) {
-            const float f0 = cuts[i];
-            const float f1 = cuts[i + 1];
-            if (f1 - f0 < 1e-6f) continue;
-            const GaugeZone* z = zoneAt(zones, (f0 + f1) / 2);
-            out.push_back(arc(rOut, rIn, gaugeAngle(g, f0), gaugeAngle(g, f1),
-                              alert ? vc.alert : (z ? z->color : c[LookRole::Fill]), f0 == 0, f1 == f));
+        for (const ZonePiece& p : zonePieces(zones, 0, f)) {
+            out.push_back(arc(rOut, rIn, gaugeAngle(g, p.from), gaugeAngle(g, p.to),
+                              alert ? vc.alert : (p.zone ? p.zone->color : c[LookRole::Fill]), p.from == 0, p.to == f));
         }
         return;
     }
@@ -618,7 +745,7 @@ void peakShapes(const GaugeGeometry& g, const GaugeLook& n, const LookColors& c,
     float x0, y0, x1, y1;
     gaugePoint(g, a, from, x0, y0);
     gaugePoint(g, a, to, x1, y1);
-    out.push_back(line(x0, y0, x1, y1, w0 + edge, w1 + edge, behind));
+    out.push_back(veiled(line(x0, y0, x1, y1, w0 + edge, w1 + edge, behind), GaugeShape::Veil::Face));
     out.push_back(line(x0, y0, x1, y1, w0, w1, color));
 }
 

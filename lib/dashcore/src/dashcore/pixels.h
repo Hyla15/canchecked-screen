@@ -17,6 +17,15 @@ namespace dash {
 // An RGB565 colour in the panel's byte order (the high byte first), and back.
 constexpr uint16_t panelColor(uint16_t rgb565) { return uint16_t((rgb565 << 8) | (rgb565 >> 8)); }
 
+// `over` on `under` (RGB565) for a share of 0..kWholeShare.
+constexpr uint32_t kWholeShare = 32;
+constexpr uint16_t blendColor(uint16_t under, uint16_t over, uint32_t share) {
+    constexpr uint32_t kParts = 0x07E0F81F;  // green in the upper half, so nothing runs over
+    const uint32_t u = (under | uint32_t(under) << 16) & kParts, o = (over | uint32_t(over) << 16) & kParts;
+    const uint32_t r = ((u * (kWholeShare - share) + o * share + 0x02008010) >> 5) & kParts;
+    return uint16_t(r | r >> 16);
+}
+
 // The pixels of `area`, row after row.
 struct PixelBlock {
     uint16_t* px = nullptr;
@@ -34,23 +43,44 @@ void copyPixels(const PixelBlock& dst, const PixelBlock& src, const Rect& r);
 // Lays `src` over `dst`, where they overlap: its pixels of the colour `seeThrough` are left out.
 void layPixels(const PixelBlock& dst, const PixelBlock& src, uint16_t seeThrough);
 
+// A colour of a block of pixels that stands for another one, of which a share goes over what lies
+// below: 0 is see-through, kWholeShare hides it.
+struct Veil {
+    uint16_t ink = 0;  // the pixels with this colour
+    uint16_t color = 0;
+    uint8_t share = 0;
+
+    bool operator==(const Veil& o) const { return ink == o.ink && color == o.color && share == o.share; }
+};
+constexpr size_t kVeils = 2;  // of a block
+
 // A block of pixels that is mostly see-through, such as a widget with a number in it. Reading
 // it takes longest of all when the screen is put together (it is in PSRAM), so this notes where
-// there is something to see and skips the rest.
+// there is something to see and skips the rest. It also notes where there is nothing but its first
+// veil (the plate of a gauge), which takes no reading either.
 class SparseBlock {
 public:
-    // Nothing of it is seen until look().
+    // Nothing of it is seen until look(). It has no veils.
     SparseBlock(const PixelBlock& block, uint16_t seeThrough);
+    const Rect& area() const { return block_.area; }
+    const Veil& veil(size_t i) const { return veils_[i]; }
+    // An ink that is the see-through colour is no veil. With another ink nothing is known of the
+    // pixels until look().
+    void setVeil(size_t i, const Veil& veil);
     // Looks what there is in `area`, after something was drawn there.
     void look(const Rect& area);
     // Lays it over `dst`, as layPixels() does.
     void layOver(const PixelBlock& dst) const;
 
 private:
+    void layVeiled(const PixelBlock& dst) const;
+
     PixelBlock block_;
     uint16_t seeThrough_;
     int cell_;                      // how many pixels of a row a bit of filled_ stands for
     std::vector<uint32_t> filled_;  // per row
+    std::vector<uint32_t> plain_;   // with veils: where there is only the first one
+    Veil veils_[kVeils];
 };
 
 // A picture of w x h pixels, each the number of a colour in `palette`, shown `scale` times

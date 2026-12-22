@@ -1,9 +1,12 @@
-// The five gauge designs: their look (colours and options), as display.json stores it, and
-// the shapes each one draws. The same rules as lib/dashcore/src/dashcore/gauge_design.cpp,
-// so the preview draws what the screen draws (test/js/gauge.test.mjs compares the defaults).
-// pages/gauge_svg.js turns the shapes into SVG; the firmware draws them with LovyanGFX.
+// The gauge designs: their look (colours and options), as display.json stores it, and the shapes
+// each one draws. The same rules as lib/dashcore/src/dashcore/gauge_design.cpp, so the preview
+// draws what the screen draws (test/js/gauge.test.mjs compares the defaults).
+// pages/gauge_svg.js turns the shapes into SVG. The designs on a round plate are in
+// gauge_plate.js.
 //
-// A look: { design, arc, scaleNumbers, minorTicks, needle, band, colors: { role: "#RRGGBB" } }.
+// A look: { design, arc, scaleNumbers, minorTicks, needle, band, colors: { role: "#RRGGBB" },
+// opacity: { face: 60 } }. `opacity`: how much of what lies behind the dial and the empty part of a
+// band these hide, in percent.
 // Only what differs from the design's defaults is stored; a missing look is Classic with its
 // defaults, which is the gauge as it was before there were designs.
 //
@@ -17,11 +20,14 @@
 //   { k: 'num', a, rIn, size, text, color, font } scale number: centred at angle a, its
 //                                                 middle `rIn - 0.85 x font height` from the centre
 //   { k: 'text', x, y, size, text, color, font }  centred at (x, y)
+// `veil`: 'face' or 'track' for what can let the background through (`opacity`).
 
 import {
   ARC_IDS, DESIGN_IDS, designOf, gaugeAngle, gaugeFraction, gaugeMaxIntervals, gaugePoint, gaugeTickLabels,
-  gaugeTickText, gaugeTicks,
+  gaugeTickText, gaugeTicks, hasPlate,
 } from './gauge.js';
+import { HEX, mixColor } from './color.js';
+import { plateDial, plateValue, zoneAt, zonePieces } from './gauge_plate.js';
 
 export const DESIGNS = [
   { value: 'classic', label: 'Classic' },
@@ -29,6 +35,14 @@ export const DESIGNS = [
   { value: 'ring', label: 'Ring' },
   { value: 'segments', label: 'Segments' },
   { value: 'vintage', label: 'Vintage' },
+  { value: 'zones', label: 'Zones' },
+  { value: 'peak', label: 'Peak' },
+  { value: 'middle', label: 'From the middle' },
+  { value: 'picture', label: 'On a picture' },
+  { value: 'swell', label: 'Swell' },
+  { value: 'rays', label: 'Rays' },
+  { value: 'level', label: 'Level' },
+  { value: 'rolling', label: 'Rolling scale' },
 ];
 
 export const ARCS = [
@@ -41,11 +55,18 @@ const THICK_IDS = THICKNESS.map((t) => t.value);
 // Every colour a gauge can have, in the order the look editor shows them.
 export const COLOR_ROLES = [
   { role: 'face', label: 'Dial' }, { role: 'rim', label: 'Rim' }, { role: 'track', label: 'Empty arc' },
-  { role: 'fill', label: 'Fill' }, { role: 'major', label: 'Major ticks' }, { role: 'minor', label: 'Minor ticks' },
+  { role: 'low', label: 'Low zone' }, { role: 'fill', label: 'Fill' }, { role: 'high', label: 'High zone' },
+  { role: 'major', label: 'Major ticks' }, { role: 'minor', label: 'Minor ticks' },
   { role: 'numbers', label: 'Scale numbers' }, { role: 'needle', label: 'Needle' }, { role: 'tip', label: 'Needle tip' },
   { role: 'hub', label: 'Hub' }, { role: 'digits', label: 'Digits' }, { role: 'label', label: 'Label' },
   { role: 'unit', label: 'Unit' },
 ];
+// What they are called in a design that has something else there.
+const ROLE_LABELS = {
+  zones: { fill: 'Middle zone', needle: 'Pointer' }, peak: { tip: 'Highest or lowest' }, middle: { needle: 'Mark in the middle' },
+  rays: { needle: 'Pointer', track: 'Empty rays', fill: 'Filled rays' },
+  level: { track: 'Edge of the glass', fill: 'Liquid', tip: 'Surface' }, rolling: { track: 'Line', needle: 'Pointer' },
+};
 
 // Defaults per design. A colour is "#RRGGBB", "none" (the dial only: see-through) or a theme
 // colour ("@label": the theme's label colour), so Classic follows the theme as it always did.
@@ -86,18 +107,44 @@ export const DESIGN_DEFAULTS = {
       tip: '#B3271C', hub: '#3B342F', digits: '#2B2521', label: '#5C5047', unit: '#5C5047',
     },
   },
+  zones: plate({ low: '#378ADD', fill: '#D1D1D1', high: '#E24B4A', needle: '#FFFFFF' }),
+  peak: plate({ track: '#2C2C2C', fill: '#378ADD', tip: '#F0997B' }),
+  middle: plate({ track: '#2C2C2C', fill: '#85B7EB', needle: '#FFFFFF' }),
+  picture: { ...plate({ face: 'none', track: '#000000', fill: '#F0997B', label: '#FFFFFF' }), opacity: { track: 45 } },
+  swell: plate({ track: '#2C2C2C', fill: '#D85A30' }),
+  rays: plate({ track: '#444444', fill: '#85B7EB', needle: '#FFFFFF' }),
+  level: plate({ track: '#2C2C2C', fill: '#0C447C', tip: '#85B7EB' }),
+  rolling: plate({ track: '#2C2C2C', major: '#FFFFFF', minor: '#878787', numbers: '#B3B3B3', needle: '#F0997B' }, true),
 };
+
+// The defaults of a design on a plate: what they all have, and `colors` of its own.
+function plate(colors, minorTicks = false) {
+  return {
+    minorTicks,
+    colors: { face: '#000000', rim: '#5E5E5E', digits: '#FFFFFF', label: '#B3B3B3', unit: '#FFFFFF', ...colors },
+  };
+}
+
+const roleLabel = (design, { role, label }) => ROLE_LABELS[design]?.[role] || (role === 'face' && hasPlate(design) ? 'Plate' : label);
 
 // The colours a design uses, in editor order.
 export function designRoles(design) {
   const colors = DESIGN_DEFAULTS[designOf({ design })].colors;
-  return COLOR_ROLES.filter((c) => c.role in colors);
+  return COLOR_ROLES.filter((c) => c.role in colors).map((c) => ({ ...c, label: roleLabel(design, c) }));
 }
 
-export const hasNeedle = (design) => design === 'classic' || design === 'sport' || design === 'vintage';
-export const hasBand = (design) => design === 'ring' || design === 'segments';
-
-const HEX = /^#[0-9a-fA-F]{6}$/;
+// A needle or a pointer whose thickness can be chosen.
+export const hasNeedle = (design) => ['classic', 'sport', 'vintage', 'zones', 'rays', 'rolling'].includes(design);
+// An arc or blocks whose thickness can be chosen.
+export const hasBand = (design) => ['ring', 'segments', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays'].includes(design);
+// Ticks with numbers, and an arc to choose.
+export const hasTicks = (design) => !hasPlate(design) || design === 'rolling';
+export const hasArc = (design) => design !== 'level' && design !== 'rolling';
+// Whether a part can let through what lies behind it: the dial, and the empty part of a band.
+export const hasOpacity = (design, role) => (role === 'face' || role === 'track') && role in DESIGN_DEFAULTS[design].colors;
+// And whether it can be left out ("none"): those, and the rim of a plate.
+export const canLeaveOut = (design, role) => hasOpacity(design, role) || (role === 'rim' && hasPlate(design));
+export const defaultOpacity = (design, role) => DESIGN_DEFAULTS[design].opacity?.[role] ?? 100;
 
 // A look with every field set: the stored fields over the design's defaults. Colours that
 // equal the default are left out of `colors`, so two looks compare by their fields.
@@ -116,8 +163,14 @@ export function normalizeLook(look) {
   };
   for (const role of Object.keys(def.colors)) {
     const c = l.colors && l.colors[role];
-    const ok = HEX.test(c || '') || (role === 'face' && c === 'none');
+    const ok = HEX.test(c || '') || (c === 'none' && canLeaveOut(design, role));
     if (ok && c.toUpperCase() !== def.colors[role].toUpperCase()) out.colors[role] = c === 'none' ? 'none' : c.toUpperCase();
+  }
+  out.opacity = {};
+  for (const role of ['face', 'track']) {
+    if (!hasOpacity(design, role)) continue;
+    const o = l.opacity && l.opacity[role];
+    out.opacity[role] = Number.isFinite(o) ? Math.max(1, Math.min(100, Math.round(o))) : defaultOpacity(design, role);
   }
   return out;
 }
@@ -134,6 +187,8 @@ export function storedLook(look) {
   if (n.needle !== 'normal' && hasNeedle(n.design)) out.needle = n.needle;
   if (n.band !== 'normal' && hasBand(n.design)) out.band = n.band;
   if (Object.keys(n.colors).length) out.colors = { ...n.colors };
+  const opacity = Object.entries(n.opacity).filter(([role, o]) => o !== defaultOpacity(n.design, role));
+  if (opacity.length) out.opacity = Object.fromEntries(opacity);
   return Object.keys(out).length === 1 && n.design === 'classic' ? null : out;
 }
 
@@ -156,22 +211,6 @@ export function lookColors(look, theme) {
   const out = {};
   for (const { role } of COLOR_ROLES) out[role] = lookColor(look, role, theme);
   return out;
-}
-
-export function parseHex(c) {
-  const n = parseInt(String(c).slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-export function toHex(rgb) {
-  return `#${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
-}
-
-// `a` moved a share `t` (0..1) towards `b`.
-export function mixColor(a, b, t) {
-  const x = parseHex(a);
-  const y = parseHex(b);
-  return toHex(x.map((v, i) => v + (y[i] - v) * t));
 }
 
 const NEEDLE_K = { thin: 0.6, normal: 1, thick: 1.6 };
@@ -202,20 +241,20 @@ export function segmentAngles(g, n, i) {
 // Blocks lit at `fraction` of the scale.
 export const segmentsLit = (fraction, n) => Math.max(0, Math.min(n, Math.round(fraction * n)));
 
-function zoneAt(zones, f) {
-  let hit = null;
-  for (const z of zones) if (f >= z.from && f <= z.to) hit = z;
-  return hit;
-}
-
 // The rim of the Sport and Vintage dials.
 const rimWidth = (r, sport) => Math.max(3, r * (sport ? 0.07 : 0.075));
 
-// Half dial with a face: the D shape (semicircle and the box under it) as shapes.
-function dShape(g, rOuter, color, out) {
+// The face of a dial, if it has one: a disc, or for a half dial the D shape (semicircle and the box
+// under it).
+function faceShapes(g, rOuter, rDisc, color, out) {
+  if (!color) return;
+  if (!g.half) {
+    out.push({ k: 'disc', x: g.cx, y: g.cy, r: rDisc, color, veil: 'face' });
+    return;
+  }
   const bottom = g.cy + g.bottom * g.r - 1;
-  out.push({ k: 'arc', r0: rOuter, r1: 0, a0: 180, a1: 360, color });
-  out.push({ k: 'rect', x: g.cx - rOuter, y: g.cy, w: 2 * rOuter, h: bottom - g.cy - (g.r - rOuter), color });
+  out.push({ k: 'arc', r0: rOuter, r1: 0, a0: 180, a1: 360, color, veil: 'face' });
+  out.push({ k: 'rect', x: g.cx - rOuter, y: g.cy, w: 2 * rOuter, h: bottom - g.cy - (g.r - rOuter), color, veil: 'face' });
 }
 
 function dRim(g, w, color, out) {
@@ -260,19 +299,18 @@ function scaleShapes(g, n, c, scale, t, {
 
 // The static part of a dial: what is drawn once and kept (face, rim, zones, ticks, numbers).
 // `c`: lookColors(); `zones`: from gaugeZones(). The label and digits are drawn by the
-// renderer in geometry's boxes.
+// renderer in geometry's boxes. For a design on a plate `scale` is the list of values it shows
+// (gauge_plate.js), and there are no `zones`.
 export function dialShapes(g, look, c, scale, zones) {
   const n = normalizeLook(look);
+  if (hasPlate(n.design)) return plateDial(g, n, c, scale);
   const { r } = g;
   const out = [];
   const t = designTicks(n.design, scale, r);
   const end = g.start + g.sweep;
   const base = c.face || '#000000';
   if (n.design === 'classic') {
-    if (c.face) {
-      if (g.half) dShape(g, r, c.face, out);
-      else out.push({ k: 'disc', x: g.cx, y: g.cy, r, color: c.face });
-    }
+    faceShapes(g, r, r, c.face, out);
     for (const z of zones) {
       out.push({ k: 'arc', r0: r, r1: r * 0.9, a0: gaugeAngle(g, z.from), a1: gaugeAngle(g, z.to), color: z.color });
     }
@@ -287,12 +325,11 @@ export function dialShapes(g, look, c, scale, zones) {
   if (n.design === 'sport' || n.design === 'vintage') {
     const sport = n.design === 'sport';
     const rimW = rimWidth(r, sport);
+    faceShapes(g, r - rimW, r - rimW + 0.5, c.face, out);
     if (g.half) {
-      if (c.face) dShape(g, r - rimW, c.face, out);
       dRim(g, rimW, c.rim, out);
       if (!sport) out.push({ k: 'arc', r0: r - rimW * 0.5, r1: r - rimW, a0: 180, a1: 360, color: mixColor(c.rim, '#000000', 0.35) });
     } else {
-      if (c.face) out.push({ k: 'disc', x: g.cx, y: g.cy, r: r - rimW + 0.5, color: c.face });
       if (sport) {
         out.push({ k: 'arc', r0: r, r1: r - rimW, a0: 0, a1: 360, color: c.rim });
       } else {
@@ -325,12 +362,9 @@ export function dialShapes(g, look, c, scale, zones) {
   const band = BAND_K[n.band] * r;
   const rOut = r - 1;
   const rIn = rOut - band;
-  if (c.face) {
-    if (g.half) dShape(g, r, c.face, out);
-    else out.push({ k: 'disc', x: g.cx, y: g.cy, r, color: c.face });
-  }
+  faceShapes(g, r, r, c.face, out);
   if (n.design === 'ring') {
-    out.push({ k: 'arc', r0: rOut, r1: rIn, a0: g.start, a1: end, color: c.track, caps: [true, true] });
+    if (c.track) out.push({ k: 'arc', r0: rOut, r1: rIn, a0: g.start, a1: end, color: c.track, caps: [true, true], veil: 'track' });
     for (const z of zones) {
       out.push({
         k: 'arc', r0: rOut, r1: rIn, a0: gaugeAngle(g, z.from), a1: gaugeAngle(g, z.to), color: mixColor(z.color, base, 0.65),
@@ -342,7 +376,8 @@ export function dialShapes(g, look, c, scale, zones) {
     for (let i = 0; i < count; i++) {
       const [a0, a1] = segmentAngles(g, count, i);
       const z = zoneAt(zones, (i + 0.5) / count);
-      out.push({ k: 'arc', r0: rOut, r1: rIn, a0, a1, color: z ? mixColor(z.color, base, 0.72) : c.track, block: i });
+      if (!z && !c.track) continue;
+      out.push({ k: 'arc', r0: rOut, r1: rIn, a0, a1, color: z ? mixColor(z.color, base, 0.72) : c.track, block: i, ...(z ? {} : { veil: 'track' }) });
     }
   }
   const outer = rIn - r * 0.035;
@@ -356,8 +391,10 @@ export function dialShapes(g, look, c, scale, zones) {
 // What moves with the value at `fraction` (0..1, or null: no fresh value): the needle and
 // hub, the filled part of a Ring, or the lit blocks of Segments. `alert`: the alert colour
 // that replaces the needle's or fill's colour, or null. `stale`: the colour without a value.
+// For a design on a plate `zones` is the list of values it shows, and there is no `fraction`.
 export function valueShapes(g, look, c, zones, fraction, { alert = null, stale = '#424242', background = '#000000' } = {}) {
   const n = normalizeLook(look);
+  if (hasPlate(n.design)) return plateValue(g, n, c, zones, { stale, background });
   const { r } = g;
   const out = [];
   const fresh = fraction !== null && fraction !== undefined && Number.isFinite(fraction);
@@ -372,7 +409,7 @@ export function valueShapes(g, look, c, zones, fraction, { alert = null, stale =
     out.push({ k: 'line', x0: tail.x, y0: tail.y, x1: tip.x, y1: tip.y, t0: w, t1: Math.max(0.8, w * 0.3), color });
     const hub = Math.max(3, Math.round(r * 0.075));
     out.push({ k: 'disc', x: g.cx, y: g.cy, r: hub, color: !fresh || alert ? color : c.hub });
-    if (hub >= 6) out.push({ k: 'disc', x: g.cx, y: g.cy, r: Math.floor(hub / 3), color: c.face || background, hole: true });
+    if (hub >= 6) out.push({ k: 'disc', x: g.cx, y: g.cy, r: Math.floor(hub / 3), color: c.face || background, hole: true, veil: 'face' });
     return out;
   }
   if (n.design === 'sport' || n.design === 'vintage') {
@@ -406,15 +443,7 @@ export function valueShapes(g, look, c, zones, fraction, { alert = null, stale =
   const rIn = rOut - band;
   if (n.design === 'ring') {
     if (!fresh || f < 0.002) return out;
-    // Pieces of the fill: in a zone's colour where it crosses one.
-    const cuts = [0, f];
-    for (const z of zones) for (const x of [z.from, z.to]) if (x > 0 && x < f) cuts.push(x);
-    cuts.sort((p, q) => p - q);
-    for (let i = 0; i + 1 < cuts.length; i++) {
-      const f0 = cuts[i];
-      const f1 = cuts[i + 1];
-      if (f1 - f0 < 1e-6) continue;
-      const z = zoneAt(zones, (f0 + f1) / 2);
+    for (const [f0, f1, z] of zonePieces(zones, 0, f)) {
       out.push({
         k: 'arc', r0: rOut, r1: rIn, a0: gaugeAngle(g, f0), a1: gaugeAngle(g, f1), color: alert || (z ? z.color : c.fill),
         caps: [f0 === 0, f1 === f],
@@ -461,8 +490,8 @@ export function peakShapes(g, look, c, fraction, { background = '#000000' } = {}
   const edge = Math.max(1, r * 0.012);
   const p0 = gaugePoint(g, a, from);
   const p1 = gaugePoint(g, a, to);
-  const line = (more, col) => ({ k: 'line', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, t0: w0 + more, t1: w1 + more, color: col });
-  return [line(edge, c.face || background), line(0, color)];
+  const line = (more, col, rest) => ({ k: 'line', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, t0: w0 + more, t1: w1 + more, color: col, ...rest });
+  return [line(edge, c.face || background, { veil: 'face' }), line(0, color)];
 }
 
 export const DEFAULT_LOOK = { design: 'classic' };

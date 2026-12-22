@@ -40,6 +40,8 @@ void ValueWidget::setup(DisplayDriver* display, Rect area, const char* label, co
     shownMark_ = -1;
     drawnMark_ = -1;
     alertBehind_ = dash::kNoColor;
+    face_ = track_ = dash::PlateVeil{};
+    inks_ = dash::PlateInks{};
 }
 
 void ValueWidget::setBar(bool enabled, float min, float max) {
@@ -90,7 +92,9 @@ bool ValueWidget::setAlertBehind(uint32_t color) {
     alertBehind_ = color;
     shownColors_ = colors_;
     if (gauge_ && !onFace() && color != dash::kNoColor) {
-        for (uint32_t& role : shownColors_.c) {
+        for (size_t i = 0; i < dash::kLookRoles; ++i) {
+            uint32_t& role = shownColors_.c[i];
+            if (dash::LookRole(i) == dash::LookRole::Track && inks_.trackVeil) continue;  // it is not drawn in this
             if (role != dash::kNoColor) role = dash::readableOn(role, color);
         }
     }

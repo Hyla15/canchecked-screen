@@ -160,6 +160,12 @@ void readLook(JsonObjectConst o, GaugeLook& out) {
             out.setColor(role, rgb);
         }
     }
+    for (JsonPairConst kv : o["opacity"].as<JsonObjectConst>()) {
+        LookRole role;
+        if (lookRoleFromName(kv.key().c_str(), role) && kv.value().is<float>()) {
+            out.setOpacity(role, clampRound(kv.value().as<double>(), 1, 100));
+        }
+    }
 }
 
 // Only what differs from the design's defaults (the design always).
@@ -177,6 +183,9 @@ void writeLook(JsonObject o, const GaugeLook& l) {
             if (!l.hasOwn(r)) continue;
             colors[lookRoleName(r)] = l.colors[i] == kNoColor ? std::string("none") : colorText(l.colors[i]);
         }
+    }
+    for (const LookRole r : {LookRole::Face, LookRole::Track}) {
+        if (l.opacity(r) != designOpacity(l.design, r)) o["opacity"][lookRoleName(r)] = l.opacity(r);
     }
 }
 
@@ -245,6 +254,9 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
                 item.hasLook = true;
                 readLook(it["look"].as<JsonObjectConst>(), item.look);
             }
+            item.zoneLow = float(jsonNumber(it["zoneLow"], NAN));
+            item.zoneHigh = float(jsonNumber(it["zoneHigh"], NAN));
+            item.middle = float(jsonNumber(it["middle"], NAN));
         } else if (std::strcmp(type, "line") == 0) {
             item.type = CustomItemType::Line;
             parseHexColor(it["color"].as<const char*>(), item.color);
@@ -318,6 +330,9 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
             if (item.style != WidgetStyle::Number) it["style"] = widgetStyleName(item.style);
             if (item.labelAlign != LabelAlign::Center) it["labelAlign"] = labelAlignName(item.labelAlign);
             if (item.hasLook) writeLook(it["look"].to<JsonObject>(), item.look);
+            if (!std::isnan(item.zoneLow)) it["zoneLow"] = item.zoneLow;
+            if (!std::isnan(item.zoneHigh)) it["zoneHigh"] = item.zoneHigh;
+            if (!std::isnan(item.middle)) it["middle"] = item.middle;
             it["big"] = item.big;
             it["bar"] = item.bar;
             it["barMin"] = item.barMin;
