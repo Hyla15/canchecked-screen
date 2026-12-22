@@ -1,0 +1,69 @@
+{
+ "about": "Logging in, a session and the codes of requests on another network than the own Wi-Fi (lib/dashcore/src/dashcore/page_session.h, web/js/model/page_session.js). Made with the crypto of Node, which neither side uses.",
+ "password": "garage deur é 🚗",
+ "salt": "63479ad69a090b258277ec8fba6f9941",
+ "rounds": 1000,
+ "hash": "3279ccf9157536673f558f8bdb9414902e3d86c1c273dab915bcf743f9bdfbb0",
+ "devices": "ade15a1287dabe92c77ad32bbfada2ba",
+ "secret": "9778356779b4ed32140216ad04f967e6e8b499e9cbb1f30fab914b8e4b51fa5d",
+ "login": {
+  "challenge": "ae0180df8bde6697f8e5e3ad9c6fb09779f3933d42d890e4876545c753f0ace1",
+  "proof": "6516e6e5216a43eb816e53a0111f8fd24847418c08544742eb72511758eed84a"
+ },
+ "session": {
+  "challenge": "10f90a025ba8ce8f34db7ca3eb0dca39ae1085ff534c1abafd0d868fecc8fdc0",
+  "proof": "791138b52d37df2eaec4cb418453c956880b104fbebad659111e94e41b47a67b",
+  "id": "3f3af1ecebbd1410",
+  "key": "84a62b20f521ab6b964d08002a6ba40d7268b8485001246a8cf08382f4b10d94"
+ },
+ "requests": [
+  {
+   "method": "GET",
+   "uri": "/api/info",
+   "contentType": "",
+   "counter": 1,
+   "content": "",
+   "header": "3f3af1ecebbd1410.1.e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.0f2b99e830aead26eb9d3b49a528e726f36a5fce5156b4940bfc3d82f5b557c0"
+  },
+  {
+   "method": "GET",
+   "uri": "/api/profiles/file?id=emu_black&name=source.dbc",
+   "contentType": "",
+   "counter": 2,
+   "content": "",
+   "header": "3f3af1ecebbd1410.2.e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.390569853910ce9013acee23c9fd0c1e38a8e266ff04de0a8394760e8037ed18"
+  },
+  {
+   "method": "POST",
+   "uri": "/api/wifi/scan",
+   "contentType": "application/json",
+   "counter": 3,
+   "content": "",
+   "header": "3f3af1ecebbd1410.3.e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.5bb63328087185a2b33b255c834dc4cb95bdbc9582ad68e8369cb901a0825459"
+  },
+  {
+   "method": "PUT",
+   "uri": "/api/wifi",
+   "contentType": "application/json",
+   "counter": 40,
+   "content": "{\"sta\":{\"networks\":[{\"ssid\":\"Café 🚗\"}]}}",
+   "header": "3f3af1ecebbd1410.40.d8e0383065073aac53777b391d9ea3c90e4816db1f924bfb296cd9b674d7831b.98357c9bc4f0d883a12117af6772eafe0ba8c3f09994f2a93293057f1d429b41"
+  },
+  {
+   "method": "PUT",
+   "uri": "/api/profiles/file?id=my%20car&name=signals.json",
+   "contentType": "application/octet-stream",
+   "counter": 4294967295,
+   "content": "[\r\n]\n",
+   "header": "3f3af1ecebbd1410.4294967295.b4f70ba5e0a88c88f531b2a44ae314d4747bca2535af45c0e147cf276e0aec7e.53f46e2d87c5d500d2ced62e392261fbbb24282ffa097e4227496ea9af6e197a"
+  },
+  {
+   "method": "DELETE",
+   "uri": "/api/profiles?id=emu_black",
+   "contentType": "application/json",
+   "counter": 257,
+   "content": "",
+   "header": "3f3af1ecebbd1410.257.e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.ca87f44b3379978eaa84c9e6a3c243bb3b90405afade3d69b89a453edbed66de"
+  }
+ ]
+}

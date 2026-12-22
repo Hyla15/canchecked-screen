@@ -21,7 +21,7 @@ This file adds what is easy to get wrong.
   files it reports "new software" until it is restarted. Like the firmware, it refuses
   changes without `Content-Type: application/json` or `application/octet-stream` (415), and
   with `--elsewhere` (web-mock-elsewhere on 8470) it answers as to a device that is not on the
-  dashboard's own Wi-Fi: closed, then a login.
+  dashboard's own Wi-Fi: closed, then a login. `POST /__restarted` on it is a restart without the wait.
 - `tools/embed_assets.py` only runs inside PlatformIO (it calls `Import("env")`).
 
 ## Where things go
@@ -38,7 +38,9 @@ This file adds what is easy to get wrong.
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs, the shift lights, the animals and the units a person can choose (`shown_unit.h`,
   `profile/units.js`; examples in `test/fixtures/shown_units.json`); also the encoder (the simulator in C++, the mock server in
-  JS). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
+  JS), and logging in with the codes of requests from another network (`page_session.h`,
+  `model/page_session.js`, and a third time with Node's crypto in `tools/mock_access.mjs`; examples in
+  `test/fixtures/page_session.json`). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
   `node tools/shift_light_trace.mjs`, `node tools/critter_trace.mjs`) and run both test suites.
 - The bench simulator (`env:sim`, `src/sim/`, docs/simulator.md) is a second, classic ESP32.
   Its ECU tables in `src/sim/generated/` come from `node tools/make_sim_ecus.mjs` and are
@@ -67,7 +69,9 @@ This file adds what is easy to get wrong.
   widgets, shift lights (each a `LightShape`). Widgets derive from `CanvasWidget`
   (`src/display/widgets/canvas_widget.h`), draw in their own sprite and call `drawn()` after
   it; nothing but the compositor writes to the panel while a page is shown. HTTP handlers use
-  `src/web/http.h`, picture and animation uploads `src/web/animation_upload.h`. Take a mutex
+  `src/web/http.h`, picture and animation uploads `src/web/animation_upload.h`; one that reads the
+  request's content is registered with `routeWithContent` (and listed in `tools/mock_access.mjs`), and
+  changes nothing before it has read all of it (docs/web-api.md, Security). Take a mutex
   with `app::Lock` (`src/app/lock.h`), restart with `app::requestRestart`. LittleFS is opened in one
   place, `src/storage/fs_start.h`: never `LittleFS.begin(true)`, that erases the user's settings.
 - One place per rule: look for an existing helper before writing one, and when the same lines

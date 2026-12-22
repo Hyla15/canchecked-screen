@@ -22,7 +22,7 @@ bool fakePassword(const std::string& password, PageAccess& out) {
     out.salt = "5a17";
     out.hash = "hash of " + password;
     out.rounds = 7;
-    out.key = "key " + std::to_string(++passwordsMade);
+    out.devices = "devices " + std::to_string(++passwordsMade);
     return true;
 }
 
@@ -263,15 +263,15 @@ void test_page_on_other_networks_needs_a_password() {
 
     TEST_ASSERT_TRUE_MESSAGE(apply(cfg, R"({"page":{"open":true,"password":"garage door"}})", err), err.c_str());
     TEST_ASSERT_TRUE(cfg.page.open);
-    const std::string key = cfg.page.key;
+    const std::string devices = cfg.page.devices;
     // Off and on again: the same password, and who logged in stays logged in.
     TEST_ASSERT_TRUE(apply(cfg, R"({"page":{"open":false}})", err));
     TEST_ASSERT_TRUE(apply(cfg, R"({"page":{"open":true,"password":""}})", err));
-    TEST_ASSERT_EQUAL_STRING(key.c_str(), cfg.page.key.c_str());
-    // A new password: another key, so everybody has to log in again.
+    TEST_ASSERT_EQUAL_STRING(devices.c_str(), cfg.page.devices.c_str());
+    // A new password: everybody has to log in again.
     TEST_ASSERT_TRUE(apply(cfg, R"({"page":{"password":"another one"}})", err));
     TEST_ASSERT_TRUE(cfg.page.open);
-    TEST_ASSERT_TRUE(key != cfg.page.key);
+    TEST_ASSERT_TRUE(devices != cfg.page.devices);
 }
 
 void test_page_stays_closed_on_a_network_without_password() {
@@ -313,8 +313,8 @@ void test_page_access_in_the_file() {
     const char* const closed[] = {
         R"({"ap":{"password":"my own password"}})",
         R"({"ap":{"password":"my own password"},"page":{"open":true}})",
-        R"({"ap":{"password":"my own password"},"page":{"open":true,"salt":"aa","hash":"bb","rounds":5}})",
         R"({"ap":{"password":"my own password"},"page":{"open":true,"salt":"aa","key":"bb","rounds":5}})",
+        R"({"ap":{"password":"my own password"},"page":{"open":true,"salt":"aa","devices":"bb","rounds":5}})",
         R"({"ap":{"password":"my own password"},"sta":{"enabled":true,"ssid":"Open cafe"},"page":{"open":true,"salt":"aa","hash":"bb","key":"cc","rounds":5}})",
         R"({"ap":{"password":"my own password"},"sta":{"enabled":true,"ssid":"Home","password":"home-pass-1","others":[{"ssid":"Open cafe"}]},"page":{"open":true,"salt":"aa","hash":"bb","key":"cc","rounds":5}})",
     };
@@ -323,6 +323,25 @@ void test_page_access_in_the_file() {
         TEST_ASSERT_FALSE_MESSAGE(back.page.open, json);
         TEST_ASSERT_EQUAL_STRING("my own password", back.apPassword.c_str());
     }
+}
+
+// Up to 0.9.1 the file has a "key", which every request carried readable over the network.
+void test_the_key_of_older_firmware_is_not_used() {
+    WifiConfig cfg;
+    std::string err;
+    const char* old = R"({"ap":{"password":"my own password"},"page":{"open":true,"salt":"aa","hash":"bb","key":"cc","rounds":5}})";
+    TEST_ASSERT_TRUE(parseWifiConfig(old, strlen(old), cfg, err));
+    // The password still works; the dashboard makes `devices` at its start.
+    TEST_ASSERT_TRUE(cfg.page.open);
+    TEST_ASSERT_TRUE(cfg.page.hasPassword());
+    TEST_ASSERT_EQUAL_STRING("", cfg.page.devices.c_str());
+    cfg.page.devices = "dd";
+    // Gone from the file. Such firmware wants both a hash and a key before it opens the page, so
+    // going back to it opens nothing.
+    const std::string text = serializeWifiConfig(cfg);
+    TEST_ASSERT_TRUE(text.find("\"key\"") == std::string::npos);
+    TEST_ASSERT_TRUE(text.find("cc") == std::string::npos);
+    TEST_ASSERT_TRUE(text.find("\"devices\": \"dd\"") != std::string::npos);
 }
 
 // Random numbers for a test: a plain xorshift.
@@ -407,5 +426,6 @@ int main(int, char**) {
     RUN_TEST(test_page_stays_closed_on_a_network_without_password);
     RUN_TEST(test_the_name_on_the_network_is_kept);
     RUN_TEST(test_page_access_in_the_file);
+    RUN_TEST(test_the_key_of_older_firmware_is_not_used);
     return UNITY_END();
 }

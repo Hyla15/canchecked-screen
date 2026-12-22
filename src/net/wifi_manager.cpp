@@ -488,12 +488,17 @@ void begin() {
     WiFi.setSleep(false);
     WiFi.setHostname(cfg.hostname.c_str());
     WiFi.onEvent(onEvent);
-    if (cfg.hasDefaultPassword()) {
+    const bool newPassword = cfg.hasDefaultPassword();
+    // A file of firmware up to 0.9.1: its secret for the page is not used any more (parseWifiConfig), so
+    // every device logs in once more.
+    const bool firstDevices = cfg.page.hasPassword() && cfg.page.devices.empty();
+    if (newPassword || firstDevices) {
         WiFi.mode(WIFI_STA);  // esp_random() can be foretold while the radio is off
-        cfg.newApPassword(esp_random);
-        const bool saved = saveSettings(cfg);
-        app::logf("[wifi] the access point has a password of its own now: see the screen%s",
-                  saved ? "" : ". It could not be saved: the next start makes another one");
+        if (newPassword) cfg.newApPassword(esp_random);
+        if (firstDevices) cfg.page.devices = newDevices();
+        const char* const failed = saveSettings(cfg) ? "" : ". It could not be saved: the next start makes another one";
+        if (newPassword) app::logf("[wifi] the access point has a password of its own now: see the screen%s", failed);
+        if (firstDevices) app::logf("[wifi] every device has to log in to the page once more%s", failed);
     }
     publish(cfg);
     apply(cfg, now, true);
@@ -581,7 +586,7 @@ bool logOutEveryDevice(std::string& err) {
                 problem = "The page has no password yet.";
                 return false;
             }
-            cfg.page.key = newPageKey();
+            cfg.page.devices = newDevices();
             return true;
         },
         err);

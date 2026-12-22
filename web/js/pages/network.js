@@ -359,7 +359,7 @@ export async function mount(view, ctx) {
         h('button', { class: 'small', onclick: logOutEveryDevice }, 'Log out every device')) : null));
   }
 
-  // A new key for the page (POST /api/wifi/logout), only here on the dashboard's own Wi-Fi.
+  // Every device that logged in has to do it again (POST /api/wifi/logout), only here on the dashboard's own Wi-Fi.
   async function logOutEveryDevice() {
     const ok = await ask({
       title: 'Log out every device?',

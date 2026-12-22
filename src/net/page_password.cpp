@@ -8,7 +8,6 @@
 
 #include "app/app_state.h"
 #include "dashcore/ms_time.h"
-#include "dashcore/request_guard.h"
 #include "dashcore/text_util.h"
 
 namespace net {
@@ -19,7 +18,7 @@ namespace {
 constexpr uint32_t kRounds = 100000;
 constexpr size_t kSaltBytes = 16;
 constexpr size_t kHashBytes = 32;
-constexpr size_t kKeyBytes = 32;
+constexpr size_t kDevicesBytes = 16;
 
 std::string toHex(const uint8_t* data, size_t len) {
     static const char digits[] = "0123456789abcdef";
@@ -66,26 +65,43 @@ bool setPagePassword(const std::string& password, dash::PageAccess& out) {
     out.salt = salt;
     out.hash = hash;
     out.rounds = kRounds;
-    out.key = newPageKey();
+    out.devices = newDevices();
     return true;
 }
 
-std::string newPageKey() { return randomHex(kKeyBytes); }
+std::string newDevices() { return randomHex(kDevicesBytes); }
 
-bool isLoginAnswer(const std::string& challenge, const std::string& answer, const dash::PageAccess& page) {
-    if (!page.hasPassword() || page.hash.size() != kHashBytes * 2 || challenge.empty()) return false;
+std::string hmacSha256(const std::string& keyHex, const std::string& text) {
     uint8_t key[kHashBytes];
-    for (size_t i = 0; i < kHashBytes; ++i) {
-        const int hi = dash::hexDigit(page.hash[2 * i]), lo = dash::hexDigit(page.hash[2 * i + 1]);
-        if (hi < 0 || lo < 0) return false;
+    if (keyHex.size() != sizeof key * 2) return "";
+    for (size_t i = 0; i < sizeof key; ++i) {
+        const int hi = dash::hexDigit(keyHex[2 * i]), lo = dash::hexDigit(keyHex[2 * i + 1]);
+        if (hi < 0 || lo < 0) return "";
         key[i] = uint8_t(hi << 4 | lo);
     }
     uint8_t mac[32];
     if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, sizeof key,
-                        reinterpret_cast<const unsigned char*>(challenge.data()), challenge.size(), mac) != 0) {
-        return false;
+                        reinterpret_cast<const unsigned char*>(text.data()), text.size(), mac) != 0) {
+        return "";
     }
-    return dash::sameSecret(answer, toHex(mac, sizeof mac));
+    return toHex(mac, sizeof mac);
+}
+
+Sha256::Sha256() {
+    mbedtls_sha256_init(&ctx_);
+    ok_ = mbedtls_sha256_starts(&ctx_, 0) == 0;
+}
+
+Sha256::~Sha256() { mbedtls_sha256_free(&ctx_); }
+
+void Sha256::add(const void* data, size_t len) {
+    ok_ = ok_ && mbedtls_sha256_update(&ctx_, static_cast<const unsigned char*>(data), len) == 0;
+}
+
+std::string Sha256::finish() {
+    uint8_t digest[32];
+    ok_ = ok_ && mbedtls_sha256_finish(&ctx_, digest) == 0;
+    return ok_ ? toHex(digest, sizeof digest) : "";
 }
 
 }  // namespace net

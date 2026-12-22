@@ -11,7 +11,8 @@ const realFetch = globalThis.fetch;
 
 // Starts the mock server (with `options`, as on its command line; none: no server, only the
 // answers a test gives) and points the page's requests at it. Returns the dashboard:
-//  - requests: what the page asked, in order: { method, path, body }, and the request's `signal`
+//  - requests: what the page asked, in order: { method, path, body }, and the request's `signal` and
+//    `headers`
 //  - answers: "PUT /api/wifi" (the query does not count) -> { status, json }, { bytes }, or a
 //    function of the request giving one; these go before the server's own answer
 //  - offline: true: nothing answers
@@ -62,7 +63,8 @@ export async function startDashboard({ server = true, options = [] } = {}) {
       try { seen = JSON.parse(body); } catch { /* not JSON */ }
     }
     const request = { method, path, body: seen };
-    Object.defineProperty(request, 'signal', { value: init.signal });  // not compared by deepEqual
+    // Not compared by deepEqual.
+    Object.defineProperties(request, { signal: { value: init.signal }, headers: { value: init.headers || {} } });
     dash.requests.push(request);
     if (dash.offline) throw new TypeError('fetch failed');
     let given = dash.answers[`${method} ${path.split('?')[0]}`];

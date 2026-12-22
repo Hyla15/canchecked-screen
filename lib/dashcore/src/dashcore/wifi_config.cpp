@@ -130,7 +130,10 @@ bool parseWifiConfig(const char* json, size_t len, WifiConfig& out, std::string&
     readText(page["salt"], cfg.page.salt);
     readText(page["hash"], cfg.page.hash);
     cfg.page.rounds = page["rounds"] | 0u;
-    readText(page["key"], cfg.page.key);
+    // Firmware up to 0.9.1 has its secret for the page here too, in "key". That crossed the network
+    // readable with every request, so it is not used any more and leaves the file with the next save.
+    // Such firmware keeps the page closed on a file without it.
+    readText(page["devices"], cfg.page.devices);
     // Never open without its locks; and not a reason to refuse the file, which would start all of
     // the Wi-Fi settings again.
     if (!cfg.page.hasPassword() || (cfg.staEnabled && cfg.hasOpenNetwork())) cfg.page.open = false;
@@ -174,7 +177,7 @@ std::string serializeWifiConfig(const WifiConfig& cfg) {
         page["salt"] = cfg.page.salt;
         page["hash"] = cfg.page.hash;
         page["rounds"] = cfg.page.rounds;
-        page["key"] = cfg.page.key;
+        page["devices"] = cfg.page.devices;
     }
     doc["hostname"] = cfg.hostname;
     std::string out;

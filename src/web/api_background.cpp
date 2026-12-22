@@ -149,7 +149,7 @@ esp_err_t getCritters(httpd_req_t* req) {
 void registerBackgroundApi(httpd_handle_t s) {
     route(s, "/api/background", HTTP_GET, getBackgroundList);
     route(s, "/api/background/*", HTTP_GET, getBackgroundFile);
-    route(s, "/api/background/*", HTTP_PUT, putBackgroundFile);
+    routeWithContent(s, "/api/background/*", HTTP_PUT, putBackgroundFile);
     route(s, "/api/background/*", HTTP_DELETE, deleteBackgroundFile);
     route(s, "/api/critters/*", HTTP_GET, getCritters);
 }

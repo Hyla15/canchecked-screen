@@ -117,7 +117,8 @@ esp_err_t putFile(httpd_req_t* req) {
     std::string err;
     if (!profiles::prepareStaging(id, err)) return sendError(req, "500 Internal Server Error", err);
     const std::string path = profiles::stagedPath(id, name);
-    // Under a name that no commit looks for until all of it is there.
+    // Under a name that no commit looks for until the last piece is there and the whole was compared with
+    // the request's code (receivePiece).
     const std::string part = path + ".tmp";
     std::unique_ptr<char[]> buf(new (std::nothrow) char[kChunk]);
     if (!buf) return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
@@ -232,11 +233,11 @@ esp_err_t deleteProfile(httpd_req_t* req) {
 void registerProfilesApi(httpd_handle_t s) {
     route(s, "/api/profiles", HTTP_GET, getProfiles);
     route(s, "/api/profiles", HTTP_DELETE, deleteProfile);
-    route(s, "/api/profiles/active", HTTP_POST, postActive);
+    routeWithContent(s, "/api/profiles/active", HTTP_POST, postActive);
     route(s, "/api/profiles/file", HTTP_GET, getFile);
-    route(s, "/api/profiles/file", HTTP_PUT, putFile);
-    route(s, "/api/profiles/commit", HTTP_POST, postCommit);
-    route(s, "/api/profiles/builtin", HTTP_POST, postBuiltin);
+    routeWithContent(s, "/api/profiles/file", HTTP_PUT, putFile);
+    routeWithContent(s, "/api/profiles/commit", HTTP_POST, postCommit);
+    routeWithContent(s, "/api/profiles/builtin", HTTP_POST, postBuiltin);
 }
 
 }  // namespace web

@@ -411,16 +411,16 @@ void registerScreenApi(httpd_handle_t s) {
     route(s, "/api/catalog", HTTP_GET, getCatalog);
     route(s, "/api/signals", HTTP_GET, getSignals);
     route(s, "/api/screen", HTTP_GET, getScreen);
-    route(s, "/api/screen", HTTP_PUT, putScreen);
-    route(s, "/api/preview", HTTP_POST, postPreview);
+    routeWithContent(s, "/api/screen", HTTP_PUT, putScreen);
+    routeWithContent(s, "/api/preview", HTTP_POST, postPreview);
     route(s, "/api/layouts", HTTP_GET, getLayouts);
-    route(s, "/api/page", HTTP_POST, postPage);
-    route(s, "/api/nav", HTTP_POST, postNav);
-    route(s, "/api/startup/custom", HTTP_PUT, putStartupCustom);
+    routeWithContent(s, "/api/page", HTTP_POST, postPage);
+    routeWithContent(s, "/api/nav", HTTP_POST, postNav);
+    routeWithContent(s, "/api/startup/custom", HTTP_PUT, putStartupCustom);
     route(s, "/api/startup/custom", HTTP_DELETE, deleteStartupCustom);
     route(s, "/api/startup/*", HTTP_GET, getStartupAnimation);
     route(s, "/api/device", HTTP_GET, getDevice);
-    route(s, "/api/device", HTTP_PUT, putDevice);
+    routeWithContent(s, "/api/device", HTTP_PUT, putDevice);
 }
 
 }  // namespace web

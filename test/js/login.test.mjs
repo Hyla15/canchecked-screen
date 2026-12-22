@@ -1,11 +1,12 @@
 // The page on another network than the dashboard's own Wi-Fi: closed, or open after logging in.
 // The whole page (web/js/app.js) against the mock server, which has the rules of the firmware
-// (dashcore/request_guard); the rules themselves are tested in test/test_request_guard.
+// (dashcore/request_guard); the rules themselves are tested in test/test_request_guard. The codes of the
+// requests: request_codes.test.mjs.
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
-import { loginAnswer } from '../../web/js/profile/sha256.js';
+import { Device, logIn as logInApart } from './coded_device.mjs';
 import { FakeWebSocket, control, enter, hasText, installBrowser, press, until, wait } from './fake_browser.mjs';
 import { startDashboard } from './mock_dashboard.mjs';
 
@@ -31,11 +32,13 @@ const el = (id) => document.getElementById(id);
 const lock = () => el('lock');
 const title = () => (lock().hidden ? '' : lock().querySelector('h2').textContent);
 
-// A request as it is, without the page's key.
+// A request as it is, without a code.
 const ask = (method, path, body, headers = {}) => dash.real(base + path, {
   method, headers: { ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }), ...headers },
   body: body === undefined ? undefined : JSON.stringify(body),
 });
+// Another tab of the device that the page is on.
+const otherTab = () => Device.start(base, localStorage.getItem('dash.device'));
 const elsewhere = (on) => ask('POST', '/__elsewhere', { on });
 // A change of the settings on the dashboard's own Wi-Fi, by another phone.
 async function atHome(change) {
@@ -48,12 +51,6 @@ async function logIn(password) {
   enter(control(lock(), 'Password for the page'), password);
   press(lock(), 'Log in');
 }
-// Logging in as the page does, without it: a challenge, then the answer. The answer's response.
-async function answer(password) {
-  const challenge = await (await ask('POST', '/api/login/challenge')).json();
-  return ask('POST', '/api/login', { challenge: challenge.challenge, answer: loginAnswer(password, challenge) });
-}
-
 test('closed until it is opened on the own Wi-Fi', async () => {
   await until(() => title() === 'The page is closed on this network');
   assert.equal(el('view').hidden, true);
@@ -70,10 +67,10 @@ test('closed until it is opened on the own Wi-Fi', async () => {
   await until(() => title() === 'Log in');
 });
 
-test('without the key nothing is read or changed', async () => {
+test('without a code nothing is read or changed', async () => {
   for (const path of ['/api/info', '/api/wifi', '/api/screen', '/api/catalog']) assert.equal((await ask('GET', path)).status, 401, path);
   assert.equal((await ask('POST', '/api/demo', { on: false })).status, 401);
-  assert.equal((await ask('GET', '/api/info', undefined, { 'X-Dash-Key': 'guess' })).status, 401);
+  assert.equal((await ask('GET', '/api/info', undefined, { 'X-Dash-Code': 'guess' })).status, 401);
   assert.equal((await ask('GET', '/')).status, 200, 'the page itself has no secrets');
   assert.match((await ask('GET', '/')).headers.get('content-security-policy'), /frame-ancestors 'none'$/);
 });
@@ -92,14 +89,14 @@ test('a wrong password, and the right one; neither crosses the network', async (
   ws.open();
   assert.equal(el('conn-pill').textContent, 'Connected');
   await until(() => ws.sent.length, 'the live key');
-  const key = localStorage.getItem('dash.key');
-  const { live } = await (await ask('GET', '/api/info', undefined, { 'X-Dash-Key': key })).json();
+  const tab = await otherTab();
+  const { live } = await (await tab.ask('GET', '/api/info')).json();
   assert.deepEqual(ws.sent, [{ t: 'key', key: live }]);
 });
 
 test('logged in, but passwords, the way back in and a firmware file only on the own Wi-Fi', async () => {
-  const key = { 'X-Dash-Key': localStorage.getItem('dash.key') };
-  const put = async (change) => (await ask('PUT', '/api/wifi', change, key)).status;
+  const tab = await otherTab();
+  const put = async (change) => (await tab.ask('PUT', '/api/wifi', change)).status;
   assert.equal(await put({ page: { open: false } }), 403);
   assert.equal(await put({ page: { open: false }, pagePassword: 'garage door' }), 403);
   assert.equal(await put({ ap: { minutes: 20 } }), 403);
@@ -110,51 +107,54 @@ test('logged in, but passwords, the way back in and a firmware file only on the 
   await atHome({ sta: { enabled: true, networks: [{ ssid: 'Home', password: 'hunter22' }, { ssid: 'Phone', password: 'hunter33' }] } });
   assert.equal(await put({ sta: { networks: [{ ssid: 'Home' }] } }), 200);
   assert.equal(await put({ sta: { enabled: false } }), 200);
-  assert.equal((await ask('POST', '/api/demo', { on: true }, key)).status, 200);
+  assert.equal((await tab.ask('POST', '/api/demo', { on: true })).status, 200);
 
-  const upload = await dash.real(`${base}/api/update`, {
-    method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...key }, body: new Uint8Array(64),
-  });
+  const upload = await tab.ask('POST', '/api/update', new Uint8Array(64));
   assert.equal(upload.status, 403);
   assert.match((await upload.json()).error, /only be installed on the dashboard's own Wi-Fi/);
-  assert.equal((await ask('POST', '/api/update/check', undefined, key)).status === 403, false, 'from the internet: from anywhere');
-  assert.equal((await ask('GET', '/api/update', undefined, key)).status, 200);
-  assert.equal((await (await ask('GET', '/api/update', undefined, key)).json()).ownWifi, false);
+  assert.equal((await tab.ask('POST', '/api/update/check')).status === 403, false, 'from the internet: from anywhere');
+  const update = await tab.ask('GET', '/api/update');
+  assert.equal(update.status, 200);
+  assert.equal((await update.json()).ownWifi, false);
 });
 
-test('an answer counts once, and an older page that sends the password gets no key', async () => {
+test('an answer counts once and gives no key, and an older page is told to reload', async () => {
   const challenge = await (await ask('POST', '/api/login/challenge')).json();
   assert.deepEqual(Object.keys(challenge).sort(), ['challenge', 'ok', 'rounds', 'salt']);
   assert.match(challenge.challenge, /^[0-9a-f]{64}$/);
-  const body = { challenge: challenge.challenge, answer: loginAnswer('garage door', challenge) };
-  const first = await ask('POST', '/api/login', body);
+  const first = await logInApart(base, 'garage door');
   assert.equal(first.status, 200);
-  assert.equal((await first.json()).key, localStorage.getItem('dash.key'));
-  const again = await ask('POST', '/api/login', body);
+  assert.deepEqual(Object.keys(first.answer).sort(), ['devices', 'ok']);
+  assert.equal(first.secret, localStorage.getItem('dash.device'), 'every device works out the same');
+  const again = await ask('POST', '/api/login', first.sent);
   assert.equal(again.status, 409, 'an answer that was overheard');
-  assert.equal((await again.json()).key, undefined);
-  const old = await ask('POST', '/api/login', { password: 'garage door' });
-  assert.equal(old.status, 400);
-  assert.deepEqual(await old.json(), { ok: false, error: "This page is older than the dashboard's software: reload it." });
-  assert.equal((await ask('POST', '/api/login', { challenge: 'made up', answer: body.answer })).status, 409);
+  assert.deepEqual(Object.keys(await again.json()).sort(), ['error', 'ok']);
+  for (const old of [{ password: 'garage door' }, { challenge: challenge.challenge, answer: first.sent.proof }]) {
+    const res = await ask('POST', '/api/login', old);
+    assert.equal(res.status, 400);
+    assert.deepEqual(await res.json(), { ok: false, error: "This page is older than the dashboard's software: reload it." });
+  }
+  assert.equal((await ask('POST', '/api/login', { challenge: 'made up', proof: first.sent.proof })).status, 409);
 });
 
 test('logging every device out: only on the own Wi-Fi, and the password stays', async () => {
-  const key = { 'X-Dash-Key': localStorage.getItem('dash.key') };
-  const here = await ask('POST', '/api/wifi/logout', undefined, key);
+  const secret = localStorage.getItem('dash.device');
+  const tab = await otherTab();
+  const here = await tab.ask('POST', '/api/wifi/logout');
   assert.equal(here.status, 403);
   assert.deepEqual(await here.json(), { ok: false, error: "This can only be done on the dashboard's own Wi-Fi." });
-  assert.equal((await ask('GET', '/api/info', undefined, key)).status, 200, 'still logged in');
+  assert.equal((await tab.ask('GET', '/api/info')).status, 200, 'still logged in');
   await elsewhere(false);
   assert.equal((await ask('POST', '/api/wifi/logout')).status, 200);
   await elsewhere(true);
-  assert.equal((await ask('GET', '/api/info', undefined, key)).status, 401, 'the old key is no use');
+  assert.equal((await tab.ask('GET', '/api/info')).status, 401, 'the session is over');
+  await assert.rejects(otherTab(), /401 Log in again\./, 'and the old secret starts no other');
   window.fire('online');
   FakeWebSocket.last.open();
   await until(() => title() === 'Log in');
   await logIn('garage door');
   await until(() => hasText(el('view'), 'h2', 'Values'), 'the same password');
-  assert.notEqual(localStorage.getItem('dash.key'), key['X-Dash-Key']);
+  assert.notEqual(localStorage.getItem('dash.device'), secret);
   FakeWebSocket.last.open();
   await until(() => FakeWebSocket.last.sent.length, 'the live key');
 });
@@ -165,6 +165,7 @@ test('a new password locks the page that is open', async () => {
   FakeWebSocket.last.open();
   await until(() => title() === 'Log in');
   assert.equal(el('view').hidden, true);
+  assert.equal(localStorage.getItem('dash.device'), null, 'the old secret is gone');
   assert.equal(FakeWebSocket.last.readyState, FakeWebSocket.CLOSED);
   const made = FakeWebSocket.all.length;
   window.fire('online');
@@ -173,7 +174,7 @@ test('a new password locks the page that is open', async () => {
 });
 
 test('five wrong passwords: a pause, but not on the own Wi-Fi', async () => {
-  for (let i = 0; i < 5; i++) assert.equal((await answer('guess')).status, 403);
+  for (let i = 0; i < 5; i++) assert.equal((await logInApart(base, 'guess')).status, 403);
   await logIn('another door');
   await until(() => hasText(lock(), 'p', /^Too many wrong passwords\. Try again in \d+ s\.$/));
   await elsewhere(false);

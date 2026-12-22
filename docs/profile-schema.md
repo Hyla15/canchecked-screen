@@ -811,7 +811,7 @@ Temperatures, pressures and the speed can be shown in another unit:
   "schema": 1,
   "ap": { "ssid": "MX5-Dash", "password": "k7mhq2xw9d", "passwordNew": true, "mode": "timeout", "minutes": 10 },
   "sta": { "enabled": true, "ssid": "Home", "password": "…", "others": [{ "ssid": "Phone", "password": "…" }] },
-  "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 100000, "key": "c0…" },
+  "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 100000, "devices": "c0…" },
   "hostname": "mx5dash"
 }
 ```
@@ -841,11 +841,19 @@ Temperatures, pressures and the speed can be shown in another unit:
     on every network of the list; otherwise the dashboard reads it as `false`.
   - `salt`, `hash`, `rounds`: PBKDF2 (HMAC-SHA-256) of the page's password, in hex; the salt goes
     in as its hex text. The password itself is not kept.
-  - `key`: what logging in gives, 32 random bytes in hex; a new one with every new password.
+  - `devices`: 16 random bytes in hex. What a device remembers after logging in is made of `hash` and
+    this. Another one, with a new password or "Log out every device", makes that worthless for all of
+    them. It is no secret. Missing while there is a password: made at the start.
+  - `key`: only in files of firmware up to 0.9.1, the secret that every request then carried readable
+    over the network. It is not read any more, nothing is made from it, and it leaves the file at the first
+    start: every device logs in once more, with the same password.
+  - **Back to firmware up to 0.9.1:** that wants a `key` and finds none, so it keeps the page closed on other
+    networks, and drops the password with its next save. On its own Wi-Fi everything works; set the
+    password for the page again there.
 - **`hostname`:** the name for `http://<hostname>.local/` (a–z, 0–9, -).
 
-The file holds the Wi-Fi passwords in plain text. The API never sends them back, and gives the key
-only to a device that logs in.
+The file holds the Wi-Fi passwords in plain text. The API never sends them back, nor `hash`; `devices`
+only goes to a device that logs in.
 
 ## Layouts
 

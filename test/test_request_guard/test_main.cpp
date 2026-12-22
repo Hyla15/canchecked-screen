@@ -1,6 +1,6 @@
 // Unit tests for the request guard of the web API (dashcore/request_guard.h): another website
 // must not be able to read or change anything through the phone's browser, and another network
-// than the dashboard's own only gets in with the key, while the page itself keeps working.
+// than the dashboard's own only gets in with a code, while the page itself keeps working.
 
 #include <unity.h>
 
@@ -95,7 +95,7 @@ void test_secrets_are_compared_whole() {
 WifiConfig wifi(bool open) {
     WifiConfig cfg;
     cfg.apPassword = "my own password";
-    cfg.page = {open, "salt", "hash", 10, "the key"};
+    cfg.page = {open, "salt", "hash", 10, "devices"};
     return cfg;
 }
 
@@ -114,21 +114,22 @@ ApiRequest put(const char* route, bool ownWifi) {
     return r;
 }
 
-ApiRequest withKey(ApiRequest r, const char* key) {
-    r.key = key;
+// As Sessions::check finds the code of a request (test_page_session).
+ApiRequest withCode(ApiRequest r, CodeState code = CodeState::Right) {
+    r.code = code;
     return r;
 }
 
 #define VERDICT(expected, ...) TEST_ASSERT_EQUAL(int(Verdict::expected), int(checkRequest(__VA_ARGS__)))
 
-void test_own_wifi_needs_no_key() {
+void test_own_wifi_needs_no_code() {
     for (const bool open : {false, true}) {
         const WifiConfig cfg = wifi(open);
         VERDICT(Allow, get("/api/info", true), cfg);
         VERDICT(Allow, put("/api/screen", true), cfg);
         VERDICT(Allow, put("/api/wifi", true), cfg);
         VERDICT(Allow, put("/api/update", true), cfg);
-        VERDICT(Allow, withKey(get("/api/info", true), "wrong"), cfg);
+        VERDICT(Allow, withCode(get("/api/info", true), CodeState::Unknown), cfg);
     }
 }
 
@@ -137,7 +138,7 @@ void test_own_wifi_refuses_other_websites() {
     ApiRequest rebound = get("/api/info", true);
     rebound.host = "mx5dash.evil.com";
     VERDICT(WrongHost, rebound, cfg);  // also to read
-    VERDICT(WrongHost, withKey(rebound, "the key"), cfg);
+    VERDICT(WrongHost, withCode(rebound), cfg);
     ApiRequest form = put("/api/screen", true);
     form.contentType = "text/plain";
     VERDICT(WrongType, form, cfg);
@@ -148,48 +149,52 @@ void test_own_wifi_refuses_other_websites() {
 void test_another_network_is_closed_until_opened() {
     const WifiConfig cfg = wifi(false);
     VERDICT(Closed, get("/api/info", false), cfg);
-    VERDICT(Closed, withKey(get("/api/info", false), "the key"), cfg);
+    VERDICT(Closed, withCode(get("/api/info", false)), cfg);
     VERDICT(Closed, put("/api/login", false), cfg);
     VERDICT(Closed, put("/api/wifi", false), cfg);
 }
 
-void test_another_network_needs_the_key() {
+void test_another_network_needs_a_code() {
     const WifiConfig cfg = wifi(true);
     VERDICT(NeedsLogin, get("/api/info", false), cfg);  // also to read
     VERDICT(NeedsLogin, put("/api/screen", false), cfg);
-    VERDICT(NeedsLogin, withKey(get("/api/info", false), "the kex"), cfg);
-    VERDICT(Allow, withKey(get("/api/info", false), "the key"), cfg);
-    VERDICT(Allow, withKey(put("/api/screen", false), "the key"), cfg);
+    // Not the same as "log in": the page starts a session by itself, and asks again.
+    VERDICT(NeedsSession, withCode(get("/api/info", false), CodeState::Unknown), cfg);
+    VERDICT(NeedsSession, withCode(put("/api/screen", false), CodeState::Unknown), cfg);
+    VERDICT(Repeated, withCode(get("/api/info", false), CodeState::Repeated), cfg);
+    VERDICT(Repeated, withCode(put("/api/screen", false), CodeState::Repeated), cfg);
+    VERDICT(Allow, withCode(get("/api/info", false)), cfg);
+    VERDICT(Allow, withCode(put("/api/screen", false)), cfg);
     VERDICT(Allow, put("/api/login", false), cfg);
     VERDICT(Allow, put("/api/login/challenge", false), cfg);
+    VERDICT(Allow, put("/api/session", false), cfg);
     VERDICT(NeedsLogin, get("/api/login", false), cfg);
     VERDICT(NeedsLogin, get("/api/login/challenge", false), cfg);
+    VERDICT(NeedsLogin, get("/api/session", false), cfg);
     VERDICT(NeedsLogin, put("/api/login/x", false), cfg);
-    for (const char* route : {"/api/login", "/api/login/challenge"}) {
+    for (const char* route : {"/api/login", "/api/login/challenge", "/api/session"}) {
         ApiRequest form = put(route, false);
         form.contentType = "text/plain";
         VERDICT(WrongType, form, cfg);
     }
-    WifiConfig noKey = cfg;
-    noKey.page.key.clear();
-    VERDICT(NeedsLogin, get("/api/info", false), noKey);
 }
 
 void test_a_firmware_file_only_on_the_own_wifi() {
     const WifiConfig cfg = wifi(true);
-    VERDICT(OwnWifiOnly, withKey(put("/api/update", false), "the key"), cfg);
-    VERDICT(NeedsLogin, put("/api/update", false), cfg);  // the key first: says nothing more
-    VERDICT(Allow, withKey(get("/api/update", false), "the key"), cfg);
+    VERDICT(OwnWifiOnly, withCode(put("/api/update", false)), cfg);
+    VERDICT(NeedsSession, withCode(put("/api/update", false), CodeState::Unknown), cfg);
+    VERDICT(NeedsLogin, put("/api/update", false), cfg);  // the code first: says nothing more
+    VERDICT(Allow, withCode(get("/api/update", false)), cfg);
     // From the internet, and back to the firmware that is on it already: from anywhere.
-    VERDICT(Allow, withKey(put("/api/update/check", false), "the key"), cfg);
-    VERDICT(Allow, withKey(put("/api/update/install", false), "the key"), cfg);
-    VERDICT(Allow, withKey(put("/api/update/previous", false), "the key"), cfg);
+    VERDICT(Allow, withCode(put("/api/update/check", false)), cfg);
+    VERDICT(Allow, withCode(put("/api/update/install", false)), cfg);
+    VERDICT(Allow, withCode(put("/api/update/previous", false)), cfg);
     VERDICT(Allow, put("/api/update", true), cfg);
 }
 
 void test_logging_every_device_out_only_on_the_own_wifi() {
     const WifiConfig cfg = wifi(true);
-    VERDICT(OwnWifiOnly, withKey(put("/api/wifi/logout", false), "the key"), cfg);
+    VERDICT(OwnWifiOnly, withCode(put("/api/wifi/logout", false)), cfg);
     VERDICT(NeedsLogin, put("/api/wifi/logout", false), cfg);
     VERDICT(Allow, put("/api/wifi/logout", true), cfg);
     TEST_ASSERT_TRUE(onlyOnOwnWifi(kLogOutRoute));
@@ -220,7 +225,7 @@ void test_without_a_storage_nothing_is_saved() {
     }
     // Who may ask goes first; and another network never erases it.
     VERDICT(NeedsLogin, broken(put("/api/screen", false)), cfg);
-    VERDICT(OwnWifiOnly, broken(withKey(put(kEraseRoute, false), "the key")), cfg);
+    VERDICT(OwnWifiOnly, broken(withCode(put(kEraseRoute, false))), cfg);
     VERDICT(Closed, broken(put(kEraseRoute, false)), WifiConfig{});  // the settings of such a start
 }
 
@@ -243,45 +248,12 @@ void test_passwords_and_the_way_back_in_only_on_the_own_wifi() {
     for (const char* none : {"", "[]", "{", "5", R"({"page":null,"ap":null,"hostname":null})"}) TEST_ASSERT_FALSE(needs(none));
 }
 
-void test_a_challenge_counts_once() {
-    LoginChallenges c;
-    c.add("aa", 1000);
-    c.add("bb", 1000);
-    TEST_ASSERT_TRUE(c.take("bb", 2000));
-    TEST_ASSERT_FALSE(c.take("bb", 2000));  // an answer that was overheard does not work again
-    TEST_ASSERT_TRUE(c.take("aa", 2000));
-    TEST_ASSERT_FALSE(c.take("cc", 2000));
-    TEST_ASSERT_FALSE(c.take("", 2000));
-    TEST_ASSERT_FALSE(c.take("a", 2000));
-}
-
-void test_a_challenge_lasts_half_a_minute() {
-    for (const uint32_t start : {0u, 5000u, 0xFFFFF000u}) {  // also across the wrap of millis()
-        LoginChallenges c;
-        c.add("late", start);
-        c.add("just", start);
-        TEST_ASSERT_TRUE(c.take("just", start + LoginChallenges::kLifeMs - 1));
-        TEST_ASSERT_FALSE(c.take("late", start + LoginChallenges::kLifeMs));
-        TEST_ASSERT_FALSE(c.take("late", start + 1));  // gone, also when it was too late
-    }
-}
-
-void test_more_challenges_push_out_the_oldest() {
-    LoginChallenges c;
-    const char* names[] = {"1", "2", "3", "4", "5"};
-    for (const char* n : names) c.add(n, 100);
-    TEST_ASSERT_FALSE(c.take("1", 200));
-    for (size_t i = 1; i < 5; ++i) TEST_ASSERT_TRUE(c.take(names[i], 200));
-    c.add("6", 300);  // in a free place again
-    TEST_ASSERT_TRUE(c.take("6", 300));
-}
-
 void test_the_wifi_settings_on_another_network() {
     const WifiConfig cfg = wifi(true);
-    VERDICT(Allow, withKey(put("/api/wifi", false), "the key"), cfg);
+    VERDICT(Allow, withCode(put("/api/wifi", false)), cfg);
     VERDICT(NeedsLogin, put("/api/wifi", false), cfg);
-    VERDICT(Allow, withKey(get("/api/wifi", false), "the key"), cfg);
-    VERDICT(Allow, withKey(put("/api/wifi/scan", false), "the key"), cfg);
+    VERDICT(Allow, withCode(get("/api/wifi", false)), cfg);
+    VERDICT(Allow, withCode(put("/api/wifi/scan", false)), cfg);
 }
 
 void test_five_wrong_passwords_pause_for_a_minute() {
@@ -336,10 +308,10 @@ int main(int, char**) {
     RUN_TEST(test_own_wifi_needs_both_ends);
     RUN_TEST(test_networks_that_share_the_own_addresses);
     RUN_TEST(test_secrets_are_compared_whole);
-    RUN_TEST(test_own_wifi_needs_no_key);
+    RUN_TEST(test_own_wifi_needs_no_code);
     RUN_TEST(test_own_wifi_refuses_other_websites);
     RUN_TEST(test_another_network_is_closed_until_opened);
-    RUN_TEST(test_another_network_needs_the_key);
+    RUN_TEST(test_another_network_needs_a_code);
     RUN_TEST(test_a_firmware_file_only_on_the_own_wifi);
     RUN_TEST(test_logging_every_device_out_only_on_the_own_wifi);
     RUN_TEST(test_without_a_storage_nothing_is_saved);
@@ -347,9 +319,6 @@ int main(int, char**) {
     RUN_TEST(test_the_wifi_settings_on_another_network);
     RUN_TEST(test_five_wrong_passwords_pause_for_a_minute);
     RUN_TEST(test_a_right_password_starts_the_count_again);
-    RUN_TEST(test_a_challenge_counts_once);
-    RUN_TEST(test_a_challenge_lasts_half_a_minute);
-    RUN_TEST(test_more_challenges_push_out_the_oldest);
     RUN_TEST(test_the_policy_of_the_page);
     return UNITY_END();
 }

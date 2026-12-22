@@ -31,22 +31,25 @@ enum class ApMode : uint8_t {
 };
 
 // The web page on the home network or hotspot: closed, or open after logging in with a password
-// of its own (request_guard.h). Only a salted hash of that password is kept.
+// of its own (request_guard.h, page_session.h). Only a salted hash of that password is kept.
 struct PageAccess {
     bool open = false;
     std::string salt;     // hex
     std::string hash;     // hex, "" while no password was ever set
     uint32_t rounds = 0;  // of PBKDF2
-    std::string key;      // hex, what logging in gives; a new one with every new password
+    // Hex, no secret: every device that logged in keeps a secret made of the hash and this
+    // (deviceSecret). Another one logs them all out; a new password comes with another one. "" in a file
+    // of firmware up to 0.9.1: the dashboard then makes one when it starts.
+    std::string devices;
 
-    bool hasPassword() const { return !hash.empty() && !key.empty(); }
+    bool hasPassword() const { return !hash.empty(); }
     bool operator==(const PageAccess& o) const {
-        return open == o.open && salt == o.salt && hash == o.hash && rounds == o.rounds && key == o.key;
+        return open == o.open && salt == o.salt && hash == o.hash && rounds == o.rounds && devices == o.devices;
     }
     bool operator!=(const PageAccess& o) const { return !(*this == o); }
 };
 
-// Makes `salt`, `hash`, `rounds` and a new `key` for a password (the ESP32's random numbers and
+// Makes `salt`, `hash`, `rounds` and a new `devices` for a password (the ESP32's random numbers and
 // crypto, so not in this library). False when it could not.
 using SetPagePassword = std::function<bool(const std::string& password, PageAccess& out)>;
 

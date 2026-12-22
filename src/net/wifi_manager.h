@@ -74,8 +74,8 @@ bool change(const char* json, size_t len, std::string& err);
 // with the others.
 bool join(const std::string& ssid, std::string& err);
 
-// Logs out every device on another network: the page gets a new key, its password stays. False,
-// with the reason, while the page has no password.
+// Logs out every device on another network (a new dash::PageAccess::devices); the page's password stays.
+// False, with the reason, while the page has no password.
 bool logOutEveryDevice(std::string& err);
 
 // All settings back to how they started, with a new password for the access point.

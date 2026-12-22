@@ -1,9 +1,8 @@
 // SHA-256 (FIPS 180-4), HMAC-SHA256 (RFC 2104) and PBKDF2-HMAC-SHA256 (RFC 8018), in plain
 // JavaScript. The page cannot use crypto.subtle: browsers offer it only in a secure context (https
 // or localhost), and the dashboard serves the page over http on its network address. Used for the
-// checksum of a DBC file (profiles) and for logging in from another network without sending the
-// password (pages/login.js, dash::LoginChallenges). test/js/sha256.test.mjs compares every
-// function with Node's own crypto.
+// checksum of a DBC file (profiles) and for the page on another network than the dashboard's own Wi-Fi
+// (model/page_session.js). test/js/sha256.test.mjs compares every function with Node's own crypto.
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -138,13 +137,4 @@ export function toHex(bytes) {
   let s = '';
   for (const b of bytes) s += b.toString(16).padStart(2, '0');
   return s;
-}
-
-const utf8 = (text) => new TextEncoder().encode(text);
-
-// What logging in sends instead of the password, for the dashboard's answer to POST
-// /api/login/challenge: HMAC-SHA256 of the challenge's hex text, keyed with the hash the
-// dashboard keeps of the password (PBKDF2-HMAC-SHA256 with the salt's hex text, 32 bytes).
-export function loginAnswer(password, { challenge, salt, rounds }) {
-  return toHex(hmacSha256(pbkdf2Sha256(utf8(password), utf8(salt), rounds), utf8(challenge)));
 }
