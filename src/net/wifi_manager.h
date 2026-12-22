@@ -32,7 +32,7 @@ struct Status {
     std::string apSsid;
     std::string apIp;
     uint8_t apClients = 0;
-    uint32_t apOffInS = 0;  // timeout mode: seconds until the access point goes off (0 = never)
+    uint32_t apOffInS = 0;  // timeout mode: seconds until the access point goes off when no phone comes (0 = never)
 
     bool staEnabled = false;
     StaState sta = StaState::Off;

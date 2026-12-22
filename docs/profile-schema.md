@@ -809,7 +809,7 @@ Temperatures, pressures and the speed can be shown in another unit:
 ```json
 {
   "schema": 1,
-  "ap": { "ssid": "MX5-Dash", "password": "k7mhq2xw9d", "passwordNew": true, "mode": "always", "minutes": 10 },
+  "ap": { "ssid": "MX5-Dash", "password": "k7mhq2xw9d", "passwordNew": true, "mode": "timeout", "minutes": 10 },
   "sta": { "enabled": true, "ssid": "Home", "password": "…", "others": [{ "ssid": "Phone", "password": "…" }] },
   "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 100000, "key": "c0…" },
   "hostname": "mx5dash"
@@ -821,9 +821,11 @@ Temperatures, pressures and the speed can be shown in another unit:
     is still `mx5dashboard`, which every dashboard had up to version 0.8.0.
   - `passwordNew`: the dashboard made it and no phone has used it yet, so the screen shows it.
     Left out otherwise. Older firmware ignores it.
-  - `mode` `always`: the network is always on.
-  - `mode` `timeout`: it turns off `minutes` after start, but only while no phone is
-    connected.
+  - `mode` `timeout`: it turns off `minutes` after start, but not while a phone is connected or
+    `passwordNew` is there, nor in the ten minutes after that (`dash::ApTimer`). It is on again after
+    the next start. What a new dashboard has, with 10 minutes.
+  - `mode` `always`: the network is always on. Also when the file has no `mode`: that was the default
+    until 2026-12-22, and a dashboard keeps what it did.
   - The serial command `wifi reset` starts with new settings, and a new password.
 - **`sta`:** optional home networks and phone hotspots, three at most: the first in `ssid` and
   `password`, the rest in `others`. So firmware from before the list reads the first one. A

@@ -37,7 +37,28 @@ void test_defaults_are_valid() {
     TEST_ASSERT_EQUAL_STRING("", checkWifiConfig(cfg).c_str());
     TEST_ASSERT_EQUAL_STRING("MX5-Dash", cfg.apSsid.c_str());
     TEST_ASSERT_FALSE(cfg.staEnabled);
-    TEST_ASSERT_EQUAL(int(ApMode::Always), int(cfg.apMode));
+    TEST_ASSERT_EQUAL(int(ApMode::Timeout), int(cfg.apMode));  // a new dashboard
+    TEST_ASSERT_EQUAL(10, cfg.apMinutes);
+}
+
+// A dashboard that has a file keeps what it does, also when the file is from before the mode was in it.
+void test_an_existing_file_keeps_its_mode() {
+    WifiConfig cfg;
+    std::string err;
+    const auto parse = [&](const char* json) {
+        TEST_ASSERT_TRUE_MESSAGE(parseWifiConfig(json, strlen(json), cfg, err), json);
+        return cfg.apMode;
+    };
+    TEST_ASSERT_EQUAL(int(ApMode::Always), int(parse(R"({"schema":1,"ap":{"ssid":"Dash","password":"my own password"}})")));
+    TEST_ASSERT_EQUAL(int(ApMode::Always), int(parse(R"({"schema":1})")));
+    TEST_ASSERT_EQUAL(int(ApMode::Always), int(parse(R"({"ap":{"mode":"always","minutes":10}})")));
+    TEST_ASSERT_EQUAL(int(ApMode::Timeout), int(parse(R"({"ap":{"mode":"timeout","minutes":3}})")));
+    TEST_ASSERT_EQUAL(3, cfg.apMinutes);
+    // And it stays that way when something else is saved.
+    TEST_ASSERT_EQUAL(int(ApMode::Always), int(parse(R"({"ap":{"password":"my own password"}})")));
+    TEST_ASSERT_TRUE(apply(cfg, R"({"hostname":"blue-mx5"})", err));
+    const std::string text = serializeWifiConfig(cfg);
+    TEST_ASSERT_EQUAL(int(ApMode::Always), int(parse(text.c_str())));
 }
 
 void test_round_trip() {
@@ -200,7 +221,8 @@ void test_files_that_are_no_settings() {
     TEST_ASSERT_EQUAL_STRING("Mine", cfg.apSsid.c_str());  // untouched
     // Fields of another type keep their defaults.
     TEST_ASSERT_TRUE(parse(R"({"ap":{"ssid":5,"mode":"sometimes","minutes":"x"},"sta":{"enabled":"yes"},"hostname":null})"));
-    const WifiConfig defaults;
+    WifiConfig defaults;
+    defaults.apMode = ApMode::Always;  // that of a file that does not say it
     TEST_ASSERT_EQUAL_STRING(serializeWifiConfig(defaults).c_str(), serializeWifiConfig(cfg).c_str());
 }
 
@@ -372,6 +394,7 @@ int main(int, char**) {
     RUN_TEST(test_a_new_password_is_remembered_as_new);
     RUN_TEST(test_the_old_default_password_cannot_be_chosen);
     RUN_TEST(test_defaults_are_valid);
+    RUN_TEST(test_an_existing_file_keeps_its_mode);
     RUN_TEST(test_round_trip);
     RUN_TEST(test_the_first_network_is_where_older_firmware_has_it);
     RUN_TEST(test_bad_file_is_refused);

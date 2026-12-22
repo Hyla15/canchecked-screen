@@ -8,7 +8,9 @@ records those decisions, so the spec stays the original assignment.
 - Everything the user sees is in **English**: the dashboard and the web interface.
 - Internet is **optional**. The dashboard works fully on its own Wi-Fi access point. A home
   network or phone hotspot can be added on the Network tab; nothing depends on it.
-- The dashboard's own access point stays available when it is connected to another network.
+- The dashboard's own access point stays available when it is connected to another network. Since
+  2026-12-22 a new dashboard turns it off some time after the start, see "The dashboard's own Wi-Fi
+  goes off by itself" below.
 - **No touch** (decided 2026-12-10): the screen is built into the car's dashboard, out of
   reach. A rotary/push knob is the only physical input. Changed on 2026-12-21: touch after all,
   as a spare (see "Touch screen" below).
@@ -710,6 +712,22 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **Not solved, on purpose:** a panel that does not answer is taken for a CO5300 (see
   [hardware.md](hardware.md)). The log now says so. Another way of detecting needs both panels on the
   bench.
+
+## The dashboard's own Wi-Fi goes off by itself (asked 2026-12-22)
+
+- **Asked:** a network that is always on can be tried by anybody near the car, for as long as they like.
+  "After start only" was a choice already; now a new dashboard has it, with 10 minutes. "Always" stays
+  a choice.
+- **A dashboard with settings keeps them.** A `wifi.json` without a `mode` counts as "always", what it
+  was when the file was written. `wifi reset` and settings that cannot be read start as a new dashboard.
+- **Ten minutes more after the last phone** (`dash::ApTimer`): once the first 10 minutes were over it
+  went off at once when a phone fell asleep for a moment, and the phone could not come back. The ten are
+  fixed, also when the time after the start is set to something else. The same counts after the first
+  phone has used a new password.
+- **How it comes back** is on the Network tab: the ignition off and on again. It said to type a command
+  on the serial console, which also resets the Wi-Fi settings. The page that is closed on the home network
+  says it too, as the own Wi-Fi is the only place to open it.
+- **What goes on without it:** the home network or hotspot, with the page there when that is open.
 
 ## Later
 

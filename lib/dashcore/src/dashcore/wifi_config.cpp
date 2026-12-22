@@ -116,6 +116,8 @@ bool parseWifiConfig(const char* json, size_t len, WifiConfig& out, std::string&
     readText(ap["ssid"], cfg.apSsid);
     readText(ap["password"], cfg.apPassword);
     cfg.apPasswordNew = ap["passwordNew"] | false;
+    // The default was "always" when a file could still leave it out: whoever has one keeps that.
+    cfg.apMode = ApMode::Always;
     readMode(ap["mode"], cfg.apMode);
     if (ap["minutes"].is<int>()) cfg.apMinutes = uint16_t(ap["minutes"].as<int>());
     JsonObjectConst sta = root["sta"];

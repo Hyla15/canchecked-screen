@@ -27,7 +27,7 @@ constexpr size_t kMaxPagePassword = 64;
 
 enum class ApMode : uint8_t {
     Always,   // access point always on
-    Timeout,  // off after apMinutes, unless a phone is connected to it
+    Timeout,  // off after apMinutes, and not within ten minutes of a phone that was on it (ap_timer.h)
 };
 
 // The web page on the home network or hotspot: closed, or open after logging in with a password
@@ -63,7 +63,7 @@ struct WifiConfig {
     std::string apSsid = kDefaultApSsid;
     std::string apPassword = kDefaultApPassword;
     bool apPasswordNew = false;  // the dashboard made it and no phone has used it: the screen shows it
-    ApMode apMode = ApMode::Always;
+    ApMode apMode = ApMode::Timeout;  // a file without a mode is from before this default: Always
     uint16_t apMinutes = 10;
 
     bool staEnabled = false;
