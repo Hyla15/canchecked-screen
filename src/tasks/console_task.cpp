@@ -52,6 +52,7 @@ void printHelp() {
         "  shift <on|off>               pixel shift against burn-in\n"
         "  bright <0-255>               display brightness\n"
         "  touch [on|off]               the touch screen: what it saw / its gestures on or off\n"
+        "  motion                       the motion sensor: what it measures, and the G-forces\n"
         "  rotate <0|90|180|270>        turn the picture clockwise (reboots)\n"
         "  panel <auto|co5300|sh8601>   display controller, auto = detect (reboots)\n"
         "  offset <x> <y> | auto        display RAM offset (reboots)\n"
@@ -148,7 +149,7 @@ void printStats() {
     }
     // The least stack each task has had free since the start: a task near 0 needs more.
     Serial.print("Stacks:   least free bytes:");
-    for (const char* name : {"can", "display", "net", "httpd", "touch", "console", "serial_log", "update"}) {
+    for (const char* name : {"can", "display", "net", "httpd", "touch", "motion", "console", "serial_log", "update"}) {
         const TaskHandle_t t = xTaskGetHandle(name);
         if (t != nullptr) Serial.printf(" %s %u", name, unsigned(uxTaskGetStackHighWaterMark(t)));
     }
@@ -592,6 +593,25 @@ bool cmdTouch(char* onOff, char*) {
     return true;
 }
 
+bool cmdMotion(char*, char*) {
+    const MotionStatus m = motionStatus();
+    if (m.address == 0) {
+        Serial.println("Motion:   no sensor found");
+        return true;
+    }
+    Serial.printf("Motion:   the sensor at 0x%02X %s; %lu readings, %lu without an answer\n", m.address,
+                  m.works ? "answers" : "does not answer", (unsigned long)m.readings, (unsigned long)m.readFailures);
+    Serial.printf("          it measures x %.3f, y %.3f, z %.3f g: %s\n", m.measured.x, m.measured.y, m.measured.z,
+                  m.still ? "still" : "it moves");
+    if (m.hasForces) {
+        Serial.printf("          to the right %.2f g, forwards %.2f g, together %.2f g\n", m.forces.g[size_t(dash::Motion::Lateral)],
+                      m.forces.g[size_t(dash::Motion::Longitudinal)], m.forces.g[size_t(dash::Motion::Total)]);
+    } else {
+        Serial.println("          not levelled: no G-forces (web page: Display, Motion sensor)");
+    }
+    return true;
+}
+
 bool cmdPanel(char* name, char*) {
     if (!name) return false;
     PanelType panel;
@@ -706,6 +726,7 @@ const struct {
     {"nav", cmdNav},         {"shift", cmdShift},      {"bright", cmdBright}, {"touch", cmdTouch},
     {"panel", cmdPanel},     {"rotate", cmdRotate},    {"offset", cmdOffset}, {"wifi", cmdWifi},
     {"reboot", cmdReboot},   {"crash", cmdCrash},      {"storage", cmdStorage}, {"test", cmdTest},
+    {"motion", cmdMotion},
 };
 
 void handle(char* line) {

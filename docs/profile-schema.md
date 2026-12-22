@@ -13,7 +13,7 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 ## Files on the device
 
 ```
-/config/device.json            hardware: pins, panel, CAN mode (src/config/device_config.h)
+/config/device.json            hardware: pins, panel, CAN mode, motion sensor (src/config/device_config.h)
 /config/display.json           screen configuration (this document, below)
 /config/wifi.json              Wi-Fi: the dashboard's access point, optional home networks
 /config/update.json            an installed update waiting to prove itself (firmware only)
@@ -28,6 +28,12 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 /profiles/<id>/<file>.new      an upload that is not committed yet
 /profiles/<id>/commit.json     journal of a commit in progress
 ```
+
+In `device.json`, `"motion": {"filter": "quick", "turn": -25, "rest": [0.02, -0.71, 0.69]}` belongs to where the
+dashboard is built in, so it is there and not in `display.json`: `rest` is what the motion sensor measured on level
+ground, standing still, in g along its own axes (without it the sensor is not levelled, and the G-forces show `--`);
+`turn` (-180 to 180) how many degrees the screen is turned to the right-hand side of the car, seen from the driver;
+`filter` is `calm` (default) or `quick`. Only what is not the default is written.
 
 The dashboard formats this partition by itself only on a new board: LittleFS does not open, has no
 superblock, and there is no note that it ever did. That note is `storageOpened` in NVS (namespace
@@ -247,6 +253,8 @@ puts it back:
   backup stay.
 - **`device.touch`** (the touch screen on or off) is newer than the format: a backup without it leaves
   the setting as it is.
+- **`device.motion`** (`filter` and `turn` of the motion sensor) is newer too. That the sensor is levelled is not in
+  it: that is measured in the car.
 - **Not in it:** the Wi-Fi settings, as the dashboard never gives a password away, and pictures and
   GIFs. The pins and the panel in `device.json` belong to the board and are not in it either.
 - **Checked first:** the page reads the whole file, compares each DBC with the `sha256` in its
@@ -382,12 +390,13 @@ dragging; see [Layouts](#your-own-layout).
 - **`w`, `h`:** the size of the screen the items were placed on (1–2048). On a screen of
   another size the items are scaled to fit. Missing or out of range: the items are in the
   screen's own pixels.
-- **`items`** (at most 12, and 12 lines besides), in drawing order: a later item is drawn on top
-  of an earlier one.
+- **`items`**, in drawing order: a later item is drawn on top of an earlier one. At most 12 values, status line and
+  clock together; besides those 12 lines and one G-meter.
   - `x`, `y`, `w`, `h`: the item's rectangle. Parts outside the screen (with a 2-pixel
     margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
-  - `type`: `value` (default), `status` (the CAN status line), `clock` (the time of day) or
-    `line` (a dividing line). At most one status line and one clock.
+  - `type`: `value` (default), `status` (the CAN status line), `clock` (the time of day),
+    `line` (a dividing line) or `gmeter` (see [G-meter](#g-meter)). At most one status line, one clock and one
+    G-meter.
   - `key`: the value key. A value that is off in `values` is left out: its alerts are off
     too. One that the profile cannot decode shows `--`.
   - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
@@ -411,11 +420,36 @@ dragging; see [Layouts](#your-own-layout).
     thick on a screen of another size. A line less than 16 pixels long is ignored. `color`
     (line): `#RRGGBB`, default `#808080`.
 - Unknown item types, values without a key, items that are too small and a second status
-  line or clock are ignored with one warning.
+  line, clock or G-meter are ignored with one warning.
 - `custom` stays when the page switches to another layout, so switching back brings it back.
 - **Compatibility:** firmware before 0.5 does not know the layout `custom` and shows the
   page with the first layout that fits instead. It keeps `custom` in the file only until it
   saves the configuration itself.
+
+#### G-meter
+
+```json
+{ "type": "gmeter", "x": 78, "y": 78, "w": 310, "h": 310, "range": 1, "trail": 3, "flip": false, "peaks": true,
+  "look": { "colors": { "needle": "#00FF00" }, "opacity": { "face": 40 } } }
+```
+
+A ball on a round plate that goes to where the car pushes you, with the way it came, circles, the G-forces together
+as a number and the most there was in each direction (number 1 of [gauge-designs.svg](gauge-designs.svg)). It needs 76 × 76
+pixels.
+
+- `range`: the G-force at the outer circle, 0.2 to 4 (default 1); the inner one is half of it. Past the outer circle
+  the ball stops just outside of it; the number goes on.
+- `trail`: how many seconds of its way the ball shows, 0 (none) to 10 (default 3).
+- `flip`: `false` (default): the ball goes to where you are pushed: up when braking, left in a right-hand bend. `true`:
+  to where the car is pushed.
+- `peaks` (default `true`): the most in each direction, around the circle where the ball was then. It counts and starts again
+  as the [highest and lowest value](#highest-and-lowest-value), also while another page is up.
+- `look` (optional): only `colors` and `opacity`, as in a [gauge's look](#gauge-designs), and only what is different.
+  Roles: `face` (the plate, `#000000`, with `opacity`, or `none`), `rim` (`#5E5E5E` or `none`), `major` (the outer circle,
+  `#5E5E5E`), `minor` (the inner circle and the cross, `#444444`), `fill` (the trail, `#993C1D`), `needle` (the ball, `#F0997B`),
+  `digits` (the number, `#FFFFFF`) and `label` (the most in each direction, `#B3B3B3`).
+- The number is the value `g_total`: its unit, decimals and alerts come from `values`, also when it is off in there.
+  An alert colours the number, the plate or the screen.
 
 ### Analog gauges
 
@@ -908,6 +942,8 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 
 ### Older firmware
 
+- The item type `gmeter` is optional. Firmware before it (up to 0.9) leaves it out, with a warning, and drops it when it
+  saves the file itself.
 - `differences` and the keys `diff1` … `diff8`, `g_lat`, `g_long` and `g_total` are optional. Firmware before them
   (up to 0.9) leaves those values out, with a warning, and drops them when it saves the file itself.
 - `signalLostAlert` is optional. Firmware before it (up to 0.9.1) has no such alarm, and drops the
@@ -1022,14 +1058,14 @@ shift) and free of overlap.
 The layout `custom` (format above) has no slots: each item has its own rectangle.
 
 - **Easy mode** (web editor): a grid of 24 × 24 cells. Items snap to the grid lines, keep
-  a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24), cannot overlap and stay inside
+  a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24, G-meter 96 × 96), cannot overlap and stay inside
   the visible area, on a round screen inside the circle. An item dropped where it does
   not fit goes to the nearest place where it does.
   A line lies with its middle on a grid line, or halfway between two items less than a cell apart.
   It may cross other lines and stick out of a round screen, which cuts it off, but not run
   through an item: where something is in its way it gets shorter.
 - **Advanced mode:** placement to the pixel (even numbers), minimum 32 × 24 pixels (status
-  line and clock 32 × 16, a line 24 long), overlap allowed. The editor marks items that overlap or stick out.
+  line and clock 32 × 16, a line 24 long, G-meter 76 × 76), overlap allowed. The editor marks items that overlap or stick out.
 - Switching from Advanced to Easy moves only the items that do not fit, to the nearest
   free place (smaller if needed), after asking.
 - **Drawing:** every item draws in a sprite of its own, only what is different. The screen is

@@ -1,8 +1,8 @@
 // Display: pages and their layouts, which value goes where, with a preview of the selected page.
 // The other parts of the screen settings each have a card of their own: the value list
 // (display_values.js), the units (display_units.js), the shift lights (display_shift.js), the
-// startup screen (display_startup.js), the colours and page backgrounds (display_look.js) and the
-// screen (display_screen.js). Edits stay in a draft until Save; the brightness and rotation apply at
+// startup screen (display_startup.js), the colours and page backgrounds (display_look.js), the
+// screen (display_screen.js) and the motion sensor (display_motion.js). Edits stay in a draft until Save; the brightness and rotation apply at
 // once. A page with the layout "Your own" is edited by dragging (pages/layout_editor.js), its
 // gauges' designs too.
 
@@ -18,6 +18,7 @@ import { STYLES, designOf, designValues, gaugeFraction, gaugeMiddle, gaugeScale,
 import { filledParts, keysOf } from '../model/gauge_values.js';
 import { gradientTints } from '../model/gradient.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
+import { motionOf, motionState } from '../model/motion.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
@@ -27,6 +28,7 @@ import {
   setAuto, setSlot, setSlotAlign, setSlotStyle, slotAlign, slotLabel, slotStyle, switchLayout, themeOf, unofferedLabel, valueDisplay,
 } from '../model/screen.js';
 import { createLookCard } from './display_look.js';
+import { createMotionCard } from './display_motion.js';
 import { createScreenCard } from './display_screen.js';
 import { createShiftCard } from './display_shift.js';
 import { createStartupCard } from './display_startup.js';
@@ -82,8 +84,9 @@ export async function mount(view, ctx) {
   const startupCard = createStartupCard(shared);
   const lookCard = createLookCard(shared);
   const screenCard = createScreenCard(shared);
+  const motionCard = createMotionCard(shared);
   replace(view, conflictHost, pagesHost, editorHost,
-    valuesCard.el, unitsCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el);
+    valuesCard.el, unitsCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el, motionCard.el);
   const saveBar = createSaveBar();
 
   // ---- loading -----------------------------------------------------------------------
@@ -408,6 +411,11 @@ export async function mount(view, ctx) {
           .map((v) => ({ key: v.key, label: valueDisplay(v.key, st.draft, st.cat).label })),
         clockStatus: () => api('GET', '/api/time'),
         shiftLights: shownLamps,
+        theme: () => themeOf(st.draft),
+        motionNote: () => {
+          const m = motionOf(st.device);
+          return !m || motionState(m).good ? '' : `${motionState(m).text} See "Motion sensor" at the bottom of this page.`;
+        },
       });
     }
     editor.setCustom(page.custom, editorFor !== page.custom);
@@ -484,6 +492,7 @@ export async function mount(view, ctx) {
     startupCard.render();
     lookCard.render();
     screenCard.render();
+    motionCard.render();
     renderSaveBar();
   }
 

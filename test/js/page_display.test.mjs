@@ -1383,3 +1383,58 @@ test('the touch screen is turned off and on at once; a refusal shows the switch 
   await bench.toasted('Busy.');
   await until(() => touch().checked === false);
 });
+
+// ---- the motion sensor ---------------------------------------------------------------------------
+
+const motion = (change) => fetch('/__motion', { method: 'POST', body: JSON.stringify(change), headers: JSON_TYPE });
+const deviceMotion = async () => (await (await fetch('/api/device')).json()).motion;
+
+test('the motion sensor is levelled after a question, and why not when it cannot be', async () => {
+  await motion({ levelled: false, problem: 'The dashboard moves. Try again.' });
+  await open(['Motion sensor']);
+  const c = () => card('Motion sensor');
+  const level = async () => {
+    press(c(), /^Level/);
+    press(await bench.dialog(), 'Level now');
+  };
+  assert.ok(hasText(c(), 'p', /^Not levelled yet/));
+  await level();
+  await until(() => hasText(c(), 'div', 'The dashboard moves. Try again.'), 'the reason');
+  assert.equal((await deviceMotion()).levelled, false);
+
+  await motion({ problem: '' });
+  await level();
+  await bench.toasted('Levelled.');
+  assert.ok(hasText(c(), 'p', /^The sensor is levelled/));
+  assert.ok(!hasText(c(), 'div', 'The dashboard moves. Try again.'));
+  assert.equal((await deviceMotion()).levelled, true);
+  assert.equal(savebar().hidden, true, 'nothing to save');
+});
+
+test('how the screen is turned and the filter of the motion sensor are saved at once', async () => {
+  await open(['Motion sensor']);
+  const c = () => card('Motion sensor');
+  const turn = () => control(c(), 'Screen turned (degrees)');
+  enter(turn(), '-20');
+  await until(async () => (await deviceMotion()).turn === -20);
+  press(c(), 'Quick');
+  await until(async () => (await deviceMotion()).filter === 'quick');
+  assert.deepEqual(dash.asked('PUT /api/device').map((r) => r.body), [{ motion: { turn: -20 } }, { motion: { filter: 'quick' } }]);
+  for (const wrong of ['200', '', 'x']) {
+    enter(turn(), wrong);
+    assert.equal(turn().value, '-20');
+  }
+  await motion({ turn: 0, filter: 'calm' });
+});
+
+test('without a motion sensor its card says so; older software has no such card', async () => {
+  await motion({ sensor: false });
+  await open(['Motion sensor']);
+  assert.ok(hasText(card('Motion sensor'), 'p', /does not answer/));
+  assert.equal(byText(card('Motion sensor'), 'button', /^Level/).disabled, true);
+  await motion({ sensor: true });
+  bench.leave();
+  dash.answers['GET /api/device'] = { json: { brightness: 200, rotation: 0, touch: true } };
+  await open();
+  assert.equal(card('Motion sensor'), undefined);
+});

@@ -17,6 +17,7 @@
 #include "display_driver.h"
 #include "widgets/alert_strip_widget.h"
 #include "widgets/clock_widget.h"
+#include "widgets/g_meter_widget.h"
 #include "widgets/line_widget.h"
 #include "widgets/plate_widget.h"
 #include "widgets/status_widget.h"
@@ -48,7 +49,7 @@
 // "style") is an analog dial in the design of its look (a custom item's "look", otherwise
 // display.json "gaugeLook"): its needle follows the raw reading every frame, its digits the
 // averaged one, and the value's above/below alert limits colour its scale. The designs on a round
-// plate have a widget of their own (PlateWidget).
+// plate have a widget of their own (PlateWidget), and so has the G-meter (GMeterWidget).
 //
 // An alert can colour the whole screen, flashing or for as long as it is on: that colour takes
 // the place of the page's background.
@@ -74,7 +75,7 @@ public:
     // Knob click: takes the active alerts off the whole screen. Returns how many.
     size_t acknowledgeAlerts() { return alerts_.acknowledge(); }
     // And without any: the highest and lowest values start again. Returns how many.
-    size_t clearPeaks() { return peaks_.clear(); }
+    size_t clearPeaks() { return peaks_.clear() + motionPeaks_.clear(); }
 
 private:
     // A value on the page: where it comes from, and what is shown of it.
@@ -99,6 +100,10 @@ private:
         std::vector<PlateSource> sources;     // of the places that have one
         std::vector<dash::PlateReading> now;  // by place
     };
+    struct Meter {
+        GMeterWidget widget;
+        Source total;
+    };
 
     void rebuild();
     void buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy);
@@ -106,6 +111,7 @@ private:
     // Adds a value at `r`, drawn as `how` says (its key and rect are not looked at).
     void addItem(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how);
     bool addPlate(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how, const dash::GaugeLook& look);
+    void addGMeter(const Rect& r, const dash::CustomItem& how);
     Source sourceFor(const dash::AssignedValue& a, bool big, const dash::GaugePart* part = nullptr) const;
     std::vector<dash::GaugeZone> zonesOf(const Source& s) const;
     const char* peakWordOf(const Source& s) const;
@@ -115,6 +121,7 @@ private:
     void updateAlerts(uint32_t nowMs);
     void updateValues(uint32_t nowMs, const dash::Behind& behind);
     dash::PlateReading readingOf(Source& s, uint32_t nowMs);
+    dash::ValueReading motionNow(dash::Motion m, uint32_t nowMs) const;
     void updateStatus(uint32_t nowMs, const dash::Behind& behind);
     void updateClock(const dash::Behind& behind);
     void updateAlertStrip(uint32_t nowMs, const dash::Behind& behind);
@@ -132,6 +139,7 @@ private:
     uint16_t seeThrough_ = 0;      // what the widgets are filled with where the background shows
     std::vector<std::unique_ptr<Item>> items_;
     std::vector<std::unique_ptr<Plate>> plates_;
+    std::vector<std::unique_ptr<Meter>> meters_;
     StatusWidget status_;
     ClockWidget clock_;
     std::vector<std::unique_ptr<LineWidget>> lines_;
@@ -151,6 +159,8 @@ private:
     dash::SignalWatch signals_;
     dash::AlertEvaluator alerts_;
     dash::PeakKeeper peaks_;
+    dash::MotionPeaks motionPeaks_;  // of the G-meter, whatever page is up
+    int motionSlots_[dash::kMotionCount] = {-1, -1, -1};  // catalog slots of the G-forces
     dash::NeedleSweep sweep_;
     float sweepShare_ = 0;         // of this update
     uint8_t sweepPage_ = 0;

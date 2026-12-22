@@ -130,6 +130,7 @@ void setup() {
     tasks::startSerialLog();
     tasks::startCan();
     tasks::startDisplay();
+    tasks::startMotion();
     tasks::startConsole();
     tasks::startNet();
     tasks::startTouch();

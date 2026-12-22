@@ -21,6 +21,7 @@
 #include "server.h"
 #include "storage/fs_util.h"
 #include "storage/profile_store.h"
+#include "tasks/tasks.h"
 
 namespace web {
 namespace {
@@ -175,7 +176,7 @@ esp_err_t putScreen(httpd_req_t* req) {
 }
 
 // Preview of a custom page: its value items as slots (with "item", their index in
-// "custom.items"), the status line as "status" and the clock as "clock". Its lines are not in it.
+// "custom.items"), the status line as "status" and the clock as "clock". Its other items are not in it.
 JsonDocument customPreview(const dash::PageConfig& page, const dash::ScreenConfig& cfg,
                            const dash::Viewport& vp, const app::Runtime& rt) {
     JsonDocument doc;
@@ -187,7 +188,7 @@ JsonDocument customPreview(const dash::PageConfig& page, const dash::ScreenConfi
     JsonArray slots = doc["slots"].to<JsonArray>();
     for (size_t i = 0; i < page.custom.items.size(); ++i) {
         const dash::CustomItem& item = page.custom.items[i];
-        if (item.type == dash::CustomItemType::Line) continue;
+        if (!dash::sharesItemLimit(item.type)) continue;
         if (item.type == dash::CustomItemType::Status) {
             if (!rects[i].empty()) putRect(doc["status"].to<JsonObject>(), rects[i]);
             continue;
@@ -325,7 +326,8 @@ esp_err_t postNav(httpd_req_t* req) {
 }
 
 void putDeviceJson(JsonDocument& doc) {
-    const DisplayConfig d = app::getConfig().display;
+    const DeviceConfig cfg = app::getConfig();
+    const DisplayConfig& d = cfg.display;
     doc["brightness"] = d.brightness;
     doc["rotation"] = d.rotation;
     doc["touch"] = d.touch;
@@ -333,6 +335,11 @@ void putDeviceJson(JsonDocument& doc) {
     doc["height"] = d.height;
     doc["round"] = d.round;
     doc["panel"] = panelTypeName(d.panel);
+    JsonObject motion = doc["motion"].to<JsonObject>();
+    motion["sensor"] = tasks::motionStatus().works;
+    motion["levelled"] = cfg.motion.levelled;
+    motion["filter"] = dash::motionFilterName(cfg.motion.filter);
+    motion["turn"] = cfg.motion.turn;
 }
 
 // A startup animation as the display plays it ("DBA1", see dashcore/boot_anim.h), so the
@@ -393,6 +400,7 @@ esp_err_t putDevice(httpd_req_t* req) {
             return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
         }
         app::requests.rotation.store(int8_t(quarter));
+        tasks::motionSettingsChanged();
     }
     if (!body["touch"].isNull()) {
         if (!body["touch"].is<bool>()) return sendError(req, "400 Bad Request", "Touch is true or false.");
@@ -401,6 +409,44 @@ esp_err_t putDevice(httpd_req_t* req) {
             return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
         }
     }
+    if (!body["motion"].isNull()) {
+        const JsonVariantConst m = body["motion"];
+        MotionConfig next = app::getConfig().motion;
+        if (!m["filter"].isNull() && !dash::motionFilterFromName(m["filter"].as<const char*>(), next.filter)) {
+            return sendError(req, "400 Bad Request", "The filter is calm or quick.");
+        }
+        if (!m["turn"].isNull()) {
+            const int turn = m["turn"] | dash::kMaxMotionTurn + 1;
+            if (turn < -dash::kMaxMotionTurn || turn > dash::kMaxMotionTurn) {
+                return sendError(req, "400 Bad Request", "The screen is turned -180 to 180 degrees.");
+            }
+            next.turn = int16_t(turn);
+        }
+        const bool saved = app::updateConfig([&](DeviceConfig& c) {
+            c.motion.filter = next.filter;
+            c.motion.turn = next.turn;
+        });
+        tasks::motionSettingsChanged();
+        if (!saved) return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
+    }
+    JsonDocument doc;
+    doc["ok"] = true;
+    putDeviceJson(doc);
+    return sendJson(req, doc);
+}
+
+// POST /api/device/level: the car stands still on a flat place now, so what the motion sensor measures is
+// gravity. 409 with the reason when it cannot be done now.
+esp_err_t postLevel(httpd_req_t* req) {
+    dash::Vec3 rest;
+    const dash::LevelProblem problem = tasks::levelMotion(rest);
+    if (problem != dash::LevelProblem::None) return sendError(req, "409 Conflict", dash::levelProblemText(problem));
+    const bool saved = app::updateConfig([&](DeviceConfig& c) {
+        c.motion.levelled = true;
+        c.motion.rest = rest;
+    });
+    tasks::motionSettingsChanged();
+    if (!saved) return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
     JsonDocument doc;
     doc["ok"] = true;
     putDeviceJson(doc);
@@ -423,6 +469,7 @@ void registerScreenApi(httpd_handle_t s) {
     route(s, "/api/startup/*", HTTP_GET, getStartupAnimation);
     route(s, "/api/device", HTTP_GET, getDevice);
     routeWithContent(s, "/api/device", HTTP_PUT, putDevice);
+    route(s, "/api/device/level", HTTP_POST, postLevel);
 }
 
 }  // namespace web

@@ -5,7 +5,7 @@
 //  - lookPanel(): colour pickers and options of a look; the preview follows every pick at once.
 
 import { h, segmented, svg, switchRow } from '../ui.js';
-import { designValues, hasPlate } from '../model/gauge.js';
+import { PANEL_IDS, designValues, hasPlate } from '../model/gauge.js';
 import { gaugeSvg } from './gauge_svg.js';
 import {
   ARCS, DESIGNS, THICKNESS, canLeaveOut, designRoles, hasArc, hasBand, hasNeedle, hasOpacity, hasTicks, lookColor, normalizeLook, storedLook,
@@ -131,6 +131,7 @@ export function lookPanel(look, theme, { onInput, onChange }) {
   }
   return h('div', { class: 'stack look-panel' },
     h('div', { class: 'look-colors' }, rows),
-    h('p', { class: 'small muted' }, 'Alert zones on the scale keep the colours of their alert rules. A dot marks a colour you changed.'),
+    h('p', { class: 'small muted' }, PANEL_IDS.includes(n.design) ? 'A dot marks a colour you changed.'
+      : 'Alert zones on the scale keep the colours of their alert rules. A dot marks a colour you changed.'),
     ...opts);
 }

@@ -613,6 +613,26 @@ test('a design with more values: which they are, and how each looks', () => {
   assert.equal(item().parts[1].key, 'afr');
 });
 
+test('a G-meter: one on a page, with its settings and colours', () => {
+  edit([]);
+  chip('G-meter').fire('keydown', { key: 'Enter' });
+  const item = () => custom.items[0];
+  assert.equal(item().type, 'gmeter');
+  assert.ok(!hasText(editor.el, 'button', '+ G-meter'), 'there is one');
+  assert.ok(hasText(panel(), 'h3', 'G-meter'));
+  assert.ok(svgEl().querySelectorAll('.plate-text').length >= 5, 'the number and the most in each direction');
+  press(panel(), '1.5 g');
+  assert.equal(item().range, 1.5);
+  enter(control(panel(), 'Length of the trail'), '0');
+  assert.equal(item().trail, 0);
+  assert.ok(hasText(panel(), 'span', 'Trail: none'));
+  const ball = control(panel(), 'Ball');
+  enter(ball, '#00FF00');
+  assert.deepEqual(item().look, { colors: { needle: '#00FF00' } });
+  press(editor.el, 'Undo');
+  assert.ok(!('look' in item()));
+});
+
 // ---- around the items --------------------------------------------------------------------------------
 
 test('the shift lights are drawn over the items, and the background hears where they are', () => {

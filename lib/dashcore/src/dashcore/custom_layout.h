@@ -9,8 +9,8 @@
 #include "viewport.h"
 #include "widget_style.h"
 
-// A page the user lays out by hand (layout id "custom"): values, the CAN status line, a clock
-// and dividing lines placed anywhere, in any size. The web page edits it in two modes:
+// A page the user lays out by hand (layout id "custom"): values, the CAN status line, a clock,
+// dividing lines and a G-meter placed anywhere, in any size. The web page edits it in two modes:
 //  - easy: snapped to a grid, no overlap, inside the visible area;
 //  - free: any position, overlap allowed (later items are drawn on top).
 // The firmware draws what is stored in either mode; the mode only matters to the editor.
@@ -19,7 +19,7 @@
 namespace dash {
 
 constexpr const char* kCustomLayoutId = "custom";
-constexpr size_t kMaxCustomItems = 12;   // without the lines
+constexpr size_t kMaxCustomItems = 12;   // values, status line and clock together; the others have their own
 constexpr size_t kMaxCustomLines = 12;
 constexpr int16_t kCustomMinSide = 16;   // smaller items in display.json are ignored
 constexpr int16_t kCustomMaxCanvas = 2048;
@@ -43,7 +43,30 @@ struct GaugePart {
     }
 };
 
-enum class CustomItemType : uint8_t { Value, Status, Clock, Line };
+// What a G-meter shows (g_meter.h).
+struct GMeterOptions {
+    float range = 1;    // the G-force at the outer circle
+    uint8_t trail = 3;  // how many seconds of its way the ball shows; 0: none
+    bool flip = false;  // the ball goes to where the car is pushed instead: forwards is up
+    bool peaks = true;  // the most in each direction
+
+    static constexpr float kMinRange = 0.2f, kMaxRange = 4;
+    static constexpr uint8_t kMaxTrail = 10;
+
+    bool operator==(const GMeterOptions& o) const { return range == o.range && trail == o.trail && flip == o.flip && peaks == o.peaks; }
+};
+
+enum class CustomItemType : uint8_t { Value, Status, Clock, Line, GMeter };
+constexpr size_t kCustomItemTypes = 5;
+const char* customItemTypeName(CustomItemType t);
+bool customItemTypeFromName(const char* name, CustomItemType& out);
+// How many of them a page can have. The kinds that share kMaxCustomItems give that.
+size_t customItemLimit(CustomItemType t);
+constexpr bool sharesItemLimit(CustomItemType t) {
+    return t == CustomItemType::Value || t == CustomItemType::Status || t == CustomItemType::Clock;
+}
+// The design whose colours an item has that is no gauge of a value; Classic for one without.
+constexpr GaugeDesign lookOfItem(CustomItemType t) { return t == CustomItemType::GMeter ? GaugeDesign::GMeter : GaugeDesign::Classic; }
 
 struct CustomItem {
     CustomItemType type = CustomItemType::Value;
@@ -53,7 +76,7 @@ struct CustomItem {
     WidgetStyle style = WidgetStyle::Number;  // Value: digits, a gauge, or both
     LabelAlign labelAlign = LabelAlign::Center;  // Value: where its label is (Number style only)
     bool hasLook = false;    // Value: the gauge has a look of its own ("look"); else the default look
-    GaugeLook look;
+    GaugeLook look;          // GMeter: its colours
     // Value, in its own unit; NAN: not chosen (placeOnScale() in plate_gauge.h).
     float zoneLow = NAN, zoneHigh = NAN;  // design Zones: where the middle zone begins and ends
     float middle = NAN;      // design Middle: where the arc starts
@@ -64,11 +87,12 @@ struct CustomItem {
     bool seconds = false;    // Clock: "14:05:09" instead of "14:05"
     bool hour12 = false;     // Clock: "2:05 PM" instead of "14:05"
     uint32_t color = kLineDefaultColor;  // Line: 0xRRGGBB
+    GMeterOptions meter;     // GMeter
 
     bool operator==(const CustomItem& o) const {
         return type == o.type && key == o.key && rect.x == o.rect.x && rect.y == o.rect.y &&
                rect.w == o.rect.w && rect.h == o.rect.h && big == o.big && style == o.style &&
-               labelAlign == o.labelAlign && hasLook == o.hasLook && (!hasLook || look == o.look) &&
+               labelAlign == o.labelAlign && hasLook == o.hasLook && (!hasLook || look == o.look) && meter == o.meter &&
                sameOrUnset(zoneLow, o.zoneLow) && sameOrUnset(zoneHigh, o.zoneHigh) && sameOrUnset(middle, o.middle) &&
                parts == o.parts &&
                bar == o.bar && barMin == o.barMin && barMax == o.barMax && seconds == o.seconds &&

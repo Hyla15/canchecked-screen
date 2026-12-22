@@ -190,10 +190,15 @@ void writeGradient(JsonObject o, const ValueGradient& g) {
 }
 
 // A gauge's look ("look" of an item, "gaugeLook" of the root). Unknown names fall back to the
-// defaults, as the web page reads them.
+// defaults, as the web page reads them. `design`: for an item that is no gauge, which has no choice.
+void readLook(JsonObjectConst o, GaugeDesign design, GaugeLook& out);
 void readLook(JsonObjectConst o, GaugeLook& out) {
     GaugeDesign design = GaugeDesign::Classic;
     gaugeDesignFromName(o["design"] | "classic", design);
+    readLook(o, design, out);
+}
+
+void readLook(JsonObjectConst o, GaugeDesign design, GaugeLook& out) {
     out = defaultLook(design);
     JsonVariantConst arc = o["arc"];
     if (arc.is<int>()) {
@@ -225,9 +230,9 @@ void readLook(JsonObjectConst o, GaugeLook& out) {
     }
 }
 
-// Only what differs from the design's defaults (the design always).
+// Only what differs from the design's defaults (the design of a gauge always).
 void writeLook(JsonObject o, const GaugeLook& l) {
-    o["design"] = gaugeDesignName(l.design);
+    if (size_t(l.design) < kGaugeDesigns) o["design"] = gaugeDesignName(l.design);
     if (l.arc != GaugeArc::Auto) o["arc"] = gaugeArcName(l.arc);
     if (!l.scaleNumbers) o["scaleNumbers"] = false;
     if (l.minorTicks != designMinorTicks(l.design)) o["minorTicks"] = l.minorTicks;
@@ -309,6 +314,15 @@ void writeBackground(JsonObject o, const PageBackground& b) {
     if (b.animal != Animal::None && b.animalSize != kCritterDefaultSize) o["animalSize"] = b.animalSize;
 }
 
+void readGMeter(JsonObjectConst o, GMeterOptions& out) {
+    const GMeterOptions d;
+    const double range = jsonNumber(o["range"], d.range), trail = jsonNumber(o["trail"], d.trail);
+    out.range = float(std::fmax(d.kMinRange, std::fmin(d.kMaxRange, range)));
+    out.trail = uint8_t(clampRound(trail, 0, d.kMaxTrail));
+    out.flip = jsonFlag(o["flip"], d.flip);
+    out.peaks = jsonFlag(o["peaks"], d.peaks);
+}
+
 // "custom" of a page. Items that make no sense are dropped with a warning; positions are
 // not limited to the canvas (the firmware clips them to the screen).
 void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& where,
@@ -322,21 +336,19 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         out.width = int16_t(w);
         out.height = int16_t(h);
     }
-    bool status = false;
-    bool clock = false;
-    size_t lines = 0;
+    size_t count[kCustomItemTypes] = {};
     bool full = false;  // said once
     size_t dropped = 0;
     for (JsonObjectConst it : o["items"].as<JsonArrayConst>()) {
         CustomItem item;
-        const char* type = it["type"] | "value";
-        if (std::strcmp(type, "status") == 0) {
-            item.type = CustomItemType::Status;
-        } else if (std::strcmp(type, "clock") == 0) {
-            item.type = CustomItemType::Clock;
+        if (!customItemTypeFromName(it["type"] | "value", item.type)) {
+            ++dropped;  // a kind of a newer firmware
+            continue;
+        }
+        if (item.type == CustomItemType::Clock) {
             item.seconds = jsonFlag(it["seconds"], false);
             item.hour12 = jsonFlag(it["hour12"], false);
-        } else if (std::strcmp(type, "value") == 0) {
+        } else if (item.type == CustomItemType::Value) {
             item.key = it["key"] | "";
             widgetStyleFromName(it["style"] | "number", item.style);  // unknown: a number
             labelAlignFromName(it["labelAlign"] | "center", item.labelAlign);
@@ -348,13 +360,12 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
             item.zoneHigh = float(jsonNumber(it["zoneHigh"], NAN));
             item.middle = float(jsonNumber(it["middle"], NAN));
             readParts(it["parts"].as<JsonArrayConst>(), item);
-        } else if (std::strcmp(type, "line") == 0) {
-            item.type = CustomItemType::Line;
+        } else if (item.type == CustomItemType::Line) {
             parseHexColor(it["color"].as<const char*>(), item.color);
-        } else {
-            ++dropped;  // a kind of a newer firmware
-            continue;
+        } else if (item.type == CustomItemType::GMeter) {
+            readGMeter(it, item.meter);
         }
+        if (lookOfItem(item.type) != GaugeDesign::Classic) readLook(it["look"].as<JsonObjectConst>(), lookOfItem(item.type), item.look);
         const auto coord = [&](const char* k) {
             const double v = jsonNumber(it[k], 0);
             return int16_t(clampRound(v, -kCustomMaxCanvas, kCustomMaxCanvas));
@@ -369,13 +380,17 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         const bool tooSmall = line ? std::max(item.rect.w, item.rect.h) < kCustomMinSide
                                    : item.rect.w < kCustomMinSide || item.rect.h < kCustomMinSide;
         const bool noValue = item.type == CustomItemType::Value && item.key.empty();
-        const bool second = (item.type == CustomItemType::Status && status) ||
-                            (item.type == CustomItemType::Clock && clock);
+        const bool second = (item.type == CustomItemType::Status || item.type == CustomItemType::Clock || item.type == CustomItemType::GMeter) &&
+                            count[size_t(item.type)] > 0;
         if (tooSmall || noValue || second) {
             ++dropped;
             continue;
         }
-        if (line ? lines >= kMaxCustomLines : out.items.size() - lines >= kMaxCustomItems) {
+        size_t sofar = 0;
+        for (size_t t = 0; t < kCustomItemTypes; ++t) {
+            if (t == size_t(item.type) || (sharesItemLimit(CustomItemType(t)) && sharesItemLimit(item.type))) sofar += count[t];
+        }
+        if (sofar >= customItemLimit(item.type)) {
             if (!full) {
                 warnings.push_back("display.json: " + where + " has more than " + std::to_string(kMaxCustomItems) +
                                    " items or " + std::to_string(kMaxCustomLines) + " lines, the rest is ignored");
@@ -383,25 +398,13 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
             full = true;
             continue;
         }
-        lines += line;
-        status = status || item.type == CustomItemType::Status;
-        clock = clock || item.type == CustomItemType::Clock;
+        ++count[size_t(item.type)];
         out.items.push_back(item);
     }
     if (dropped > 0) {
         warnings.push_back("display.json: " + where + ": " + std::to_string(dropped) +
-                           " item(s) ignored (unknown, without a value, too small, or a second status line or clock)");
+                           " item(s) ignored (unknown, without a value, too small, or a second status line, clock or G-meter)");
     }
-}
-
-const char* itemTypeName(CustomItemType t) {
-    switch (t) {
-        case CustomItemType::Status: return "status";
-        case CustomItemType::Clock: return "clock";
-        case CustomItemType::Line: return "line";
-        case CustomItemType::Value: break;
-    }
-    return "value";
 }
 
 void writeCustomLayout(JsonObject o, const CustomLayout& c) {
@@ -411,7 +414,7 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
     JsonArray items = o["items"].to<JsonArray>();
     for (const CustomItem& item : c.items) {
         JsonObject it = items.add<JsonObject>();
-        it["type"] = itemTypeName(item.type);
+        it["type"] = customItemTypeName(item.type);
         if (item.type == CustomItemType::Value) it["key"] = item.key;
         it["x"] = item.rect.x;
         it["y"] = item.rect.y;
@@ -434,7 +437,14 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
             it["hour12"] = item.hour12;
         } else if (item.type == CustomItemType::Line) {
             it["color"] = colorText(item.color);
+        } else if (item.type == CustomItemType::GMeter) {
+            it["range"] = item.meter.range;
+            it["trail"] = item.meter.trail;
+            it["flip"] = item.meter.flip;
+            it["peaks"] = item.meter.peaks;
         }
+        const GaugeDesign design = lookOfItem(item.type);
+        if (design != GaugeDesign::Classic && item.look != defaultLook(design)) writeLook(it["look"].to<JsonObject>(), item.look);
     }
 }
 

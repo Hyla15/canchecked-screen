@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  GRID, MAX_ITEMS, MAX_LINES, clampFree, defaultRect, emptyCustom, endedAt, fitsEasy, freeSpot, fromPreview, gridLines,
+  GRID, MAX_ITEMS, MAX_OF, clampFree, defaultRect, emptyCustom, endedAt, fitsEasy, freeSpot, fromPreview, gridLines,
   handlesOf, hasClock, hasProblems, inTheWay, isFull, isVertical, itemSummary, lower, minSize, moved, nearestFit, newLine,
   fullScreenGauge, normalizeCustom, normalizeItem, overlaps, problems, raise, resized, thicknessOf, tidyForEasy, visible, withThickness,
 } from '../../web/js/model/custom_layout.js';
@@ -246,10 +246,10 @@ test('a line as the firmware stores it: an even thickness from 2 to 20 along its
 });
 
 test('lines are counted apart from the other items, and too short ones are left out', () => {
-  const lines = Array.from({ length: MAX_LINES + 2 }, (_, i) => line(0, i * 20, 100, 4));
+  const lines = Array.from({ length: MAX_OF.line + 2 }, (_, i) => line(0, i * 20, 100, 4));
   const values = Array.from({ length: MAX_ITEMS + 2 }, () => value('rpm', 0, 0, 40, 40));
   const c = normalizeCustom({ items: [line(0, 0, 12, 4), ...lines, ...values] }, ROUND);
-  assert.equal(c.items.filter((it) => it.type === 'line').length, MAX_LINES);
+  assert.equal(c.items.filter((it) => it.type === 'line').length, MAX_OF.line);
   assert.equal(c.items.filter((it) => it.type === 'value').length, MAX_ITEMS);
   assert.equal(isFull(c, { type: 'line' }), true);
   assert.equal(isFull(c, { type: 'clock' }), true);

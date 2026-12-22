@@ -3,6 +3,7 @@
 #include <string>
 
 #include "can/can_driver.h"
+#include "dashcore/motion.h"
 #include "dashcore/touch_gestures.h"
 
 // FreeRTOS tasks. Priorities: CAN highest, so a slow screen update or serial output can
@@ -13,6 +14,7 @@ constexpr UBaseType_t kCanPriority = 20;
 constexpr UBaseType_t kDisplayPriority = 5;
 constexpr UBaseType_t kNetPriority = 4;
 constexpr UBaseType_t kTouchPriority = 4;
+constexpr UBaseType_t kMotionPriority = 4;
 constexpr UBaseType_t kConsolePriority = 3;
 constexpr UBaseType_t kSerialLogPriority = 2;
 
@@ -21,6 +23,7 @@ constexpr BaseType_t kCanCore = 1;
 constexpr BaseType_t kDisplayCore = 1;
 constexpr BaseType_t kNetCore = 0;
 constexpr BaseType_t kTouchCore = 0;
+constexpr BaseType_t kMotionCore = 0;
 constexpr BaseType_t kConsoleCore = 0;
 constexpr BaseType_t kSerialLogCore = 0;
 
@@ -31,6 +34,8 @@ void startConsole();
 void startNet();
 // After wallclock::begin(), which starts the I2C bus.
 void startTouch();
+// The same, and before the console and the net task, which ask for motionStatus().
+void startMotion();
 
 // For the console's "touch": what the touch task has seen since the start.
 struct TouchStatus {
@@ -41,6 +46,23 @@ struct TouchStatus {
     uint32_t lastAgoMs = 0;
 };
 TouchStatus touchStatus();
+
+// For the console's "motion" and the web page: what the motion task has seen since the start.
+struct MotionStatus {
+    uint8_t address = 0;        // of the sensor; 0: none found
+    bool works = false;         // it answers now
+    uint32_t readings = 0;
+    uint32_t readFailures = 0;  // readings without an answer
+    bool still = false;         // the car stands still
+    dash::Vec3 measured;        // in the sensor's own directions, after the filter
+    bool hasForces = false;     // it is levelled
+    dash::MotionReading forces;
+};
+MotionStatus motionStatus();
+// The device's "motion" or "display" settings have changed.
+void motionSettingsChanged();
+// What levelling would store now, or why it cannot be done.
+dash::LevelProblem levelMotion(dash::Vec3& rest);
 
 // Thread-safe snapshot of the CAN driver counters (zeros before the CAN task started).
 CanDriver::Counters canCounters();

@@ -55,6 +55,14 @@ test('touch is in a backup when the dashboard has it; a backup from before leave
   assert.deepEqual(readDoc(withTouch(undefined)).device, { brightness: 120, rotation: 3 });
 });
 
+test('of the motion sensor the settings are in a backup, but not that it is levelled', () => {
+  const doc = makeBackup({
+    savedAt: '2026-12-22T10:00:00Z', firmware: '1.0.0', screen,
+    device: { brightness: 120, rotation: 3, motion: { sensor: true, levelled: true, filter: 'quick', turn: -25 } }, active: 'haltech', profiles: [exported('haltech')],
+  });
+  assert.deepEqual(readDoc(doc).device, { brightness: 120, rotation: 3, motion: { filter: 'quick', turn: -25 } });
+});
+
 test('a profile without a DBC', () => {
   const b = readDoc(backup({ active: 'own', profiles: [own()] }));
   assert.deepEqual(Object.keys(exportedFiles(b.profiles[0])).sort(), ['mapping.json', 'profile.json', 'signals.json']);

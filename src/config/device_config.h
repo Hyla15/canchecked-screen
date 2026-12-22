@@ -4,6 +4,8 @@
 
 #include <string>
 
+#include "dashcore/motion.h"
+
 // Device-level settings (hardware, CAN mode). Stored as /config/device.json on LittleFS.
 // What the screen shows is in /config/display.json (dash::ScreenConfig).
 // Missing fields fall back to the defaults below, so older files keep working; the
@@ -62,12 +64,21 @@ struct ClockConfig {
     std::string zone;  // its name on the phone, e.g. "Europe/Amsterdam", for the web page
 };
 
+// How the dashboard sits in the car, for the G-forces (tasks/motion_task.cpp, dashcore/motion.h).
+struct MotionConfig {
+    dash::MotionFilter filter = dash::MotionFilter::Calm;
+    int16_t turn = 0;       // degrees the screen is turned away from looking straight back: to the right is positive
+    bool levelled = false;  // `rest` was measured
+    dash::Vec3 rest;        // what the sensor measures while the car stands still on a flat place, in g
+};
+
 struct DeviceConfig {
     static constexpr uint16_t kSchema = 2;
     uint16_t schema = kSchema;
     CanConfig can;
     DisplayConfig display;
     ClockConfig clock;
+    MotionConfig motion;
 };
 
 namespace config {

@@ -15,6 +15,7 @@ namespace {
 
 constexpr float kPi = 3.14159265f;
 constexpr float kFar = 1e6f;
+constexpr float kNoHole = -1000;  // the inner radius of a disc: far from every pixel, and it fits in toFixed()
 
 // How much of a pixel something covers, in fixed point: 1 is kOne. A pixel gets exactly the same then
 // whatever part it is painted in.
@@ -181,7 +182,7 @@ void ShapePainter::addDisc(const PlateCanvas& c, const GaugeShape& s, uint16_t c
     p.hard = hard;
     placeOnPanel(c, s.x, s.y, p.x, p.y);
     p.outer = s.r;
-    p.inner = p.innerEnd = -kFar;
+    p.inner = p.innerEnd = kNoHole;
     float left = p.x - s.r, top = p.y - s.r, right = p.x + s.r, bottom = p.y + s.r;
     if (s.cut) {
         if (s.y1 <= s.y0) return;
@@ -493,6 +494,7 @@ void addShapeChange(AreaGrid& grid, const GaugeShape& from, const GaugeShape& to
                 return;
             }
         }
+        if (to.kind == GaugeShape::Kind::Disc && from.r == to.r && !from.cut && !to.cut) return;
         if (to.kind == GaugeShape::Kind::Disc && from.r == to.r && from.cut && to.cut) {
             if (from.y0 != to.y0) addSlice(grid, to, std::min(from.y0, to.y0), std::max(from.y0, to.y0));
             if (from.y1 != to.y1) addSlice(grid, to, std::min(from.y1, to.y1), std::max(from.y1, to.y1));

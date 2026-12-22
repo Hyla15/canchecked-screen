@@ -79,6 +79,33 @@ feeding the rest of the 3V3 rail. Waveshare's product page: "SH1.0 RTC battery h
   shortens its life. A worn cell shows as `--:--` (or `rtcKept: false`) after the car stood
   still for a short while: unplug it and plug in a new one.
 
+## Motion sensor (QMI8658)
+
+The accelerometer for the G-forces is on the same I2C bus (GPIO47/48, 400 kHz), at address 0x6B, or 0x6A on a
+board with its SA0 pin the other way. Register 0x00 reads 0x05. The registers are those of QST's data sheet of the QMI8658A;
+`src/input/motion_sensor.cpp` is the only place that knows them.
+
+| Register | Written | For |
+|---|---|---|
+| 0x60 RESET | 0xB0 | a known start; 15 ms at most |
+| 0x02 CTRL1 | 0x40 | addresses count up by themselves, low byte first |
+| 0x03 CTRL2 | 0x14 | 4 g, 500 readings a second |
+| 0x06 CTRL5 | 0x01 | its own low-pass filter, about 13 Hz |
+| 0x08 CTRL7 | 0x01 | accelerometer on; the gyroscope stays off |
+| 0x35–0x3A | read | x, y and z, 8192 to the g |
+
+- **Its own task on core 0** (`src/tasks/motion_task.cpp`) reads six bytes a hundred times a second: 0.3 ms of the bus
+  each time. Every transfer has the bus for itself, so touch and clock wait for that at most.
+- **No sensor, or one that stops:** the G-forces show `--` and everything else goes on. One that stops answering, or gives
+  the same bytes for half a second, is set up again every two seconds.
+- **Any angle will do.** Levelling (Display tab, "Motion sensor") measures gravity while the car stands still on level
+  ground: that says which way is down. Which way is forwards it cannot say: that is taken from the screen, which looks
+  at the driver, and set right with "Screen turned" when it does not. The same measurement takes off what the sensor
+  itself is beside the truth (up to 0.1 g).
+- **How the sensor's axes lie on the board** is in `kOut` and `kPanelTop` of `src/input/motion_sensor.h`. Waveshare does not
+  document it. The console command `motion` shows what it measures: lying on its back the board has z at about +1 g, and
+  standing upright y at about +1 g.
+
 ## CAN transceiver: SN65HVD230
 
 | SN65HVD230 | Dashboard | Notes |

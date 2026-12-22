@@ -882,6 +882,23 @@ The G-meter and the graph are designs 1 and 3 of [gauge-designs.svg](gauge-desig
 - **Removing one takes it off every page and out of every alert**, after a question: the next one gets its number.
 - **"No CAN data" does not look at them:** otherwise the sensor would hide that the bus is silent.
 
+### G-meter
+
+- **It shows where you are pushed:** up when braking, left in a right-hand bend, as a ball in a bowl would. One switch
+  turns it around. The value `g_lat` itself is positive to the right and `g_long` forwards, whatever the switch says.
+- **Levelling takes one measurement**, not a drive: down comes from gravity, forwards from the screen looking at the driver,
+  with a correction in degrees. Something that finds forwards by itself while driving would be wrong now and then without
+  saying so.
+- **Levelling is refused** when the car drives (1 km/h or more, from the CAN bus; not in the demo), when the last two seconds
+  moved more than 0.03 g, and when it measures no gravity (0.8 to 1.2 g). An idling engine is no problem.
+- **Not levelled is `--`**, not a guess: without it a screen that leans back shows 0.3 g all the time.
+- **Two filters after each other**, 2 Hz (calm) or 6 Hz (quick), after the sensor's own of 13 Hz: an engine shakes at 14 Hz
+  and more, a car turns and brakes below 2 Hz.
+- **Colours and drawing are those of the gauges on a plate.** Their widget is split: `SceneWidget` draws anything with
+  a plate, what is on it is a `PlateContent`. The trail has 24 pieces whatever its length: each step draws two.
+- **Its number is the value `g_total`**, so an alert on that value works on the G-meter too.
+- **The most in each direction** counts on every page and starts again with the highest and lowest values.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

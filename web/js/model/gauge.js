@@ -75,12 +75,15 @@ export const DESIGN_IDS = [
 const DESIGN_VALUES = { rings: 2, gear: 2, halves: 3, trio: 3, bars: 3, quarters: 5 };
 export const designValues = (design) => DESIGN_VALUES[design] || 1;
 export const ARC_IDS = ['auto', '270', '240', '180'];
+// The looks of items that are no gauge of a value (g_meter.js, graph.js): only their colours. No gauge
+// can have them.
+export const PANEL_IDS = ['gmeter', 'graph'];
 const FAMILY = { classic: 'classic', sport: 'face', vintage: 'face', ring: 'band', segments: 'band' };
 export const hasPlate = (design) => !(design in FAMILY);
 // Smallest outer radius per design; a smaller place shows the number.
 export const DESIGN_MIN_RADIUS = {
   classic: 24, sport: 32, ring: 24, segments: 32, vintage: 32,
-  ...Object.fromEntries(DESIGN_IDS.filter(hasPlate).map((id) => [id, 36])),
+  ...Object.fromEntries([...DESIGN_IDS, ...PANEL_IDS].filter(hasPlate).map((id) => [id, 36])),
 };
 
 // Where the arc of "From the middle" starts for a value without a choice, in its own unit: what the
@@ -88,7 +91,7 @@ export const DESIGN_MIN_RADIUS = {
 // the middle of its scale.
 export const gaugeMiddle = (key) => GAUGE_MIDDLES[key] ?? ownMiddle(key);
 
-export const designOf = (look) => (DESIGN_IDS.includes(look && look.design) ? look.design : 'classic');
+export const designOf = (look) => (DESIGN_IDS.includes(look?.design) || PANEL_IDS.includes(look?.design) ? look.design : 'classic');
 export const arcOf = (look) => (ARC_IDS.includes(String(look && look.arc)) ? String(look.arc) : 'auto');
 
 // Round dial: how far its drawing reaches below the centre (x r). Half dial (180°): room

@@ -1,9 +1,8 @@
-#include "plate_widget.h"
+#include "scene_widget.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <utility>
 
 namespace {
 
@@ -15,31 +14,27 @@ int degreeWidth(float size) { return 2 * degreeRadius(size) + std::max(1, int(si
 
 }  // namespace
 
-bool PlateWidget::setup(DisplayDriver* display, const Rect& area, dash::WidgetStyle style, const dash::GaugeLook& look,
-                        const dash::Theme& theme, std::vector<dash::PlateValue> values) {
-    place(display, area);
-    return !area_.empty() && gauge_.configure(area_.w, area_.h, style, look, theme, std::move(values));
-}
-
-void PlateWidget::setBehind(uint32_t color, const std::vector<uint32_t>& used) {
+void SceneWidget::setBehind(uint32_t color, const std::vector<uint32_t>& used) {
     behind_ = color;
     used_ = used;
-    gauge_.usedColors(used_);
+    content_.usedColors(used_);
 }
 
-size_t PlateWidget::addLayer(dash::Compositor& screen, const dash::PixelBlock& pixels) {
+size_t SceneWidget::addLayer(dash::Compositor& screen, const dash::PixelBlock& pixels) {
     chooseInks();
-    const dash::Veil veils[dash::kVeils] = {dash::layerVeil(background_, inks_.face, gauge_.face()),
-                                             dash::layerVeil(background_, inks_.track, gauge_.track())};
+    const dash::Veil veils[dash::kVeils] = {dash::layerVeil(background_, inks_.face, content_.face()),
+                                             dash::layerVeil(background_, inks_.track, content_.track())};
     return screen.addLayer(pixels, veils);
 }
 
-void PlateWidget::update(const std::vector<dash::PlateReading>& now, const dash::Behind& behind) {
-    if (!allocated_) return;
-    const uint32_t faceColor = gauge_.face().color;
-    const bool dialChanged = gauge_.update(now, behind);
+void SceneWidget::chooseInks() {
+    faceColor_ = content_.face().color;
+    inks_ = dash::chooseInks(background_, content_.face(), content_.track(), behind_, used_);
+}
+
+void SceneWidget::drawContent(bool dialChanged) {
     if (!drawnOnce_ || dialChanged) {
-        if (!drawnOnce_ || gauge_.face().color != faceColor) {
+        if (!drawnOnce_ || content_.face().color != faceColor_) {
             chooseInks();
             dash::PlateCanvas canvas;
             canvas.pixels = display_->pixelsOf(sprite_, area_);
@@ -49,13 +44,13 @@ void PlateWidget::update(const std::vector<dash::PlateReading>& now, const dash:
             canvas.panelH = display_->panelShape().height();
             scene_.begin(canvas, inks_);
         }
-        gauge_.dial(shapes_);
+        content_.dial(shapes_);
         scene_.setDial(shapes_);
     }
-    screen_->setVeil(layer_, 0, dash::layerVeil(background_, inks_.face, gauge_.face()));
-    screen_->setVeil(layer_, 1, dash::layerVeil(background_, inks_.track, gauge_.track()));
-    gauge_.moving(shapes_);
-    gauge_.texts(*this, texts_);
+    screen_->setVeil(layer_, 0, dash::layerVeil(background_, inks_.face, content_.face()));
+    screen_->setVeil(layer_, 1, dash::layerVeil(background_, inks_.track, content_.track()));
+    content_.moving(shapes_);
+    content_.texts(*this, texts_);
     for (const Rect& r : scene_.draw(shapes_, texts_, *this)) drawn(r);
     drawnOnce_ = true;
 }
@@ -63,7 +58,7 @@ void PlateWidget::update(const std::vector<dash::PlateReading>& now, const dash:
 // ---- texts -------------------------------------------------------------------------------
 
 // The font whose own size is the closest: scaling costs sharpness.
-void PlateWidget::useFont(float size) {
+void SceneWidget::useFont(float size) {
     static constexpr struct {
         const lgfx::IFont* font;
         int size;
@@ -78,12 +73,12 @@ void PlateWidget::useFont(float size) {
     sprite_.setTextSize(std::fabs(scale - 1) < 0.04f ? 1.0f : scale);
 }
 
-int PlateWidget::unitGap(const std::string& unit, float size) {
+int SceneWidget::unitGap(const std::string& unit, float size) {
     return unit.empty() || unit == kDegree ? 0 : int(std::lround(size * 0.2f));
 }
 
 // A degree sign is a small ring, wherever it is in the text.
-int PlateWidget::width(const std::string& text, const std::string& unit, float size) {
+int SceneWidget::width(const std::string& text, const std::string& unit, float size) {
     useFont(size);
     int w = unitGap(unit, size);
     for (const std::string* part : {&text, &unit}) {
@@ -97,7 +92,7 @@ int PlateWidget::width(const std::string& text, const std::string& unit, float s
     return w;
 }
 
-void PlateWidget::draw(const dash::PlacedText& text, const Rect& clip) {
+void SceneWidget::draw(const dash::PlacedText& text, const Rect& clip) {
     lgfx::LGFX_Sprite& s = sprite_;
     useFont(text.size);
     s.setTextDatum(lgfx::textdatum_t::baseline_left);

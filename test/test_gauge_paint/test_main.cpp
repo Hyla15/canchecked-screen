@@ -17,59 +17,18 @@
 #include <dashcore/gauge_paint.h>
 #include <dashcore/plate_gauge.h>
 
+#include "../support/picture.h"
+
 using namespace dash;
+using testsupport::Blocks;
+using testsupport::Picture;
 
 void setUp() {}
 void tearDown() {}
 
 namespace {
 
-constexpr int16_t kPanel = 466;
 constexpr uint16_t kNothing = 0x0001, kFaceInk = 0x0801, kTrackInk = 0x0821;
-
-// The pixels of a widget on a panel in memory.
-struct Picture {
-    Picture(const Rect& area, uint8_t rotation) : px(size_t(area.w) * area.h, 0x5A5A) {
-        canvas.area = area;
-        canvas.rotation = rotation;
-        canvas.panelW = canvas.panelH = kPanel;
-        canvas.pixels = PixelBlock{px.data(), rotateToPanel(area, rotation, kPanel, kPanel)};
-    }
-    // The colour at a place in the widget.
-    uint16_t at(int x, int y) const {
-        int16_t px, py;
-        rotatePointToPanel(int16_t(canvas.area.x + x), int16_t(canvas.area.y + y), canvas.rotation, kPanel, kPanel, px, py);
-        return panelColor(*canvas.pixels.at(px, py));
-    }
-
-    std::vector<uint16_t> px;
-    PlateCanvas canvas;
-};
-
-// Letters are blocks with a pattern of their own, half as wide as they are high.
-class Blocks : public TextPainter {
-public:
-    Picture* to = nullptr;
-
-    static int letter(float size) { return std::max(1, int(size * 0.55f)); }
-    int width(const std::string& text, const std::string& unit, float size) override {
-        return int(text.size() + unit.size()) * letter(size);
-    }
-    void draw(const PlacedText& t, const Rect& clip) override {
-        const std::string all = t.text + t.unit;
-        const int w = letter(t.size), h = int(t.size * 0.73f);
-        const Rect in = intersection(clip, Rect{0, 0, to->canvas.area.w, to->canvas.area.h});
-        for (int y = std::max<int>(in.y, t.baseline - h); y < std::min<int>(in.bottom(), t.baseline); ++y) {
-            for (int x = std::max<int>(in.x, t.x); x < std::min<int>(in.right(), t.x + int(all.size()) * w); ++x) {
-                const int i = (x - t.x) / w;
-                if (((x - t.x) * 7 + (t.baseline - y) * all[size_t(i)]) % 3 == 0) continue;
-                int16_t px, py;
-                rotatePointToPanel(int16_t(to->canvas.area.x + x), int16_t(to->canvas.area.y + y), to->canvas.rotation, kPanel, kPanel, px, py);
-                *to->canvas.pixels.at(px, py) = panelColor(size_t(i) < t.text.size() ? t.color : t.unitColor);
-            }
-        }
-    }
-};
 
 // A gauge with one value in a picture.
 struct Gauge {
@@ -295,6 +254,9 @@ void test_shapes_cover_their_size() {
         s.x = s.y = 100;
         s.r = 80.3f;
         TEST_ASSERT_FLOAT_WITHIN(40, 3.14159f * 80.3f * 80.3f, covered(s, rotation));
+        s.r = 4.4f;  // a small one is painted in another way
+        TEST_ASSERT_FLOAT_WITHIN(1, 3.14159f * 4.4f * 4.4f, covered(s, rotation));
+        s.r = 80.3f;
         s.cut = true;
         s.y0 = 100;
         s.y1 = 400;

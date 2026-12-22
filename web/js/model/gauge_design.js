@@ -87,6 +87,8 @@ const ROLE_LABELS = {
   gear: { track: 'Empty blocks' }, trio: { track: 'Empty arcs' }, halves: { track: 'Empty arcs' }, quarters: { track: 'Empty arcs' },
   rings: { track: 'Empty arcs' }, bars: { track: 'Empty bars' },
   level: { track: 'Edge of the glass', fill: 'Liquid', tip: 'Surface' }, rolling: { track: 'Line', needle: 'Pointer' },
+  gmeter: { major: 'Outer circle', minor: 'Inner circle and cross', fill: 'Trail', needle: 'Ball', digits: 'G-forces together', label: 'Most in each direction' },
+  graph: { major: 'Guide line', fill: 'Line', digits: 'Number' },
 };
 
 // Defaults per design. A colour is "#RRGGBB", "none" (the dial only: see-through) or a theme
@@ -143,6 +145,9 @@ export const DESIGN_DEFAULTS = {
   trio: parts({ digits: '#FFFFFF' }),
   bars: parts({ digits: '#FFFFFF' }),
   quarters: parts(),
+  // No gauges (PANEL_IDS).
+  gmeter: panel({ major: '#5E5E5E', minor: '#444444', fill: '#993C1D', needle: '#F0997B' }),
+  graph: panel({ major: '#878787', fill: '#F0997B' }),
 };
 
 // The defaults of a design on a plate: what they all have, and `colors` of its own.
@@ -151,6 +156,10 @@ function plate(colors, minorTicks = false) {
     minorTicks,
     colors: { face: '#000000', rim: '#5E5E5E', digits: '#FFFFFF', label: '#B3B3B3', unit: '#FFFFFF', ...colors },
   };
+}
+
+function panel(colors) {
+  return { minorTicks: false, colors: { face: '#000000', rim: '#5E5E5E', digits: '#FFFFFF', label: '#B3B3B3', ...colors } };
 }
 
 function parts(colors) {
@@ -171,7 +180,7 @@ export const hasNeedle = (design) => ['classic', 'sport', 'vintage', 'zones', 'r
 export const hasBand = (design) => designValues(design) > 1 || ['ring', 'segments', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays'].includes(design);
 // Ticks with numbers, and an arc to choose.
 export const hasTicks = (design) => !hasPlate(design) || design === 'rolling';
-export const hasArc = (design) => !['level', 'rolling', 'halves', 'trio', 'bars', 'quarters'].includes(design);
+export const hasArc = (design) => !['gmeter', 'graph', 'level', 'rolling', 'halves', 'trio', 'bars', 'quarters'].includes(design);
 // Whether a part can let through what lies behind it: the dial, and the empty part of a band.
 export const hasOpacity = (design, role) => (role === 'face' || role === 'track') && role in DESIGN_DEFAULTS[design].colors;
 // And whether it can be left out ("none"): those, and the rim of a plate.
@@ -222,6 +231,13 @@ export function storedLook(look) {
   const opacity = Object.entries(n.opacity).filter(([role, o]) => o !== defaultOpacity(n.design, role));
   if (opacity.length) out.opacity = Object.fromEntries(opacity);
   return Object.keys(out).length === 1 && n.design === 'classic' ? null : out;
+}
+
+// The look of an item that is no gauge (`design` of PANEL_IDS), as it is stored: without its design, as there
+// is no choice. null with every default.
+export function storedPanelLook(look, design) {
+  const { design: _, ...rest } = storedLook({ ...look, design });
+  return Object.keys(rest).length ? rest : null;
 }
 
 export function sameLook(a, b) {

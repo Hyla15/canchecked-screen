@@ -69,6 +69,15 @@ public:
         s.color = color;
         out_.push_back(s);
     }
+    // The plate with its rim, as far as it has them.
+    void plate(const LookColors& c) {
+        const uint32_t rim = c[LookRole::Rim];
+        if (c[LookRole::Face] != kNoColor) {
+            disc(rim != kNoColor ? 78 : kPlateEdge, c[LookRole::Face]);
+            veil(GaugeShape::Veil::Face);
+        }
+        if (rim != kNoColor) arc(kPlateEdge, 77, 77, 0, 360, rim);
+    }
     // The last shape is the plate, or the empty part of a meter.
     void veil(GaugeShape::Veil v) { out_.back().veil = v; }
     // What of a disc lies between two heights.

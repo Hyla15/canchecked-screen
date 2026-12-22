@@ -108,6 +108,13 @@ bool load(DeviceConfig& cfg) {
     cfg.clock.tz = clock["tz"] | "";
     cfg.clock.zone = clock["zone"] | "";
 
+    JsonVariantConst motion = root["motion"];
+    dash::motionFilterFromName(motion["filter"].as<const char*>(), cfg.motion.filter);
+    cfg.motion.turn = int16_t(constrain(motion["turn"] | 0, -dash::kMaxMotionTurn, dash::kMaxMotionTurn));
+    JsonVariantConst rest = motion["rest"];
+    cfg.motion.rest = {rest[0] | 0.0f, rest[1] | 0.0f, rest[2] | 0.0f};
+    cfg.motion.levelled = dash::isGravity(cfg.motion.rest);
+
     return true;
 }
 
@@ -148,6 +155,17 @@ bool save(const DeviceConfig& cfg) {
         clock["zone"] = cfg.clock.zone;
     }
 
+    const MotionConfig& m = cfg.motion;
+    if (m.levelled || m.turn != 0 || m.filter != MotionConfig{}.filter) {
+        JsonObject motion = doc["motion"].to<JsonObject>();
+        motion["filter"] = dash::motionFilterName(m.filter);
+        motion["turn"] = m.turn;
+        if (m.levelled) {
+            JsonArray rest = motion["rest"].to<JsonArray>();
+            for (const float g : {m.rest.x, m.rest.y, m.rest.z}) rest.add(g);
+        }
+    }
+
     // Through a string, so a full storage (a short write) never replaces a good file.
     std::string text;
     serializeJsonPretty(doc, text);
@@ -167,6 +185,8 @@ void print(const DeviceConfig& cfg, Print& out) {
     out.printf("         cs=%d sclk=%d io=%d,%d,%d,%d rst=%d en=%d\n", d.pinCs, d.pinSclk, d.pinIo0,
                d.pinIo1, d.pinIo2, d.pinIo3, d.pinRst, d.pinEnable);
     out.printf("Clock:   time zone %s\n", cfg.clock.zone.empty() ? "not set (UTC)" : cfg.clock.zone.c_str());
+    out.printf("Motion:  %s, turned %d deg, filter %s\n", cfg.motion.levelled ? "levelled" : "not levelled", cfg.motion.turn,
+               dash::motionFilterName(cfg.motion.filter));
 }
 
 }  // namespace config

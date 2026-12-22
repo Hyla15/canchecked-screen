@@ -19,10 +19,11 @@ import { LABEL_ALIGNS, normalizeAlign } from '../model/label_align.js';
 import { unofferedLabel } from '../model/screen.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
 import { gaugeSvg } from './gauge_svg.js';
+import { gMeterParts, gMeterSvg, newGMeter } from './item_gmeter.js';
 import { lampsSvg, numberSvg, screenShape } from './screen_svg.js';
 import {
-  LINE_THICKNESS, MAX_ITEMS, MAX_LINES, clampFree, cell, defaultRect, endedAt, fitsEasy, freeSpot, gridLines, handlesOf, hasClock,
-  hasProblems, hasStatus, isFull, isLine, isVertical, lower, minSize, moved, nearestFit, newLine, normalizeItem, problems,
+  LINE_THICKNESS, MAX_ITEMS, MAX_OF, clampFree, cell, defaultRect, endedAt, fitsEasy, freeSpot, gridLines, handlesOf, hasClock,
+  hasGMeter, hasProblems, hasStatus, isFull, isLine, isVertical, lower, minSize, moved, nearestFit, newLine, normalizeItem, problems,
   raise, resized, thicknessOf, tidyForEasy, withThickness,
 } from '../model/custom_layout.js';
 
@@ -53,6 +54,7 @@ const UNDO_MAX = 30;
 // `gaugeValues(item)`: the values of a gauge with more than one, for its picture; `scaleOf(key, part)`:
 // the scale of one of them. `shiftLights()`: the lights on the screen (shiftLamps). `backdrop(occupied)`: the page's background
 // (an element to put behind the items; occupied: where the items are, in screen pixels).
+// `theme()`: the theme colours. `motionNote()`: what the motion sensor needs before a G-meter works, or ''.
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
 // every gauge without a look of its own, on every page. `wantPeak(key)`: a design is chosen that
 // shows the value's peak.
@@ -60,7 +62,7 @@ export function createLayoutEditor({
   screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
   gaugeValues = () => [], scaleOf = () => ({ min: 0, max: 100 }),
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
-  wantPeak = () => {},
+  wantPeak = () => {}, theme = () => ({}), motionNote = () => '',
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
   // scales them to the screen it has.
@@ -106,6 +108,13 @@ export function createLayoutEditor({
     if (!picking) remember();
     fn();
     commit();
+  }
+
+  // An edit with a slider that the keys move: it is drawn again, and keeps them.
+  function editFrom(fn) {
+    const at = document.activeElement?.dataset?.look;
+    edit(fn);
+    if (at) focusOn(panel.querySelector(`[data-look="${at}"]`));
   }
 
   function live(fn) {
@@ -164,8 +173,8 @@ export function createLayoutEditor({
     commit();
   }
 
-  const fullText = (item) => (isLine(item)
-    ? `A page holds at most ${MAX_LINES} lines.` : `A page holds at most ${MAX_ITEMS} items.`);
+  const fullText = (item) => (item.type === 'line'
+    ? `A page holds at most ${MAX_OF.line} lines.` : `A page holds at most ${MAX_ITEMS} items.`);
 
   // Where a new item goes when tapped, or dropped where it does not fit.
   function placeFor(item, near) {
@@ -189,6 +198,7 @@ export function createLayoutEditor({
   function itemName(it, start = true) {
     if (it.type === 'status') return start ? 'The CAN status' : 'the CAN status';
     if (it.type === 'clock') return start ? 'The clock' : 'the clock';
+    if (it.type === 'gmeter') return start ? 'The G-meter' : 'the G-meter';
     if (isLine(it)) return start ? 'The line' : 'a line';
     return describe(it.key).label;
   }
@@ -197,6 +207,7 @@ export function createLayoutEditor({
   function titleOf(it) {
     if (it.type === 'status') return 'CAN status line';
     if (it.type === 'clock') return 'Clock';
+    if (it.type === 'gmeter') return 'G-meter';
     if (isLine(it)) return isVertical(it) ? 'Vertical line' : 'Horizontal line';
     return describe(it.key).label;
   }
@@ -446,6 +457,9 @@ export function createLayoutEditor({
       const widest = it.hour12 ? (it.seconds ? 11 : 8) : (it.seconds ? 8 : 5);
       const size = Math.max(10, Math.min(r.h * 0.75, (r.w * 0.92) / (widest * 0.62)));
       kids.push(svg('text', { class: 'clock-text', 'data-clock': i, x: r.x + r.w / 2, y: r.y + r.h / 2, style: `font-size:${size}px` }, text));
+    } else if (it.type === 'gmeter') {
+      kids.push(svg('rect', { class: `slot dial ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      kids.push(gMeterSvg(r, it, theme(), describe('g_total')) || svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2, style: 'font-size:14px' }, 'Too small'));
     } else if (isLine(it)) {
       const around = (n) => ({ x: r.x - n, y: r.y - n, width: r.w + 2 * n, height: r.h + 2 * n });
       kids.push(svg('rect', { class: 'line-grip', ...around(Math.max(0, (LINE_GRIP - thicknessOf(r)) / 2)) }));
@@ -562,6 +576,7 @@ export function createLayoutEditor({
     const chips = left.map((v) => [v.label, { type: 'value', key: v.key, big: false, bar: false }]);
     if (!hasStatus(custom)) chips.push(['CAN status', { type: 'status' }]);
     if (!hasClock(custom)) chips.push(['Clock', { type: 'clock', seconds: false, hour12: false }]);
+    if (!hasGMeter(custom)) chips.push(['G-meter', newGMeter()]);
     chips.push(['Horizontal line', newLine(custom, false)], ['Vertical line', newLine(custom, true)]);
     const full = [{ type: 'value' }, { type: 'line' }].filter((item) => isFull(custom, item)).map(fullText);
     const how = left.length
@@ -625,6 +640,14 @@ export function createLayoutEditor({
     return out;
   }
 
+  // The colours and options of an item, which stay open while it is drawn again.
+  function lookDetails(content, title = 'Colours and options') {
+    const details = h('details', { class: 'look-details' }, h('summary', null, title), content);
+    details.open = lookOpen;
+    details.addEventListener('toggle', () => { lookOpen = details.open; });
+    return details;
+  }
+
   // The design and look of gauge `it`: its own look, or the default look.
   function lookParts(it) {
     const own = !!it.look;
@@ -632,21 +655,13 @@ export function createLayoutEditor({
     const sample = sampleOf(it.key, it);
     const design = normalizeLook(look).design;
     const many = designValues(design) > 1;
-    const setLook = (next) => {
-      const at = document.activeElement?.dataset?.look;  // a slider moved with the keys keeps them
-      edit(() => { it.look = next; });
-      if (at) focusOn(panel.querySelector(`[data-look="${at}"]`));
-    };
+    const setLook = (next) => editFrom(() => { it.look = next; });
     const tiles = designTiles(design, sample, (v) => {
       if (v === design) return;
       if (v === 'peak') wantPeak(it.key);
       edit(() => giveDesign(it, v));
     }, { style: it.style });
-    const details = h('details', { class: 'look-details' },
-      h('summary', null, 'Colours and options'),
-      lookPanel(look, sample.theme || {}, { onInput: (next) => live(() => { it.look = next; }), onChange: setLook }));
-    details.open = lookOpen;
-    details.addEventListener('toggle', () => { lookOpen = details.open; });
+    const details = lookDetails(lookPanel(look, sample.theme || {}, { onInput: (next) => live(() => { it.look = next; }), onChange: setLook }));
     const usesDefault = !own || sameLook(it.look, defaultLook());
     // A look for more values says nothing about a gauge with one, and the other way round.
     const gauges = custom.items.filter((x) => x.type === 'value' && hasDial(x.style || 'number') && designValues(designOf(x.look)) === 1);
@@ -816,6 +831,9 @@ export function createLayoutEditor({
     const it = custom.items[selected];
     const parts = [h('h3', null, titleOf(it))];
     if (isLine(it)) parts.push(...lineParts(it));
+    if (it.type === 'gmeter') {
+      parts.push(...gMeterParts(it, { edit, editFrom, live, theme: theme(), details: (content) => lookDetails(content, 'Colours'), note: motionNote() }));
+    }
     if (it.type === 'clock') {
       parts.push(switchRow('Seconds', it.seconds, (on) => edit(() => { it.seconds = on; }), 'Shows 14:05:09 instead of 14:05.'));
       parts.push(switchRow('12-hour clock', it.hour12, (on) => edit(() => { it.hour12 = on; }), 'Shows 2:05 PM instead of 14:05.'));

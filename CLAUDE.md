@@ -34,15 +34,15 @@ This file adds what is easy to get wrong.
   (opening one of the dashboard's JSON files), `json_scan.h` (reading JSON as a stream),
   `line_reader.h` (a line typed on the serial console), `viewport.h` (rectangles, turning them
   with the screen), `pixels.h` (blocks of pixels as the panel takes them, and a layer's veils), `gauge_paint.h` (paints a gauge on a plate, and only what changed; the shapes are in `gauge_plate.cpp`, with more than one value in `gauge_parts.cpp`), `anim_clock.h` (the
-  pace of an animation), `needle_sweep.h` (the needles at the start), `wifi_join.h` (which network to join, and when), `retry.h` (when to try a start that failed again), `latest.h` (the newest reading of one task for another, without waiting), `fast_code.h` (include it last in a file with loops per pixel).
+  pace of an animation), `needle_sweep.h` (the needles at the start), `wifi_join.h` (which network to join, and when), `retry.h` (when to try a start that failed again), `latest.h` (the newest reading of one task for another, without waiting), `motion.h` (from what the motion sensor measures to the G-forces of the car, the filter, levelling), `fast_code.h` (include it last in a file with loops per pixel).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs, the shift lights, the animals, the values that do not come from the CAN bus (`own_value.h`,
   `model/own_values.js`; examples in `test/fixtures/own_values.json`), the units a person can choose (`shown_unit.h`,
-  `profile/units.js`; examples in `test/fixtures/shown_units.json`) and the colour gradients (`gradient.h`, `model/gradient.js`; `test/fixtures/gradients.json`); also the encoder (the simulator in C++, the mock server in
+  `profile/units.js`; examples in `test/fixtures/shown_units.json`) and the colour gradients (`gradient.h`, `model/gradient.js`; `test/fixtures/gradients.json`), the G-meter (`g_meter.h`, `model/g_meter.js`; `test/fixtures/panels.json`); also the encoder (the simulator in C++, the mock server in
   JS), and logging in with the codes of requests from another network (`page_session.h`,
   `model/page_session.js`, and a third time with Node's crypto in `tools/mock_access.mjs`; examples in
   `test/fixtures/page_session.json`). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
-  `node tools/shift_light_trace.mjs`, `node tools/critter_trace.mjs`) and run both test suites.
+  `node tools/panel_trace.mjs`, `node tools/shift_light_trace.mjs`, `node tools/critter_trace.mjs`) and run both test suites.
 - The bench simulator (`env:sim`, `src/sim/`, docs/simulator.md) is a second, classic ESP32.
   Its ECU tables in `src/sim/generated/` come from `node tools/make_sim_ecus.mjs` and are
   committed. Always flash it with `--upload-port`, so the dashboard never gets its firmware.
@@ -67,7 +67,7 @@ This file adds what is easy to get wrong.
     `test/js/mock_dashboard.mjs` the mock server behind it (`pageBench` opens one tab).
 - The scripts in `tools/` share `tools/cli.mjs` (`root`, `isMain`).
 - Firmware: the screen is put together by `dash::Compositor` (`compositor.h`): background,
-  widgets, shift lights (each a `LightShape`). Widgets derive from `CanvasWidget`
+  widgets, shift lights (each a `LightShape`). Something on a plate is a `PlateContent` in a `SceneWidget`. Widgets derive from `CanvasWidget`
   (`src/display/widgets/canvas_widget.h`), draw in their own sprite and call `drawn()` after
   it; nothing but the compositor writes to the panel while a page is shown. HTTP handlers use
   `src/web/http.h`, picture and animation uploads `src/web/animation_upload.h`; one that reads the

@@ -148,6 +148,19 @@ bool LayoutEngine::addPlate(const dash::AssignedValue& a, const Rect& r, const d
     return true;
 }
 
+// The G-meter. Its number is that of the value "G total", with what is set for that in the value list.
+void LayoutEngine::addGMeter(const Rect& r, const dash::CustomItem& how) {
+    const dash::ValueSource source = dash::ValueSource::ofMotion(dash::Motion::Total);
+    dash::AssignedValue a = dash::namedValue(source.key(), rt_->screen, rt_->profile.catalog);
+    a.slot = rt_->profile.catalog.findKey(source.key());  // also when it is off in that list
+    if (a.slot < 0) return;
+    auto meter = std::make_unique<Meter>();
+    meter->total = sourceFor(a, false);
+    if (!meter->widget.setup(display_, r, how.look, rt_->screen.theme, how.meter, meter->total.display)) return;
+    widgets_.push_back(&meter->widget);
+    meters_.push_back(std::move(meter));
+}
+
 // The widgets of a custom page, at their places shifted by (dx, dy).
 void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy) {
     const dash::CustomLayout& custom = page.custom;
@@ -175,6 +188,8 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
             clockHour12_ = it.hour12;
             clock_.setup(display_, r, dash::clockSample(it.seconds, it.hour12));
             widgets_.push_back(&clock_);
+        } else if (it.type == dash::CustomItemType::GMeter) {
+            addGMeter(r, it);
         } else {
             if (assigned[i].slot < 0) continue;
             addItem(assigned[i], r, it);
@@ -247,6 +262,7 @@ void LayoutEngine::rebuild() {
     widgets_.clear();
     items_.clear();
     plates_.clear();
+    meters_.clear();
     lines_.clear();
     occupied_.clear();
     status_.setup(display_, Rect{}, &fonts::DejaVu24);  // a page that has them sets them up
@@ -263,6 +279,7 @@ void LayoutEngine::rebuild() {
     signals_.configure(catalog.fromCan(), catalog.findChannel(dash::Channel::Rpm), rt_->profileGeneration);
     alerts_.configure(screen.values, catalog);
     peaks_.configure(screen.values, catalog, rt_->profileGeneration);
+    for (size_t i = 0; i < dash::kMotionCount; ++i) motionSlots_[i] = catalog.findKey(dash::ValueSource::ofMotion(dash::Motion(i)).key());
 
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
@@ -282,6 +299,7 @@ void LayoutEngine::rebuild() {
     };
     for (const auto& item : items_) isOnPage(*item);
     for (const auto& plate : plates_) std::for_each(plate->sources.begin(), plate->sources.end(), isOnPage);
+    for (const auto& meter : meters_) isOnPage(meter->total);
     alerts_.setPage(onPage);
     strip_.setup(display_);  // over the values
     stripValue_ = -1;
@@ -300,6 +318,7 @@ void LayoutEngine::rebuild() {
     const std::vector<uint32_t> used = usedColors(screen);
     for (const auto& item : items_) item->widget.setBehind(page_.color, used);
     for (const auto& plate : plates_) plate->widget.setBehind(page_.color, used);
+    for (const auto& meter : meters_) meter->widget.setBehind(page_.color, used);
     for (CanvasWidget* w : widgets_) {
         memoryOk = w->addTo(compositor_) && memoryOk;
     }
@@ -379,11 +398,19 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     demo_ = demo;
     if (switched) {
         signals_.reset();
-        peaks_.clear();
+        clearPeaks();
     }
     signals_.update(app::values, nowMs, app::kStaleAfterMs);
     alerts_.update(app::values, nowMs, app::kStaleAfterMs, rt_->screen.signalLostAlert ? &signals_ : nullptr);
-    if (!switched) peaks_.update(app::values, nowMs, app::kStaleAfterMs);
+    if (switched) return;
+    peaks_.update(app::values, nowMs, app::kStaleAfterMs);
+    motionPeaks_.update(motionNow(dash::Motion::Lateral, nowMs), motionNow(dash::Motion::Longitudinal, nowMs));
+}
+
+// A G-force as it is now.
+dash::ValueReading LayoutEngine::motionNow(dash::Motion m, uint32_t nowMs) const {
+    const int slot = motionSlots_[size_t(m)];
+    return slot < 0 ? dash::ValueReading{} : app::values.read(size_t(slot), nowMs, app::kStaleAfterMs);
 }
 
 void LayoutEngine::sweepNeedles() {
@@ -424,6 +451,14 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
     for (auto& plate : plates_) {
         for (PlateSource& s : plate->sources) plate->now[s.place] = readingOf(s, nowMs);
         plate->widget.update(plate->now, behind);
+    }
+    for (auto& meter : meters_) {
+        dash::GMeter::Reading now;
+        now.lateral = motionNow(dash::Motion::Lateral, nowMs);
+        now.longitudinal = motionNow(dash::Motion::Longitudinal, nowMs);
+        now.total = readingOf(meter->total, nowMs);
+        now.peaks = &motionPeaks_;
+        meter->widget.update(now, behind, nowMs);
     }
 }
 
