@@ -34,6 +34,10 @@ See also:
 
 Nothing needs internet: the page is built into the firmware.
 
+**No MX5-Dash in the list of networks?** On a new dashboard it turns off 10 minutes after the start, or
+10 minutes after the last phone has left it. Switch the ignition off and on again to get it back. The
+Network tab has the number of minutes, and "Always".
+
 **Forgot the password?** Switch the ignition on, wait for the screen, and switch it off again: five
 times, each time on for less than 10 seconds. The sixth time leave it on. The screen counts down from
 30 at once, without the startup animation, and then shows a new password; switching the ignition off, or starting the engine, keeps the old

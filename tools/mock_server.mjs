@@ -216,10 +216,11 @@ const state = {
     startup: { animation: 'raccoon', seconds: 3 },
   },
   wifi: {
-    ap: { ssid: 'MX5-Dash', password: 'mockpassword', mode: 'always', minutes: 10 },
+    ap: { ssid: 'MX5-Dash', password: 'mockpassword', mode: 'timeout', minutes: 10 },
     sta: { enabled: false, networks: [], joined: '' }, hostname: 'mx5dash',
     page: { open: false, salt: '', hash: '', rounds: 0, key: '' },  // as dash::PageAccess
   },
+  apNeededAt: 0,  // when the phone was on the dashboard's own Wi-Fi for the last time
   liveKey: randomBytes(16).toString('hex'),
   wrongLogins: 0, wrongLoginAt: 0,
   challenges: [],  // as dash::LoginChallenges: { text, at }, the newest last
@@ -442,8 +443,18 @@ function live() {
 // The networks the mock can join, strongest first.
 const IN_RANGE = { Home: { ip: '192.168.1.57', rssi: -61 }, "Phone's hotspot": { ip: '192.168.43.7', rssi: -63 } };
 
+// As dash::ApTimer: how long the dashboard's own Wi-Fi stays on, 0: it is off. Always: Infinity.
+function apLeftMs() {
+  const now = Date.now();
+  if (!elsewhere) state.apNeededAt = now;
+  const { mode, minutes } = state.wifi.ap;
+  if (mode !== 'timeout') return Infinity;
+  return Math.max(0, state.bootAt + minutes * 60000 - now, state.apNeededAt + 10 * 60000 - now);
+}
+
 function wifiStatus() {
   const w = state.wifi;
+  const left = apLeftMs();
   const known = (ssid) => w.sta.networks.some((n) => n.ssid === ssid);
   const sta = { enabled: w.sta.enabled, state: 'off', ssid: '', ip: '', rssi: 0, problem: '', retryInS: 0, waitsForPhones: false };
   if (w.sta.enabled) {
@@ -453,7 +464,7 @@ function wifiStatus() {
     else Object.assign(sta, { state: 'waiting', ssid: w.sta.networks[0].ssid, problem: 'Network not found. Is it switched on and in range?', retryInS: elsewhere ? 14 : 0, waitsForPhones: !elsewhere });
   }
   return {
-    ap: { on: true, ssid: w.ap.ssid, ip: '192.168.4.1', clients: elsewhere ? 0 : 1, offInS: 0 },
+    ap: { on: left > 0, ssid: w.ap.ssid, ip: '192.168.4.1', clients: elsewhere ? 0 : 1, offInS: Number.isFinite(left) ? Math.ceil(left / 1000) : 0 },
     sta, channel: 1, hostname: w.hostname,
   };
 }
@@ -972,6 +983,7 @@ const routes = {
   },
   // Mock only: the device moves to another network, or back to the dashboard's own Wi-Fi.
   'POST /__elsewhere': async (req) => {
+    apLeftMs();  // it was needed until now
     elsewhere = !!(await json(req)).on;
     return { ok: true };
   },
