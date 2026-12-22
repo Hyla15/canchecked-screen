@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -47,7 +48,7 @@ struct PageAccess {
 
 // Makes `salt`, `hash`, `rounds` and a new `key` for a password (the ESP32's random numbers and
 // crypto, so not in this library). False when it could not.
-using SetPagePassword = bool (*)(const std::string& password, PageAccess& out);
+using SetPagePassword = std::function<bool(const std::string& password, PageAccess& out)>;
 
 // A home network or phone hotspot the dashboard may join.
 struct WifiNetwork {

@@ -53,6 +53,12 @@ bool isApiContentType(const std::string& contentType);
 // browser always sends one.
 bool isOwnHost(const std::string& hostHeader, const std::string& hostname);
 
+// The Content-Security-Policy of the page: only its own scripts and styles, no text that turns into
+// code or style, connections only to the dashboard, and no other site may show it inside its own.
+// `hostHeader` is the name it was opened with: "connect-src 'self'" does not cover the WebSocket in
+// older versions of Safari, so its address is in there too. As pagePolicy() in tools/mock_server.mjs.
+std::string pagePolicy(const std::string& hostHeader);
+
 // Compares two secrets in a time that does not tell how much of them is the same. False when
 // `expected` is empty.
 bool sameSecret(const std::string& given, const std::string& expected);

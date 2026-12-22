@@ -702,13 +702,13 @@ test('the label of a number: left, in the middle or right, for the page or one p
   const of = (name) => control(view, `Label of ${name}`);
   const pressed = (group) => group.querySelector('.on')?.textContent;
   assert.equal(pressed(all()), 'Middle');
-  assert.match(label().getAttribute('style'), /text-anchor:middle/);
+  assert.match(label().style.cssText, /text-anchor:middle/);
   press(all(), 'Left');
   assert.deepEqual(draft().pages[0].labelAligns, ['left', 'left', 'left', 'left', 'left']);
-  assert.match(label().getAttribute('style'), /text-anchor:start/);
+  assert.match(label().style.cssText, /text-anchor:start/);
   control(of('Main value'), 'Right').click();
   assert.equal(draft().pages[0].labelAligns[0], 'right');
-  assert.match(label().getAttribute('style'), /text-anchor:end/);
+  assert.match(label().style.cssText, /text-anchor:end/);
   assert.equal(pressed(all()), undefined, 'they differ now');
 
   // A gauge has its label in the dial; the number that comes back has it where it was.

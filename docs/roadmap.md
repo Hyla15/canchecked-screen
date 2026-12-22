@@ -70,7 +70,8 @@ the power during and after an update (see [simulator.md](simulator.md), bench te
   - the dashboard looks for a new release by itself and marks the Update tab;
   - the user approves it, then a second dialog warns to keep the power on ("Keep the
     ignition on and don't disconnect power");
-  - it downloads (SHA-256 checked when GitHub lists one) and installs with a progress bar;
+  - it downloads (SHA-256 checked; without one it is not installed, since 2026-12-22) and installs with
+    a progress bar;
   - a failed update falls back to the previous version.
   - Since 2026-12-20 one card shows the progress of every way to change the firmware: a file, a
     release, and the other firmware that is still on the dashboard ("Go back to …", or "Switch to …"
@@ -523,8 +524,8 @@ Decided without the user, the most careful choice each time:
 - **Logging in answers a one-time challenge** instead of sending the password: HMAC-SHA256 of a
   random challenge, keyed with the PBKDF2 hash that the dashboard already kept, so the passwords
   set before still work. Each challenge counts once and for 30 s. The phone does the 10,000 rounds
-  of PBKDF2 in plain JavaScript (a browser offers its own crypto only on HTTPS), about 10 ms on a
-  PC. Whoever caught an answer can still try passwords against it at that cost: a long password
+  of PBKDF2 (100,000 for a password set since 2026-12-22, see "Three points of security" below) in plain
+  JavaScript (a browser offers its own crypto only on HTTPS), about 10 ms on a PC. Whoever caught an answer can still try passwords against it at that cost: a long password
   stops that. The hash itself is now as good as the password for logging in; whoever can read it
   from the board can read the Wi-Fi passwords there too.
 - **Only on the dashboard's own Wi-Fi:** a network with its password, the dashboard's own Wi-Fi
@@ -652,6 +653,24 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **The bitrate detection does not shorten the wait** when it finds the bitrate it had. It only runs
   while nothing valid comes in. After a detection the dashboard also stays at that bitrate; it used to
   go back to the one in the profile whenever CAN started again.
+
+### Three points of security
+
+- **No update from GitHub without a SHA-256.** It was installed without that check. Now the Update tab
+  shows the release and why it is not installed, before anything is downloaded. Uploading a `.bin`
+  stays possible: whoever does that chose the file.
+- **100,000 rounds for the page's password**, instead of 10,000: whoever caught a login can try
+  passwords ten times slower. A password that was set before keeps its own number until it is set again,
+  as the dashboard cannot make another hash of it.
+  - On a PC (Node) logging in takes 11 ms with 10,000 rounds and 68 ms with 100,000. **Still to measure:**
+    the time on a phone (the button says "Logging in…"), and on the dashboard when a password is set:
+    the log says "hashing the page's password took … ms".
+  - The dashboard hashes on the web server's task, so the page gets no other answers meanwhile. It does so
+    before it takes the lock of the Wi-Fi settings and below the other tasks of that core, so Wi-Fi goes
+    on; CAN and the screen run on the other core. The page waits a minute for this one answer.
+- **A strict Content-Security-Policy**: see [web-api.md](web-api.md), Security. The page had nothing that
+  needed more, except the style of the drawings, which `svg()` now sets through the CSSOM. Not used:
+  `require-trusted-types-for`, as the page never makes HTML out of text and not every browser knows it.
 
 ## Later
 

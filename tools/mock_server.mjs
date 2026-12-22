@@ -222,7 +222,8 @@ const state = {
   scan: { running: false, at: 0, networks: [] },
   update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null, running: 'app0' },
   // Online update: a release "on GitHub", reachable once the mock has internet (Network tab:
-  // home network "Home"). Set MOCK_RELEASE=none to see "no release yet".
+  // home network "Home"). Set MOCK_RELEASE=none to see "no release yet", MOCK_RELEASE=nohash for one
+  // without a SHA-256.
   online: { state: 'idle', checkedAt: 0, until: 0, received: 0, message: '', manual: false },
 };
 
@@ -468,6 +469,12 @@ const MOCK_RELEASE = {
   ].join('\r\n'),
 };
 
+// As dash::installProblem.
+if (process.env.MOCK_RELEASE === 'nohash') {
+  MOCK_RELEASE.sha256 = false;
+  MOCK_RELEASE.problem = `GitHub lists no SHA-256 for the firmware of version ${MOCK_RELEASE.version}, so the dashboard cannot check the download and does not install it.`;
+}
+
 function hasInternet() {
   return wifiStatus().sta.state === 'connected';
 }
@@ -573,7 +580,8 @@ function refusal(req, path) {
 // goes in as its hex text), and a new key.
 function pageAccess(password) {
   const salt = randomBytes(16).toString('hex');
-  return { salt, hash: pbkdf2Sync(password, salt, 10000, 32, 'sha256').toString('hex'), rounds: 10000, key: randomBytes(32).toString('hex') };
+  const rounds = 100000;
+  return { salt, hash: pbkdf2Sync(password, salt, rounds, 32, 'sha256').toString('hex'), rounds, key: randomBytes(32).toString('hex') };
 }
 
 // The answer to a login that is refused, or null when it is right. As postLogin in
@@ -1047,6 +1055,7 @@ const routes = {
     const { version } = await json(req);
     onlineState();
     if (state.online.state !== 'available' || version !== MOCK_RELEASE.version) return [409, { ok: false, error: `Version ${version} is not the one the last check found. Check again.` }];
+    if (MOCK_RELEASE.problem) return [409, { ok: false, error: MOCK_RELEASE.problem }];
     Object.assign(state.online, { state: 'downloading', started: Date.now(), received: 0 });
     return { ok: true };
   },
@@ -1103,6 +1112,12 @@ function nav(a) {
   if (a === 'left' || a === 'right') state.gen++;
 }
 
+// As dash::pagePolicy (dashcore/request_guard).
+function pagePolicy(host = '') {
+  const ws = /^[A-Za-z0-9.:-]{1,100}$/.test(host) ? ` ws://${host}` : '';
+  return `default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'${ws}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (Date.now() < state.downUntil) {
@@ -1140,7 +1155,7 @@ const server = createServer(async (req, res) => {
     const data = await readFile(path);
     res.writeHead(200, {
       'Content-Type': TYPES[extname(path)] || 'application/octet-stream', 'Cache-Control': 'no-cache',
-      'Content-Security-Policy': "frame-ancestors 'none'",
+      'Content-Security-Policy': pagePolicy(req.headers.host),
     });
     res.end(data);
   } catch (e) {

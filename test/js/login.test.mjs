@@ -75,7 +75,7 @@ test('without the key nothing is read or changed', async () => {
   assert.equal((await ask('POST', '/api/demo', { on: false })).status, 401);
   assert.equal((await ask('GET', '/api/info', undefined, { 'X-Dash-Key': 'guess' })).status, 401);
   assert.equal((await ask('GET', '/')).status, 200, 'the page itself has no secrets');
-  assert.equal((await ask('GET', '/')).headers.get('content-security-policy'), "frame-ancestors 'none'");
+  assert.match((await ask('GET', '/')).headers.get('content-security-policy'), /frame-ancestors 'none'$/);
 });
 
 test('a wrong password, and the right one; neither crosses the network', async () => {

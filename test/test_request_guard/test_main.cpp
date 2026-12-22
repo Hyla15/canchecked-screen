@@ -285,6 +285,22 @@ void test_a_right_password_starts_the_count_again() {
     TEST_ASSERT_TRUE(limit.waitMs(23) > 0);
 }
 
+// The same text in test/js/page_security.test.mjs, for the mock server.
+void test_the_policy_of_the_page() {
+    TEST_ASSERT_EQUAL_STRING(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self' ws://192.168.4.1; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        pagePolicy("192.168.4.1").c_str());
+    TEST_ASSERT_TRUE(pagePolicy("mx5-dash.local:80").find("connect-src 'self' ws://mx5-dash.local:80;") != std::string::npos);
+    // Nothing that a request can say adds to it.
+    const std::string without = pagePolicy("");
+    TEST_ASSERT_TRUE(without.find("connect-src 'self';") != std::string::npos);
+    for (const char* host : {"a; script-src *", "a b", "[fe80::1]", "*", "a'", "a\r\nX: y", "a/b"}) {
+        TEST_ASSERT_EQUAL_STRING(without.c_str(), pagePolicy(host).c_str());
+    }
+    TEST_ASSERT_EQUAL_STRING(without.c_str(), pagePolicy(std::string(101, 'a')).c_str());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_content_types_of_the_page_pass);
@@ -308,5 +324,6 @@ int main(int, char**) {
     RUN_TEST(test_a_challenge_counts_once);
     RUN_TEST(test_a_challenge_lasts_half_a_minute);
     RUN_TEST(test_more_challenges_push_out_the_oldest);
+    RUN_TEST(test_the_policy_of_the_page);
     return UNITY_END();
 }

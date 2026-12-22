@@ -33,7 +33,7 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
 
 - Logging in does not send the password: whoever listens in on that network must not learn it.
   `POST /api/login/challenge` (no body) answers `{"ok": true, "challenge": "<64 hex>", "salt": "…",
-  "rounds": 10000}`, or `409` while the page has no password. The page answers with
+  "rounds": 100000}`, or `409` while the page has no password. The page answers with
   `POST /api/login` `{"challenge": "…", "answer": "<64 hex>"}`: HMAC-SHA256 of the challenge's hex
   text, keyed with the 32 bytes of PBKDF2-HMAC-SHA256 of the password (the salt's hex text as the
   salt, `rounds` rounds), which is the hash the dashboard keeps (`net::isLoginAnswer`,
@@ -68,9 +68,12 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
   same network can read the key and change the page while it loads. Use it on your own network or
   hotspot, not on a shared one.
 
-The page files themselves hold no secrets and are open to all, with
-`Content-Security-Policy: frame-ancestors 'none'`, so no other site can show the page inside its
-own.
+The page files themselves hold no secrets and are open to all. They come with a
+`Content-Security-Policy` (`dash::pagePolicy`): only scripts and styles from the dashboard itself, no
+script or style in the HTML, connections only to the dashboard, no forms, and no other site can show
+the page inside its own. Pictures are drawn on a canvas; the only image address allowed is `data:`, for
+the page's icon. The WebSocket's address is in it by name (`ws://<Host>`), because `'self'` does not
+cover it in older versions of Safari.
 
 ## Live: WebSocket `/ws`
 
@@ -250,13 +253,16 @@ Only when the dashboard has internet through a home network or phone hotspot (Ne
 - `online` in `GET /api/update`: `repo`, `internet`, `state` (`idle`, `checking`,
   `upToDate`, `available`, `noRelease`, `downloading`, `installed`, `failed`),
   `checkedAgoS`, `message`, `latest` (`version`, `name`, `notes`, `published`, `size`,
-  `sha256`, `newer`; `notes` not during the download), and during the download `received` /
+  `sha256`, `newer`, and `problem` when the dashboard will not install it, with the reason; `notes` not
+  during the download), and during the download `received` /
   `total`, `resumes` (how often it continued after a break) and `retrying` (true while it
   waits to continue).
 - The install asks twice on the page, like a file. The dashboard then downloads over HTTPS
   (certificates from ESP-IDF's bundle) in a task of its own, so the screen and the web page
-  keep working, and writes through the same checks as an upload. If GitHub lists a SHA-256
-  for the file (`digest`), the download must match it. Then the same restart and rollback.
+  keep working, and writes through the same checks as an upload. The download must match the SHA-256
+  that GitHub lists for the file (`digest`). A release without one is offered but not installed: `POST
+  /api/update/install` answers `409` before anything is downloaded (`dash::installProblem`). A `.bin`
+  can still be uploaded by hand. Then the same restart and rollback.
 - A download that breaks off (a weak Wi-Fi, a read that waits 15 s) continues where it
   stopped: after 2, 4, 8, then 15 s, and once the dashboard is back on its network, it asks
   `browser_download_url` again with `Range: bytes=<received>-` (GitHub's download server

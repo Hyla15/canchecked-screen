@@ -806,7 +806,7 @@ Temperatures, pressures and the speed can be shown in another unit:
   "schema": 1,
   "ap": { "ssid": "MX5-Dash", "password": "k7mhq2xw9d", "passwordNew": true, "mode": "always", "minutes": 10 },
   "sta": { "enabled": true, "ssid": "Home", "password": "…", "others": [{ "ssid": "Phone", "password": "…" }] },
-  "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 10000, "key": "c0…" },
+  "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 100000, "key": "c0…" },
   "hostname": "mx5dash"
 }
 ```

@@ -41,7 +41,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 export function svg(tag, attrs, ...children) {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs || {})) {
-    if (v !== undefined && v !== null) el.setAttribute(k, v);
+    if (v === undefined || v === null) continue;
+    if (k === 'style') el.style.cssText = v;  // the page's security policy blocks the attribute
+    else el.setAttribute(k, v);
   }
   for (const c of children.flat()) {
     if (c === null || c === undefined || c === false) continue;

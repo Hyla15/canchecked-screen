@@ -244,6 +244,11 @@ void runInstall() {
         Lock l;
         info = latest;
     }
+    const std::string refused = dash::installProblem(info);  // requestInstall() looked already
+    if (!refused.empty()) {
+        setState(State::Failed, refused);
+        return;
+    }
     app::logf("[update] downloading %s (%u KB)", info.version.c_str(), unsigned(info.assetSize / 1024));
     received.store(0);
     total.store(info.assetSize);
@@ -331,7 +336,7 @@ void runInstall() {
     }
     uint8_t digest[32];
     mbedtls_sha256_finish(&sha, digest);
-    if (info.hasDigest && std::memcmp(digest, info.sha256.data(), sizeof digest) != 0) {
+    if (std::memcmp(digest, info.sha256.data(), sizeof digest) != 0) {
         setState(State::Failed, "The download does not match the SHA-256 that GitHub lists. Nothing was changed.");
         app::logf("[update] SHA-256 mismatch, refused");
         return;
@@ -341,8 +346,8 @@ void runInstall() {
         return;
     }
     setState(State::Installed);
-    app::logf("[update] %s installed%s%s, restarting", installer.version().c_str(),
-              info.hasDigest ? " (SHA-256 checked)" : "", resumes.load() ? " after interruptions" : "");
+    app::logf("[update] %s installed (SHA-256 checked)%s, restarting", installer.version().c_str(),
+              resumes.load() ? " after interruptions" : "");
     app::requestRestart(kRestartAfterInstallMs);
 }
 
@@ -457,6 +462,11 @@ bool requestInstall(const std::string& version, std::string& error) {
             error = "Version " + version + " is not the one the last check found. Check again.";
             return false;
         }
+        error = dash::installProblem(latest);
+        if (!error.empty()) {
+            app::logf("[update] refused: %s", error.c_str());
+            return false;
+        }
     }
     if (!ota::claim()) {
         error = "Another update is running.";
@@ -494,6 +504,8 @@ void describe(JsonObject out) {
         r["published"] = latest.published;
         r["size"] = latest.assetSize;
         r["sha256"] = latest.hasDigest;
+        const std::string problem = dash::installProblem(latest);
+        if (!problem.empty()) r["problem"] = problem;
         r["newer"] = dash::compareVersions(latest.version, fwinfo::version()) > 0;
     }
     if (state == State::Downloading || state == State::Installed) {

@@ -537,10 +537,25 @@ dash::WifiConfig config() {
 uint32_t accessGeneration() { return accessChanges.load(); }
 
 bool change(const char* json, size_t len, std::string& err) {
+    // First on a copy: a new password for the page takes seconds, and the net task must not wait for
+    // changeMutex that long.
+    dash::PageAccess made;
+    const auto make = [&made](const std::string& password, dash::PageAccess& out) {
+        if (!setPagePassword(password, out)) return false;
+        made = out;
+        return true;
+    };
+    dash::WifiConfig trial = config();
+    if (!dash::applyWifiChange(trial, json, len, make, err)) return false;
+
+    const auto use = [&made](const std::string&, dash::PageAccess& out) {
+        const bool open = out.open;
+        out = made;
+        out.open = open;
+        return true;
+    };
     return changeSettings(
-        [&](dash::WifiConfig& cfg, std::string& problem) {
-            return dash::applyWifiChange(cfg, json, len, setPagePassword, problem);
-        },
+        [&](dash::WifiConfig& cfg, std::string& problem) { return dash::applyWifiChange(cfg, json, len, use, problem); },
         err);
 }
 

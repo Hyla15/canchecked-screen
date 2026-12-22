@@ -371,6 +371,8 @@ more): added, with a test that uses its own small DBC fragment. The rusEFI DBC g
 - The ESP32 Mini has an ESP32-D0WD-V3 (revision 3.1). Whether its LED is on GPIO2 is still
   to be seen.
 - The ME442's real message rates (from the sniffer in the car).
+- Not measured yet: how long the 100,000 rounds of the page's password take, on the dashboard when it is
+  set (in its log: "hashing the page's password took ... ms") and on a phone when logging in.
 - Once, after many bitrate changes during bus-off, the simulator could not start its CAN
   controller again ("Controller not available": the driver had not released the old
   node). It never came back, also not in hundreds of restarts on purpose (`bench.py stress`);

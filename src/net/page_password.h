@@ -8,7 +8,8 @@
 // a salted PBKDF2 hash of it is kept, so nobody can read it from the file.
 namespace net {
 
-// A dash::SetPagePassword: new salt, hash and key. Takes a moment, on purpose.
+// A dash::SetPagePassword: new salt, hash and key; `open` stays. Takes seconds, on purpose: not with
+// a mutex held that another task waits for.
 bool setPagePassword(const std::string& password, dash::PageAccess& out);
 
 // True when `answer` (hex) is HMAC-SHA256 of `challenge`'s text, keyed with the hash `page`
