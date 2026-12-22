@@ -14,7 +14,8 @@
 //
 // Every pixel gets its colour from where it lies in a shape, not from what was drawn before it, so
 // any part of the gauge can be drawn on its own. Nothing is kept but the pixels themselves: a part
-// is painted from the plate up, which takes less time than reading a copy of it from PSRAM.
+// is painted from the plate up, which takes less time than reading a copy of it from PSRAM. That is
+// done a row at a time in internal RAM, so PSRAM gets each pixel once.
 
 namespace dash {
 
@@ -63,14 +64,22 @@ public:
 PlacedText placeText(TextPainter& painter, const GaugeText& at, const std::string& text, const std::string& unit,
                      const std::string& widest, const std::string& widestUnit = "");
 
-// Paints shapes into a part of the pixels.
+// Paints shapes, row by row.
 class ShapePainter {
 public:
     void prepare(const PlateCanvas& canvas, const PlateInks& inks, const std::vector<GaugeShape>& shapes);
-    // Those within `part` (of the panel, inside the canvas).
-    void paint(const Rect& part) const;
+    // First the part (of the panel, inside the canvas), then its rows; row[x] is the pixel at (x, y).
+    void begin(const Rect& part);
+    void paintRow(int y, uint16_t* row) const;
 
 private:
+    // How far something is from a circle, in fixed point, from the difference of the squares.
+    struct Edge {
+        int most = 0, per = 0;
+        Edge() = default;
+        explicit Edge(float r);
+        int operator()(int squares) const;
+    };
     // A shape on the panel. Its edges are where a distance is 0, positive inside.
     struct Piece {
         bool wedge = false;       // else a ring or a disc
@@ -82,8 +91,17 @@ private:
         float x = 0, y = 0;       // the middle, or the start of the wedge
         float outer = 0, inner = 0, innerEnd = 0;  // the inner radius goes to innerEnd
         float cutX[2] = {}, cutY[2] = {}, cutAt[2] = {};  // inside: cutX * dx + cutY * dy >= cutAt
+        float cutSlope[2] = {};   // slopeOf(cutX)
         float startX = 0, startY = 0, sweep = 0;   // of the arc it is of, for that
         float dirX = 0, dirY = 0, length = 0, half0 = 0, half1 = 0;  // of the wedge
+        float slopeX = 0, slopeY = 0;
+        float grow = 0;           // of the inner radius per radian, of the wedge's half per pixel
+        int column = 0;           // the pixel with the middle in it, and how far its own middle is from that
+        float offset = 0;
+        bool round = false;       // both edges are circles, and large enough for these
+        Edge toOuter, toInner;
+        // Squared: from where there is nothing of a ring, up to where all, from where, and where its hole ends.
+        float none2 = 0, all2 = 0, from2 = 0, hole2 = 0;
     };
     void addArc(const PlateCanvas& c, const GaugeShape& s, uint16_t color, bool hard);
     void addDisc(const PlateCanvas& c, const GaugeShape& s, uint16_t color, bool hard);
@@ -93,8 +111,13 @@ private:
     static void paintWedge(const Piece& p, int y, int x0, int x1, uint16_t* row);
     static float innerAt(const Piece& p, float dx, float dy);
 
-    PixelBlock pixels_;
+    Rect canvas_;
     std::vector<Piece> pieces_;
+    struct Near {
+        const Piece* piece;
+        Rect box;  // within the part
+    };
+    std::vector<Near> near_;
 };
 
 // A set of areas of a widget, kept as the cells of a grid. Adding one takes hardly any time, however
@@ -126,11 +149,13 @@ public:
 
 private:
     void findChanges(const std::vector<GaugeShape>& moving, const std::vector<PlacedText>& texts, TextPainter& painter);
+    void paint(const Rect& part);
 
     PlateCanvas canvas_;
     PlateInks inks_;
     ShapePainter dial_, front_;
     bool drawn_ = false;
+    std::vector<uint16_t> row_;       // small enough for internal RAM
     std::vector<GaugeShape> moving_;  // as drawn
     std::vector<PlacedText> texts_;
     AreaGrid grid_;

@@ -54,16 +54,28 @@ void layRow(uint16_t* d, const uint16_t* s, int count, uint16_t seeThrough) {
     if (count & 1) lay(d, *s);
 }
 
-// All of `count` pixels of a row in one colour.
+}  // namespace
+
 void fillRow(uint16_t* d, int count, uint16_t color) {
-    if (count > 0 && (reinterpret_cast<uintptr_t>(d) & 2) != 0) {
+    if (count <= 0) return;
+    if ((reinterpret_cast<uintptr_t>(d) & 2) != 0) {
         *d++ = color;
         --count;
     }
     const PixelPair both = PixelPair(color) << 16 | color;
-    for (int pairs = count / 2; pairs > 0; --pairs, d += 2) *reinterpret_cast<PixelPair*>(d) = both;
+    int pairs = count / 2;
+    for (; pairs >= 4; pairs -= 4, d += 8) {
+        PixelPair* const to = reinterpret_cast<PixelPair*>(d);
+        to[0] = both;
+        to[1] = both;
+        to[2] = both;
+        to[3] = both;
+    }
+    for (; pairs > 0; --pairs, d += 2) *reinterpret_cast<PixelPair*>(d) = both;
     if (count & 1) *d = color;
 }
+
+namespace {
 
 // A veil as it goes over a pixel, worked out before a row of them.
 class VeilPaint {
@@ -131,7 +143,7 @@ void fillPixels(const PixelBlock& dst, uint16_t color) {
     if ((color >> 8) == (color & 0xFF)) {  // black, mostly: three times as fast
         std::memset(dst.px, color & 0xFF, count * 2);
     } else {
-        std::fill_n(dst.px, count, color);
+        fillRow(dst.px, int(count), color);
     }
 }
 
@@ -179,6 +191,7 @@ void SparseBlock::layVeiled(const PixelBlock& dst) const {
     const Rect c = intersection(dst.area, block_.area);
     const VeilPaint first(veils_[0]), second(veils_[1]);
     const uint16_t nothing = seeThrough_, ink0 = veils_[0].ink, ink1 = veils_[1].ink;
+    const PixelPair nothings = PixelPair(nothing) << 16 | nothing, plate = PixelPair(ink0) << 16 | ink0;
     for (int y = c.y; y < c.bottom(); ++y) {
         const uint32_t row = filled_[size_t(y - block_.area.y)];
         const uint32_t plain = plain_.empty() ? 0 : plain_[size_t(y - block_.area.y)];
@@ -199,11 +212,27 @@ void SparseBlock::layVeiled(const PixelBlock& dst) const {
                 continue;
             }
             const uint16_t* s = block_.at(x, y);
-            for (const uint16_t* const last = s + (end - x); s != last; ++s, ++d) {
-                const uint16_t color = *s;
-                if (color == nothing) continue;
-                *d = color == ink0 ? first.on(*d) : (color == ink1 ? second.on(*d) : color);
+            const auto lay = [&](uint16_t* to, uint16_t color) __attribute__((always_inline)) {
+                if (color == nothing) return;
+                *to = color == ink0 ? first.on(*to) : (color == ink1 ? second.on(*to) : color);
+            };
+            int count = end - x;
+            if ((reinterpret_cast<uintptr_t>(s) & 2) != 0) {
+                lay(d++, *s++);
+                --count;
             }
+            for (; count >= 2; count -= 2, s += 2, d += 2) {
+                const PixelPair both = *reinterpret_cast<const PixelPair*>(s);
+                if (both == nothings) continue;
+                if (both == plate) {  // most of them
+                    d[0] = first.on(d[0]);
+                    d[1] = first.on(d[1]);
+                    continue;
+                }
+                lay(d, s[0]);
+                lay(d + 1, s[1]);
+            }
+            if (count > 0) lay(d, *s);
         }
     }
 }

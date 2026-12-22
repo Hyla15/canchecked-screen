@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include <dashcore/fast_math.h>
 #include <dashcore/gauge_design.h>
 #include <dashcore/gauge_paint.h>
 #include <dashcore/plate_gauge.h>
@@ -249,6 +250,28 @@ void test_only_what_changed() {
     }
 }
 
+// What the loops per pixel use instead of the slow functions of the chip.
+void test_fast_math_is_close_enough() {
+    float root = 0, inverse = 0, angle = 0;
+    for (float v = 0.0001f; v < 600000; v *= 1.0007f) {
+        root = std::max(root, std::fabs(fastRoot(v) / std::sqrt(v) - 1));
+        inverse = std::max(inverse, std::fabs(fastInverse(v) * v - 1));
+        const float x = std::cos(v), y = std::sin(v);
+        if (std::fabs(std::atan2(y, x)) < 3.1415f) angle = std::max(angle, std::fabs(fastAngle(y * v, x * v) - std::atan2(y, x)));
+    }
+    TEST_ASSERT_TRUE(root < 1e-6f);
+    TEST_ASSERT_TRUE(inverse < 1e-6f);
+    TEST_ASSERT_TRUE(angle < 2e-5f);
+    TEST_ASSERT_EQUAL_FLOAT(0, fastRoot(0));
+    TEST_ASSERT_EQUAL_FLOAT(0, fastRoot(-3));
+    TEST_ASSERT_EQUAL_FLOAT(0, fastAngle(0, 0));
+    for (int i = -40; i <= 440; ++i) {
+        const float v = float(i) / 40;  // through whole numbers, and past both ends
+        TEST_ASSERT_EQUAL(std::max(1, std::min(9, int(std::floor(v)))), clampDown(v, 1, 9));
+        TEST_ASSERT_EQUAL(std::max(1, std::min(9, int(std::ceil(v)))), clampUp(v, 1, 9));
+    }
+}
+
 // The edges lie where the shapes say: what they cover, counted, is their size.
 void test_shapes_cover_their_size() {
     const Rect area{0, 0, 200, 200};
@@ -258,7 +281,9 @@ void test_shapes_cover_their_size() {
         PlateInks inks;
         ShapePainter painter;
         painter.prepare(p.canvas, inks, {s});
-        painter.paint(p.canvas.pixels.area);
+        const Rect all = p.canvas.pixels.area;
+        painter.begin(all);
+        for (int y = all.y; y < all.bottom(); ++y) painter.paintRow(y, p.canvas.pixels.at(0, y));
         double sum = 0;
         for (const uint16_t c : p.px) sum += (panelColor(c) >> 5 & 63) / 63.0;
         return sum;
@@ -644,6 +669,7 @@ int main(int, char**) {
     RUN_TEST(test_alerts_and_the_plate);
     RUN_TEST(test_shares_of_plate_and_track);
     RUN_TEST(test_places_on_the_scale);
+    RUN_TEST(test_fast_math_is_close_enough);
     RUN_TEST(test_shapes_cover_their_size);
     RUN_TEST(test_a_change_gives_the_whole_picture);
     RUN_TEST(test_turned_the_same);

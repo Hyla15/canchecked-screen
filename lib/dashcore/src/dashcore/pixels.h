@@ -36,6 +36,8 @@ struct PixelBlock {
 
 // All of `dst` in one colour (panel byte order, as every colour below).
 void fillPixels(const PixelBlock& dst, uint16_t color);
+// And `count` pixels in a row.
+void fillRow(uint16_t* d, int count, uint16_t color);
 
 // Copies `r` from `src` to `dst`, as far as it lies in both.
 void copyPixels(const PixelBlock& dst, const PixelBlock& src, const Rect& r);
