@@ -1,5 +1,6 @@
 #include "alerts.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -249,6 +250,12 @@ bool AlertEvaluator::firstWith(AlertStyle style, uint32_t& color) const {
         }
     }
     return false;
+}
+
+bool AlertEvaluator::any() const {
+    return noData() || std::any_of(values_.begin(), values_.end(), [](const Watched& w) {
+        return std::any_of(w.rules.begin(), w.rules.end(), [&](const Rule& r) { return w.shows(r); });
+    });
 }
 
 int AlertEvaluator::offPage() const {

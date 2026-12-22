@@ -699,6 +699,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                                std::to_string(kStartupSecondsMax));
         }
         cfg.startup.seconds = uint8_t(std::lround(clamped));
+        cfg.startup.sweep = startup["sweep"] | false;
     }
 
     if (root["gaugeLook"].is<JsonObjectConst>()) readLook(root["gaugeLook"].as<JsonObjectConst>(), cfg.gaugeLook);
@@ -843,6 +844,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     JsonObject startup = doc["startup"].to<JsonObject>();
     startup["animation"] = startupAnimationName(cfg.startup.animation);
     startup["seconds"] = cfg.startup.seconds;
+    if (cfg.startup.sweep) startup["sweep"] = true;
     // Newer fields only when they differ from the default, so the file stays as it was.
     if (!(cfg.units == UnitChoice{})) {
         JsonObject units = doc["units"].to<JsonObject>();

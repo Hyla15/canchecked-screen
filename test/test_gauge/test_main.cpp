@@ -18,6 +18,7 @@
 
 #include <dashcore/gauge.h>
 #include <dashcore/gauge_design.h>
+#include <dashcore/needle_sweep.h>
 #include <dashcore/widget_style.h>
 
 #include "../support/repo_file.h"
@@ -700,6 +701,52 @@ void test_ring_and_blocks() {
 }
 
 // A place too small for a design's dial shows the number; each design has its minimum.
+void test_needles_swing_once() {
+    NeedleSweep s;
+    TEST_ASSERT_EQUAL_FLOAT(0, s.share(1000));
+    s.arm();
+    TEST_ASSERT_TRUE(s.on());
+    // It begins with the first update that asks, however late that is, and also when the clock turns over.
+    for (const uint32_t start : {5000u, 0xFFFFFF00u}) {
+        s.arm();
+        TEST_ASSERT_EQUAL_FLOAT(0, s.share(start));
+        float before = 0, most = 0;
+        bool back = false;
+        for (uint32_t t = 33; t < NeedleSweep::kMs; t += 33) {
+            const float now = s.share(start + t);
+            if (now < before) back = true;
+            TEST_ASSERT_TRUE_MESSAGE(back ? now <= before : now >= before, "up, and then down");
+            most = std::max(most, now);
+            before = now;
+        }
+        TEST_ASSERT_TRUE(most > 0.98f && before < 0.02f && s.on());
+        TEST_ASSERT_EQUAL_FLOAT(0, s.share(start + NeedleSweep::kMs));
+        TEST_ASSERT_FALSE(s.on());
+    }
+    s.arm();
+    s.share(0);
+    s.stop();
+    TEST_ASSERT_EQUAL_FLOAT(0, s.share(500));
+
+    // From where the needle is to the end; without a value from where the meter is empty.
+    const GaugeScale scale{40, 120};
+    ValueReading r;
+    r.state = ValueState::Fresh;
+    r.value = 60;
+    sweepMeter(r, scale, 0, 0);
+    TEST_ASSERT_EQUAL_FLOAT(60, r.value);
+    sweepMeter(r, scale, 0.5f, 0);
+    TEST_ASSERT_EQUAL_FLOAT(90, r.value);
+    sweepMeter(r, scale, 1, 0);
+    TEST_ASSERT_EQUAL_FLOAT(120, r.value);
+    ValueReading none;
+    sweepMeter(none, scale, 0, 0.5f);
+    TEST_ASSERT_TRUE(none.state != ValueState::Fresh);
+    sweepMeter(none, scale, 0.5f, 0.5f);
+    TEST_ASSERT_TRUE(none.state == ValueState::Fresh);
+    TEST_ASSERT_EQUAL_FLOAT(100, none.value);
+}
+
 void test_design_minimum_size() {
     for (int d = 0; d < int(kGaugeDesigns); ++d) {
         const GaugeDesign design = GaugeDesign(d);
@@ -736,6 +783,7 @@ int main(int, char**) {
     RUN_TEST(test_shapes_match_the_web);
     RUN_TEST(test_plates_match_the_web);
     RUN_TEST(test_ring_and_blocks);
+    RUN_TEST(test_needles_swing_once);
     RUN_TEST(test_design_minimum_size);
     return UNITY_END();
 }

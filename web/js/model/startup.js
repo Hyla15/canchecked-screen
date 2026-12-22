@@ -17,5 +17,6 @@ export function normalizeStartup(v) {
   const animation = ANIMATIONS.includes(o.animation) ? o.animation : ANIMATION_DEFAULT;
   const seconds = typeof o.seconds === 'number' && Number.isFinite(o.seconds)
     ? Math.round(Math.max(SECONDS_MIN, Math.min(SECONDS_MAX, o.seconds))) : SECONDS_DEFAULT;
-  return { animation, seconds };
+  // `sweep`: after it the needles swing to the end of their scale and back. Only written when on.
+  return { animation, seconds, ...(o.sweep === true ? { sweep: true } : {}) };
 }

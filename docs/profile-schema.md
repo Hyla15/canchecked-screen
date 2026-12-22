@@ -725,6 +725,10 @@ If the file is missing, the defaults apply.
     below); or `"off"`. An unknown name gives a warning and the raccoon.
   - `seconds` (1–5, default 3): how long at most. Outside that range it is clamped, with a
     warning.
+  - `sweep` (default off, only written when `true`): once the first page is up, the needles, arcs, blocks and
+    bars of its gauges go from where they are to the end of their scale and back, in 1.1 s. Numbers keep
+    showing the real values, or `--`. An alert or another page ends it at once. Under the same conditions as
+    the animation, but also with `"off"`; and not in safe mode.
   - It plays while the other tasks start CAN, Wi-Fi and the web server, so it costs little
     extra time. Any knob action (or a button on the Live tab) ends it at once.
   - After a crash, a watchdog reset or a brownout (the voltage dip when the engine cranks)

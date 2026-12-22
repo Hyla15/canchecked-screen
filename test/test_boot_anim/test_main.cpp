@@ -244,6 +244,14 @@ void test_display_json() {
     TEST_ASSERT_EQUAL_UINT(2, warnings.size());
 
     warnings.clear();
+    // The needles that swing after it: off, and only in the file when on.
+    TEST_ASSERT_FALSE(cfg.startup.sweep);
+    TEST_ASSERT_EQUAL(std::string::npos, serializeScreenConfig(cfg).find("sweep"));
+    const std::string swing = R"({"schema":1,"startup":{"animation":"off","sweep":true}})";
+    TEST_ASSERT_TRUE(parseScreenConfig(swing.data(), swing.size(), cfg, warnings, err));
+    TEST_ASSERT_TRUE(cfg.startup.sweep);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, serializeScreenConfig(cfg).find("\"sweep\": true"));
+
     const std::string low = R"({"schema":1,"startup":{"seconds":0.2}})";
     TEST_ASSERT_TRUE(parseScreenConfig(low.data(), low.size(), cfg, warnings, err));
     TEST_ASSERT_EQUAL_UINT8(kStartupSecondsMin, cfg.startup.seconds);

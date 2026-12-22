@@ -10,6 +10,7 @@
 
 #include "app/app_state.h"
 #include "app/runtime.h"
+#include "app/safe_mode.h"
 #include "app/short_starts.h"
 #include "dashcore/retry.h"
 #include "dashcore/rtc_count.h"
@@ -111,9 +112,13 @@ void displayTask(void*) {
                   "connected looks the same");
     }
 
+    bool sweep = false;
     if (atOnce) {
         const auto rt = app::runtime();
-        bootscreen::play(display, rt ? rt->screen.startup : dash::StartupConfig{});
+        const dash::StartupConfig startup = rt ? rt->screen.startup : dash::StartupConfig{};
+        bootscreen::play(display, startup);
+        // Not when something is wrong: the values count then.
+        sweep = startup.sweep && bootscreen::resetAllowsAnimation() && !app::safeMode() && !app::offersNewPassword();
     } else {
         // Late: the pages with their alerts go first. What was pressed for a dark screen is forgotten.
         for (dash::NavAction a; input::poll(a);) {}
@@ -121,6 +126,7 @@ void displayTask(void*) {
 
     static LayoutEngine screen;
     screen.begin(display);
+    if (sweep) screen.sweepNeedles();
     static WifiScreen wifi;
     if (app::offersNewPassword()) wifi.offerNewPassword();
     bool wifiShown = false;

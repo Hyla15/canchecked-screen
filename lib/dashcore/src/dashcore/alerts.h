@@ -109,6 +109,9 @@ public:
     // The alarm that nothing comes in shows: before any of those, on every page.
     bool noData() const { return noData_.active && !noData_.timeUp; }
 
+    // Whether any alert shows, on this page or in the strip.
+    bool any() const;
+
     // Takes the alerts that are active now off the whole screen (knob click, web page): no more
     // flashing. They stay visible as a coloured background until they end, unless another alert
     // colours that value already; a new alert flashes again. Returns the number of alerts

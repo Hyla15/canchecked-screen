@@ -34,7 +34,7 @@ This file adds what is easy to get wrong.
   (opening one of the dashboard's JSON files), `json_scan.h` (reading JSON as a stream),
   `line_reader.h` (a line typed on the serial console), `viewport.h` (rectangles, turning them
   with the screen), `pixels.h` (blocks of pixels as the panel takes them, and a layer's veils), `gauge_paint.h` (paints a gauge on a plate, and only what changed; the shapes are in `gauge_plate.cpp`, with more than one value in `gauge_parts.cpp`), `anim_clock.h` (the
-  pace of an animation), `wifi_join.h` (which network to join, and when), `retry.h` (when to try a start that failed again), `fast_code.h` (include it last in a file with loops per pixel).
+  pace of an animation), `needle_sweep.h` (the needles at the start), `wifi_join.h` (which network to join, and when), `retry.h` (when to try a start that failed again), `fast_code.h` (include it last in a file with loops per pixel).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs, the shift lights, the animals and the units a person can choose (`shown_unit.h`,
   `profile/units.js`; examples in `test/fixtures/shown_units.json`) and the colour gradients (`gradient.h`, `model/gradient.js`; `test/fixtures/gradients.json`); also the encoder (the simulator in C++, the mock server in

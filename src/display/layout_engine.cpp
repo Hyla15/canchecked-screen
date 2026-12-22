@@ -137,6 +137,7 @@ bool LayoutEngine::addPlate(const dash::AssignedValue& a, const Rect& r, const d
         v.gauge.fill = part && part->color != dash::kNoColor ? part->color : dash::designValueColor(look.design, i);
         v.peakWord = peakWordOf(s);
         v.gradient = s.gradient;
+        if (look.design == dash::GaugeDesign::Middle) s.rest = v.gauge.middle;
         plate->sources.push_back(std::move(s));
     }
     const dash::WidgetStyle style = places > 1 ? dash::WidgetStyle::Both : how.style;
@@ -337,6 +338,8 @@ void LayoutEngine::update(uint32_t nowMs) {
     if (!rt_) return;  // nothing loaded yet
 
     updateAlerts(nowMs);
+    if (alerts_.any() || rt_->screen.activePage != sweepPage_) sweep_.stop();
+    sweepShare_ = sweep_.share(nowMs);
     bool animationWaits = false;
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
     updateValues(nowMs, behind);
@@ -383,12 +386,19 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     if (!switched) peaks_.update(app::values, nowMs, app::kStaleAfterMs);
 }
 
+void LayoutEngine::sweepNeedles() {
+    if (!rt_) return;
+    sweepPage_ = rt_->screen.activePage;
+    sweep_.arm();
+}
+
 // What a value is now, and its alerts; call it once per update.
 dash::PlateReading LayoutEngine::readingOf(Source& s, uint32_t nowMs) {
     dash::PlateReading now;
     now.meter = s.display.reading(app::values.read(s.slot, nowMs, app::kStaleAfterMs));
     s.smoother.feed(now.meter, nowMs);
     now.number = s.smoother.shown();
+    dash::sweepMeter(now.meter, s.display.scale, sweepShare_, s.rest);
     if (s.screenValue >= 0) {
         now.peak = s.display.reading(peaks_.peak(size_t(s.screenValue)));
         now.alert = alerts_.state(size_t(s.screenValue));

@@ -8,6 +8,7 @@
 #include "dashcore/alerts.h"
 #include "dashcore/compositor.h"
 #include "dashcore/layout.h"
+#include "dashcore/needle_sweep.h"
 #include "dashcore/peaks.h"
 #include "dashcore/shift_light.h"
 #include "dashcore/signal_watch.h"
@@ -62,8 +63,14 @@ public:
     bool begin(DisplayDriver& display);
     void update(uint32_t nowMs);
 
+    // Lets the needles swing once, from the next update on (display.json "startup".sweep). An alert or
+    // another page ends that at once.
+    void sweepNeedles();
     // Builds everything again on the next update (after a rotation change).
-    void invalidate() { built_ = false; }
+    void invalidate() {
+        built_ = false;
+        sweep_.stop();
+    }
     // Knob click: takes the active alerts off the whole screen. Returns how many.
     size_t acknowledgeAlerts() { return alerts_.acknowledge(); }
     // And without any: the highest and lowest values start again. Returns how many.
@@ -77,6 +84,7 @@ private:
         int screenValue = -1;     // index in display.json "values" (alert rules), -1: none
         dash::ValueDisplay display;  // label, unit and how a reading becomes what it shows
         dash::ValueGradient gradient;  // in that unit
+        float rest = 0;           // where its meter is empty, on its scale (0..1)
     };
     struct Item : Source {
         ValueWidget widget;
@@ -143,6 +151,9 @@ private:
     dash::SignalWatch signals_;
     dash::AlertEvaluator alerts_;
     dash::PeakKeeper peaks_;
+    dash::NeedleSweep sweep_;
+    float sweepShare_ = 0;         // of this update
+    uint8_t sweepPage_ = 0;
     bool demo_ = false;            // what the signals and the peaks saw is made up
     std::vector<Rect> changed_;    // by the background's animation
     int speedSlot_ = -1;           // catalog slots the animal reacts to, -1: none

@@ -844,6 +844,20 @@ const UPLOAD = 'Upload to the dashboard';
 const converted = (root) => until(() => hasText(root, 'button', UPLOAD) && !byText(root, 'button', UPLOAD).disabled, 'the picture to be converted');
 const startup = () => card('Startup screen');
 
+test('the needles can swing at the start: off until it is chosen, also without a startup screen', async () => {
+  await open(['Startup screen']);
+  const toggle = () => control(startup(), 'Needle sweep');
+  assert.equal(toggle().checked, false);
+  toggle().checked = true;
+  toggle().fire('change');
+  press(startup(), 'Off');
+  assert.equal(startup().querySelector('summary').textContent, 'Startup screen: off, needle sweep');
+  assert.deepEqual((await save()).startup, { animation: 'off', seconds: 3, sweep: true });
+  toggle().checked = false;
+  toggle().fire('change');
+  assert.deepEqual((await save()).startup, { animation: 'off', seconds: 3 });
+});
+
 test('the progress of an upload changes the button, not the card', async () => {
   await open(['Startup screen']);
   press(startup(), 'Your own');
