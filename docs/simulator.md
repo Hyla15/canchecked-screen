@@ -287,7 +287,9 @@ What is still open of it after the changes of 2026-12-22, step by step: [test-pl
 runs the checks (`python tools/bench.py all`, or one at a time: `errors`, `compare`,
 `edges`, `flags`, `skip`, `noise`, `bitrate`, `boot`, `soak`, `stress`, `canlimit`); it
 compares the simulator's `values` with the dashboard's live values and with the web page's
-own decoder reading the raw frames from `/api/frames`.
+own decoder reading the raw frames from `/api/frames`. From a home network it needs the secret of a
+browser that has logged in to the page (docs/web-api.md, Security): `localStorage['dash.device']` in the
+browser's developer tools, in the environment variable `DASH_KEY`.
 
 | ECU | Bitrate | Mapping | Values, edges, skip, noise | Bus errors |
 |---|---|---|---|---|
