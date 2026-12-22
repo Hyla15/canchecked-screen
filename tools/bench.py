@@ -29,6 +29,9 @@ The simulator must play the ECU of the dashboard's active profile, at its bitrat
 import argparse
 import base64
 import csv
+import hashlib
+import hmac
+import itertools
 import json
 import math
 import os
@@ -39,6 +42,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import serial
@@ -133,19 +137,45 @@ class Console:
 
 # --- dashboard web API -------------------------------------------------------------------------
 
+def hmac_hex(key_hex, text):
+    return hmac.new(bytes.fromhex(key_hex), text.encode(), hashlib.sha256).hexdigest()
+
+
 class Dash:
     def __init__(self, host, key=None):
         self.host = host
-        self.key = key  # X-Dash-Key, for another network than the dashboard's own Wi-Fi
+        # The secret of a browser that has logged in, for another network than the dashboard's own Wi-Fi:
+        # every request then needs a session and a code (docs/web-api.md, Security).
+        self.key = key
+        self.session = None  # (id, key, the numbers of its requests)
         self.catalog = None
 
     def raw(self, method, path, data=None, timeout=20):
         """The answer's bytes; `data` is sent as it is."""
+        try:
+            return self.send(method, path, data, timeout)
+        except urllib.error.HTTPError as e:
+            if e.code != 401 or not self.key:
+                raise
+            challenge = json.loads(e.read())["challenge"]
+        # Nothing was done with it yet: once more, in a session.
+        body = {"challenge": challenge, "proof": hmac_hex(self.key, "mx5dash session\n" + challenge)}
+        self.session = None
+        sid = json.loads(self.send("POST", "/api/session", json.dumps(body).encode(), timeout))["session"]
+        self.session = (sid, hmac_hex(self.key, "mx5dash key\n%s\n%s" % (challenge, sid)), itertools.count(1))
+        return self.send(method, path, data, timeout)
+
+    def send(self, method, path, data, timeout):
         req = urllib.request.Request("http://%s%s" % (self.host, path), data=data, method=method)
-        if method != "GET":
-            req.add_header("Content-Type", "application/json")  # the dashboard refuses others
-        if self.key:
-            req.add_header("X-Dash-Key", self.key)
+        ctype = "" if method == "GET" else "application/json"  # the dashboard refuses others
+        if ctype:
+            req.add_header("Content-Type", ctype)
+        if self.session:
+            sid, key, numbers = self.session
+            n = next(numbers)
+            content = hashlib.sha256(data or b"").hexdigest()
+            code = hmac_hex(key, "\n".join([method, path, ctype, str(n), content]))
+            req.add_header("X-Dash-Code", "%s.%d.%s.%s" % (sid, n, content, code))
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read()
 
@@ -1130,8 +1160,8 @@ def main():
     p.add_argument("--sim", help="the simulator's serial port (default: found by USB VID 1A86)")
     p.add_argument("--host", help="the dashboard's address (default: from its 'wifi' command)")
     p.add_argument("--key", default=os.environ.get("DASH_KEY"),
-                   help="what logging in to the page gives (docs/web-api.md), needed on another network than the "
-                        "dashboard's own Wi-Fi; better in the environment variable DASH_KEY than here")
+                   help="the secret of a browser that has logged in to the page (docs/simulator.md), needed on another "
+                        "network than the dashboard's own Wi-Fi; better in the environment variable DASH_KEY than here")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     e = sub.add_parser("errors")

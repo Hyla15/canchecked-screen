@@ -78,8 +78,15 @@ Verdict checkRequest(const ApiRequest& req, const WifiConfig& wifi) {
     }
     if (req.change && !isApiContentType(req.contentType)) return Verdict::WrongType;
     if (!req.ownWifi) {
-        if (req.change && (req.route == kLoginRoute || req.route == kChallengeRoute)) return Verdict::Allow;
-        if (!sameSecret(req.key, wifi.page.key)) return Verdict::NeedsLogin;
+        if (req.change && (req.route == kLoginRoute || req.route == kChallengeRoute || req.route == kSessionRoute)) {
+            return Verdict::Allow;
+        }
+        switch (req.code) {
+            case CodeState::None: return Verdict::NeedsLogin;
+            case CodeState::Unknown: return Verdict::NeedsSession;
+            case CodeState::Repeated: return Verdict::Repeated;
+            case CodeState::Right: break;
+        }
         if (req.change && onlyOnOwnWifi(req.route)) return Verdict::OwnWifiOnly;
     }
     if (req.change && !req.storage && !worksWithoutStorage(req.route)) return Verdict::NoStorage;
@@ -91,9 +98,9 @@ bool onlyOnOwnWifi(const std::string& route) {
 }
 
 bool worksWithoutStorage(const std::string& route) {
-    for (const char* r : {kEraseRoute, kFirmwareRoute, kLoginRoute, kChallengeRoute, "/api/restart", "/api/time", "/api/demo",
-                          "/api/page", "/api/nav", "/api/preview", "/api/frames/reset", "/api/wifi/scan", "/api/crash",
-                          "/api/update/check"}) {
+    for (const char* r : {kEraseRoute, kFirmwareRoute, kLoginRoute, kChallengeRoute, kSessionRoute, "/api/restart",
+                          "/api/time", "/api/demo", "/api/page", "/api/nav", "/api/preview", "/api/frames/reset",
+                          "/api/wifi/scan", "/api/crash", "/api/update/check"}) {
         if (route == r) return true;
     }
     return false;
@@ -106,22 +113,6 @@ bool wifiChangeNeedsOwnWifi(const char* json, size_t len) {
     if (!root["page"].isNull() || !root["ap"].isNull() || !root["hostname"].isNull()) return true;
     for (JsonObjectConst n : root["sta"]["networks"].as<JsonArrayConst>()) {
         if (!n["password"].isNull()) return true;
-    }
-    return false;
-}
-
-void LoginChallenges::add(const std::string& challenge, uint32_t nowMs) {
-    slots_[next_] = Slot{challenge, nowMs};
-    next_ = (next_ + 1) % kSlots;
-}
-
-bool LoginChallenges::take(const std::string& challenge, uint32_t nowMs) {
-    if (challenge.empty()) return false;
-    for (Slot& s : slots_) {
-        if (s.text != challenge) continue;
-        const bool fresh = msAge(nowMs, s.atMs) < kLifeMs;
-        s = Slot{};
-        return fresh;
     }
     return false;
 }

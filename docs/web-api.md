@@ -17,7 +17,7 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
 | The device is on | What it needs |
 |---|---|
 | The dashboard's own Wi-Fi: the connection runs from `192.168.4.x` to `192.168.4.1` | Nothing more: the Wi-Fi password is the lock (the Network tab warns while it is still the default). |
-| The home network or hotspot | Closed until "Open the page from these networks too" is on (Network tab). Then the key that logging in gives, for a `GET` as well. |
+| The home network or hotspot | Closed until "Open the page from these networks too" is on (Network tab). Then a device logs in once, and every request has a code of its own, a `GET` as well. |
 
 **On the dashboard's own Wi-Fi** what is left to stop is another website that the phone has open:
 
@@ -29,45 +29,106 @@ Every request under `/api/` is checked first (`lib/dashcore/src/dashcore/request
   `fetch` of another site can only send the types of a form or none; the two above need a CORS
   preflight, which the dashboard never allows. This holds on every network.
 
-**On another network:**
+**On another network** anybody can listen in, so nothing that crosses it may be of use to somebody
+else: not the password, and not a request that is sent again or changed. Both sides work out the same
+keys and codes, and never send them (`lib/dashcore/src/dashcore/page_session.h`,
+`web/js/model/page_session.js`; examples in `test/fixtures/page_session.json`). HMAC below is
+HMAC-SHA256 with the 32 bytes of a key; keys, digests and random numbers are lowercase hex texts; `\n` is
+a line feed.
 
-- Logging in does not send the password: whoever listens in on that network must not learn it.
-  `POST /api/login/challenge` (no body) answers `{"ok": true, "challenge": "<64 hex>", "salt": "…",
-  "rounds": 100000}`, or `409` while the page has no password. The page answers with
-  `POST /api/login` `{"challenge": "…", "answer": "<64 hex>"}`: HMAC-SHA256 of the challenge's hex
-  text, keyed with the 32 bytes of PBKDF2-HMAC-SHA256 of the password (the salt's hex text as the
-  salt, `rounds` rounds), which is the hash the dashboard keeps (`net::isLoginAnswer`,
-  `web/js/profile/sha256.js`). That answers `{"ok": true, "key": "…"}`, `403` for a wrong password,
-  `409` for a challenge that is unknown, was used or is older than 30 s (each counts once, so an
-  answer that was overheard does not work again), and `400` for the password itself (a page from
-  before the challenges). After five wrong ones in a row every try gets `429` for a minute. (On the
-  dashboard's own Wi-Fi `POST /api/login` answers `{"ok": true}` and looks at nothing.) Whoever
-  listens in can still try passwords against an answer they caught, each at the cost of PBKDF2:
-  a long password is what stops that.
-- Every other request carries that key in the header **`X-Dash-Key`**. A header and not a cookie:
-  a browser adds cookies by itself, also to a request that another website starts. The page keeps
-  the key in `localStorage` (so per address: `http://mx5dash.local/` and `http://192.168.1.57/`
-  each log in once). A new password makes a new key, which logs every device out; so does
-  `POST /api/wifi/logout`, which keeps the password.
-- Refused: `401` with `"lock": "login"`, or `403` with `"lock": "closed"` while the page is not
-  open there. The page shows the login or the explanation (`web/js/pages/login.js`).
-- The key travels in plain text, so what a key that was overheard must not open is left to the
-  dashboard's own Wi-Fi (`403` elsewhere):
-  - `POST /api/wifi/logout` (`dash::onlyOnOwnWifi`), or whoever has the key could keep doing it.
-  - `POST /api/storage/erase` (`dash::onlyOnOwnWifi`): it deletes everything.
-  - `POST /api/update`, a firmware file (`dash::onlyOnOwnWifi`). Installing a release from the
-    internet (`/api/update/check`, `/api/update/install`) and going back to the firmware that is
-    on the dashboard already (`/api/update/previous`) work from anywhere: those only install what
-    is on GitHub under this firmware's repository, checked over HTTPS, or what was installed before.
+1. **Logging in**, once per device. `POST /api/login/challenge` (no body) answers `{"ok": true,
+   "challenge": "<64 hex>", "salt": "…", "rounds": 100000}`, or `409` while the page has no password.
+   `hash` is PBKDF2-HMAC-SHA256 of the password (the salt's hex text as the salt, `rounds` rounds, 32
+   bytes), which is what the dashboard keeps of it. The page answers with `POST /api/login`
+   `{"challenge": "…", "proof": HMAC(hash, "mx5dash login\n<challenge>")}`.
+   - Right: `{"ok": true, "devices": "<32 hex>"}`. The device now works out its **secret**,
+     `HMAC(hash, "mx5dash device\n<devices>")`, and keeps only that, in `localStorage` (so per address:
+     `http://mx5dash.local/` and `http://192.168.1.57/` each log in once). `devices` is in `wifi.json`
+     and is no secret: without the hash it gives nothing.
+   - `403` for a wrong password; after five in a row every try gets `429` for a minute. `409` for a
+     challenge that is unknown, was used or is older than 30 s. `400` for a page of version 0.9.1 or
+     older. On the dashboard's own Wi-Fi it answers `{"ok": true}` and looks at nothing.
+2. **A session** for every tab, and again after every start of the dashboard. A request without a
+   session is refused with a challenge, and the page answers that with `POST /api/session`
+   `{"challenge": "…", "proof": HMAC(secret, "mx5dash session\n<challenge>")}`. That gives
+   `{"ok": true, "session": "<16 hex>"}`; the session's **key** is
+   `HMAC(secret, "mx5dash key\n<challenge>\n<session>")`. The dashboard keeps 16 sessions in memory; a
+   new one takes the place of the one that was used the longest ago.
+3. **A code for every request**, in the header **`X-Dash-Code`**:
+   `<session>.<number>.<content>.<code>`. `number` counts the requests of the session from 1, `content` is
+   the SHA-256 of the request's content (also when there is none), and `code` is `HMAC(key,
+   "<method>\n<path with query>\n<Content-Type>\n<number>\n<content>")`, with the path as it is sent and an
+   empty text for a request without a `Content-Type`. A header and not a cookie: a browser adds cookies
+   by itself, also to a request that another website starts.
+
+What the dashboard does with it:
+
+- **The code is checked before anything of the content is read**, and the content before anything is done
+  with it: `web::receivePiece` gives no handler the last piece of content that is not what the code says
+  (`400`), also of an upload in pieces. A handler that reads content is registered with
+  `routeWithContent`; for any other route a request with content is refused
+  (`test/js/request_content.test.mjs` compares the two).
+- **A number counts once.** Requests overtake each other, so a lower one than the last is fine as long as
+  it is new and at most 255 behind.
+- **Refused**, with a `lock` that says what the page does (`web/js/api.js`). Nothing was done with such a
+  request:
+
+| Answer | When | The page |
+|---|---|---|
+| `401` `"lock": "login"`, `challenge` | no code; or, from `/api/session`, a secret that is not right (any more) | starts a session with its secret and asks once more; without one, or when it is no longer right, it shows the login |
+| `401` `"lock": "session"`, `challenge` | a code that is not right or of a session that is gone; a challenge that is too old | starts a session and asks once more |
+| `409` `"lock": "repeat"` | the number was used | see below |
+| `403` `"lock": "closed"` | the page is not open on this network | says so (`web/js/pages/login.js`) |
+
+- **A browser sends a request twice by itself** when it finds the connection dead (Chrome does so with a
+  `PUT`). The dashboard does not carry out the second. It remembers its answers to the last 8 changes (up to
+  512 bytes each) and gives it along: `"first": {"status": 200, "answer": {…}}`, which the page takes as the
+  answer. When the content of the first never arrived whole, the second is refused as `session`, so the
+  page sends it again. After a restart the session is gone, with the same result.
+- **What ends it:** a new password and `POST /api/wifi/logout` make new `devices`, so every remembered
+  secret is worthless and every session ends at once. A restart ends the sessions only.
+- **Wrong codes and wrong secrets never count** for the pause after five wrong passwords, so nobody on the
+  network can keep out a device that has logged in. Nor do they help to guess the password: `devices` is in
+  every secret, and only a right password gives that. Challenges are not kept either (each has a code of
+  the dashboard's own), and only a right answer takes a place for a session, so asking for many pushes
+  nobody out.
+- **Left to the dashboard's own Wi-Fi** (`403` elsewhere), for a phone that was left unlocked and a page
+  that was changed while it loaded:
+  - `POST /api/wifi/logout`, `POST /api/storage/erase` and `POST /api/update`, a firmware file
+    (`dash::onlyOnOwnWifi`). Installing a release from the internet (`/api/update/check`,
+    `/api/update/install`) and going back to the firmware that is on the dashboard already
+    (`/api/update/previous`) work from anywhere: those only install what is on GitHub under this
+    firmware's repository, checked over HTTPS, or what was installed before.
   - In `PUT /api/wifi` (`dash::wifiChangeNeedsOwnWifi`): a network with its password, the
     dashboard's own Wi-Fi (`ap`), its name (`hostname`) and who may open the page (`page`). So no
     password crosses that network at all, and a phone that was left unlocked cannot lock you out.
     From there a device can still choose the network to join, turn it off and forget one.
 - Not with a network without a Wi-Fi password on the list, and the dashboard does not stay on a network that
   uses `192.168.4.x` itself: its devices could not be told from phones on the own Wi-Fi.
-- There is no HTTPS, and a browser trusts no certificate for a local address: whoever is on the
-  same network can read the key and change the page while it loads. Use it on your own network or
-  hotspot, not on a shared one.
+
+**What this does not stop.** The codes are no encryption, and nothing proves that the page comes from the
+dashboard:
+
+- **Reading along.** Somebody on the same network can still read everything the page and the dashboard
+  say: the live values, the settings and pages, profiles with their DBC, pictures, the names of the Wi-Fi
+  networks, what the dashboard tells about itself, a crash report. Not in it: any password, hash or secret.
+- **The live key** (`live` in `GET /api/info`) can be read too. It opens the [WebSocket](#live-websocket-ws)
+  and nothing else: that sends live values and takes no commands. So somebody else can also ask for the
+  values, until the next restart or change of who may open the page.
+- **Guessing the password** from a login that was overheard, at the cost of PBKDF2 for every try. A long
+  password is what stops that.
+- **Changing the page while it loads.** Who can change what comes by (not only read it) can put
+  something in the page that keeps the secret or the password that is typed. Then only a new password helps.
+- **Being in the way:** holding up requests, or keeping the server busy.
+
+HTTPS would stop these, but a browser trusts no certificate for a local address: every device would show a
+warning, and people learn to wave that away. So use the page on your own network or hotspot, not on a
+shared one.
+
+**Limits of the server.** All headers of a request together may be 2048 bytes (`max_req_hdr_len`;
+ESP-IDF's default is 1024), which it only takes from memory when they come: Chromium sends up to 612 bytes of
+its own (measured 2026-12-22), and the code adds at most 172. A path with its query may be 512 bytes. A
+session belongs to no connection, so the 10 connections are shared as before.
 
 The page files themselves hold no secrets and are open to all. They come with a
 `Content-Security-Policy` (`dash::pagePolicy`): only scripts and styles from the dashboard itself, no
@@ -81,9 +142,10 @@ cover it in older versions of Safari.
 ESP-IDF cannot check who opens a WebSocket. So the dashboard sends nothing until the first
 message has the live key: `{"t": "key", "key": "<live of GET /api/info>"}`. Another website can
 open the connection, but its browser does not let it read `/api/info`. The key is new after every
-start and whenever the page is opened, closed or gets a new password for other networks; a
-connection with an older or wrong key is closed, and the page asks for the new one when it
-connects again. Nothing else is read from the WebSocket: commands go through the API.
+start and whenever the page is opened, closed or gets a new password for other networks, or every device
+is logged out; a connection with an older or wrong key is closed, and the page asks for the new one when it
+connects again. Nothing else is read from the WebSocket: commands go through the API, where the key is of
+no use (see [Security](#security) for who can read it).
 
 The dashboard sends every 100 ms while a page is connected, every second while firmware is
 being written (an upload or an online update; on a weak Wi-Fi the download needs the
@@ -193,12 +255,13 @@ either): never the profile of another ECU. The page then fetches `/api/catalog` 
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason` and `safeNoValues` (after more crashes: the profile and the settings are not read); `crashReport`; memory; `fsUsed`, `fsTotal` and `storage`: `ok`, `new` (it was empty and has been formatted at this start) or `error` (it [cannot be opened](#a-storage-that-cannot-be-opened))), `profile` (`loaded`, `fromSeed`, `problem`, as under [Profiles](#profiles); the page asks again when `pg` in the live message changes), `demo`, `live` (the key for the WebSocket), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
+| `GET /api/info` | `firmware` (`version`, `built`, `web`, `idf`, `arduino`), `device` (chip, uptime, `reset`: why it last started, `powerOn`, `restart`, `crash`, `watchdog`, `brownout`, `resetPin` or `other`; `crashesInARow`, `safeMode` and, in safe mode, `safeReason` and `safeNoValues` (after more crashes: the profile and the settings are not read); `crashReport`; memory; `fsUsed`, `fsTotal` and `storage`: `ok`, `new` (it was empty and has been formatted at this start) or `error` (it [cannot be opened](#a-storage-that-cannot-be-opened))), `profile` (`loaded`, `fromSeed`, `problem`, as under [Profiles](#profiles); the page asks again when `pg` in the live message changes), `demo`, `live` (the key for the WebSocket, and for nothing else), `wifi` status. `web` is a fingerprint of the web page in this firmware (over all files in `web/`): the page asks each time it connects and remembers the first one; when it changes (new firmware, over the air or over USB), it offers to reload, because the open page is still the old version. |
 | `GET /api/wifi` | `settings` (`ap`: `ssid`, `mode`, `minutes`; `sta`: `enabled`, `networks` (`ssid`, `hasPassword`); `page`: `open`, `hasPassword`; `hostname`), `status`, and `ownWifi`: whether this request came over the dashboard's own Wi-Fi. In `status.sta`: `state` (`off`, `searching`, `connecting`, `connected`, `waiting`), `ssid` (the network it is on, or tried last), `ip`, `rssi`, `problem`, `retryInS`, and `waitsForPhones`: no tries now, as a phone is on the dashboard's own Wi-Fi. Passwords are never sent back. |
 | `PUT /api/wifi` | Partial settings, e.g. `{"sta": {"enabled": true, "networks": [{"ssid": "Home"}, {"ssid": "Phone", "password": "..."}]}}`: `networks` is the whole list, three at most. A password that is left out is kept; for a network that was not on the list it means an open one. The dashboard applies the change 0.4 s after the answer, stays on a network that is still on the list, and otherwise tries at once. `{"page": {"open": true, "password": "..."}}` (8 to 64 characters) opens the page on the home network or hotspot. What another network can change: [Security](#security). |
-| `POST /api/wifi/logout` | Every device on another network logs in again: the page gets a new key, its password stays. `409` while the page has no password. Only on the dashboard's own Wi-Fi. |
+| `POST /api/wifi/logout` | Every device on another network logs in again: what they remember is of no use any more, the page's password stays. `409` while the page has no password. Only on the dashboard's own Wi-Fi. |
 | `POST /api/login/challenge` | A one-time challenge for logging in, with `salt` and `rounds`, see [Security](#security). |
-| `POST /api/login` | `{"challenge": "...", "answer": "..."}`: the key for a device on another network, see [Security](#security). |
+| `POST /api/login` | `{"challenge": "...", "proof": "..."}`: logs a device on another network in, see [Security](#security). |
+| `POST /api/session` | `{"challenge": "...", "proof": "..."}`: a session for a tab of a device that has logged in, see [Security](#security). |
 | `POST /api/wifi/join` | `{"ssid": "Phone"}`: to this network of the list now, also when it is on another one. When that fails, it goes on with the others. 404 when it is not on the list. |
 | `POST /api/wifi/scan`, `GET /api/wifi/scan` | Start a scan; then `{running, ageS, networks: [{ssid, rssi, open}]}`. |
 | `GET /api/update` | `version`, `built`, `app`, `hw`, `chipId` (what a file must match), `running`/`next` slot, `maxBytes`, `previous` (`version` of the firmware in the other slot; absent when there is none to go back to), `pendingVerify`, `uploading`, `received`, `total`, `last` (`result`: `installed` or `rolledBack`, `version`, `from`, `message`), `online` (see below) and `ownWifi`: whether this request came over the dashboard's own Wi-Fi, the only place a file is installed from. |

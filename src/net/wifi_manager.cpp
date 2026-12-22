@@ -12,6 +12,7 @@
 
 #include "app/app_state.h"
 #include "app/lock.h"
+#include "dashcore/ap_timer.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/request_guard.h"
 #include "dashcore/wifi_join.h"
@@ -46,7 +47,7 @@ bool apOn = false;
 bool dnsOn = false;
 bool mdnsOn = false;
 DNSServer dns;
-uint32_t bootMs = 0;
+dash::ApTimer apTimer;
 StaState sta = StaState::Off;
 dash::WifiNetwork current;  // being joined, or joined
 std::string wanted;         // the network somebody asked for, until it was tried
@@ -338,9 +339,9 @@ void handleSta(uint32_t now) {
 }
 
 void handleApTimeout(uint32_t now) {
-    if (!apOn || applied.apMode != dash::ApMode::Timeout) return;
-    if (!dash::msElapsed(now, bootMs, uint32_t(applied.apMinutes) * 60000u)) return;
-    if (phonesOnAp() > 0 || applied.apPasswordNew) return;  // someone is using it, or is about to
+    if (!apOn) return;
+    apTimer.update(now, phonesOnAp() > 0 || applied.apPasswordNew);  // someone is using it, or is about to
+    if (applied.apMode != dash::ApMode::Timeout || apTimer.leftMs(now, applied.apMinutes) > 0) return;
     stopAp();
     setMode(false, applied.staEnabled);
 }
@@ -378,9 +379,8 @@ void updateStatus(uint32_t now) {
     s.apIp = apIp().toString().c_str();
     s.apClients = uint8_t(phonesOnAp());
     if (apOn && applied.apMode == dash::ApMode::Timeout) {
-        const uint32_t end = uint32_t(applied.apMinutes) * 60000u;
-        const uint32_t up = dash::msAge(now, bootMs);
-        s.apOffInS = up < end ? (end - up + 999) / 1000 : 1;
+        const uint32_t left = apTimer.leftMs(now, applied.apMinutes);
+        s.apOffInS = left > 0 ? (left + 999) / 1000 : 1;
     }
     s.staEnabled = applied.staEnabled;
     s.sta = sta;
@@ -478,7 +478,8 @@ void begin() {
         mutex = xSemaphoreCreateMutex();
     }
     dash::WifiConfig cfg = loadSettings();
-    bootMs = millis();
+    const uint32_t now = millis();
+    apTimer.start(now);
     WiFi.persistent(false);  // settings live in wifi.json, not in the Wi-Fi NVS
     WiFi.setAutoReconnect(false);
     // No modem sleep: the dashboard runs on the car's power, and asleep the radio only hears
@@ -487,17 +488,22 @@ void begin() {
     WiFi.setSleep(false);
     WiFi.setHostname(cfg.hostname.c_str());
     WiFi.onEvent(onEvent);
-    if (cfg.hasDefaultPassword()) {
+    const bool newPassword = cfg.hasDefaultPassword();
+    // A file of firmware up to 0.9.1: its secret for the page is not used any more (parseWifiConfig), so
+    // every device logs in once more.
+    const bool firstDevices = cfg.page.hasPassword() && cfg.page.devices.empty();
+    if (newPassword || firstDevices) {
         WiFi.mode(WIFI_STA);  // esp_random() can be foretold while the radio is off
-        cfg.newApPassword(esp_random);
-        const bool saved = saveSettings(cfg);
-        app::logf("[wifi] the access point has a password of its own now: see the screen%s",
-                  saved ? "" : ". It could not be saved: the next start makes another one");
+        if (newPassword) cfg.newApPassword(esp_random);
+        if (firstDevices) cfg.page.devices = newDevices();
+        const char* const failed = saveSettings(cfg) ? "" : ". It could not be saved: the next start makes another one";
+        if (newPassword) app::logf("[wifi] the access point has a password of its own now: see the screen%s", failed);
+        if (firstDevices) app::logf("[wifi] every device has to log in to the page once more%s", failed);
     }
     publish(cfg);
-    apply(cfg, bootMs, true);
+    apply(cfg, now, true);
     started = true;
-    updateStatus(bootMs);
+    updateStatus(now);
 }
 
 void loop(uint32_t now) {
@@ -580,7 +586,7 @@ bool logOutEveryDevice(std::string& err) {
                 problem = "The page has no password yet.";
                 return false;
             }
-            cfg.page.key = newPageKey();
+            cfg.page.devices = newDevices();
             return true;
         },
         err);

@@ -13,16 +13,6 @@ test('sha256Hex: the standard test vectors', () => {
     '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1');
 });
 
-test('logging in with the rounds of a new password, and of one that was set before', async () => {
-  const { createHmac, pbkdf2Sync } = await import('node:crypto');
-  const { loginAnswer } = await import('../../web/js/profile/sha256.js');
-  for (const rounds of [10000, 100000]) {
-    const hash = pbkdf2Sync('garage door', 'aa11', rounds, 32, 'sha256');
-    assert.equal(loginAnswer('garage door', { challenge: 'c0ffee', salt: 'aa11', rounds }),
-      createHmac('sha256', hash).update('c0ffee').digest('hex'), `${rounds} rounds`);
-  }
-});
-
 test('sha256Hex: the same as node:crypto around the block edges and for a large file', () => {
   let seed = 7;
   const random = (n) => Uint8Array.from({ length: n }, () => (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24);
@@ -64,23 +54,16 @@ test('pbkdf2Sha256: the same as node:crypto, also longer than one block of outpu
   }
 });
 
-test('loginAnswer: what the dashboard checks, without the password in it', async () => {
-  const { createHmac, pbkdf2Sync } = await import('node:crypto');
-  const { loginAnswer } = await import('../../web/js/profile/sha256.js');
-  // As src/net/page_password.cpp: the hash keeps PBKDF2 of the password with the salt's hex text;
-  // the answer is HMAC-SHA256 of the challenge's hex text with those 32 bytes as the key.
+test('the hash of a password: with the rounds of a new one and of one that was set before', async () => {
+  const { pbkdf2Sync } = await import('node:crypto');
+  const { passwordHash } = await import('../../web/js/model/page_session.js');
+  // As src/net/page_password.cpp: PBKDF2 of the password with the salt's hex text.
   const salt = '5f1e7c00aa0b44d2c3e8d9f00112233a';
-  const challenge = 'c0ffee'.padEnd(64, '7');
-  for (const password of ['garage door', 'wachtwoord €ü 🚗', 'x'.repeat(64)]) {
-    const hash = pbkdf2Sync(Buffer.from(password, 'utf8'), salt, 10000, 32, 'sha256');
-    const expected = createHmac('sha256', hash).update(challenge).digest('hex');
+  for (const [password, rounds] of [['garage door', 10000], ['wachtwoord €ü 🚗', 10000], ['x'.repeat(64), 10000], ['garage door', 100000]]) {
     const started = performance.now();
-    const answer = loginAnswer(password, { challenge, salt, rounds: 10000 });
+    const hash = passwordHash(password, { salt, rounds });
     const ms = performance.now() - started;
-    assert.equal(answer, expected, password);
-    assert.ok(!answer.includes(Buffer.from(password).toString('hex')));
-    assert.ok(ms < 2000, `${Math.round(ms)} ms`);
+    assert.equal(hash, pbkdf2Sync(Buffer.from(password, 'utf8'), salt, rounds, 32, 'sha256').toString('hex'), `${password} ${rounds}`);
+    assert.ok(ms < 0.2 * rounds, `${Math.round(ms)} ms`);
   }
-  assert.notEqual(loginAnswer('garage door', { challenge: 'other', salt, rounds: 10000 }),
-    loginAnswer('garage door', { challenge, salt, rounds: 10000 }), 'every challenge another answer');
 });

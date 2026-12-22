@@ -34,6 +34,10 @@ See also:
 
 Nothing needs internet: the page is built into the firmware.
 
+**No MX5-Dash in the list of networks?** On a new dashboard it turns off 10 minutes after the start, or
+10 minutes after the last phone has left it. Switch the ignition off and on again to get it back. The
+Network tab has the number of minutes, and "Always".
+
 **Forgot the password?** Switch the ignition on, wait for the screen, and switch it off again: five
 times, each time on for less than 10 seconds. The sixth time leave it on. The screen counts down from
 30 at once, without the startup animation, and then shows a new password; switching the ignition off, or starting the engine, keeps the old
@@ -41,10 +45,12 @@ one. Only the password changes.
 
 From your home network or a phone's hotspot the page is closed, because anybody on that network
 could change the dashboard. Turn on "Open the page from these networks too" on the Network tab (on
-the dashboard's own Wi-Fi) and choose a password; each device then logs in once. Logging in does not
-send the password over that network, but the rest has no encryption: passwords, the dashboard's own
-Wi-Fi and installing a firmware file only change on the dashboard's own Wi-Fi. Lost a phone? "Log
-out every device" on the Network tab, there too, asks every device for the password again.
+the dashboard's own Wi-Fi) and choose a password; each device then logs in once, and is remembered.
+The password is never sent over that network, and somebody who listens in there cannot send or repeat
+anything with what they hear. They can read along: there is no encryption (see
+[docs/web-api.md](docs/web-api.md), Security). Passwords, the dashboard's own Wi-Fi and installing a
+firmware file only change on the dashboard's own Wi-Fi. Lost a phone? "Log out every device" on the
+Network tab, there too, asks every device for the password again.
 
 | Tab | What it does |
 |---|---|

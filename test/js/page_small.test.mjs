@@ -324,8 +324,7 @@ test('Network: the state of both networks', async () => {
 
   const sta = (extra) => ({ enabled: true, ssid: 'Home', ip: '10.0.0.7', rssi: -60, problem: '', retryInS: 0, state: 'connected', ...extra });
   dash.answers['GET /api/wifi'] = wifi({}, { sta: sta(), ap: { on: true, ssid: 'A', ip: '192.168.4.1', clients: 0, offInS: 61 } });
-  await until(() => hasText(view, 'dt', 'Turns off in'), 'the next look');
-  assert.equal(canRow('Turns off in'), '2 min (if nobody is connected)');
+  await until(() => canRow('Turns off in') === '2 min (if nobody is connected)', 'the next look');
   assert.equal(canRow('Dashboard Wi-Fi'), 'A (no device on it)');
   assert.equal(canRow('Home network'), 'Connected: Home');
   assert.equal(canRow('Address there'), 'http://10.0.0.7/  or  http://mx5dash.local/');
@@ -337,7 +336,7 @@ test('Network: the state of both networks', async () => {
   dash.answers['GET /api/wifi'] = wifi({}, { sta: sta({ state: 'waiting', problem: 'Not found.', retryInS: 24 }), ap: { on: false } });
   await until(() => view.textContent.includes('Not found. Next try in 24 s.'));
   assert.equal(canRow('Home network'), 'Not connected, trying again soon: Home');
-  assert.equal(canRow('Dashboard Wi-Fi'), 'Off');
+  assert.equal(canRow('Dashboard Wi-Fi'), 'Off. To turn it on, switch the ignition off and on again.');
   dash.answers['GET /api/wifi'] = wifi({}, { sta: sta({ state: 'waiting', problem: 'Not found.', retryInS: 0, waitsForPhones: true }) });
   await until(() => view.textContent.includes("Not found. It tries again when no phone is on the dashboard's own Wi-Fi."));
   dash.answers['GET /api/wifi'] = wifi({}, { sta: sta({ state: 'searching', ssid: '' }) });
@@ -618,6 +617,32 @@ test('Network: from the home network, the Wi-Fi of the dashboard is only shown',
   assert.ok(hasText(ap, 'p', "Its name, password and the rest only change on that Wi-Fi: connect to the dashboard's own Wi-Fi (MX5-Dash) and open http://192.168.4.1/."));
   assert.ok(!hasText(view, 'button', 'Log out every device'), 'only on the own Wi-Fi');
   assert.deepEqual([...ap.querySelectorAll('dd')].map((d) => d.textContent), ['MX5-Dash', 'Always', 'mx5dash']);
+});
+
+test('Network: a new dashboard turns its Wi-Fi off after a while, and the page says how it comes back', async () => {
+  await open(networkPage);  // the mock server as a new dashboard has it
+  assert.equal(canRow('Turns off in'), '10 min (if nobody is connected)');
+  const ap = card('Dashboard Wi-Fi');
+  assert.equal(byText(ap, 'button', 'After start only').getAttribute('aria-pressed'), 'true');
+  assert.equal(control(ap, 'Minutes after start').value, '10');
+  const back = 'It stays on while a phone is connected, and for 10 minutes after the last one left. To get it back, switch the ignition off and on again.';
+  assert.ok(byText(ap, 'label', /^Minutes after start/).textContent.includes(back));
+  assert.ok(!ap.textContent.includes('console'));
+});
+
+test('Network: the Wi-Fi of the dashboard is off, seen from the home network', async () => {
+  await openElsewhere();
+  const answer = wifi({ ...listOf('Home'), page: { open: true, hasPassword: true }, ap: { ssid: 'MX5-Dash', mode: 'timeout', minutes: 10 } },
+    { ...onNetwork('Home'), ap: { on: false, ssid: 'MX5-Dash', ip: '192.168.4.1', clients: 0, offInS: 0 } });
+  answer.json.ownWifi = false;
+  dash.answers['GET /api/wifi'] = answer;
+  await until(() => canRow('Dashboard Wi-Fi') === 'Off. To turn it on, switch the ignition off and on again.');
+  assert.ok(!hasText(view, 'dt', 'Turns off in'));
+  const ap = card('Dashboard Wi-Fi');
+  assert.equal(canRow('When is it on'), 'After start only, 10 min. To get it back, switch the ignition off and on again.');
+  const first = "switch the ignition off and on again, connect to the dashboard's own Wi-Fi (MX5-Dash) and open http://192.168.4.1/";
+  assert.ok(ap.textContent.includes(first));
+  assert.ok(card('This page on your networks').textContent.includes(first));
 });
 
 test('Network: a field you are in is not drawn again, until you save', async () => {

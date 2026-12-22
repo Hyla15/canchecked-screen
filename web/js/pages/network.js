@@ -10,6 +10,7 @@ import { api, repeat } from '../api.js';
 import { ask, field, focusOn, h, kvRows, passwordInput, replace, segmented, switchRow } from '../ui.js';
 
 const MAX_NETWORKS = 3;  // dash::kMaxNetworks
+const BACK_ON = 'switch the ignition off and on again';  // how the dashboard's own Wi-Fi comes back
 
 const STA_TEXT = {
   off: 'Not used',
@@ -63,7 +64,8 @@ export async function mount(view, ctx) {
     renderHome();
     // The forms stay as they are while nothing changed: fields that come and go every few seconds
     // can make a phone open its keyboard.
-    const now = JSON.stringify([data.settings, elsewhere(), data.status.ap.ip]);
+    const { ap } = data.status;
+    const now = JSON.stringify([data.settings, elsewhere(), ap.ip, ap.on]);
     if (saved || (now !== drawn && !editing && !typing())) {
       drawn = now;
       resetForm();
@@ -92,7 +94,7 @@ export async function mount(view, ctx) {
 
   const elsewhere = () => data.ownWifi === false;
   // Where a device on another network goes for what only changes there.
-  const toOwnWifi = () => `connect to the dashboard's own Wi-Fi (${data.settings.ap.ssid}) and open http://${data.status.ap.ip}/`;
+  const toOwnWifi = () => `${data.status.ap.on ? '' : `${BACK_ON}, `}connect to the dashboard's own Wi-Fi (${data.settings.ap.ssid}) and open http://${data.status.ap.ip}/`;
 
   // Back to the settings the dashboard has.
   function reset() {
@@ -107,7 +109,7 @@ export async function mount(view, ctx) {
     const n = st.ap.clients;
     const rows = [
       ['You are on', elsewhere() ? `${sta.ssid || 'The other network'}, not the dashboard's own Wi-Fi` : 'The dashboard\'s own Wi-Fi'],
-      ['Dashboard Wi-Fi', st.ap.on ? `${st.ap.ssid} (${n === 0 ? 'no device' : n === 1 ? '1 device' : `${n} devices`} on it)` : 'Off'],
+      ['Dashboard Wi-Fi', st.ap.on ? `${st.ap.ssid} (${n === 0 ? 'no device' : n === 1 ? '1 device' : `${n} devices`} on it)` : `Off. To turn it on, ${BACK_ON}.`],
       ['Address', `http://${st.ap.ip}/  or  http://${st.hostname}.local/`],
     ];
     if (st.ap.on && st.ap.offInS > 0) rows.push(['Turns off in', `${Math.ceil(st.ap.offInS / 60)} min (if nobody is connected)`]);
@@ -231,7 +233,7 @@ export async function mount(view, ctx) {
     const { enabled, networks } = data.settings.sta;
     const body = [
       h('h2', null, 'Home network or hotspot'),
-      h('p', { class: 'small muted' }, 'Optional. With a network that has internet, the dashboard can check for updates later. The dashboard works the same without it, and its own Wi-Fi stays available.'),
+      h('p', { class: 'small muted' }, 'Optional. With a network that has internet, the dashboard can check for updates later. The dashboard works the same without it, and its own Wi-Fi comes on at every start.'),
     ];
     if (networks.length) {
       body.push(switchRow('Use a home network or hotspot', enabled, use));
@@ -263,7 +265,7 @@ export async function mount(view, ctx) {
   async function mayLeave(to) {
     const sta = data.status.sta;
     if (!elsewhere() || to === sta.ssid) return true;
-    const own = `the dashboard's own Wi-Fi (${data.settings.ap.ssid}, http://${data.status.ap.ip}/)`;
+    const own = `the dashboard's own Wi-Fi (${data.settings.ap.ssid}, http://${data.status.ap.ip}/${data.status.ap.on ? '' : `; it is off now, so ${BACK_ON} first`})`;
     return ask({
       title: to ? `Connect to ${to}?` : `Leave ${sta.ssid}?`,
       body: `The dashboard leaves ${sta.ssid}, so this page loses the connection. ` + (to
@@ -357,7 +359,7 @@ export async function mount(view, ctx) {
         h('button', { class: 'small', onclick: logOutEveryDevice }, 'Log out every device')) : null));
   }
 
-  // A new key for the page (POST /api/wifi/logout), only here on the dashboard's own Wi-Fi.
+  // Every device that logged in has to do it again (POST /api/wifi/logout), only here on the dashboard's own Wi-Fi.
   async function logOutEveryDevice() {
     const ok = await ask({
       title: 'Log out every device?',
@@ -391,7 +393,7 @@ export async function mount(view, ctx) {
         h('p', { class: 'small muted' }, `Its name, password and the rest only change on that Wi-Fi: ${toOwnWifi()}.`),
         h('dl', { class: 'kv small' }, kvRows([
           ['Network name', s.ap.ssid],
-          ['When is it on', s.ap.mode === 'timeout' ? `After start only, ${s.ap.minutes} min` : 'Always'],
+          ['When is it on', s.ap.mode === 'timeout' ? `After start only, ${s.ap.minutes} min. To get it back, ${BACK_ON}.` : 'Always'],
           ['Name on the network', s.hostname],
         ])));
       return;
@@ -410,7 +412,7 @@ export async function mount(view, ctx) {
       field('When is it on', segmented([
         { value: 'always', label: 'Always' }, { value: 'timeout', label: 'After start only' },
       ], f.apMode, (m) => { edit(); f.apMode = m; renderAp(); })),
-      f.apMode === 'timeout' ? field('Minutes after start', minutes, 'It stays on while a phone is connected. The serial console command "wifi reset" brings it back.') : null,
+      f.apMode === 'timeout' ? field('Minutes after start', minutes, `It stays on while a phone is connected, and for 10 minutes after the last one left. To get it back, ${BACK_ON}.`) : null,
       field('Name on the network', host, `The page is also at http://${f.hostname || 'mx5dash'}.local/ (a to z, 0 to 9 and -).`),
       h('div', { class: 'row end' },
         h('button', { onclick: reset }, 'Reset'),

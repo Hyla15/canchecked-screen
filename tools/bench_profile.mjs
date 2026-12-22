@@ -9,8 +9,8 @@
 //   node tools/bench_profile.mjs --host ... decode   the active profile's channels, read by
 //        the web page's decoder from the frames in /api/frames: a check of the dashboard's
 //        own decoder that does not go through it (tools/bench.py compare)
-//   --key <key>, or better the environment variable DASH_KEY: what logging in to the page gives
-//        (docs/web-api.md), needed on another network than the dashboard's own Wi-Fi
+//   --key <key>, or better the environment variable DASH_KEY: the secret of a browser that has logged
+//        in to the page (docs/simulator.md), needed on another network than the dashboard's own Wi-Fi
 //
 // The page also adds the new channels to the screen's value list; this tool does not, so a
 // bench run leaves the screen alone.
@@ -21,6 +21,7 @@ import { fileContent, onBusNow, sendOrder } from '../web/js/profile/device.js';
 import { newProfileFiles, readDbc } from '../web/js/profile/files.js';
 import { decodeSignal, hexToBytes } from '../web/js/dbc/decode.js';
 import { effectiveSignal } from '../web/js/profile/mapping.js';
+import { codedFetch } from './coded_fetch.mjs';
 
 function option(name, fallback = null) {
   const i = process.argv.indexOf(`--${name}`);
@@ -34,19 +35,17 @@ if (!host) {
   console.error('Give the dashboard with --host <address> (the console command "wifi" shows it).');
   process.exit(2);
 }
-const base = `http://${host}`;
-const key = option('key', process.env.DASH_KEY || '');
+const ask = codedFetch(`http://${host}`, option('key', process.env.DASH_KEY || ''));
 
 async function call(method, path, body, { timeout = 30000, type = 'application/json' } = {}) {
   const init = { method, headers: {}, signal: AbortSignal.timeout(timeout) };
   if (method !== 'GET') init.headers['Content-Type'] = type;  // the dashboard refuses other types (415)
-  if (key) init.headers['X-Dash-Key'] = key;
   if (body !== undefined) init.body = body;
   // A GET is tried three times: over Wi-Fi a single request sometimes gets no answer.
   let res;
   for (let attempt = 1; ; attempt++) {
     try {
-      res = await fetch(base + path, { ...init, signal: AbortSignal.timeout(timeout) });
+      res = await ask(path, { ...init, signal: AbortSignal.timeout(timeout) });
       break;
     } catch (e) {
       if (method !== 'GET' || attempt >= 3) throw e;

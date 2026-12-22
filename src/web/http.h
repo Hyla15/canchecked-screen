@@ -41,7 +41,9 @@ esp_err_t sendBytes(httpd_req_t* req, const uint8_t* data, size_t size);
 
 // The next piece of the request body, at most `len` bytes into `buf`, waiting out a stalled
 // client for half a minute and keeping the Live tab going meanwhile. The number of bytes; 0
-// when the client stopped sending, -1 when the connection is gone.
+// when the client stopped sending, -1 when the connection is gone. Also 0 in the place of the last
+// piece when the whole body is not what the request's code says (coded_request.h): so whoever has
+// read all of it has the right one.
 int receivePiece(httpd_req_t* req, void* buf, size_t len);
 // The answer when receivePiece() ends before the whole body is there.
 esp_err_t sendBrokenUpload(httpd_req_t* req);

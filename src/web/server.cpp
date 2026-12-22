@@ -7,12 +7,14 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
 #include "app/app_state.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
+#include "coded_request.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/request_guard.h"
 #include "generated/web_assets.h"
@@ -53,6 +55,7 @@ uint32_t liveKeyAccess = 0;  // net::accessGeneration() it was made for
 struct Route {
     esp_err_t (*fn)(httpd_req_t*);
     std::string uri;
+    bool takesContent;
 };
 
 const webassets::Asset* findAsset(const std::string& path) {
@@ -312,19 +315,26 @@ void liveWork(void*) {
     pushLive(millis());
 }
 
-// An answer that tells the page to show the login (`lock` "login") or why it is closed here
-// ("closed"), see web/js/api.js.
-esp_err_t sendLocked(httpd_req_t* req, const char* status, const char* lock, const char* message) {
+// The request was here already. With what came of it (`first`), when that is still known: the browser
+// sent it again because that answer got lost.
+esp_err_t sendRepeated(httpd_req_t* req, const dash::LastAnswers::Answer* first) {
+    if (first != nullptr && !first->whole) return sendNeedsSession(req);
     JsonDocument doc;
     doc["ok"] = false;
-    doc["error"] = message;
-    doc["lock"] = lock;
-    return sendJson(req, doc, status);
+    doc["error"] = "The dashboard got this request before, but its answer got lost. Look whether the change is there, "
+                   "and try again if it is not.";
+    doc["lock"] = "repeat";
+    if (first != nullptr) {
+        doc["first"]["status"] = std::atoi(first->status.c_str());
+        doc["first"]["answer"] = serialized(first->json);
+    }
+    return sendJson(req, doc, "409 Conflict");
 }
 
 // Every request for the API passes here first (see dashcore/request_guard.h). False: refused,
 // and the answer has been sent.
-bool allowed(httpd_req_t* req, const std::string& uri) {
+bool allowed(httpd_req_t* req, coded::Request& coded, const Route& route) {
+    const std::string& uri = route.uri;
     const dash::WifiConfig wifi = net::config();
     dash::ApiRequest r;
     r.ownWifi = onOwnWifi(req);
@@ -332,10 +342,14 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
     r.route = uri;
     r.host = header(req, "Host");
     r.contentType = header(req, "Content-Type");
-    r.key = header(req, "X-Dash-Key");
+    if (!r.ownWifi && wifi.page.open) r.code = coded.check(req);
     r.storage = storage::ready();
     switch (dash::checkRequest(r, wifi)) {
-        case dash::Verdict::Allow: return true;
+        case dash::Verdict::Allow:
+            if (!route.takesContent) coded::contentNotTaken();
+            if (!coded::contentIsWrong()) return true;
+            sendBrokenUpload(req);
+            break;
         case dash::Verdict::WrongHost:
             sendError(req, "403 Forbidden",
                       "The dashboard only answers at its own address: open http://192.168.4.1/ or http://" + wifi.hostname +
@@ -351,6 +365,12 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
             break;
         case dash::Verdict::NeedsLogin:
             sendLocked(req, "401 Unauthorized", "login", "Log in first.");
+            break;
+        case dash::Verdict::NeedsSession:
+            sendNeedsSession(req);
+            break;
+        case dash::Verdict::Repeated:
+            sendRepeated(req, coded.firstAnswer());
             break;
         case dash::Verdict::OwnWifiOnly:
             sendError(req, "403 Forbidden",
@@ -368,20 +388,44 @@ bool allowed(httpd_req_t* req, const std::string& uri) {
 
 esp_err_t guarded(httpd_req_t* req) {
     const Route* r = static_cast<const Route*>(req->user_ctx);
-    if (r->uri.compare(0, 5, "/api/") == 0 && !allowed(req, r->uri)) return ESP_OK;
+    if (r->uri.compare(0, 5, "/api/") != 0) return r->fn(req);
+    coded::Request coded;
+    if (!allowed(req, coded, *r)) return ESP_OK;
     return r->fn(req);
+}
+
+void addRoute(httpd_handle_t s, const char* uri, httpd_method_t method, const Route& route) {
+    httpd_uri_t u = {};
+    u.uri = uri;
+    u.method = method;
+    u.handler = guarded;
+    u.user_ctx = new Route(route);  // lives as long as the server
+    const esp_err_t err = httpd_register_uri_handler(s, &u);
+    if (err != ESP_OK) app::logf("[web] cannot register %s: %s", uri, esp_err_to_name(err));
 }
 
 }  // namespace
 
 void route(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (*fn)(httpd_req_t*)) {
-    httpd_uri_t u = {};
-    u.uri = uri;
-    u.method = method;
-    u.handler = guarded;
-    u.user_ctx = new Route{fn, uri};  // lives as long as the server
-    const esp_err_t err = httpd_register_uri_handler(s, &u);
-    if (err != ESP_OK) app::logf("[web] cannot register %s: %s", uri, esp_err_to_name(err));
+    addRoute(s, uri, method, Route{fn, uri, false});
+}
+
+void routeWithContent(httpd_handle_t s, const char* uri, httpd_method_t method, esp_err_t (*fn)(httpd_req_t*)) {
+    addRoute(s, uri, method, Route{fn, uri, true});
+}
+
+esp_err_t sendLocked(httpd_req_t* req, const char* status, const char* lock, const char* message) {
+    JsonDocument doc;
+    doc["ok"] = false;
+    doc["error"] = message;
+    doc["lock"] = lock;
+    if (std::strcmp(lock, "closed") != 0) doc["challenge"] = coded::newChallenge();
+    return sendJson(req, doc, status);
+}
+
+esp_err_t sendNeedsSession(httpd_req_t* req) {
+    return sendLocked(req, "401 Unauthorized", "session",
+                      "The dashboard did not accept this request, and nothing was changed. Reload this page and try again.");
 }
 
 const std::string& liveKey() {
@@ -430,6 +474,9 @@ bool start() {
     cfg.send_wait_timeout = 3;    // a sleeping phone must not stall the server for long
     cfg.recv_wait_timeout = 5;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
+    // The default is 1024. Chromium sends up to 612 bytes of its own, and on another network than the own
+    // Wi-Fi the code of a request (dash::kCodeHeader) adds 172. Memory is only taken for what comes in.
+    cfg.max_req_hdr_len = 2048;
     const esp_err_t err = httpd_start(&server, &cfg);
     if (err != ESP_OK) {
         app::logf("[web] server did not start: %s", esp_err_to_name(err));
@@ -449,8 +496,8 @@ bool start() {
     registerCanApi(server);
     registerProfilesApi(server);
     registerBackgroundApi(server);
-    route(server, dash::kFirmwareRoute, HTTP_POST, ota::handleUpload);
-    route(server, "/api/update/previous", HTTP_POST, ota::handlePrevious);
+    routeWithContent(server, dash::kFirmwareRoute, HTTP_POST, ota::handleUpload);
+    routeWithContent(server, "/api/update/previous", HTTP_POST, ota::handlePrevious);
     route(server, "/*", HTTP_GET, handleStatic);  // last: everything else
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handleNotFound);
 

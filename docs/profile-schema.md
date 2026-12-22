@@ -809,9 +809,9 @@ Temperatures, pressures and the speed can be shown in another unit:
 ```json
 {
   "schema": 1,
-  "ap": { "ssid": "MX5-Dash", "password": "k7mhq2xw9d", "passwordNew": true, "mode": "always", "minutes": 10 },
+  "ap": { "ssid": "MX5-Dash", "password": "k7mhq2xw9d", "passwordNew": true, "mode": "timeout", "minutes": 10 },
   "sta": { "enabled": true, "ssid": "Home", "password": "…", "others": [{ "ssid": "Phone", "password": "…" }] },
-  "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 100000, "key": "c0…" },
+  "page": { "open": true, "salt": "9f…", "hash": "41…", "rounds": 100000, "devices": "c0…" },
   "hostname": "mx5dash"
 }
 ```
@@ -821,9 +821,11 @@ Temperatures, pressures and the speed can be shown in another unit:
     is still `mx5dashboard`, which every dashboard had up to version 0.8.0.
   - `passwordNew`: the dashboard made it and no phone has used it yet, so the screen shows it.
     Left out otherwise. Older firmware ignores it.
-  - `mode` `always`: the network is always on.
-  - `mode` `timeout`: it turns off `minutes` after start, but only while no phone is
-    connected.
+  - `mode` `timeout`: it turns off `minutes` after start, but not while a phone is connected or
+    `passwordNew` is there, nor in the ten minutes after that (`dash::ApTimer`). It is on again after
+    the next start. What a new dashboard has, with 10 minutes.
+  - `mode` `always`: the network is always on. Also when the file has no `mode`: that was the default
+    until 2026-12-22, and a dashboard keeps what it did.
   - The serial command `wifi reset` starts with new settings, and a new password.
 - **`sta`:** optional home networks and phone hotspots, three at most: the first in `ssid` and
   `password`, the rest in `others`. So firmware from before the list reads the first one. A
@@ -839,11 +841,19 @@ Temperatures, pressures and the speed can be shown in another unit:
     on every network of the list; otherwise the dashboard reads it as `false`.
   - `salt`, `hash`, `rounds`: PBKDF2 (HMAC-SHA-256) of the page's password, in hex; the salt goes
     in as its hex text. The password itself is not kept.
-  - `key`: what logging in gives, 32 random bytes in hex; a new one with every new password.
+  - `devices`: 16 random bytes in hex. What a device remembers after logging in is made of `hash` and
+    this. Another one, with a new password or "Log out every device", makes that worthless for all of
+    them. It is no secret. Missing while there is a password: made at the start.
+  - `key`: only in files of firmware up to 0.9.1, the secret that every request then carried readable
+    over the network. It is not read any more, nothing is made from it, and it leaves the file at the first
+    start: every device logs in once more, with the same password.
+  - **Back to firmware up to 0.9.1:** that wants a `key` and finds none, so it keeps the page closed on other
+    networks, and drops the password with its next save. On its own Wi-Fi everything works; set the
+    password for the page again there.
 - **`hostname`:** the name for `http://<hostname>.local/` (a–z, 0–9, -).
 
-The file holds the Wi-Fi passwords in plain text. The API never sends them back, and gives the key
-only to a device that logs in.
+The file holds the Wi-Fi passwords in plain text. The API never sends them back, nor `hash`; `devices`
+only goes to a device that logs in.
 
 ## Layouts
 

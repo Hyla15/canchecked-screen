@@ -1,20 +1,21 @@
 // What shows instead of the page when the dashboard keeps it locked: this device is not on the
 // dashboard's own Wi-Fi. Either the password for the page is asked, or it is closed here.
-// Logging in answers a one-time challenge of the dashboard: the password itself is not sent
-// (dash::LoginChallenges).
+// Logging in answers a one-time challenge of the dashboard: the password itself is not sent, and
+// neither is the secret that this device then keeps (model/page_session.js).
 
-import { api, setKey } from '../api.js';
-import { loginAnswer } from '../profile/sha256.js';
+import { api, setSecret } from '../api.js';
+import { deviceSecret, loginProof, passwordHash } from '../model/page_session.js';
 import { field, focusOn, h, passwordInput } from '../ui.js';
 
-// The key for the page, after answering a challenge of the dashboard with `password`.
+// Logs this device in. Throws what the dashboard says when it is not the password.
 export async function logIn(password) {
-  const challenge = await api('POST', '/api/login/challenge');
-  const answer = loginAnswer(password, challenge);
-  return (await api('POST', '/api/login', { challenge: challenge.challenge, answer })).key;
+  const { challenge, salt, rounds } = await api('POST', '/api/login/challenge');
+  const hash = passwordHash(password, { salt, rounds });
+  const { devices } = await api('POST', '/api/login', { challenge, proof: loginProof(hash, challenge) });
+  if (devices) setSecret(deviceSecret(hash, devices));  // on the own Wi-Fi there is none
 }
 
-const OWN_WIFI = 'On the dashboard\'s own Wi-Fi the page opens without a password.';
+const OWN_WIFI = 'On the dashboard\'s own Wi-Fi the page opens without a password. It comes on when you switch the ignition on.';
 
 // `lock`: "login" or "closed" (ApiError.lock). `onOpen` is called once the page may be used, or
 // is worth another try.
@@ -23,7 +24,7 @@ export function lockCard(lock, onOpen) {
     return h('section', { class: 'card stack' },
       h('h2', null, 'The page is closed on this network'),
       h('p', null, 'Anybody on this network could change the dashboard, so the page only opens here after you allow it.'),
-      h('p', { class: 'muted' }, 'Connect this device to the dashboard\'s own Wi-Fi, open http://192.168.4.1/ and turn on "Open the page from these networks too" on the Network tab.'),
+      h('p', { class: 'muted' }, 'Connect this device to the dashboard\'s own Wi-Fi, open http://192.168.4.1/ and turn on "Open the page from these networks too" on the Network tab. If that Wi-Fi is not there, switch the ignition off and on again: it can turn off some minutes after the start.'),
       h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: onOpen }, 'Try again')));
   }
   const pw = passwordInput({ autocomplete: 'current-password', maxLength: 64, onkeydown: (e) => { if (e.key === 'Enter') submit(); } });
@@ -36,8 +37,7 @@ export function lockCard(lock, onOpen) {
     button.textContent = 'Logging in…';  // a slow phone needs a moment for the answer
     message.hidden = true;
     try {
-      const key = await logIn(pw.input.value);
-      if (key) setKey(key);
+      await logIn(pw.input.value);
       onOpen();
     } catch (e) {
       message.textContent = e.message;

@@ -15,10 +15,10 @@
 // was in use, until one is chosen. --bad-contact: many bus errors between the good frames, so the
 // dashboard only listens. --storage=error: the storage cannot be opened, so nothing is saved until it
 // is erased; --storage=new: it was empty and has been prepared. --elsewhere answers as to a device on another network than the
-// dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
-// dependencies.
+// dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device, and
+// POST /__restarted makes it forget what a restart does (both mock only). No dependencies.
 
-import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
@@ -40,6 +40,7 @@ import { CHANNELS } from '../web/js/profile/channels.js';
 import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js';
 import { bytesToHex, encodeSignal } from './can_encode.mjs';
 import { root } from './cli.mjs';
+import { Access, newDevices, pageAccess } from './mock_access.mjs';
 
 const WEB = join(root, 'web');
 
@@ -216,13 +217,12 @@ const state = {
     startup: { animation: 'raccoon', seconds: 3 },
   },
   wifi: {
-    ap: { ssid: 'MX5-Dash', password: 'mockpassword', mode: 'always', minutes: 10 },
+    ap: { ssid: 'MX5-Dash', password: 'mockpassword', mode: 'timeout', minutes: 10 },
     sta: { enabled: false, networks: [], joined: '' }, hostname: 'mx5dash',
-    page: { open: false, salt: '', hash: '', rounds: 0, key: '' },  // as dash::PageAccess
+    page: { open: false, salt: '', hash: '', rounds: 0, devices: '' },  // as dash::PageAccess
   },
+  apNeededAt: 0,  // when the phone was on the dashboard's own Wi-Fi for the last time
   liveKey: randomBytes(16).toString('hex'),
-  wrongLogins: 0, wrongLoginAt: 0,
-  challenges: [],  // as dash::LoginChallenges: { text, at }, the newest last
   scan: { running: false, at: 0, networks: [] },
   update: { version: '0.4.0-dev', built: '2026-12-10 21:04', pendingUntil: 0, last: null, from: null, running: 'app0' },
   // Online update: a release "on GitHub", reachable once the mock has internet (Network tab:
@@ -230,6 +230,8 @@ const state = {
   // without a SHA-256.
   online: { state: 'idle', checkedAt: 0, until: 0, received: 0, message: '', manual: false },
 };
+
+const access = new Access(() => state.wifi.page);
 
 function catalog() {
   const p = active();
@@ -442,8 +444,18 @@ function live() {
 // The networks the mock can join, strongest first.
 const IN_RANGE = { Home: { ip: '192.168.1.57', rssi: -61 }, "Phone's hotspot": { ip: '192.168.43.7', rssi: -63 } };
 
+// As dash::ApTimer: how long the dashboard's own Wi-Fi stays on, 0: it is off. Always: Infinity.
+function apLeftMs() {
+  const now = Date.now();
+  if (!elsewhere) state.apNeededAt = now;
+  const { mode, minutes } = state.wifi.ap;
+  if (mode !== 'timeout') return Infinity;
+  return Math.max(0, state.bootAt + minutes * 60000 - now, state.apNeededAt + 10 * 60000 - now);
+}
+
 function wifiStatus() {
   const w = state.wifi;
+  const left = apLeftMs();
   const known = (ssid) => w.sta.networks.some((n) => n.ssid === ssid);
   const sta = { enabled: w.sta.enabled, state: 'off', ssid: '', ip: '', rssi: 0, problem: '', retryInS: 0, waitsForPhones: false };
   if (w.sta.enabled) {
@@ -453,7 +465,7 @@ function wifiStatus() {
     else Object.assign(sta, { state: 'waiting', ssid: w.sta.networks[0].ssid, problem: 'Network not found. Is it switched on and in range?', retryInS: elsewhere ? 14 : 0, waitsForPhones: !elsewhere });
   }
   return {
-    ap: { on: true, ssid: w.ap.ssid, ip: '192.168.4.1', clients: elsewhere ? 0 : 1, offInS: 0 },
+    ap: { on: left > 0, ssid: w.ap.ssid, ip: '192.168.4.1', clients: elsewhere ? 0 : 1, offInS: Number.isFinite(left) ? Math.ceil(left / 1000) : 0 },
     sta, channel: 1, hostname: w.hostname,
   };
 }
@@ -527,6 +539,13 @@ function onlineState() {
 function restartIn(inMs, downMs) {
   state.downUntil = Date.now() + inMs + downMs;
   state.bootAt = Date.now() + inMs;
+  setTimeout(restarted, inMs).unref();
+}
+
+// What is only in the dashboard's memory: a page starts a new session by itself after it.
+function restarted() {
+  access.restart();
+  newLiveKey();
 }
 
 // The firmware `version` is ready: it restarts in `inMs` from the other slot, and is on trial
@@ -556,8 +575,9 @@ function updateState() {
 
 // ---- HTTP -----------------------------------------------------------------------------
 
-// As dash::checkRequest (dashcore/request_guard): the answer when a request is refused, or null.
-function refusal(req, path) {
+// As dash::checkRequest (dashcore/request_guard): the answer when a request is refused, or null. `coded`:
+// from another network, what its code is (Access.check).
+async function refusal(req, path, coded) {
   const w = state.wifi;
   const change = req.method !== 'GET';
   const error = (status, text, extra) => [status, { ok: false, error: text, ...extra }];
@@ -570,8 +590,10 @@ function refusal(req, path) {
     return error(415, 'The dashboard only accepts changes sent by its own page (as application/json or application/octet-stream).');
   }
   if (elsewhere) {
-    if (change && (path === '/api/login' || path === '/api/login/challenge')) return null;
-    if (!w.page.key || req.headers['x-dash-key'] !== w.page.key) return error(401, 'Log in first.', { lock: 'login' });
+    if (change && ['/api/login', '/api/login/challenge', '/api/session'].includes(path)) return null;
+    if (coded.state === 'none') return access.locked('login', 'Log in first.');
+    if (coded.state === 'unknown') return access.needsSession();
+    if (coded.state === 'repeated') return access.repeated(coded);
     // As dash::onlyOnOwnWifi.
     if (change && path === '/api/update') {
       return error(403, "A firmware file can only be installed on the dashboard's own Wi-Fi. Installing from the internet works from here.");
@@ -583,40 +605,9 @@ function refusal(req, path) {
 }
 
 // As dash::worksWithoutStorage.
-const WORKS_WITHOUT_STORAGE = new Set(['/api/storage/erase', '/api/update', '/api/login', '/api/login/challenge', '/api/restart',
+const WORKS_WITHOUT_STORAGE = new Set(['/api/storage/erase', '/api/update', '/api/login', '/api/login/challenge', '/api/session', '/api/restart',
   '/api/time', '/api/demo', '/api/page', '/api/nav', '/api/preview', '/api/frames/reset', '/api/wifi/scan', '/api/crash',
   '/api/update/check']);
-
-// The page's password as src/net/page_password.cpp keeps it: a salted PBKDF2 hash (the salt
-// goes in as its hex text), and a new key.
-function pageAccess(password) {
-  const salt = randomBytes(16).toString('hex');
-  const rounds = 100000;
-  return { salt, hash: pbkdf2Sync(password, salt, rounds, 32, 'sha256').toString('hex'), rounds, key: randomBytes(32).toString('hex') };
-}
-
-// The answer to a login that is refused, or null when it is right. As postLogin in
-// src/web/api_system.cpp: every challenge counts once and for 30 s; five wrong answers, then a
-// minute's pause.
-function refusedLogin({ challenge, answer } = {}) {
-  if (typeof challenge !== 'string' || typeof answer !== 'string' || !challenge || !answer) {
-    return [400, { ok: false, error: "This page is older than the dashboard's software: reload it." }];
-  }
-  const wait = state.wrongLogins >= 5 ? state.wrongLoginAt + 60000 - Date.now() : 0;
-  if (wait > 0) return [429, { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.` }];
-  if (state.wrongLogins >= 5) state.wrongLogins = 0;
-  const given = state.challenges.find((c) => c.text === challenge);
-  state.challenges = state.challenges.filter((c) => c !== given);
-  if (!given || Date.now() - given.at >= 30000) return [409, { ok: false, error: 'Logging in took too long. Try again.' }];
-  const { hash } = state.wifi.page;
-  if (answer !== createHmac('sha256', Buffer.from(hash, 'hex')).update(challenge).digest('hex')) {
-    state.wrongLogins++;
-    state.wrongLoginAt = Date.now();
-    return [403, { ok: false, error: 'That is not the password.' }];
-  }
-  state.wrongLogins = 0;
-  return null;
-}
 
 // The names of the dashboard, and those of the mock itself: localhost or the address it was
 // reached at.
@@ -628,6 +619,7 @@ function isOwnHost(req) {
 }
 
 function send(res, status, obj) {
+  if (res.coded) access.answered(res.coded, status, obj);
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
 }
@@ -678,6 +670,10 @@ function backgroundRoom() {
 }
 
 async function body(req, limit = 4 * 1024 * 1024) {
+  if (req.content) {  // read already, to compare it with the request's code
+    if (req.content.length > limit) throw new Error('too large');
+    return req.content;
+  }
   const chunks = [];
   let n = 0;
   for await (const c of req) {
@@ -962,17 +958,19 @@ const routes = {
   'POST /api/login/challenge': () => {
     const { page } = state.wifi;
     if (!page.hash) return [409, { ok: false, error: 'The page has no password yet.' }];
-    const text = randomBytes(32).toString('hex');
-    state.challenges = [...state.challenges.slice(-3), { text, at: Date.now() }];
-    return { ok: true, challenge: text, salt: page.salt, rounds: page.rounds };
+    return { ok: true, challenge: access.challenge(), salt: page.salt, rounds: page.rounds };
   },
-  'POST /api/login': async (req) => {
-    if (!elsewhere) return { ok: true };
-    return refusedLogin(await json(req)) || { ok: true, key: state.wifi.page.key };
-  },
+  'POST /api/login': async (req) => (elsewhere ? access.logIn(await json(req)) : { ok: true }),
+  'POST /api/session': async (req) => (elsewhere ? access.startSession(await json(req)) : { ok: true }),
   // Mock only: the device moves to another network, or back to the dashboard's own Wi-Fi.
   'POST /__elsewhere': async (req) => {
+    apLeftMs();  // it was needed until now
     elsewhere = !!(await json(req)).on;
+    return { ok: true };
+  },
+  // Mock only: as after a restart, but without the wait.
+  'POST /__restarted': () => {
+    restarted();
     return { ok: true };
   },
   'GET /api/wifi': () => ({
@@ -1025,15 +1023,16 @@ const routes = {
     }
     if (w.page.open && !w.page.hash) return [400, { ok: false, error: 'Choose a password for the page before you open it on another network.' }];
     if (w.page.open && w.sta.enabled && w.sta.networks.some((n) => !n.password)) return [400, { ok: false, error: 'The page cannot be open on a network without a Wi-Fi password: anybody can join it.' }];
-    if (JSON.stringify(w.page) !== JSON.stringify(state.wifi.page)) newLiveKey();
+    const other = JSON.stringify(w.page) !== JSON.stringify(state.wifi.page);
     state.wifi = w;
+    if (other) accessChanged();
     return { ok: true };
   },
   'POST /api/wifi/logout': () => {
     const { page } = state.wifi;
     if (!page.hash) return [409, { ok: false, error: 'The page has no password yet.' }];
-    page.key = randomBytes(32).toString('hex');
-    newLiveKey();
+    page.devices = newDevices();
+    accessChanged();
     return { ok: true };
   },
   'POST /api/wifi/join': async (req) => {
@@ -1151,7 +1150,11 @@ const server = createServer(async (req, res) => {
   }
   const handler = routes[`${req.method} ${url.pathname}`];
   if (handler && url.pathname.startsWith('/api/')) {
-    const no = refusal(req, url.pathname);
+    const coded = elsewhere && state.wifi.page.open ? access.check(req) : null;
+    const right = coded && coded.state === 'right';
+    if (right) res.coded = coded;
+    const route = `${req.method} ${url.pathname.replace(/^(\/api\/background\/).+/, '$1*')}`;
+    const no = await refusal(req, url.pathname, coded) || (right ? await access.readContent(req, coded, route) : null);
     if (no) return send(res, ...no);
   }
   if (handler) {
@@ -1159,6 +1162,7 @@ const server = createServer(async (req, res) => {
       const out = await handler(req, url);
       if (Array.isArray(out)) send(res, out[0], out[1]);
       else if (out && out.raw) {
+        if (res.coded) access.answered(res.coded, 200, null);
         res.writeHead(200, { 'Content-Type': out.type, 'Cache-Control': 'no-store' });
         res.end(out.raw);
       } else send(res, 200, out);
@@ -1192,7 +1196,13 @@ const server = createServer(async (req, res) => {
 
 const sockets = new Set();  // that gave the live key: the others get nothing
 
-// Whoever may use the page has changed: a page has to ask /api/info again.
+// As net::accessGeneration(): whoever may use the page has changed.
+function accessChanged() {
+  access.forget();
+  newLiveKey();
+}
+
+// A page has to ask /api/info again.
 function newLiveKey() {
   state.liveKey = randomBytes(16).toString('hex');
   for (const s of sockets) s.destroy();

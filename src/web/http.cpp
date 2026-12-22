@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 
+#include "coded_request.h"
 #include "server.h"
 #include "storage/fs_util.h"
 
@@ -19,6 +20,7 @@ constexpr size_t kSendChunk = 4096;
 esp_err_t sendJson(httpd_req_t* req, const JsonDocument& doc, const char* status) {
     std::string body;
     serializeJson(doc, body);
+    coded::answered(status, body);
     httpd_resp_set_status(req, status);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -128,15 +130,22 @@ int receivePiece(httpd_req_t* req, void* buf, size_t len) {
         const int n = httpd_req_recv(req, static_cast<char*>(buf), len);
         if (n == HTTPD_SOCK_ERR_TIMEOUT) {
             if (++timeouts < kMaxRecvTimeouts) continue;
+            coded::contentBrokeOff();
             return 0;
         }
-        if (n <= 0) return -1;
+        if (n <= 0) {
+            coded::contentBrokeOff();
+            return -1;
+        }
         liveDuringRequest();
-        return n;
+        return coded::contentPiece(buf, size_t(n)) ? n : 0;
     }
 }
 
 esp_err_t sendBrokenUpload(httpd_req_t* req) {
+    if (coded::contentWasChanged()) {
+        return sendError(req, "400 Bad Request", "What arrived is not what was sent. Nothing was changed; try again.");
+    }
     return sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
 }
 

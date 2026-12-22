@@ -13,6 +13,8 @@
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
+#include "coded_request.h"
+#include "dashcore/page_session.h"
 #include "dashcore/request_guard.h"
 #include "http.h"
 #include "net/page_password.h"
@@ -124,38 +126,36 @@ esp_err_t getWifi(httpd_req_t* req) {
     return sendJson(req, doc);
 }
 
-// The challenges for logging in (dash::LoginChallenges) and the count of wrong answers: server
-// task only.
-dash::LoginChallenges challenges;
+// The count of wrong passwords: server task only.
 dash::LoginLimit loginLimit;
 
 // POST /api/login/challenge: a one-time challenge for logging in, with what the page needs to
-// answer it without sending the password (web/js/profile/sha256.js, loginAnswer). The salt is no
-// secret: without the password it is of no use.
+// answer it without sending the password (dash::loginProof). The salt is no secret: without the
+// password it is of no use.
 esp_err_t postLoginChallenge(httpd_req_t* req) {
     const dash::PageAccess page = net::config().page;
     if (!page.hasPassword()) return sendError(req, "409 Conflict", "The page has no password yet.");
-    const std::string challenge = net::randomHex(32);
-    challenges.add(challenge, millis());
     JsonDocument doc;
     doc["ok"] = true;
-    doc["challenge"] = challenge;
+    doc["challenge"] = coded::newChallenge();
     doc["salt"] = page.salt;
     doc["rounds"] = page.rounds;
     return sendJson(req, doc);
 }
 
-// POST /api/login {"challenge":"...","answer":"..."}: the key for a device on another network
-// than the dashboard's own. On the own Wi-Fi nobody needs one, and nothing is checked or counted.
-// Wrong answers count: after five in a row every try is refused for a minute.
+// POST /api/login {"challenge":"...","proof":"..."}: logs a device in on another network than the
+// dashboard's own. It gets dash::PageAccess::devices, with which it works out its secret
+// (dash::deviceSecret); the secret itself is never sent. On the own Wi-Fi nobody has to log in, and
+// nothing is checked or counted. Wrong passwords count: after five in a row every try is refused
+// for a minute.
 esp_err_t postLogin(httpd_req_t* req) {
     if (onOwnWifi(req)) return sendOk(req);
     JsonDocument body;
     if (!readJson(req, body, 512)) return ESP_OK;
     const std::string challenge = body["challenge"] | "";
-    const std::string answer = body["answer"] | "";
-    if (challenge.empty() || answer.empty()) {
-        // A page from before the challenges, which sends the password itself.
+    const std::string proof = body["proof"] | "";
+    if (challenge.empty() || proof.empty()) {
+        // A page of version 0.9.1 or older, which asks for a key.
         return sendError(req, "400 Bad Request", "This page is older than the dashboard's software: reload it.");
     }
     const uint32_t wait = loginLimit.waitMs(millis());
@@ -163,18 +163,37 @@ esp_err_t postLogin(httpd_req_t* req) {
         return sendError(req, "429 Too Many Requests",
                          "Too many wrong passwords. Try again in " + std::to_string((wait + 999) / 1000) + " s.");
     }
-    if (!challenges.take(challenge, millis())) {
+    if (!coded::challengeIsOpen(challenge)) {
         return sendError(req, "409 Conflict", "Logging in took too long. Try again.");
     }
-    if (!net::isLoginAnswer(challenge, answer, net::config().page)) {
+    const dash::PageAccess page = net::config().page;
+    if (!dash::sameSecret(proof, dash::loginProof(net::hmacSha256, page, challenge))) {
         loginLimit.wrong(millis());
         app::logf("[web] wrong password for the page");
         return sendError(req, "403 Forbidden", "That is not the password.");
     }
+    coded::useChallenge(challenge);
     loginLimit.right();
     JsonDocument doc;
     doc["ok"] = true;
-    doc["key"] = net::config().page.key;
+    doc["devices"] = page.devices;
+    return sendJson(req, doc);
+}
+
+// POST /api/session {"challenge":"...","proof":"..."}: starts a session for a tab of a device that has
+// logged in (dash::sessionProof), after a refusal that came with the challenge (sendLocked). Not
+// limited: see dash::LoginLimit.
+esp_err_t postSession(httpd_req_t* req) {
+    if (onOwnWifi(req)) return sendOk(req);
+    JsonDocument body;
+    if (!readJson(req, body, 512)) return ESP_OK;
+    const std::string challenge = body["challenge"] | "";
+    if (!coded::challengeIsOpen(challenge)) return sendNeedsSession(req);
+    const std::string session = coded::startSession(challenge, body["proof"] | "");
+    if (session.empty()) return sendLocked(req, "401 Unauthorized", "login", "Log in again.");
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["session"] = session;
     return sendJson(req, doc);
 }
 
@@ -346,25 +365,26 @@ esp_err_t postEraseStorage(httpd_req_t* req) {
 
 void registerSystemApi(httpd_handle_t s) {
     route(s, "/api/info", HTTP_GET, getInfo);
-    route(s, "/api/login", HTTP_POST, postLogin);
-    route(s, "/api/login/challenge", HTTP_POST, postLoginChallenge);
+    routeWithContent(s, dash::kLoginRoute, HTTP_POST, postLogin);
+    route(s, dash::kChallengeRoute, HTTP_POST, postLoginChallenge);
+    routeWithContent(s, dash::kSessionRoute, HTTP_POST, postSession);
     route(s, "/api/wifi", HTTP_GET, getWifi);
-    route(s, "/api/wifi", HTTP_PUT, putWifi);
-    route(s, "/api/wifi/join", HTTP_POST, postJoin);
+    routeWithContent(s, "/api/wifi", HTTP_PUT, putWifi);
+    routeWithContent(s, "/api/wifi/join", HTTP_POST, postJoin);
     route(s, dash::kLogOutRoute, HTTP_POST, postLogOut);
     route(s, "/api/wifi/scan", HTTP_POST, postScan);
     route(s, "/api/wifi/scan", HTTP_GET, getScan);
     route(s, "/api/update", HTTP_GET, getUpdate);
     route(s, "/api/update/last", HTTP_DELETE, deleteUpdateLast);
     route(s, "/api/update/check", HTTP_POST, postUpdateCheck);
-    route(s, "/api/update/install", HTTP_POST, postUpdateInstall);
+    routeWithContent(s, "/api/update/install", HTTP_POST, postUpdateInstall);
     route(s, "/api/crash", HTTP_GET, getCrash);
     route(s, "/api/crash", HTTP_DELETE, deleteCrash);
-    route(s, "/api/demo", HTTP_POST, postDemo);
+    routeWithContent(s, "/api/demo", HTTP_POST, postDemo);
     route(s, "/api/restart", HTTP_POST, postRestart);
-    route(s, dash::kEraseRoute, HTTP_POST, postEraseStorage);
+    routeWithContent(s, dash::kEraseRoute, HTTP_POST, postEraseStorage);
     route(s, "/api/time", HTTP_GET, getTime);
-    route(s, "/api/time", HTTP_POST, postTime);
+    routeWithContent(s, "/api/time", HTTP_POST, postTime);
 }
 
 }  // namespace web
