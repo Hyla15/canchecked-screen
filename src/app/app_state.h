@@ -30,7 +30,8 @@ constexpr size_t kSlotCount = 64;
 // message gets more: dash::ValueTable::read).
 constexpr uint32_t kStaleAfterMs = 500;
 
-// Failed: the controller did not start; the CAN task tries again (dash::CanRetry).
+// Errors: too many, so it only listens (dash::BusGuard). Failed: the controller did not start; the
+// CAN task tries again (dash::CanRetry).
 enum class CanState : uint8_t { Stopped, Detecting, Running, ListenOnly, Errors, BusOff, Failed };
 enum class LogMode : uint8_t { Off, Summary, Raw };
 
@@ -38,6 +39,7 @@ struct Status {
     std::atomic<uint8_t> canState{uint8_t(CanState::Stopped)};
     std::atomic<uint32_t> bitrate{0};
     std::atomic<bool> listenOnly{false};
+    std::atomic<uint32_t> canWaitS{0};  // state Errors: how long it still listens at least
     std::atomic<uint32_t> lastFrameMs{0};
     std::atomic<bool> anyFrame{false};
     std::atomic<uint32_t> framesRx{0};

@@ -173,6 +173,10 @@ std::string buildLive(uint32_t now) {
     appendNumber(s, app::status.bitrate.load() / 1000);
     s += ",\"lo\":";
     s += app::status.listenOnly.load() ? "true" : "false";
+    if (state == app::CanState::Errors) {
+        s += ",\"wait\":";  // seconds that it still listens at least
+        appendNumber(s, app::status.canWaitS.load());
+    }
     s += ",\"rx\":";
     appendNumber(s, app::status.framesRx.load());
     s += ",\"data\":";

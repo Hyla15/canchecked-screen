@@ -42,6 +42,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["tools/mock_server.mjs", "8472", "--no-profile"],
       "port": 8472
+    },
+    {
+      "name": "web-mock-bad-contact",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/mock_server.mjs", "8473", "--bad-contact"],
+      "port": 8473
     }
   ]
 }

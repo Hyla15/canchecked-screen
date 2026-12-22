@@ -1,7 +1,7 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
 //   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe[=novalues]]
-//        [--no-profile] [--elsewhere]
+//        [--no-profile] [--bad-contact] [--elsewhere]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
 // the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -12,7 +12,8 @@
 // never sends on it, as a dashboard whose live messages do not arrive. --safe starts in safe
 // mode (after crashes in a row, with the report of the last one), until a save or a restart;
 // --safe=novalues after more of them, without a profile. --no-profile: it is not known which profile
-// was in use, until one is chosen. --elsewhere answers as to a device on another network than the
+// was in use, until one is chosen. --bad-contact: many bus errors between the good frames, so the
+// dashboard only listens. --elsewhere answers as to a device on another network than the
 // dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device (mock only). No
 // dependencies.
 
@@ -146,6 +147,7 @@ const ECUS = {
 const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
 const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
 const SILENT = args.includes('--silent');
+const BAD_CONTACT = args.includes('--bad-contact');
 let elsewhere = args.includes('--elsewhere');  // not web::onOwnWifi()
 // As dash::crashReportText writes it.
 const MOCK_CRASH = {
@@ -411,12 +413,21 @@ function mockFrames() {
   return { now: now - state.started, ids: frames.length, untracked: 0, rx: frames.reduce((t, f) => t + f.n, 0), frames };
 }
 
+// The bus in the live message; with a bad contact as in state "errors" (dash::BusGuard), waiting 5 minutes.
+function canStatus(now) {
+  const win = Math.min(60, Math.floor((now - state.started) / 1000));
+  const can = { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win };
+  if (!BAD_CONTACT) return can;
+  const wait = 300 - Math.floor((now - state.started) / 1000) % 300;
+  return { ...can, state: 'errors', lo: true, wait, data: true, err: win * 21, fpm: win * 380 };
+}
+
 function live() {
   const now = Date.now();
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
     up: Math.floor((now - state.bootAt) / 1000),
-    can: { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win: Math.min(60, Math.floor((now - state.started) / 1000)) },
+    can: canStatus(now),
     demo: state.demo, v: liveValues(now), ...(safeMode ? { safe: true } : {}),
     ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
   });

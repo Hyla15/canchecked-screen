@@ -448,7 +448,7 @@ void LayoutEngine::updateStatus(uint32_t nowMs, const dash::Behind& behind) {
                 dot = frames ? kGreen : kAmber;
                 break;
             case app::CanState::Errors:
-                snprintf(text, sizeof text, "CAN %uk errors", kbps);
+                snprintf(text, sizeof text, "CAN %uk LO errors", kbps);  // it only listens
                 dot = kRed;
                 break;
             case app::CanState::BusOff:

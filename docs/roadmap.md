@@ -631,6 +631,28 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **Safe mode still writes nothing.** So a profile whose upload was cut off halfway is not finished
   then; it is read from the files where they are.
 
+### A bad contact does not disturb the bus
+
+- **Why:** the dashboard only stopped acknowledging after a second without one good frame. With good
+  frames in between it went on sending error frames, and each one destroys a frame of the ECU.
+- **What the controller does by itself** (worked out from the CAN standard with a small model, not
+  measured): a receiver's error counter gets 9 for a frame that only it reads wrong, minus 1 for a good
+  one. Below 10 % errors it never reaches 128, so every wrong frame is destroyed. Above that it becomes
+  error passive, but the next good frame makes it active again: at 20 to 50 % errors still 17 to 25 % of
+  all frames are destroyed. The ECU's counter gets 8 per destroyed frame: from about 11 % it can go
+  bus-off. So error passive protects the ECU at no rate, and the rule has no upper end.
+- **The thresholds:** 2 % in 5 of the last 10 seconds, well above the 0.3 % of an unlucky bit timing on
+  the bench; 10 % in 3 of them, because the ECU can go bus-off then. A plug that bounces for a second
+  or two (605 errors on the bench) is below both, unless there is a whole second without a good frame:
+  that rule stays, for a wrong bitrate.
+- **Back again:** after 2, 10, 30, 60 s and then 5 minutes, and two quiet seconds. One clean second used
+  to be enough, but without an acknowledge the ECU is error passive after 16 frames and everything
+  looks clean, so a bad contact went back and forth. Quiet is at most 0.5 % errors, not zero: on a busy
+  bus with an error now and then it would never come back.
+- **The bitrate detection does not shorten the wait** when it finds the bitrate it had. It only runs
+  while nothing valid comes in. After a detection the dashboard also stays at that bitrate; it used to
+  go back to the one in the profile whenever CAN started again.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

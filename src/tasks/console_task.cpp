@@ -88,6 +88,10 @@ void printStats() {
                   app::canStateName(app::CanState(app::status.canState.load())),
                   (unsigned long)(app::status.bitrate.load() / 1000),
                   app::status.listenOnly.load() ? " listen-only" : "", errorStateName(canErrorState()));
+    if (app::CanState(app::status.canState.load()) == app::CanState::Errors) {
+        Serial.printf("          too many bus errors: listening only, for at least %lu s more and until the bus is quiet\n",
+                      (unsigned long)app::status.canWaitS.load());
+    }
     const uint32_t startFailures = app::status.canStartFailures.load();
     if (startFailures > 0) Serial.printf("          %lu failed starts of the controller since boot\n", (unsigned long)startFailures);
     Serial.printf("Frames:   %lu received, %lu dropped (RX queue full), %u IDs, %lu untracked\n",

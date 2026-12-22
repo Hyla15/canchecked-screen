@@ -5,7 +5,7 @@
 // opens, so it is there even when the WebSocket stays silent.
 
 import { api, repeat } from '../api.js';
-import { busErrorsText } from '../model/bus_errors.js';
+import { busErrorsText, busModeText, busStateText } from '../model/bus_errors.js';
 import { valueDisplay } from '../model/screen.js';
 import { shownUnit } from '../model/shown_unit.js';
 import { shownNumber } from '../profile/units.js';
@@ -182,9 +182,9 @@ export async function mount(view, ctx) {
     }
     const can = msg.can || {};
     const rows = [
-      ['State', can.state === 'failed' ? 'failed: the CAN controller did not start; trying again' : (can.state || '?')],
+      ['State', busStateText(can)],
       ['Speed', can.kbps ? `${can.kbps} kbit/s` : 'not known yet'],
-      ['Mode', can.lo ? 'Listen only (never acknowledges)' : 'Normal (acknowledges, never sends)'],
+      ['Mode', busModeText(can)],
       ['Frames', String(can.rx ?? 0)],
       ['Data', can.data ? 'Receiving' : 'Nothing in the last half second'],
       ['Errors', busErrorsText(can)],

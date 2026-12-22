@@ -192,9 +192,9 @@ live.on((msg) => {
   const can = msg.can || {};
   let text, cls;
   if (msg.demo) { text = 'Demo values'; cls = 'info'; }
+  else if (can.state === 'bus-off' || can.state === 'errors') { text = 'CAN error'; cls = 'bad'; }  // also with good frames in between
   else if (can.data) { text = `CAN ${can.kbps} kbit/s`; cls = 'ok'; }
   else if (can.state === 'failed') { text = 'CAN fault'; cls = 'bad'; }
-  else if (can.state === 'bus-off' || can.state === 'errors') { text = 'CAN error'; cls = 'bad'; }
   else if (can.state === 'detecting') { text = 'CAN: finding speed'; cls = 'warn'; }
   else { text = 'No CAN data'; cls = 'warn'; }
   canPill.textContent = text;

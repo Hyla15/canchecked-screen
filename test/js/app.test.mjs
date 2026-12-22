@@ -58,6 +58,7 @@ test('the CAN pill says what the bus does', () => {
   assert.deepEqual(pill({ can: { state: 'failed' } }), ['CAN fault', 'pill bad']);
   assert.deepEqual(pill({ can: { state: 'bus-off' } }), ['CAN error', 'pill bad']);
   assert.deepEqual(pill({ can: { state: 'errors' } }), ['CAN error', 'pill bad']);
+  assert.deepEqual(pill({ can: { state: 'errors', data: true, kbps: 500, lo: true, wait: 9 } }), ['CAN error', 'pill bad']);
   assert.deepEqual(pill({ can: { state: 'detecting' } }), ['CAN: finding speed', 'pill warn']);
   assert.deepEqual(pill({ can: { state: 'running' } }), ['No CAN data', 'pill warn']);
   assert.deepEqual(pill({ can: undefined }), ['No CAN data', 'pill warn']);

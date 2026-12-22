@@ -178,7 +178,9 @@ PlatformIO fails on esptool's output and the upload hangs.
 When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
 after 1, 2 and 4 s, then every 10 s. After 30 s it restarts itself once; if CAN still does not
 start after that, the next restart for CAN waits 10 minutes, so it never restarts in a loop. A
-silent bus (ignition off) is not a fault and never restarts anything. The CAN and the display
+silent bus (ignition off) is not a fault and never restarts anything. With too many bus errors (a bad
+contact, a wrong bitrate) it only listens for a while, so as not to disturb the ECU: "CAN 500k LO errors",
+see [docs/hardware.md](docs/hardware.md), "CAN behaviour". The CAN and the display
 task are watched by the task watchdog: a loop that does not come round for 10 s restarts the
 dashboard (measured pauses stay below 1.5 s, in a stress test; `stats` shows them under
 "Tasks"). A busy web server or update check alone never restarts it.
