@@ -7,6 +7,7 @@
 #include <esp_chip_info.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
+#include <hal/usb_serial_jtag_ll.h>
 
 #include "app/app_state.h"
 #include "app/crash_report.h"
@@ -102,8 +103,16 @@ void loadProfile() {
 
 }  // namespace
 
-void setup() {
+// The serial console on the USB port. What a computer sent before begin() is still in the port, and begin() clears the
+// interrupt that would fetch it: the port then takes nothing more, and the console hears nothing until the next restart.
+void beginSerial() {
     Serial.begin(115200);
+    uint8_t early[64];  // as much as the port holds
+    usb_serial_jtag_ll_read_rxfifo(early, sizeof early);
+}
+
+void setup() {
+    beginSerial();
     // Native USB: when a computer is on the USB port, give a serial monitor a moment to attach
     // so the boot report is visible. In the car there is no computer (or only a charger): no
     // USB frames arrive, isPlugged() is false and the dashboard starts at once.
