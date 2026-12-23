@@ -5,6 +5,7 @@
 
 import { api } from '../api.js';
 import { idText } from '../dbc/can_id.js';
+import { lineList } from '../dbc/parser.js';
 import { usedKeys } from '../model/own_values.js';
 import { summarize } from '../profile/automap.js';
 import { toJsonText } from '../profile/build.js';
@@ -19,6 +20,7 @@ import {
 import { emptyMapping, mappedChannels, updateMapping } from '../profile/mapping.js';
 import { ask, askText, fmtBytes, fmtValue, h, pickFile, replace, rowButton, saveFile } from '../ui.js';
 import { createAdvanced } from './profile_advanced.js';
+import { channelTitle, signalChoice } from './signal_choice.js';
 
 let advancedNow = null;
 
@@ -40,7 +42,8 @@ export async function mount(view, ctx) {
     list: null,       // GET /api/profiles
     open: null,       // id of the profile whose actions are shown
     busy: '',         // what is going on (an upload); buttons are off meanwhile
-    result: null,     // what the last action did: { title, kind, lines, lists (null: left out), actions }
+    result: null,     // what the last action did: { title, kind, lines, lists (null: left out), actions }, and
+                      // for the active profile `doubts`: what the automatic mapping leaves to the user
   };
 
   const busyHost = h('div');
@@ -50,7 +53,13 @@ export async function mount(view, ctx) {
   const advHost = h('details', { class: 'card' });
   replace(view, busyHost, resultHost, listHost, addHost, advHost);
 
-  const advanced = createAdvanced(advHost, ctx, { onSaved: () => refreshList() });
+  const advanced = createAdvanced(advHost, ctx, {
+    onSaved: async (mapping) => {
+      await showChosen(mapping);
+      await refreshList();
+    },
+    onChange: () => { if (st.result?.doubts) renderResult(); },
+  });
   advancedNow = advanced;
 
   // ---- helpers -----------------------------------------------------------------------
@@ -63,6 +72,7 @@ export async function mount(view, ctx) {
 
   async function run(label, fn) {
     if (st.busy) return;
+    const { result } = st;
     st.busy = label;
     renderAll();
     try {
@@ -72,6 +82,8 @@ export async function mount(view, ctx) {
     } finally {
       st.busy = '';
       renderAll();
+      // The result is at the top of the page, and the button that led to it is not.
+      if (st.result !== result && st.result?.doubts?.length) resultHost.querySelector('.result').scrollIntoView({ behavior: 'smooth' });
     }
   }
 
@@ -82,16 +94,35 @@ export async function mount(view, ctx) {
   const names = () => st.list.profiles.map((p) => p.name);
 
   // Channels a new profile shows that the screen's value list lacks: added, so pages that
-  // fill themselves show them.
-  async function addToScreen(mapping) {
-    const screen = await api('GET', '/api/screen');
-    const cfg = screen.config;
-    const have = new Set(cfg.values.map((v) => v.key));
-    const add = mappedChannels(mapping).filter((ch) => ch !== 'protection_flags' && !have.has(ch));
-    if (!add.length) return [];
-    cfg.values.push(...add.map((key) => ({ key })));
-    await api('PUT', '/api/screen', JSON.stringify(cfg));
-    return add;
+  // fill themselves show them. Returns what to say about it, as a list of lines.
+  async function addToScreen(channels) {
+    try {
+      const { config } = await api('GET', '/api/screen');
+      const have = new Set(config.values.map((v) => v.key));
+      const add = channels.filter((ch) => ch !== 'protection_flags' && !have.has(ch));
+      if (!add.length) return [];
+      config.values.push(...add.map((key) => ({ key })));
+      await api('PUT', '/api/screen', JSON.stringify(config));
+      return [`Added to the screen's value list: ${add.map((c) => channelById(c).label).join(', ')}.`];
+    } catch (e) {
+      return [];  // the value list stays as it was
+    }
+  }
+
+  // The signals that were chosen for a new profile are saved: the screen gets their channels too.
+  async function showChosen(mapping) {
+    const { result } = st;
+    if (!result?.doubts) return;
+    const mapped = new Set(mappedChannels(mapping));
+    result.lines.push(...await addToScreen(result.doubts.map((d) => d.channel).filter((ch) => mapped.has(ch))));
+  }
+
+  // The lines of a DBC that were left out, as a sentence; '' when there are none.
+  function skippedText({ skipped }) {
+    if (!skipped.length) return '';
+    return skipped.length === 1
+      ? `Line ${skipped[0]} could not be read and is skipped.`
+      : `${skipped.length} lines could not be read and are skipped: ${lineList(skipped)}.`;
   }
 
   // What reading the file noted, as a list of a result; null without notes.
@@ -131,7 +162,7 @@ export async function mount(view, ctx) {
     const count = parsed.signals.messages.reduce((n, m) => n + m.signals.length, 0);
     const name = await askText({
       title: 'New profile', label: 'Name', value: uniqueName(nameFromFile(file.name), names()), ok: 'Make the profile',
-      hint: `${file.name}: ${count} signals in ${parsed.signals.messages.length} messages. The dashboard switches to the new profile.`,
+      hint: [`${file.name}: ${count} signals in ${parsed.signals.messages.length} messages.`, skippedText(parsed.dbc), 'The dashboard switches to the new profile.'].filter(Boolean).join(' '),
       check: checkName,
     });
     if (name === null) return;
@@ -141,24 +172,18 @@ export async function mount(view, ctx) {
       const { id, auto, mapping, files } = await newProfileFiles({ name, fileName: file.name, bytes, parsed, frames, taken: ids() });
       const res = await storeProfile(id, files, { activate: true, onProgress: progress });
       advanced.discard();
-      let added = [];
-      try {
-        added = await addToScreen(mapping);
-      } catch (e) {
-        // the value list stays as it was
-      }
+      const added = await addToScreen(mappedChannels(mapping));
       await freshCatalog();
-      st.result = newProfileResult(name, auto, res, parsed.warnings, added);
+      st.result = newProfileResult(name, auto, parsed, [...added, ...loadedLines(res)]);
       await refreshList();
     });
   }
 
-  function newProfileResult(name, auto, res, warnings, added) {
+  function newProfileResult(name, auto, parsed, more) {
     const sum = summarize(auto);
-    const lines = [sum.headline + '.'];
+    const lines = [`${sum.headline}.`, skippedText(parsed.dbc)].filter(Boolean);
     if (sum.namesOnly) lines.push(auto.busMismatch ? sum.namesOnly : `${sum.namesOnly} Check the values on the Live tab with the ignition on.`);
-    if (added.length) lines.push(`Added to the screen's value list: ${added.map((c) => channelById(c).label).join(', ')}.`);
-    lines.push(...loadedLines(res));
+    lines.push(...more);
     const mappedRows = auto.found.map((f) => {
       const ch = channelById(f.channel);
       return h('li', null,
@@ -167,7 +192,7 @@ export async function mount(view, ctx) {
         f.value !== null ? h('span', { class: 'muted' }, ` now ${fmtValue(f.value, ch.decimals)}${ch.unit ? ` ${ch.unit}` : ''}`) : null,
         f.plausible === false ? h('span', { class: 'badge warn' }, 'unlikely value') : null);
     });
-    const lists = [{ title: 'Channels', items: mappedRows, open: true }];
+    const lists = [mappedRows.length ? { title: 'Channels', items: mappedRows, open: true } : null];
     if (auto.notReceived.length) {
       lists.push({
         title: 'Not on the bus now',
@@ -183,9 +208,9 @@ export async function mount(view, ctx) {
         items: auto.rejected.map((r) => h('li', null, `${channelById(r.channel).label}: ${r.signal} (${r.msgName}): ${r.reason}`)),
       });
     }
-    lists.push(fileNotes(warnings));
+    lists.push(fileNotes(parsed.warnings));
     return {
-      title: `"${name}" is active`, kind: auto.found.length && !auto.busMismatch ? 'ok' : 'warn', lines, lists,
+      title: `"${name}" is active`, kind: auto.found.length && !auto.busMismatch && !auto.doubts.length ? 'ok' : 'warn', lines, lists, doubts: auto.doubts,
       actions: [
         { label: 'Live values', onclick: () => ctx.navigate('live') },
         { label: 'Advanced', onclick: () => { advHost.open = true; advHost.scrollIntoView({ behavior: 'smooth' }); } },
@@ -208,7 +233,7 @@ export async function mount(view, ctx) {
         screenKeys = await api('GET', '/api/screen').then((s) => usedKeys(s.config)).catch(() => []);
         frames = await liveFrames();
       }
-      const { mapping, changes } = updateMapping(oldMapping, parsed.signals, { oldSignals, frames, screenKeys });
+      const { mapping, changes, doubts } = updateMapping(oldMapping, parsed.signals, { oldSignals, frames, screenKeys });
       const updated = await makeProfileJson({
         id: p.id, name: profile.name, source: { fileName: file.name, bytes, version: parsed.dbc.version },
         can: profile.can, createdAt: profile.createdAt || nowIso(), updatedAt: nowIso(),
@@ -221,12 +246,16 @@ export async function mount(view, ctx) {
         await freshCatalog();
       }
       const serious = changes.filter((c) => c.kind !== 'new');
+      const labels = doubts.map((d) => channelById(d.channel).label).join(', ');
       st.result = {
-        title: `"${profile.name}" has the new DBC`, kind: serious.length ? 'warn' : 'ok',
+        title: `"${profile.name}" has the new DBC`, kind: serious.length || doubts.length ? 'warn' : 'ok',
+        doubts: p.active ? doubts : [],
         lines: [
           changes.length ? `${changes.length} thing${changes.length === 1 ? '' : 's'} to know:` : 'Every signal the profile uses is the same as before. Your mapping and corrections are kept.',
+          skippedText(parsed.dbc),
+          doubts.length && !p.active ? `Not certain, so not shown: ${labels}. Choose their signals under Advanced once the dashboard uses this profile.` : '',
           ...loadedLines(res),
-        ],
+        ].filter(Boolean),
         lists: [
           changes.length ? { items: changes.map((c) => h('li', null, c.text)), open: true } : null,
           fileNotes(parsed.warnings),
@@ -365,6 +394,23 @@ export async function mount(view, ctx) {
     replace(busyHost, st.busy ? h('div', { class: 'banner banner-info', role: 'status' }, st.busy) : null);
   }
 
+  function answer(...choice) {
+    const choose = () => advanced.choose(...choice);
+    return advanced.mapping() ? choose() : run('Reading the profile…', choose);
+  }
+
+  // The questions that the automatic mapping has. A choice is a change in Advanced, with the same Save.
+  function renderDoubts(doubts) {
+    const mapping = advanced.mapping();
+    const open = doubts.filter((d) => mapping?.channels[d.channel] === undefined).length;
+    return h('section', { class: 'doubts' },
+      h('h3', null, open ? `Choose yourself (${open})` : 'Chosen by you'),
+      h('p', { class: 'small muted' }, 'The file does not make clear which signal these are. A wrong one would put a wrong value on your screen, so the page does not guess. Choose what is right, then press Save. Not sure? Leave it open: it is not shown then, and you can still choose later under Advanced.'),
+      h('div', { class: 'list' }, doubts.map((d) => h('div', { class: 'item' },
+        h('div', { class: 'title' }, channelTitle(channelById(d.channel))),
+        signalChoice(d, mapping, (candidate, unit) => answer(d, candidate, unit), { disabled: !!st.busy })))));
+  }
+
   function renderResult() {
     const r = st.result;
     if (!r) {
@@ -374,6 +420,7 @@ export async function mount(view, ctx) {
     replace(resultHost, h('section', { class: `card result ${r.kind || ''}` },
       h('h2', null, r.title),
       r.lines.map((t) => h('p', null, t)),
+      r.doubts?.length ? renderDoubts(r.doubts) : null,
       r.lists.filter(Boolean).map((l) => (l.title
         ? h('details', { open: !!l.open }, h('summary', null, l.title), l.note ? h('p', { class: 'small muted' }, l.note) : null, h('ul', { class: 'facts' }, l.items))
         : h('ul', { class: 'facts' }, l.items))),

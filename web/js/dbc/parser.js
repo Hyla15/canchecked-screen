@@ -32,6 +32,7 @@ const INDEPENDENT_SIGNALS_ID = 0xc0000000;
 const MAX_NAME = 128;    // characters, as long as a tool lets them get
 const MAX_UNIT = 64;
 const MAX_BYTES = 64;    // the longest CAN message there is (CAN FD)
+const MAX_DOUBTFUL = 1000;
 const MAX_NOTES = 40;    // more than anybody reads
 
 // "utf-16le" or "utf-16be" for text of two bytes a character, or ''. Without the mark at its start
@@ -548,8 +549,9 @@ export function extractBitDescriptions(comment) {
 }
 
 /**
- * Converts a parsed DBC to the "signals" layer of a profile (schema 1).
- * @param {{messages: object[]}} dbc
+ * Converts a parsed DBC to the "signals" layer of a profile (schema 1). `lost` and `loose` of parseDbc() go along
+ * when there are any: the automatic mapping has to know them, also later.
+ * @param {{messages: object[], lost?: object[], loose?: object[]}} dbc
  */
 export function toSignalsLayer(dbc) {
   return {
@@ -580,5 +582,7 @@ export function toSignalsLayer(dbc) {
         bits: s.bits,
       })),
     })),
+    ...(dbc.lost?.length ? { lost: dbc.lost.slice(0, MAX_DOUBTFUL) } : {}),
+    ...(dbc.loose?.length ? { loose: dbc.loose.slice(0, MAX_DOUBTFUL) } : {}),
   };
 }

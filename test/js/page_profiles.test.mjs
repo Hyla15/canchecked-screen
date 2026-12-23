@@ -281,6 +281,166 @@ BO_ 100 Extra: 8 ECU
   assert.ok(hasText(result(), 'summary', /^Notes on the file \(1\)$/));
 });
 
+// A DBC with doubts: a temperature without a unit, two oil pressures, a MAP in a message of limits, a damaged line.
+const DOUBTS = `VERSION "1"
+BU_: ECU
+BO_ 768 ME1_1: 8 ECU
+ SG_ RPM : 0|16@1+ (1,0) [0|0] "rpm" ECU
+BO_ 100 Extra: 8 ECU
+ SG_ CLT : 0|16@1- (0.1,0) [0|0] "" ECU
+ SG_ Oil_P : 16|16@1+ (0.1,0) [0|0] "kPa" ECU
+ SG_ Broken : 32;16@1+ (0.1,0) [0|0] "kPa" ECU
+BO_ 101 Extra_2: 8 ECU
+ SG_ Oil_P : 16|16@1+ (1,0) [0|0] "psi" ECU
+BO_ 102 Limits: 8 ECU
+ SG_ MAP : 0|16@1+ (0.1,0) [0|0] "kPa" ECU
+`;
+const upload = async (text, name = 'doubts.dbc') => {
+  press(card('Add a profile'), 'Upload a DBC file');
+  await pick(new File([text], name));
+};
+const doubts = () => result().querySelector('.doubts');
+const doubt = (title) => doubts().querySelectorAll('.item').find((i) => i.querySelector('.title').textContent.includes(title));
+const chosen = (el) => el.querySelectorAll('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
+
+test('what the automatic mapping is not sure of is left to the user, who chooses and saves', async () => {
+  const screen = await call('GET', '/api/screen');
+  await call('PUT', '/api/screen', { ...screen.config, values: [{ key: 'rpm' }] });
+  dash.answers['GET /api/frames'] = { json: { frames: [
+    { id: 768, ext: false, n: 9, dlc: 8, data: 'b80b000000000000', age: 5 }, { id: 100, ext: false, n: 9, dlc: 8, data: '4007a00f00000000', age: 5 },
+    { id: 101, ext: false, n: 9, dlc: 8, data: '00003a0000000000', age: 5 }, { id: 102, ext: false, n: 9, dlc: 8, data: 'e803000000000000', age: 5 },
+  ] } };
+  await bench.open(profiles);
+  await upload(DOUBTS);
+  const q = await bench.dialog();
+  assert.match(q.textContent, /4 signals|5 signals/);
+  assert.match(q.textContent, /Line 8 could not be read and is skipped\./);
+  press(q, 'Make the profile');
+  await until(() => result(), 'the result');
+  await idle();
+  // The profile is in use, with what is certain only.
+  assert.deepEqual(Object.keys(sent('mapping.json').channels), ['rpm']);
+  assert.equal(committed().activate, true);
+  assert.ok(result().classList.contains('warn'));
+  assert.equal(result().scrolledTo, 1, 'the questions come into view');
+  assert.ok(hasText(result(), 'p', /^1 channel mapped · 3 to choose yourself/));
+  assert.ok(hasText(result(), 'p', 'Line 8 could not be read and is skipped.'));
+  assert.ok(hasText(doubts(), 'h3', 'Choose yourself (3)'));
+  assert.equal(savebar().hidden, true, 'nothing to save yet');
+
+  // 185.6 can only be °F: 185.6 °C and K are no coolant.
+  const clt = () => doubt('(CLT)');
+  assert.ok(hasText(clt(), 'p', 'The file gives no unit.'));
+  assert.deepEqual(clt().querySelectorAll('button').map((b) => b.textContent), ['Use it in °F · now 85 °C', 'None: do not show CLT']);
+  press(clt(), /°F/);
+  await until(() => chosen(clt()).length, 'the choice');
+  assert.deepEqual(chosen(clt()), ['Use it in °F · now 85 °C']);
+  assert.ok(hasText(doubts(), 'h3', 'Choose yourself (2)'));
+  assert.equal(savebar().hidden, false);
+
+  const oil = () => doubt('(Oil P)');
+  assert.ok(hasText(oil(), 'p', '2 signals can be this.'));
+  assert.equal(oil().querySelectorAll('.candidate').length, 2);
+  press(oil().querySelectorAll('.candidate').find((c) => c.textContent.includes('Extra_2')), /^Use this signal/);
+  press(doubt('(MAP)'), /^None/);
+  assert.deepEqual(chosen(doubt('(MAP)')), ['None: do not show MAP']);
+  assert.ok(hasText(doubts(), 'h3', 'Chosen by you'));
+
+  await save();
+  const { channels, overrides } = sent('mapping.json');
+  assert.deepEqual([channels.clt.signal, channels.clt.auto, channels.clt.convert.from], ['CLT', false, '°F']);
+  assert.deepEqual(overrides, [{ msg: 100, ext: false, signal: 'CLT', set: { unit: '°F' } }]);
+  assert.deepEqual([channels.oil_press.msg, channels.oil_press.convert.from, channels.map], [101, 'psi', null]);
+  await until(() => hasText(result(), 'p', "Added to the screen's value list: CLT, Oil P."), 'the values on the screen');
+  assert.deepEqual((await call('GET', '/api/screen')).config.values.map((v) => v.key), ['rpm', 'clt', 'oil_press']);
+  assert.deepEqual(chosen(clt()), ['Use it in °F · now 85 °C'], 'still there after saving');
+});
+
+test('without choosing, a channel in doubt is not shown, and can be chosen later', async () => {
+  dash.answers['GET /api/frames'] = { json: { frames: [] } };
+  await bench.open(profiles);
+  await upload(DOUBTS);
+  press(await bench.dialog(), 'Make the profile');
+  await until(() => result(), 'the result');
+  await idle();
+  assert.equal(profiles.isDirty(), false);
+  press(result(), 'Close');
+  assert.equal(result(), null);
+
+  adv().open = true;
+  await until(() => hasText(adv(), 'h3', 'Channels'), 'Advanced');
+  assert.ok(row('CLT').querySelector('.title').textContent.includes('choose'));
+  assert.ok(hasText(row('CLT'), 'div', 'Not shown: tap to choose its signal'));
+  assert.ok(!row('RPM').querySelector('.title').textContent.includes('choose'));
+  // Saving something else leaves it as it is: in doubt, and not switched off.
+  enter(control(row('RPM'), 'Conversion factor'), '2');
+  await save();
+  assert.deepEqual([sent('mapping.json').channels.rpm.convert.scale, 'clt' in sent('mapping.json').channels], [2, false]);
+
+  press(row('Oil P'), 'Choose automatically');
+  await bench.toasted('Which signal is Oil P is not certain. Choose it yourself.');
+  assert.equal(profiles.isDirty(), false);
+  assert.deepEqual(row('CLT').querySelectorAll('.candidate button').map((b) => b.textContent), ['Use it in °C', 'Use it in °F', 'Use it in K']);
+  press(row('CLT'), 'Use it in K');
+  assert.deepEqual(chosen(row('CLT')), ['Use it in K'], 'it stays, to change it');
+  press(row('CLT'), 'Use it in °C');
+  assert.deepEqual([draft().mapping.channels.clt.convert, draft().mapping.overrides[0].set], [null, { unit: '°C' }]);
+  row('RPM');
+  assert.ok(!row('CLT').querySelector('.title').textContent.includes('choose'));
+
+  // Mapping again keeps a choice where the page still does not know better.
+  press(row('Oil P').querySelectorAll('.candidate')[1], /^Use this signal/);
+  press(adv(), 'Map all channels again');
+  press(await bench.dialog(), 'Map again');
+  await bench.toasted('2 channels mapped · 2 to choose yourself.');
+  const { channels } = draft().mapping;
+  assert.deepEqual([channels.clt.auto, channels.oil_press.msg, channels.oil_press.auto, 'map' in channels], [true, 101, false, false]);
+});
+
+test('a text from a DBC stays a text', async () => {
+  const evil = '<img/src=x/onerror=alert(1)>';
+  dash.answers['GET /api/frames'] = { json: { frames: [] } };
+  await bench.open(profiles);
+  await upload(`BO_ 1 ${evil}: 8 X\n SG_ CLT : 0|16@1+ (1,0) [0|0] "${evil}" X\n`, `${evil}.dbc`);
+  press(await bench.dialog(), 'Make the profile');
+  await until(() => result(), 'the result');
+  assert.ok(doubt('(CLT)').textContent.includes(evil));
+  assert.equal(view.querySelector('img'), null);
+});
+
+test('a new version of the DBC asks as well, but only for the profile that is in use', async () => {
+  dash.answers['GET /api/frames'] = { json: { frames: [] } };
+  await bench.open(profiles);
+  const second = (await call('GET', '/api/profiles')).profiles[1];
+  const text = dbc('ME1_4.dbc').toString('latin1');
+  await upload(text, 'mine.dbc');
+  press(await bench.dialog(), 'Make the profile');
+  await until(() => result(), 'the profile');
+  await idle();
+  assert.equal(doubts(), null, 'nothing to ask');
+  const changed = text.replace(/(SG_ CLT : [^"]*)"deg C"/, '$1"counts"');
+  assert.notEqual(changed, text);
+  press(actions('mine'), 'New version of the DBC…');
+  await pick(new File([Buffer.from(changed, 'latin1')], 'ME1_5.dbc'));
+  await until(() => doubts(), 'the result');
+  await idle();
+  assert.ok(hasText(result(), 'li', /^CLT: the unit of its signal CLT is another one\./));
+  assert.equal(sent('mapping.json').channels.clt, undefined);
+  press(doubt('(CLT)'), 'Use it in °C');
+  await until(() => chosen(doubt('(CLT)')).length, 'the choice');
+  assert.equal(draft().mapping.channels.clt.signal, 'CLT');
+  await save();
+
+  press(actions(second.name), 'Use this profile');
+  await until(() => !result(), 'the other profile');
+  await idle();
+  press(actions('mine'), 'New version of the DBC…');
+  await pick(new File([DOUBTS], 'other.dbc'));
+  await until(() => result(), 'the result');
+  assert.equal(doubts(), null);
+  assert.ok(hasText(result(), 'p', /^Not certain, so not shown: .*Oil P.*under Advanced once the dashboard uses this profile\.$/));
+});
+
 test('a new version of the DBC keeps the mapping, and says what changed', async () => {
   await bench.open(profiles);
   const first = (await call('GET', '/api/profiles')).profiles[0];
@@ -375,7 +535,7 @@ test('Advanced: another signal for a channel, with a conversion, and the live va
   assert.equal(draft().mapping.channels.iat.convert, null);
 
   press(row('IAT'), 'Choose automatically');
-  assert.equal(draft()?.mapping.channels.iat.signal ?? 'IAT', 'IAT');
+  await until(() => (draft()?.mapping.channels.iat.signal ?? 'IAT') === 'IAT', 'the choice');
   enter(select(), '');
   assert.equal(draft().mapping.channels.iat, null);
   assert.ok(row('IAT').textContent.includes('Not shown'));
@@ -399,7 +559,7 @@ test('Advanced: the live values need a catalog; a channel without any signal', a
   await wait(20);
   assert.ok(row('RPM').textContent.includes('--'));
   press(row('EGT'), 'Choose automatically');
-  if (!draft()?.mapping.channels.egt1) await bench.toasted('No signal of this profile looks like EGT.');
+  await until(() => draft()?.mapping.channels.egt1 || bench.toasts.some(([t]) => /looks like EGT/.test(t)), 'the answer');
 });
 
 test('Advanced: correct a signal, and put it back', async () => {
@@ -560,6 +720,7 @@ test('Advanced: a corrected unit keeps its conversion when the channel is mapped
   enter(control(row('CLT'), 'Signal'), key);
   assert.deepEqual([clt().auto, clt().convert], [false, fahrenheit], 'the signal chosen again');
   press(row('CLT'), 'Choose automatically');
+  await until(() => clt().auto, 'the choice');
   assert.deepEqual([clt().auto, clt().convert], [true, fahrenheit], 'chosen automatically');
   press(adv(), 'Map all channels again');
   press(await bench.dialog(), 'Map again');

@@ -11,13 +11,14 @@ import { CHANNELS, channelById } from '../profile/channels.js';
 import { liveFrames, readJsonFile, storeProfile } from '../profile/device.js';
 import { nowIso } from '../profile/files.js';
 import {
-  MANUAL_DEFAULT, buildMapping, checkManual, effectiveSignal, findManual, findSignal, followUnit, normalizeMapping, overrideOf,
-  putManual, refOf, removeManual, removeOverride, sameRef, setChannel, setOverrideField,
+  MANUAL_DEFAULT, buildMapping, checkManual, chooseCandidate, effectiveSignal, findManual, findSignal, followUnit, normalizeMapping, overrideOf,
+  putManual, refOf, removeManual, removeOverride, sameRef, setChannel, setOverrideField, withCorrections,
 } from '../profile/mapping.js';
 import { conversionFor, unitConversion } from '../profile/units.js';
 import { canonical, clone, parseKey, signalKey } from '../model/screen.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { ask, createSaveBar, field, fmtValue, h, replace, rowButton, segmented } from '../ui.js';
+import { signalChoice } from './signal_choice.js';
 
 const DRAFT_KEY = 'profile-advanced';
 
@@ -29,13 +30,18 @@ const refOfKey = (key) => {
 const num = (text) => (String(text).trim() === '' ? NaN : Number(text));
 const orderText = (o) => (o === 'intel' ? 'Intel' : 'Motorola');
 
-export function createAdvanced(host, ctx, { onSaved }) {
+/** onSaved(mapping): it is on the dashboard; onChange(): the draft may be another one. */
+export function createAdvanced(host, ctx, { onSaved, onChange }) {
   const { live, catalog, toast } = ctx;
   const st = {
     entry: null,      // the active profile, as GET /api/profiles lists it
     loaded: null,     // { id, profile, signals, base: mapping.json, baseCan }
     draft: null,      // { mapping, can }
-    loading: false,
+    frames: [],       // the CAN data the mapping looked at last
+    doubts: new Map(),  // channel -> what the automatic mapping leaves to the user
+    corrected: '',    // the corrections that went with it
+    asking: null,     // the doubt whose channel is open: it stays there after the choice
+    loading: null,    // the promise of load(), while it runs
     error: '',
     open: null,       // 'ch:<channel>', 'ov:<key>' or 'own:<key>' / 'own:new'
     work: null,       // own signal being edited
@@ -62,6 +68,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
       st.draft = null;
     }
     st.open = null;
+    st.asking = null;
     st.work = null;
     st.pickKey = '';
   }
@@ -78,20 +85,26 @@ export function createAdvanced(host, ctx, { onSaved }) {
 
   // ---- loading -----------------------------------------------------------------------
 
-  async function load() {
-    const entry = st.entry;
-    if (!entry || st.loading) return;
-    st.loading = true;
+  function load() {
+    if (st.entry) st.loading ??= read(st.entry);
+    return st.loading;
+  }
+
+  async function read(entry) {
+    await null;  // st.loading is set
     st.error = '';
     render();
     try {
-      const [profile, mapping, signals] = await Promise.all([
-        readJsonFile(entry.id, 'profile.json'), readJsonFile(entry.id, 'mapping.json'), readJsonFile(entry.id, 'signals.json'),
+      const [profile, mapping, signals, frames] = await Promise.all([
+        readJsonFile(entry.id, 'profile.json'), readJsonFile(entry.id, 'mapping.json'), readJsonFile(entry.id, 'signals.json'), liveFrames(),
       ]);
+      if (st.entry?.id !== entry.id) return;  // the dashboard uses another profile meanwhile
       const base = normalizeMapping(mapping);
       const baseCan = { bitrate: 500000, bitrateMode: 'auto', ...(profile.can || {}) };
       st.loaded = { id: entry.id, profile, signals, base, baseCan };
       st.draft = clone(baseDraft());
+      st.frames = frames;
+      st.corrected = '';
       const stored = loadDraft(DRAFT_KEY);
       if (stored && stored.id === entry.id && stored.base === canonical(baseDraft())) {
         st.draft = stored.draft;
@@ -101,9 +114,30 @@ export function createAdvanced(host, ctx, { onSaved }) {
     } catch (e) {
       st.error = e.message || String(e);
     } finally {
-      st.loading = false;
-      render();
+      st.loading = null;
+      if (st.entry && st.entry.id !== entry.id && host.open) load();
+      else render();
     }
+  }
+
+  // ---- what the automatic mapping leaves to the user -----------------------------------
+
+  const mapNow = (opts) => autoMap(withCorrections(st.loaded.signals, st.draft.mapping), { frames: st.frames, ...opts });
+
+  function findDoubts() {
+    const corrected = canonical(st.draft.mapping.overrides);
+    if (st.corrected === corrected) return;
+    st.corrected = corrected;
+    st.doubts = new Map(mapNow().doubts.map((d) => [d.channel, d]));
+  }
+
+  // A channel that nobody decided about: not mapped, and not switched off either.
+  const isOpenQuestion = (ch) => st.draft.mapping.channels[ch] === undefined && st.doubts.has(ch);
+
+  function pick(doubt, candidate, unit) {
+    chooseCandidate(st.draft.mapping, st.loaded.signals, doubt, candidate, unit);
+    if (st.open === `ch:${doubt.channel}`) st.asking = doubt;
+    edited();
   }
 
   host.addEventListener('toggle', () => {
@@ -141,7 +175,6 @@ export function createAdvanced(host, ctx, { onSaved }) {
   }
 
   function mappingText(m) {
-    if (!m) return 'Not shown';
     const own = findManual(st.draft.mapping, m) ? ' (own signal)' : '';
     return `${m.signal}${own} · ${messageLabel(m.msg, m.ext)}`;
   }
@@ -208,7 +241,11 @@ export function createAdvanced(host, ctx, { onSaved }) {
       else setChannel(st.draft.mapping, st.loaded.signals, ch.id, refOfKey(key), { auto: false });
       edited();
     });
-    const parts = [field('Signal', sel)];
+    const doubt = st.asking?.channel === ch.id ? st.asking : st.doubts.get(ch.id);
+    const parts = [
+      doubt ? signalChoice(doubt, st.draft.mapping, (candidate, unit) => pick(doubt, candidate, unit)) : null,
+      field(doubt ? 'Or any other signal' : 'Signal', sel),
+    ];
     if (m) {
       const e = effectiveSignal(st.loaded.signals, st.draft.mapping, m);
       const unit = e ? (e.sig.unit || '') : '';
@@ -250,20 +287,34 @@ export function createAdvanced(host, ctx, { onSaved }) {
     parts.push(h('div', { class: 'row' },
       h('button', {
         class: 'small',
-        onclick: () => {
-          const r = autoMap(st.loaded.signals, { only: [ch.id] });
-          if (!r.found.length) {
-            toast(`No signal of this profile looks like ${ch.label}.`, 'info');
-            return;
-          }
-          setChannel(st.draft.mapping, st.loaded.signals, ch.id, r.found[0], { auto: true });
-          edited();
-        },
+        onclick: () => chooseAutomatically(ch),
       }, 'Choose automatically')));
     return h('div', { class: 'edit stack' }, parts);
   }
 
+  async function chooseAutomatically(ch) {
+    const { loaded } = st;
+    const frames = await liveFrames();
+    if (st.loaded !== loaded) return;  // another profile meanwhile
+    st.frames = frames;
+    const { found: [found], doubts: [doubt], notReceived: [silent] } = mapNow({ only: [ch.id] });
+    if (found) {
+      setChannel(st.draft.mapping, loaded.signals, ch.id, found, { auto: true });
+      edited();
+    } else if (doubt) {
+      st.doubts.set(ch.id, doubt);
+      st.asking = doubt;
+      render();
+      toast(`Which signal is ${ch.label} is not certain. Choose it yourself.`, 'info', 5000);
+    } else {
+      toast(silent
+        ? `${silent.signal} in ${silent.msgName} looks like ${ch.label}, but that message is not on the CAN bus now.`
+        : `No signal of this profile looks like ${ch.label}.`, 'info', 5000);
+    }
+  }
+
   function renderChannels() {
+    findDoubts();
     return h('div', { class: 'list' }, CHANNELS.map((ch) => {
       const m = st.draft.mapping.channels[ch.id] || null;
       const base = st.loaded.base.channels[ch.id] || null;
@@ -273,12 +324,13 @@ export function createAdvanced(host, ctx, { onSaved }) {
       if (m) liveSpans.set(ch.id, span);
       return h('div', { class: `item${m ? '' : ' off'}` },
         h('div', { class: 'row' },
-          rowButton(isOpen, () => { st.open = isOpen ? null : `ch:${ch.id}`; render(); },
+          rowButton(isOpen, () => { st.open = isOpen ? null : `ch:${ch.id}`; st.asking = null; render(); },
             h('div', { class: 'title' }, ch.label, ch.unit ? h('span', { class: 'muted small' }, ` ${ch.unit}`) : null,
+              isOpenQuestion(ch.id) ? h('span', { class: 'badge warn' }, 'choose') : null,
               m && m.auto === false ? h('span', { class: 'badge' }, 'by hand') : null,
               m && m.convert ? h('span', { class: 'badge' }, `from ${m.convert.from || '?'}`) : null,
               changed ? h('span', { class: 'badge warn' }, 'changed') : null),
-            h('div', { class: 'sub' }, mappingText(m))),
+            h('div', { class: 'sub' }, m ? mappingText(m) : `Not shown${isOpenQuestion(ch.id) ? ': tap to choose its signal' : ''}`)),
           m ? span : null),
         isOpen ? channelEditor(ch) : null);
     }));
@@ -524,13 +576,18 @@ export function createAdvanced(host, ctx, { onSaved }) {
   async function remapAll() {
     const ok = await ask({
       title: 'Map all channels again?',
-      body: 'Every channel gets the signal the page finds best, using the CAN data on the bus now. Your own choices for channels are replaced; corrections and own signals stay. Nothing changes on the dashboard until you save.',
+      body: 'Every channel gets the signal the page finds best, using the CAN data on the bus now. Your own choices for channels are replaced, except where the page is not certain; corrections and own signals stay. Nothing changes on the dashboard until you save.',
       ok: 'Map again',
     });
     if (!ok) return;
-    const frames = await liveFrames();
-    const r = autoMap(st.loaded.signals, { frames });
-    const base = { ...st.draft.mapping, channels: {}, snapshot: {} };
+    st.frames = await liveFrames();
+    const r = mapNow();
+    st.doubts = new Map(r.doubts.map((d) => [d.channel, d]));
+    const { channels, snapshot } = st.draft.mapping;
+    // What was chosen by hand is a better answer than none.
+    const byHand = r.doubts.map((d) => d.channel).filter((ch) => channels[ch]?.auto === false);
+    const kept = (of) => Object.fromEntries(byHand.filter((ch) => ch in of).map((ch) => [ch, of[ch]]));
+    const base = { ...st.draft.mapping, channels: kept(channels), snapshot: kept(snapshot) };
     st.draft.mapping = buildMapping(st.loaded.signals, r.channels, { auto: true, base });
     edited();
     const sum = summarize(r);
@@ -550,6 +607,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
         files['profile.json'] = { ...st.loaded.profile, can: st.draft.can, updatedAt: nowIso() };
       }
       const res = await storeProfile(st.loaded.id, files);
+      const { mapping } = st.draft;
       clearDraft(DRAFT_KEY);
       st.loaded = null;
       st.draft = null;
@@ -558,7 +616,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
       const notes = [...(res.warnings || [])];
       if (res.loaded && res.loaded.problem) notes.push(res.loaded.problem);
       toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The dashboard uses it now.', notes.length ? 'info' : 'ok', notes.length ? 9000 : 3000);
-      if (onSaved) onSaved();
+      if (onSaved) onSaved(mapping);
       await load();
     } catch (e) {
       toast(`Not saved: ${e.message}`, 'bad', 8000);
@@ -616,6 +674,7 @@ export function createAdvanced(host, ctx, { onSaved }) {
     }
     replace(host, h('summary', null, title), body);
     renderSaveBar();
+    if (st.draft && !st.saving) onChange();
   }
 
   render();
@@ -635,6 +694,15 @@ export function createAdvanced(host, ctx, { onSaved }) {
     },
     isDirty: dirty,
     discard,
+    /** The mapping as it is edited now, or null when the profile is not read (yet). */
+    mapping: () => st.draft?.mapping ?? null,
+    /** The answer to a doubt (autoMap): like any other change, it has to be saved. */
+    async choose(doubt, candidate, unit) {
+      if (!st.loaded) await load();
+      if (!st.loaded) await load();  // that was of the profile before this one
+      if (!st.loaded) throw new Error(`The profile could not be read: ${st.error}`);
+      pick(doubt, candidate, unit);
+    },
     // The profile's files changed on the dashboard (a new DBC): drop the draft, read again.
     reload() {
       clearDraft(DRAFT_KEY);

@@ -57,6 +57,11 @@ export function isPlausible(channel, value) {
 const applyConvert = (value, convert) => (convert ? value * convert.scale + convert.offset : value);
 const isNumber = (v) => v !== null && v !== undefined;
 
+/** What a candidate of `channel` shows now, with its signal in `unit` (its own when not given); null: not known. */
+export function valueIn(channel, candidate, unit = candidate.unit) {
+  return candidate.read === null ? null : applyConvert(candidate.read, conversionFor(unit, channel));
+}
+
 // ---- what a signal can hold ------------------------------------------------------------------------
 
 /** The lowest and highest value its bits can give, as [lo, hi]. */
@@ -162,15 +167,15 @@ function unitDoubt(channel, sig, hit, facts, now) {
   if (otherZero(unit, channel)) {
     return {
       why: channel.zero === 'vacuum'
-        ? `Its unit "${sig.unit}" counts from the outside air, and ${channel.label} from vacuum`
-        : `Its unit "${sig.unit}" counts from vacuum, and ${channel.label} from the outside air`,
+        ? `Its unit "${sig.unit}" counts from the outside air, and ${channel.label} from vacuum, so 101.3 kPa is added`
+        : `Its unit "${sig.unit}" counts from vacuum, and ${channel.label} from the outside air, so 101.3 kPa is taken off`,
       units: [sig.unit],
     };
   }
   // Written as "0.1 × raw - 101.3 kPa": 0 is the outside air.
   const zero = sig.offset * unit.scale;
   if (channel.zero === 'vacuum' && zero > -106 && zero < -95) {
-    return { why: `It starts at ${sig.offset} ${sig.unit}, so it counts from the outside air, and ${channel.label} from vacuum`, units: [`${sig.unit}(g)`] };
+    return { why: `It starts at ${sig.offset} ${sig.unit}, so it seems to count from the outside air, and ${channel.label} counts from vacuum: 101.3 kPa is added`, units: [`${sig.unit}(g)`] };
   }
   if (hit.unit) {
     const a = conversionFor(hit.unit, channel);
@@ -248,11 +253,10 @@ function valueDoubt(channel, sig, convert) {
 // ---- candidates ------------------------------------------------------------------------------------
 
 const MOST_SIGNALS = 50;  // of one channel: more are only in a file made to keep the browser busy
-const MOST_LOST = 1000;
 
 /** What is needed of the whole file, once: which signals can be which channel, and what the units and
  * identifiers in it are. */
-function readLayer(signalsLayer, dbc = {}) {
+function readLayer(signalsLayer) {
   const messages = signalsLayer.messages || [];
   const hits = new Map(CHANNELS.map((c) => [c.id, []]));
   const ids = new Map();
@@ -279,10 +283,10 @@ function readLayer(signalsLayer, dbc = {}) {
       }
     });
   }
-  const apart = new Set((dbc.loose || []).map((l) => `${frameKey(l.msg, l.ext)}:${l.signal}`));
+  const apart = new Set((signalsLayer.loose || []).map((l) => `${frameKey(l.msg, l.ext)}:${l.signal}`));
   // The first line that could not be read, per channel that its signal can be.
   const lost = new Map();
-  for (const l of (dbc.lost || []).slice(0, MOST_LOST)) {
+  for (const l of signalsLayer.lost || []) {
     for (const hit of readName(l.name, common)) if (!hit.doubt && !lost.has(hit.channel.id)) lost.set(hit.channel.id, l);
   }
   return {
@@ -365,22 +369,21 @@ function decide(channel, list, facts) {
     const lost = facts.lost.get(channel.id);
     // "Air_Temp" beside "Intake_Air_Temp_2": the clearer name is in doubt, the other says too little.
     const better = best.rank === 2 ? all.filter((c) => c.byName && c.rank < 2) : [];
-    if (best.reasons.length) why = sentence(best.reasons);
-    else if (lost) why = `Line ${lost.line} of the file has "${lost.name}", which can be it too, but that line cannot be read.`;
-    else if (better.length) ask = [best, ...better];
-    else return { best };
-    if (why && clear.length > 1) ask = clear;
+    if (lost) why = `Line ${lost.line} of the file has "${lost.name}", which can be it too, but that line cannot be read.`;
+    if (!lost && !best.reasons.length && !better.length) return { best };
+    if (better.length) ask = [best, ...better];
+    else if (clear.length > 1) ask = clear;
   }
-  if (ask.length > 1) why = `${ask.length} signals can be this.${why ? ` ${why}` : ''}`;
+  // With one candidate its reasons are the answer; with more they are said for each.
+  why = [ask.length > 1 ? `${ask.length} signals can be this.` : sentence(ask[0].reasons), why].filter(Boolean).join(' ');
   return { doubt: { channel: channel.id, why, candidates: ask.slice(0, 8).map((c) => pick(c, ask.length > 1)), more: Math.max(0, ask.length - 8) } };
 }
 
 /**
  * Maps channels to signals.
  * @param {object} signalsLayer  signals.json, with the corrections of the user in it (withCorrections)
- * @param {{frames?: object[], only?: string[], dbc?: {lost: object[], loose: object[]}}} [opts]
- *        frames: GET /api/frames `frames`; only: map just these channel ids; dbc: what parseDbc() gave, as it
- *        knows which signals it could not read, and of which the message is not certain
+ * @param {{frames?: object[], only?: string[]}} [opts]
+ *        frames: GET /api/frames `frames`; only: map just these channel ids
  * @returns {{channels: object, found: object[], doubts: object[], notReceived: object[],
  *            rejected: object[], live: boolean, busMismatch: boolean}}
  *   channels: { id: {msg, ext, signal, convert} } for buildMapping();
@@ -399,7 +402,7 @@ export function autoMap(signalsLayer, opts = {}) {
   const busMismatch = isLive && !(signalsLayer.messages || []).some((m) => live.has(frameKey(m.id, m.ext)));
   if (busMismatch) isLive = false;
   const only = opts.only ? new Set(opts.only) : null;
-  const facts = readLayer(signalsLayer, opts.dbc);
+  const facts = readLayer(signalsLayer);
   const channels = {};
   const found = [];
   const doubts = [];

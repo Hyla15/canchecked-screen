@@ -95,9 +95,9 @@ test('a candidate that was chosen: by hand, with the unit as a correction', () =
   const { doubts, channels } = autoMap(layer);
   assert.deepEqual(channels, {});
   const m = buildMapping(layer, channels, { auto: true });
-  const of = (ch) => doubts.find((d) => d.channel === ch).candidates[0];
-  assert.deepEqual(of('clt').units, ['°C', '°F', 'K']);
-  chooseCandidate(m, layer, 'clt', of('clt'), '°F');
+  const [map, clt] = ['map', 'clt'].map((ch) => doubts.find((d) => d.channel === ch));
+  assert.deepEqual(clt.candidates[0].units, ['°C', '°F', 'K']);
+  chooseCandidate(m, layer, clt, clt.candidates[0], '°F');
   assert.deepEqual(m.channels.clt, { msg: 1, ext: false, signal: 'CLT', auto: false, convert: { from: '°F', to: '°C', scale: 0.555555556, offset: -17.7777778 } });
   assert.deepEqual(m.overrides, [{ msg: 1, ext: false, signal: 'CLT', set: { unit: '°F' } }]);
   // With the correction in it, nothing is left to ask: mapped again, it is the same signal.
@@ -105,11 +105,16 @@ test('a candidate that was chosen: by hand, with the unit as a correction', () =
   assert.equal(withCorrections(layer, null), layer);
 
   // The outside air is added; the unit is the one of the DBC, so there is nothing to correct.
-  chooseCandidate(m, layer, 'map', of('map'), 'psig');
+  chooseCandidate(m, layer, map, map.candidates[0], 'psig');
   assert.deepEqual(m.channels.map.convert, { from: 'psig', to: 'kPa', scale: 6.89475729, offset: 101.325 });
   assert.equal(m.overrides.length, 1);
-  chooseCandidate(m, layer, 'map', null);
+  chooseCandidate(m, layer, map, null);
   assert.equal(m.channels.map, null, 'none of them: switched off');
+  // Another choice undoes the first one.
+  chooseCandidate(m, layer, clt, clt.candidates[0], 'K');
+  assert.equal(m.channels.clt.convert.from, 'K');
+  chooseCandidate(m, layer, clt, null);
+  assert.deepEqual([m.channels.clt, m.overrides], [null, []]);
 });
 
 test('re-upload: a signal chosen by hand that is gone stays, and is reported', () => {

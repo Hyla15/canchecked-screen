@@ -87,6 +87,7 @@ main, .locked { max-width: 720px; margin: 0 auto; padding: 12px 16px; }
   border-radius: var(--radius);
   padding: 16px;
   margin: 0 0 14px;
+  scroll-margin-top: 62px;  /* below the bar at the top */
 }
 .card[inert] { opacity: 0.45; }
 .card > h2:first-child { margin-top: 0; }
@@ -411,6 +412,11 @@ ul.facts { margin: 8px 0; padding-left: 20px; }
 ul.facts li { margin: 4px 0; overflow-wrap: anywhere; }
 ul.facts .badge { margin-left: 4px; }
 .item .row > .mono { flex: none; color: var(--muted); }
+.choices { overflow-wrap: anywhere; }
+.choices > * { margin: 10px 0 0; }
+.candidate { padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+.candidate > .row { margin-top: 8px; }
+.choices .row > button { flex: 1 1 auto; max-width: 100%; }
 
 /* Gauge designs: the "Show as" choice, the design tiles and the look editor */
 .design-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }

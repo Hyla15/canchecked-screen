@@ -241,6 +241,8 @@ test('one damaged line costs that line, and the user hears which', () => {
   assert.deepEqual(names(dbc), [['A', 'RPM', 'CLT']]);
   assert.deepEqual(dbc.skipped, [8]);
   assert.deepEqual(dbc.lost, [{ name: 'Bad', line: 8 }]);
+  assert.deepEqual(toSignalsLayer(dbc).lost, dbc.lost);
+  assert.deepEqual(Object.keys(toSignalsLayer(me14())), ['schema', 'messages'], 'only when there are any');
   assert.deepEqual(dbc.warnings, ['Line 8 is skipped: a comma in the factor or the offset (0.1 has a point).']);
 
   for (const [line, why] of [
@@ -281,6 +283,7 @@ test('signals after an empty line may be of a message that is gone', () => {
   const dbc = file(one(1), CLT, one(2), one(3));
   assert.deepEqual(dbc.loose, [{ msg: 1, ext: false, signal: 'CLT' }]);
   assert.deepEqual(names(dbc)[0], ['M1', 'RPM', 'CLT'], 'it is kept');
+  assert.deepEqual(toSignalsLayer(dbc).loose, dbc.loose);
   assert.deepEqual(file(one(1), CLT, one(2), CLT, one(3)).loose, [], 'this file is written like that');
 });
 

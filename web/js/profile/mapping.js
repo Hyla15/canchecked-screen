@@ -155,17 +155,18 @@ export function setChannel(mapping, signalsLayer, ch, ref, { auto = false, conve
 }
 
 /**
- * What a person chose for channel `ch` when the automatic mapping was in doubt: one of its candidates
- * (autoMap, `doubts`), or null for none of them. `unit`: the one that was chosen when the unit was in doubt; it
- * becomes a correction of the signal, so it also counts after a new version of the DBC.
+ * What a person chose when the automatic mapping was in doubt (one of autoMap().doubts): one of its candidates,
+ * or null for none of them. `unit`: the one that was chosen when the unit was in doubt; it becomes a correction of
+ * the signal, so it also counts after a new version of the DBC. What was chosen before is undone.
  */
-export function chooseCandidate(mapping, signalsLayer, ch, candidate, unit = null) {
-  if (candidate && unit !== null) {
-    const { sig } = findSignal(signalsLayer, candidate);
-    setOverrideField(mapping, refOf(candidate), 'unit', unit === (sig.unit || '') ? undefined : unit);
+export function chooseCandidate(mapping, signalsLayer, doubt, candidate, unit = null) {
+  for (const c of doubt.candidates.filter((x) => x.units)) {
+    const ref = refOf(c);
+    const now = candidate && sameRef(candidate, c) ? unit : c.unit;
+    setOverrideField(mapping, ref, 'unit', now === (findSignal(signalsLayer, ref)?.sig.unit || '') ? undefined : now);
+    followUnit(mapping, signalsLayer, ref);  // other channels that show it
   }
-  setChannel(mapping, signalsLayer, ch, candidate && refOf(candidate));
-  if (candidate) followUnit(mapping, signalsLayer, refOf(candidate));  // other channels that show it
+  setChannel(mapping, signalsLayer, doubt.channel, candidate && refOf(candidate));
 }
 
 /** Channel ids that are mapped to a signal. */
@@ -211,7 +212,7 @@ export function diffText(diff) {
  *    are reported.
  * @param {object} oldMapping   mapping.json of the profile
  * @param {object} newSignals   signals.json of the new DBC
- * @param {{oldSignals?: object, frames?: object[], screenKeys?: string[], dbc?: object}} [opts]  dbc: as for autoMap()
+ * @param {{oldSignals?: object, frames?: object[], screenKeys?: string[]}} [opts]
  * @returns {{mapping: object, changes: {kind: string, channel?: string, text: string}[], doubts: object[]}}
  */
 export function updateMapping(oldMapping, newSignals, opts = {}) {
@@ -221,7 +222,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
   const toRemap = new Map();  // channel -> what happened to its signal
   const corrected = withCorrections(newSignals, mapping);
   // Whether the automatic mapping would choose this signal for the channel now, by itself.
-  const stillClear = (ch, ref) => autoMap(corrected, { only: [ch], dbc: opts.dbc }).found.some((f) => sameRef(f, ref));
+  const stillClear = (ch, ref) => autoMap(corrected, { only: [ch] }).found.some((f) => sameRef(f, ref));
   const mapAgain = (ch, why) => {
     toRemap.set(ch, why);
     delete mapping.channels[ch];
@@ -283,7 +284,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
 
   // Channels that are free now: the ones whose signal is gone, and the ones never mapped.
   const free = CHANNELS.map((c) => c.id).filter((ch) => !(ch in mapping.channels) || toRemap.has(ch));
-  const auto = autoMap(corrected, { only: free, frames: opts.frames, dbc: opts.dbc });
+  const auto = autoMap(corrected, { only: free, frames: opts.frames });
   for (const f of auto.found) {
     setChannel(mapping, newSignals, f.channel, f, { auto: true });
     const was = toRemap.get(f.channel);
