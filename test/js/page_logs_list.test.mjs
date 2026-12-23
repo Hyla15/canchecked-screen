@@ -48,7 +48,7 @@ test('the list: which logs there are, what can be done with them, and which goes
   await until(() => row(4), 'the list');
   assert.match(row(4).textContent, /Recorded · 4:00 · \d+ KB.*goes first when there is no room/);
   assert.ok(!hasText(row(4), 'button', 'Save'), 'it is kept already');
-  assert.ok(hasText(row(2), 'b', 'Log 2'), 'without a date it is called after its number');
+  assert.ok(hasText(row(2), 'b', 'Log 2'));
   assert.match(row(2).textContent, /Automatic · 3:57.*from 0:03 after the start/);
   assert.match(view.textContent, /Recorded and saved: \d+ KB of 4\.00 MB\. When it is full, log 4 goes first/);
 });
@@ -103,12 +103,10 @@ test('a download: the file itself, and CSV made in the browser', async () => {
   const file = readLog(await get('The log itself'));
   assert.equal(file.info.id, 4);
   assert.equal(file.times.length, 2401);
-  const plain = new TextDecoder().decode(await get('CSV, standard')).split('\r\n');
-  const dutch = new TextDecoder().decode(await get('CSV for Excel in Dutch')).split('\r\n');
+  const plain = new TextDecoder().decode(await get('CSV')).split('\r\n');
   assert.equal(plain.length, 2403);
-  assert.match(plain[0], /Time \(s\),Date and time,RPM,/);
-  assert.match(dutch[0], /Time \(s\);Date and time;RPM;/);
-  assert.match(dutch[1], /^0,00;\d{4}-\d\d-\d\d \d\d:\d\d:\d\d;\d+,\d;/);
+  assert.match(plain[0], /Time \(s\),RPM,/);
+  assert.match(plain[1], /^0\.00,\d+\.\d,/);
 });
 
 test('the graph: four values to begin with, others to choose, and each keeps its colour', async () => {
@@ -165,7 +163,7 @@ test('a mark in the list goes to its place', async () => {
   await openLog(3);
   assert.equal(view.querySelectorAll('.log-mark').length, 2);
   press(view, /^6:09 Oil P: LOW$/);
-  assert.match(view.querySelector('[aria-live="polite"]').textContent, /^At 6:09\.3 .*of 5:54 – 6:24$/);
+  assert.match(view.querySelector('[aria-live="polite"]').textContent, /^At 6:09\.3, of 5:54 – 6:24$/);
   press(view, '‹ All logs');
   await until(() => row(3), 'the list again');
 });

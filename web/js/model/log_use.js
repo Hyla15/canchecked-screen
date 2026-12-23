@@ -6,26 +6,17 @@ import { numberCell, safeCell } from './table_text.js';
 /** How a value is shown: its label and unit, the number in that unit and how many decimals. `own`: as it is in the log. */
 export const asLogged = (v) => ({ label: v.label || v.key, unit: v.unit, decimals: v.decimals, shown: (x) => x });
 
-const quoted = (cell, separator) => (cell.includes(separator) || cell.includes('"') ? `"${cell.replace(/"/g, '""')}"` : cell);
-
-const two = (n) => String(n).padStart(2, '0');
-// As a spreadsheet takes it for a date, in the time of the phone.
-const dateCell = (ms) => {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-};
+const quoted = (cell) => (/[,"]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell);
+const line = (cells) => `${cells.map(quoted).join(',')}\r\n`;
 
 /**
- * The log as CSV, one line for each sample, in pieces for a Blob. `comma`: with a decimal comma and semicolons, as Excel in
- * Dutch wants it. `showOf(value)`: as asLogged(). The marks are in the last column, in the first line at or after their time.
+ * The log as CSV, one line for each sample, in pieces for a Blob. `showOf(value)`: as asLogged(). The marks are in the last
+ * column, in the first line at or after their time.
  */
-export function logCsv(log, { comma = false, showOf = asLogged } = {}) {
-  const separator = comma ? ';' : ',';
-  const line = (cells) => `${cells.map((c) => quoted(c, separator)).join(separator)}\r\n`;
+export function logCsv(log, { showOf = asLogged } = {}) {
   const shows = log.values.map(showOf);
-  const { start } = log.info;
   // Excel only takes it for UTF-8 with this in front.
-  const out = ['\ufeff', line(['Time (s)', ...(start ? ['Date and time'] : []), ...shows.map((s) => safeCell(s.unit ? `${s.label} (${s.unit})` : s.label)), 'Marks'])];
+  const out = ['\ufeff', line(['Time (s)', ...shows.map((s) => safeCell(s.unit ? `${s.label} (${s.unit})` : s.label)), 'Marks'])];
   const zero = log.times.length ? log.times[0] : 0;
   let mark = 0;
   let piece = [];
@@ -34,8 +25,8 @@ export function logCsv(log, { comma = false, showOf = asLogged } = {}) {
     const names = [];
     while (mark < log.marks.length && (log.marks[mark].ms <= ms || i === log.times.length - 1)) names.push(markName(log.marks[mark++]));
     piece.push(line([
-      numberCell((ms - zero) / 1000, comma, 2), ...(start ? [dateCell(start + ms)] : []),
-      ...log.values.map((v, k) => numberCell(Number.isNaN(v.data[i]) ? null : shows[k].shown(v.data[i]), comma, shows[k].decimals)),
+      numberCell((ms - zero) / 1000, 2),
+      ...log.values.map((v, k) => numberCell(Number.isNaN(v.data[i]) ? null : shows[k].shown(v.data[i]), shows[k].decimals)),
       safeCell(names.join(' + ')),
     ]));
     if (piece.length === 2000) {

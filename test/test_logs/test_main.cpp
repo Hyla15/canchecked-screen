@@ -131,7 +131,6 @@ void test_the_file_is_what_the_web_page_writes() {
         info.kind = i["kind"] == "saved" ? uint8_t(Kind::Saved) : uint8_t(Kind::Automatic);
         info.fromMs = i["from"];
         info.toMs = i["to"];
-        info.startUnixMs = i["start"] | int64_t(0);
         info.firmware = i["firmware"].as<std::string>();
         TEST_ASSERT_EQUAL_STRING_MESSAGE(f["start"].as<const char*>(), hexOfBytes(logFileStart(info)).c_str(), name);
         ++files;
@@ -296,14 +295,13 @@ void test_names_and_back() {
     e.toMs = 720000;
     TEST_ASSERT_EQUAL_STRING("13-12-r-60000-720000.log", logName(e).c_str());
     TEST_ASSERT_EQUAL_STRING("12-60000.seg", logName(LogSegment{12, 60000, 5}).c_str());
-    TEST_ASSERT_EQUAL_STRING("12-1798020820123.time", logTimeName(12, 1798020820123).c_str());
     TEST_ASSERT_EQUAL_STRING("4294967295.last", logLastName(UINT32_MAX).c_str());
-    LogIndex index = indexOf({{"13-12-r-60000-720000.log", 0}, {"12-60000.seg", 500}, {"12-0.seg", 400}, {"12-1798020820123.time", 0}, {"20.last", 0}});
+    LogIndex index = indexOf({{"13-12-r-60000-720000.log", 0}, {"12-60000.seg", 500}, {"12-0.seg", 400}, {"20.last", 0}});
     TEST_ASSERT_EQUAL(1, index.entries().size());
     TEST_ASSERT_EQUAL_STRING("13-12-r-60000-720000.log", logName(index.entries()[0]).c_str());
     TEST_ASSERT_EQUAL(0, index.segments()[0].fromMs);
     TEST_ASSERT_EQUAL(400, index.segments()[0].bytes);
-    TEST_ASSERT_TRUE(index.findDrive(12)->startUnixMs == 1798020820123);
+    TEST_ASSERT_NOT_NULL(index.findDrive(12));
     TEST_ASSERT_EQUAL(20, index.last());
     TEST_ASSERT_EQUAL(21, index.nextNumber());
     LogIndex none;
@@ -413,12 +411,12 @@ void test_a_recording_that_goes_on_keeps_its_files() {
 }
 
 void test_what_is_left_of_a_drive_without_files_goes() {
-    LogIndex index = indexOf({{"1-1-a-0-90000.log", 0}, {"1-0.seg", 1}, {"1-1798020820123.time", 0}, {"2-2-a-0-90000.log", 0}, {"2-1798020820123.time", 0}});
+    LogIndex index = indexOf({{"1-1-a-0-90000.log", 0}, {"1-0.seg", 1}, {"2-2-a-0-90000.log", 0}});
     index.drive(3);
-    const auto gone = index.dropEmptyDrives(3);
-    TEST_ASSERT_EQUAL(1, gone.size());
-    TEST_ASSERT_EQUAL(2, gone[0].id);
+    index.dropEmptyDrives(3);
     EXPECT_IDS(index.entries(), 1);
+    TEST_ASSERT_NOT_NULL(index.findDrive(1));
+    TEST_ASSERT_TRUE(index.findDrive(2) == nullptr);
     TEST_ASSERT_NOT_NULL(index.findDrive(3));
 }
 

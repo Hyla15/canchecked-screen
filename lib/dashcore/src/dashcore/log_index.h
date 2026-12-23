@@ -12,7 +12,6 @@
 // after a power cut.
 //
 //   12-60000.seg                 what drive 12 had from 60000 ms after its start
-//   12-1798020820000.time        when drive 12 started, in ms since 1970
 //   13-12-r-60000-720000.log     log 13: recorded, of drive 12, from and until when; 0: until its end
 //   13.last                      the highest number that was given; drives and logs share the numbers
 //
@@ -35,7 +34,6 @@ struct LogSegment {
 
 std::string logName(const LogEntry& e);
 std::string logName(const LogSegment& s);
-std::string logTimeName(uint32_t drive, int64_t unixMs);
 std::string logLastName(uint32_t number);
 
 class LogIndex {
@@ -45,8 +43,7 @@ public:
 
     struct Drive {
         uint32_t id = 0;
-        uint32_t endMs = 0;       // of what was written last; of an older drive only while it is looked for
-        int64_t startUnixMs = 0;  // 0: not known
+        uint32_t endMs = 0;  // of what was written last; of an older drive only while it is looked for
     };
 
     // A file of the folder. False for one that is not of the logs.
@@ -92,8 +89,8 @@ public:
 
     // The files that no log needs, without the last one of the drive of now, which is being written.
     std::vector<LogSegment> unused(uint32_t running, uint32_t windowMs) const;
-    // Drives of which nothing is left: their .time file can go. Takes them out.
-    std::vector<Drive> dropEmptyDrives(uint32_t running);
+    // Takes out the drives of which nothing is left.
+    void dropEmptyDrives(uint32_t running);
 
 private:
     bool needs(const LogEntry& e, size_t segment, uint32_t running, uint32_t windowMs) const;

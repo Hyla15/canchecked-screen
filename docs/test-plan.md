@@ -214,11 +214,11 @@ The correction map:
 The logs:
 
 - [ ] Ignition on for half a minute for the Wi-Fi, off, and on again: the last drive is still in the list on the Logs tab.
-- [ ] After a drive of more than a minute: it is there with its date (a phone has been on the page) and how long it was. "View" shows it.
+- [ ] After a drive of more than a minute: it is there with a higher number than the one before, and how long it was. "View" shows it.
 - [ ] Hold a finger on the screen for a second: "Mark 1" in the strip. Go on to two seconds and a half: "Recording", and a red dot below the
       status line. Again: "Recording stopped". Swipes and the double tap work as before. Then once with gloves, and once on a bad road: no marks by themselves.
 - [ ] Download a log on the phone over the dashboard's own Wi-Fi while the engine runs: how long does it take, and does the screen go on?
-- [ ] The CSV opens in Excel with a column for each value ("CSV for Excel in Dutch" in a Dutch Excel).
+- [ ] The CSV opens in a spreadsheet with a column for each value (in an Excel that expects semicolons: Data, From text/CSV).
 - [ ] Two fingers on the graph zoom, one finger moves it, and up and down still scrolls the page.
 - [ ] Ignition off in the middle of a drive: at the next start only the last seconds are not there.
 

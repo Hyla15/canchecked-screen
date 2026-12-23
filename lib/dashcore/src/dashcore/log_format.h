@@ -75,7 +75,6 @@ struct LogInfo {
     uint32_t id = 0;
     uint8_t kind = 0;        // LogEntry::Kind
     uint32_t fromMs = 0, toMs = 0;
-    int64_t startUnixMs = 0;  // when the dashboard started; 0: not known
     std::string firmware;
 };
 std::vector<uint8_t> logFileStart(const LogInfo& info);

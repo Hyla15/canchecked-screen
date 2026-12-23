@@ -131,7 +131,6 @@ std::vector<uint8_t> logFileStart(const LogInfo& info) {
     p.u8(info.kind);
     p.number(info.fromMs);
     p.number(info.toMs);
-    p.number(uint64_t(std::max<int64_t>(0, info.startUnixMs)));
     p.text(info.firmware);
     ByteWriter w(out);
     const size_t from = out.size();

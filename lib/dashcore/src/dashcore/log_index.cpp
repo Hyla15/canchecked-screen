@@ -45,7 +45,6 @@ std::string logName(const LogEntry& e) {
     return format("%" PRIu32 "-%" PRIu32 "-%c-%" PRIu32 "-%" PRIu32 ".log", e.id, e.drive, kKinds[size_t(e.kind)], e.fromMs, e.toMs);
 }
 std::string logName(const LogSegment& s) { return format("%" PRIu32 "-%" PRIu32 ".seg", s.drive, s.fromMs); }
-std::string logTimeName(uint32_t drive, int64_t unixMs) { return format("%" PRIu32 "-%" PRId64 ".time", drive, unixMs); }
 std::string logLastName(uint32_t number) { return format("%" PRIu32 ".last", number); }
 
 bool LogIndex::add(const std::string& name, uint32_t bytes) {
@@ -58,10 +57,6 @@ bool LogIndex::add(const std::string& name, uint32_t bytes) {
         if (!readNumbers(stem, n, 2) || !small(n[0]) || !small(n[1]) || n[0] == 0) return false;
         segments_.push_back(LogSegment{uint32_t(n[0]), uint32_t(n[1]), bytes});
         drive(uint32_t(n[0]));
-        last_ = std::max(last_, uint32_t(n[0]));
-    } else if (type == "time") {
-        if (!readNumbers(stem, n, 2) || !small(n[0]) || n[0] == 0) return false;
-        drive(uint32_t(n[0])).startUnixMs = int64_t(n[1]);
         last_ = std::max(last_, uint32_t(n[0]));
     } else if (type == "log") {
         if (!readNumbers(stem, n, 5, 2) || !small(n[0]) || !small(n[1]) || !small(n[3]) || !small(n[4]) || n[0] == 0 || n[1] == 0) return false;
@@ -231,17 +226,14 @@ std::vector<LogSegment> LogIndex::unused(uint32_t running, uint32_t windowMs) co
     return out;
 }
 
-std::vector<LogIndex::Drive> LogIndex::dropEmptyDrives(uint32_t running) {
-    std::vector<Drive> out;
+void LogIndex::dropEmptyDrives(uint32_t running) {
     for (size_t i = drives_.size(); i-- > 0;) {
-        const Drive d = drives_[i];
-        const bool used = d.id == running || std::any_of(segments_.begin(), segments_.end(), [&](const LogSegment& s) { return s.drive == d.id; });
+        const uint32_t id = drives_[i].id;
+        const bool used = id == running || std::any_of(segments_.begin(), segments_.end(), [&](const LogSegment& s) { return s.drive == id; });
         if (used) continue;
-        out.push_back(d);
         drives_.erase(drives_.begin() + ptrdiff_t(i));
-        entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const LogEntry& e) { return e.drive == d.id; }), entries_.end());
+        entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const LogEntry& e) { return e.drive == id; }), entries_.end());
     }
-    return out;
 }
 
 }  // namespace dash

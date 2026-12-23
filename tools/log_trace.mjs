@@ -19,7 +19,7 @@ const LAT = { key: 'g_lat', label: 'G lateral', unit: 'g', decimals: 2 };
 const FILES = [
   {
     name: 'a drive with a mark, a value that goes missing and a gap',
-    info: { id: 12, kind: 'automatic', from: 3000, to: 5200, start: 1798020820123, firmware: '1.2.0' },
+    info: { id: 12, kind: 'automatic', from: 3000, to: 5200, firmware: '1.2.0' },
     steps: [
       { head: { everyMs: 100, profile: 'ME442', values: [RPM, AFR, CLT, LAT] } },
       ...Array.from({ length: 12 }, (_, i) => ({
@@ -36,9 +36,9 @@ const FILES = [
   },
   {
     name: 'other values halfway, and numbers that need many bytes',
-    info: { id: 4000000000, kind: 'saved', from: 0, to: 4294967295, start: null, firmware: '' },
+    info: { id: 4000000000, kind: 'saved', from: 0, to: 4294967295, firmware: '' },
     steps: [
-      { head: { everyMs: 50, profile: 'Mijn "ECU" <b>', values: Array.from({ length: 9 }, (_, i) => ({ key: `768:Sig${i}`, label: `Sig ${i}`, unit: '', decimals: i % 7 })) } },
+      { head: { everyMs: 50, profile: 'My "ECU" <b>', values: Array.from({ length: 9 }, (_, i) => ({ key: `768:Sig${i}`, label: `Sig ${i}`, unit: '', decimals: i % 7 })) } },
       { ms: 4000000000, values: [0, 1.25, -2.5, 1e9, 3.4e38, 0.1, 0.000001, -1e-7, 65535] },
       { ms: 4000000049, values: [0, 1.25, -2.5, 1e9, 3.4e38, 0.1, 0.000001, -1e-7, 65535] },
       { ms: 4000000500, values: [1, 1.35, -2.4, -1e9, null, 0.2, 0.000002, 0, 0] },

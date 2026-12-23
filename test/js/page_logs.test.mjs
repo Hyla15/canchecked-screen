@@ -78,24 +78,21 @@ test('clearing asks first, and says when to do it', async () => {
   await until(() => byText(view, 'button', 'Clear…').disabled, 'an empty map');
 });
 
-test('copied as a table for a spreadsheet, also a Dutch one', async () => {
+test('copied as a table for a spreadsheet', async () => {
   await put(withMap());
   await bench.open(logs);
   const copied = [];
   Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { copied.push(t); } } });
   press(view, 'Copy the numbers');
   await bench.toasted('Copied the numbers');
-  press(view, '1,05');
-  press(view, 'Copy the numbers');
   press(view, 'Copy the counts');
-  await until(() => copied.length === 3, 'the copies');
+  await until(() => copied.length === 2, 'the copies');
   const cells = copied.map((t) => t.split('\n').map((line) => line.split('\t')));
   for (const table of cells) assert.ok(table.length === 17 && table.every((line) => line.length === 17));
   const at = cells[0].findIndex((line, i) => i > 0 && line.slice(1).some(Boolean));
   const column = cells[0][at].findIndex((c, i) => i > 0 && c);
   assert.match(cells[0][at][column], /^[01]\.\d{3}$/);
-  assert.equal(cells[1][at][column], cells[0][at][column].replace('.', ','));
-  assert.match(cells[2][at][column], /^\d+$/);
+  assert.match(cells[1][at][column], /^\d+$/);
   delete globalThis.navigator.clipboard;
   const name = () => ({ label: '=HYPERLINK("x")', unit: '', decimals: 1, shown: (v) => v });
   assert.match(mapText({ o: NEW_MAP, cells: Array.from({ length: 256 }, () => ({ count: 0, corrected: 0 })), shows: 'factor', name }), /^'=HYPERLINK/);

@@ -1107,8 +1107,9 @@ The format is in [profile-schema.md](profile-schema.md#log-file), the addresses 
 - **When there is no room:** recorded and saved logs together stay within the MB that were chosen, the oldest goes first, and of a single one its beginning. 1 MB always stays free, for the settings and the profiles;
   an upload that needs more makes logs go. The page names the log that goes first, and those that went.
 - **The values are in the units of their channels**, not those of the screen: another unit later does not make an old log wrong. The page and the CSV show the unit that is chosen now.
-- **No time without a phone or the internet:** then a log is called after its number, with the time since the start. The moment the time is known, the whole drive has its date.
-- **CSV is made in the browser.** With a decimal comma it has semicolons, as Excel in Dutch reads it.
+- **No date, only a number and the time since the start** (asked 2026-12-23, after a first version with a date). The dashboard only knows the date after a phone or the internet gave it, and without a cell for the RTC
+  only until the ignition goes off. Everything has to work without either, so nothing of a log depends on it: not the list, the name of the file, the CSV or the format.
+- **CSV is made in the browser, in one form:** commas between the columns and a decimal point. There was a second one for Excel in Dutch, and a switch for copied numbers; both are gone, as everything is in one language.
 
 ### Measured with the logs
 

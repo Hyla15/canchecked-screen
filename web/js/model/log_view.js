@@ -130,15 +130,8 @@ export function firstLines(log) {
   return [...known, ...there.filter((v) => v.at < 0)].slice(0, 4).map((v) => v.i);
 }
 
-/** How a log is called: when it began, or only its number. `start`: when its drive did, `from`: in that, both in ms. */
-export function logTitle({ id, start, from }) {
-  if (!start) return `Log ${id}`;
-  return new Date(start + from).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
+/** How a log is called: by its number, as the dashboard has no date of its own. The newest has the highest. */
+export const logTitle = ({ id }) => `Log ${id}`;
 
-/** The name of its file, without what comes after the dot: "log-12-2026-12-23-1405". */
-export function logFileName({ id, start, from }) {
-  if (!start) return `log-${id}`;
-  const d = new Date(start + from);
-  return `log-${id}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
-}
+/** The name of its file, without what comes after the dot. */
+export const logFileName = ({ id }) => `log-${id}`;

@@ -7,6 +7,8 @@ This file adds what is easy to get wrong.
 
 - Talk with the user in Dutch. Everything in the repository is English: code, comments,
   commit messages, docs, and every text the dashboard or the web page shows.
+- One language also means one way to write a number: a decimal point, and commas between the columns of a CSV.
+- The dashboard works without the internet and without a phone. What needs either (updates, the clock) is an extra; nothing else may depend on it, such as a date in a log.
 - `docs/spec.md` is the original assignment: leave it as it is. Decisions made later go into
   `docs/roadmap.md`; file formats into `docs/profile-schema.md`; the API into `docs/web-api.md`.
 

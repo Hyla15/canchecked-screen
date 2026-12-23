@@ -90,8 +90,7 @@ const TOO_NEW = 'This log was made by a newer version. Update the dashboard firs
 
 /**
  * Reads a log file. Throws an English message when it is none, or a newer one. Returns
- *  - `info`: { id, kind, from, to, start, firmware }: which log it was; times in ms since the dashboard started, `start` that moment in
- *    ms since 1970, or null when it was not known;
+ *  - `info`: { id, kind, from, to, firmware }: which log it was; times in ms since the dashboard started;
  *  - `values`: [{ key, label, unit, decimals, data }], `data` a Float64Array with one number per time, NaN where it was not there;
  *  - `times`: a Float64Array, in ms, rising; `everyMs`: about how far apart; `profile`: the name of the profile;
  *  - `marks`: [{ ms, kind: 'hand' or 'alarm', text }]; `gaps`: [{ from, to }]: what the dashboard could not keep up with;
@@ -100,7 +99,7 @@ const TOO_NEW = 'This log was made by a newer version. Update the dashboard firs
 export function readLog(bytes) {
   if (bytes.length > MAX_LOG_BYTES) throw new Error('This file is too large to be a log.');
   if (bytes.length < START.length || START.some((b, i) => bytes[i] !== b)) throw new Error('This is not a log of a dashboard.');
-  const info = { id: 0, kind: 'automatic', from: 0, to: MOST_MS, start: null, firmware: '' };
+  const info = { id: 0, kind: 'automatic', from: 0, to: MOST_MS, firmware: '' };
   const columns = [];      // { key, label, unit, decimals, parts: [[first sample, codes]] }
   const byKey = new Map();
   const times = [];
@@ -175,7 +174,6 @@ export function readLog(bytes) {
       info.kind = LOG_KINDS[r.u8()] || LOG_KINDS[0];
       info.from = r.number();
       info.to = r.number() || MOST_MS;
-      info.start = goodDate(r.number());
       info.firmware = r.text();
     },
     [BLOCK.head]: readHead,
@@ -216,9 +214,6 @@ export function readLog(bytes) {
   }
 }
 
-// Between 2024 and 2100; a clock that was not set gives null.
-const goodDate = (ms) => (ms > Date.UTC(2024, 0, 1) && ms < Date.UTC(2100, 0, 1) ? ms : null);
-
 // ---- writing one -----------------------------------------------------------------------------
 
 class Writer {
@@ -255,15 +250,14 @@ function blockOf(type, fill) {
   return [...SYNC, ...body, crc & 0xff, (crc >>> 8) & 0xff, (crc >>> 16) & 0xff, crc >>> 24];
 }
 
-/** What a file starts with: { id, kind, from, to, start, firmware }, as readLog() gives them. */
-export function logFileStart({ id, kind, from, to, start, firmware = '' }) {
+/** What a file starts with: { id, kind, from, to, firmware }, as readLog() gives them. */
+export function logFileStart({ id, kind, from, to, firmware = '' }) {
   return Uint8Array.from([...START, ...blockOf(BLOCK.info, (w) => {
     w.u8(LOG_VERSION);
     w.number(id);
     w.u8(Math.max(0, LOG_KINDS.indexOf(kind)));
     w.number(from);
     w.number(to);
-    w.number(start || 0);
     w.text(firmware);
   })]);
 }

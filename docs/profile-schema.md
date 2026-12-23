@@ -1215,7 +1215,7 @@ is in milliseconds since the dashboard started.
 
 | Type | Content |
 | --- | --- |
-| 0 Info | version (1 byte, now 1), id, kind (1 byte: 0 automatic, 1 recorded, 2 saved), from, to (0: open), the start of the dashboard in ms since 1970 (0: not known), firmware. Only what lies between from and to is of this log. |
+| 0 Info | version (1 byte, now 1), id, kind (1 byte: 0 automatic, 1 recorded, 2 saved), from, to (0: open), firmware. Only what lies between from and to is of this log. |
 | 1 Head | version (1 byte), milliseconds between samples (2 bytes), name of the profile, number of values (up to 24), and of each: key, label, unit, decimals (1 byte). A new one follows when the values change. |
 | 2 Samples | the last byte of the head's checksum they belong to (a head that is lost does not give wrong names), time of the first, how long after it the last is; then the samples: from the second on first the difference of its time with what `rate` gives, then one bit per value that changed, and of those the difference |
 | 3 Mark | time, kind (1 byte: 0 by hand, 1 an alert that began), text |
@@ -1234,7 +1234,6 @@ names in `/logs`, so nothing has to be kept in step:
 
 ```
 12-60000.seg                    drive 12, from 60.000 s on: blocks as above, without the 8 bytes in front
-12-1798020820123.time           when drive 12 started, once the time was known
 13-12-r-60000-720000.log        log 13 (empty file): of drive 12, recorded (a automatic, s saved), from and to; 0: goes on
 13.last                         the last number that was given
 ```

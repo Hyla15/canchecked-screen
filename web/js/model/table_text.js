@@ -7,9 +7,8 @@ export function safeCell(text) {
   return /^[=+\-@\uff1d\uff0b\uff0d\uff20]/.test(line) ? `'${line}` : line;
 }
 
-/** A number as a cell, with a comma for a spreadsheet in Dutch; '' for none. `decimals`: undefined for all it has. */
-export function numberCell(v, comma, decimals) {
+/** A number as a cell; '' for none. `decimals`: undefined for all it has. */
+export function numberCell(v, decimals) {
   if (v === null || v === undefined || !Number.isFinite(v)) return '';
-  const s = decimals === undefined ? String(v) : v.toFixed(decimals);
-  return comma ? s.replace('.', ',') : s;
+  return decimals === undefined ? String(v) : v.toFixed(decimals);
 }

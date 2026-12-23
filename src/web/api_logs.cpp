@@ -58,7 +58,6 @@ esp_err_t getLogs(httpd_req_t* req) {
         o["from"] = i.log.fromMs;
         o["to"] = i.log.toMs;
         o["bytes"] = i.bytes;
-        if (i.startUnixMs != 0) o["start"] = i.startUnixMs;
         if (i.running) o["running"] = true;
         if (i.recording) o["recording"] = true;
     }

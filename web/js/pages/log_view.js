@@ -10,7 +10,7 @@ import {
 import { differentMaps } from '../model/map_items.js';
 import { themeOf } from '../model/screen.js';
 import { copyText, fmtValue, h, replace, segmented, svg } from '../ui.js';
-import { decimalComma, mapTable, mapText } from './maps_card.js';
+import { mapTable, mapText } from './maps_card.js';
 
 // Checked for the surface of a card (#171a1f): apart for everybody, also next to each other. A value keeps its own.
 const COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
@@ -24,7 +24,6 @@ const MOST_MARKS = 300;  // buttons; the graph has them all
 export function createLogView({ log, about, showOf = asLogged, screen, toast, back, save }) {
   const whole = { from: log.times[0], to: Math.max(log.times.at(-1), log.times[0] + LEAST_VIEW_MS) };
   const zero = whole.from;
-  const { start } = log.info;
   let view = { ...whole };
   let together = false;
   let shown = firstLines(log);       // which values, by their place in the log
@@ -39,7 +38,6 @@ export function createLogView({ log, about, showOf = asLogged, screen, toast, ba
   const el = h('div', { class: 'stack' });
 
   const colorOf = (i) => COLORS[slots.get(i) ?? 0];
-  const wall = (ms) => (start ? new Date(start + ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
   const number = (i, v) => (v === null || Number.isNaN(v) ? '--' : fmtValue(show[i].shown(v), show[i].decimals));
   const xOf = (ms) => ((ms - view.from) / (view.to - view.from || 1)) * width;
   const timeOf = (x) => view.from + (x / width) * (view.to - view.from);
@@ -106,7 +104,7 @@ export function createLogView({ log, about, showOf = asLogged, screen, toast, ba
         h('span', { class: 'small muted' }, range ? `${number(i, range.min)} – ${number(i, range.max)}` : 'not there'));
     }));
     const part = `${clockText(view.from - zero)} – ${clockText(view.to - zero)}`;
-    place.textContent = cursor === null ? part : `At ${clockText(cursor - zero, true)}${start ? ` (${wall(cursor)})` : ''}, of ${part}`;
+    place.textContent = cursor === null ? part : `At ${clockText(cursor - zero, true)}, of ${part}`;
   }
   // Once for each picture of the screen, however quick a finger moves.
   let waits = false;
@@ -238,7 +236,7 @@ export function createLogView({ log, about, showOf = asLogged, screen, toast, ba
           mapTable({ o, cells, shows: mode, look: it.look, theme: screen ? themeOf(screen, screen.pages[pages[0]]) : {}, name, measuredUnit: units.measured })) : null,
         say(readings ? `Upwards: ${title(name(o.up.key))}. To the right: ${title(name(o.across.key))}. ${readings} readings.` : 'Nothing in this log counts for the map: see its rules on the Display tab, such as how warm the engine must be.'),
         readings ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: async () => {
-          if (await copyText(mapText({ o, cells, shows: mode, name, comma: decimalComma() }))) toast('Copied the numbers. Paste it in a spreadsheet.', 'ok');
+          if (await copyText(mapText({ o, cells, shows: mode, name }))) toast('Copied the numbers. Paste it in a spreadsheet.', 'ok');
         } }, 'Copy the numbers')) : null));
   }
 
@@ -249,7 +247,7 @@ export function createLogView({ log, about, showOf = asLogged, screen, toast, ba
     replace(el,
       h('div', { class: 'card' },
         h('div', { class: 'row' }, h('button', { class: 'small', onclick: back }, '‹ All logs'), h('h2', { class: 'grow log-title' }, about.title)),
-        h('p', { class: 'small muted' }, [about.id ? `Log ${about.id}` : 'A file from this phone', log.profile, `${clockText(whole.to - whole.from)} long`, `${log.values.length} values, ${Math.round(1000 / log.everyMs)} times a second`].filter(Boolean).join(' · ')),
+        h('p', { class: 'small muted' }, [about.id ? '' : 'A file from this phone', log.profile, `${clockText(whole.to - whole.from)} long`, `${log.values.length} values, ${Math.round(1000 / log.everyMs)} times a second`].filter(Boolean).join(' · ')),
         log.damaged ? h('p', { class: 'small warn-text' }, 'A part of this log is damaged and left out.') : null,
         lost ? h('p', { class: 'small warn-text' }, `For ${(lost / 1000).toFixed(1)} s the dashboard could not keep up with writing: the grey parts.`) : null,
         h('div', { class: 'field' }, segmented([{ value: false, label: 'Separate' }, { value: true, label: 'Together' }], together, (v) => { together = v; draw(); }, { label: 'How the lines are drawn' })),

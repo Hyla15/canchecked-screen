@@ -7,7 +7,6 @@ import { logOf } from '../model/log_settings.js';
 import { asLogged, logCsv } from '../model/log_use.js';
 import { clockText, logFileName, logTitle } from '../model/log_view.js';
 import { ask, fmtBytes, h, modal, pickFile, replace, saveFile } from '../ui.js';
-import { setDecimalComma } from './maps_card.js';
 
 const EVERY_MS = 3000;
 const KIND_NAMES = { automatic: 'Automatic', recorded: 'Recorded', saved: 'Saved' };
@@ -20,8 +19,7 @@ export async function saveLogAs({ name, bytes, showOf, toast }) {
     const first = pick('file', 'The log itself', 'To open it here again later, or to give to someone else. Small.');
     return {
       body: [first,
-        pick('csv', 'CSV, standard', 'For a spreadsheet: 14.7, with commas between the columns.'),
-        pick('excel', 'CSV for Excel in Dutch', '14,7, with semicolons between the columns.'),
+        pick('csv', 'CSV', 'A table for a spreadsheet, with a line for each sample.'),
         h('div', { class: 'row' }, h('button', { onclick: () => done(null) }, 'Cancel'))],
       focus: () => first.focus(),
     };
@@ -33,8 +31,7 @@ export async function saveLogAs({ name, bytes, showOf, toast }) {
       saveFile(`${name}${LOG_FILE_TYPE}`, data, 'application/octet-stream');
       return;
     }
-    setDecimalComma(choice === 'excel');
-    saveFile(`${name}.csv`, new Blob(logCsv(readLog(data), { comma: choice === 'excel', showOf })), 'text/csv');
+    saveFile(`${name}.csv`, new Blob(logCsv(readLog(data), { showOf })), 'text/csv');
   } catch (e) {
     toast(e.message, 'bad', 6000);
   }
@@ -109,7 +106,7 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
       return;
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
-    await show(bytes, ({ info }) => ({ bytes, name: file.name.replace(/\.[^.]*$/, ''), title: info.start ? logTitle(info) : file.name }));
+    await show(bytes, () => ({ bytes, name: file.name.replace(/\.[^.]*$/, ''), title: file.name }));
   }
 
   async function remove(l) {
@@ -141,7 +138,7 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
   function row(l) {
     const size = h('div', { class: 'small muted' }, sizeText(l));
     sizes.set(l.id, size);
-    const about = [l.start ? `Log ${l.id}` : `from ${clockText(l.from)} after the start`, l.recording ? 'recording now' : (l.running ? 'goes on now' : ''),
+    const about = [`from ${clockText(l.from)} after the start`, l.recording ? 'recording now' : (l.running ? 'goes on now' : ''),
       l.id === logs.next && logs.kept > 0 ? 'goes first when there is no room' : ''].filter(Boolean).join(' · ');
     return h('div', { class: 'item log', 'data-log': String(l.id) },
       h('div', { class: 'row' }, l.recording ? h('span', { class: 'rec-dot', 'aria-hidden': 'true' }) : null,

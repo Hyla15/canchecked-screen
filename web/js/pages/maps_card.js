@@ -49,38 +49,20 @@ export function mapTable({ o, cells, shows, look, theme, name, measuredUnit }) {
 }
 
 /** The numbers of a map, or how many readings they are of, for a spreadsheet: cells between tabs. */
-export function mapText({ o, cells, shows, name, comma, counts = false }) {
+export function mapText({ o, cells, shows, name, counts = false }) {
   const [across, up, measured] = [name(o.across.key), name(o.up.key), name(o.measured)];
   const title = (d) => (d.unit ? `${d.label} (${d.unit})` : d.label);
   const columns = o.across.points.length;
-  const point = (d, v) => numberCell(Number(pointText(d.shown(v))), comma);
+  const point = (d, v) => numberCell(Number(pointText(d.shown(v))));
   const number = (cell) => {
     if (counts) return String(shows === 'measured' ? cell.count : cell.corrected);
-    if (shows === 'measured') return numberCell(cellMeasured(cell), comma, measured.decimals);
+    if (shows === 'measured') return numberCell(cellMeasured(cell), measured.decimals);
     const factor = cellFactor(cell);
-    return shows === 'factor' ? numberCell(factor, comma, 3) : numberCell(factor === null ? null : (factor - 1) * 100, comma, 1);
+    return shows === 'factor' ? numberCell(factor, 3) : numberCell(factor === null ? null : (factor - 1) * 100, 1);
   };
   const lines = o.up.points.map((v, row) => [point(up, v), ...cells.slice(row * columns, (row + 1) * columns).map(number)]);
   return [[safeCell(`${title(up)} / ${title(across)}`), ...o.across.points.map((v) => point(across, v))], ...lines.reverse()]
     .map((line) => line.join('\t')).join('\n');
-}
-
-const COMMA_KEY = 'dash.comma';  // how a number is written for a spreadsheet, for the whole page
-
-export function decimalComma() {
-  try {
-    return localStorage.getItem(COMMA_KEY) === '1';
-  } catch (e) {
-    return false;
-  }
-}
-
-export function setDecimalComma(on) {
-  try {
-    localStorage.setItem(COMMA_KEY, on ? '1' : '0');
-  } catch (e) {
-    // storage blocked: asked again next time
-  }
 }
 
 export function createMapsCard({ toast, navigate }) {
@@ -90,7 +72,6 @@ export function createMapsCard({ toast, navigate }) {
   let cat = null;
   let maps = null;           // GET /api/maps
   let drawn = '';
-  let comma = decimalComma();
 
   function name(key) {
     const unit = shownUnit(key, screen);
@@ -156,8 +137,8 @@ export function createMapsCard({ toast, navigate }) {
         mapTable({ ...view, look: it.look, theme: themeOf(screen, screen.pages[pages[0]]), measuredUnit: now.measuredUnit })),
       say(`Upwards: ${title(up)}. To the right: ${title(across)}. The small number is how many readings a cell has, ten a second at most.${readings ? '' : ' Nothing was collected yet.'}`),
       h('div', { class: 'row wrap-row' },
-        h('button', { class: 'small', disabled: !readings, onclick: () => copy(mapText({ ...view, comma }), 'the numbers') }, 'Copy the numbers'),
-        h('button', { class: 'small', disabled: !readings, onclick: () => copy(mapText({ ...view, comma, counts: true }), 'the counts') }, 'Copy the counts'),
+        h('button', { class: 'small', disabled: !readings, onclick: () => copy(mapText(view), 'the numbers') }, 'Copy the numbers'),
+        h('button', { class: 'small', disabled: !readings, onclick: () => copy(mapText({ ...view, counts: true }), 'the counts') }, 'Copy the counts'),
         h('button', { class: 'small danger', disabled: !readings, onclick: () => clearMap(now.id, readings) }, 'Clear…')),
     ];
   }
@@ -173,8 +154,6 @@ export function createMapsCard({ toast, navigate }) {
         h('p', { class: 'small muted' }, 'On the Display tab: choose a page with the layout "Your own", and add "Correction map".'),
         h('button', { onclick: () => navigate('display') }, 'To the Display tab')],
       live.map((m) => h('div', { class: 'stack map-block' }, mapView(m))),
-      live.length ? h('div', { class: 'row between' }, h('span', { class: 'small muted' }, 'Copied numbers are written as'),
-        segmented([{ value: false, label: '1.05' }, { value: true, label: '1,05' }], comma, (on) => { comma = on; setDecimalComma(on); draw(); }, { label: 'Decimals of copied numbers' })) : null,
       old.length ? h('details', null,
         h('summary', { class: 'small' }, `${old.length} earlier map${old.length === 1 ? '' : 's'} that no page has any more`),
         h('p', { class: 'small muted' }, 'The numbers come back when a page gets the same map again. They take a few KB each, and the dashboard keeps eight maps at most.'),

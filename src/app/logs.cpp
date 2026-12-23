@@ -18,7 +18,6 @@
 #include "app/psram.h"
 #include "app/safe_mode.h"
 #include "app/update_end.h"
-#include "clock/wallclock.h"
 #include "dashcore/log_plan.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/text_util.h"
@@ -193,9 +192,7 @@ void tidy(size_t most) {
         roomLeft += s.bytes;
     }
     const uint32_t last = index.last();
-    for (const dash::LogIndex::Drive& d : index.dropEmptyDrives(drive)) {
-        if (d.startUnixMs != 0) erase(dash::logTimeName(d.id, d.startUnixMs));
-    }
+    index.dropEmptyDrives(drive);
     // The numbers go on, also when the log with the highest one is gone.
     if (last == index.lastNoted) return;
     const uint32_t before = std::exchange(index.lastNoted, last);
@@ -357,17 +354,6 @@ void endLog(uint32_t id, uint32_t toMs) {
     rename(dash::logName(before), dash::logName(*e));
 }
 
-// When the drive began, as soon as that is known; again when the clock turns out to have been wrong.
-void noteTime() {
-    if (drive == 0 || !wallclock::valid()) return;
-    const int64_t start = wallclock::status().epochMs - int64_t(millis());
-    int64_t& known = index.drive(drive).startUnixMs;
-    if (known != 0 && std::abs(start - known) < 5000) return;
-    if (!create(dash::logTimeName(drive, start))) return;
-    if (known != 0) erase(dash::logTimeName(drive, known));
-    known = start;
-}
-
 // Writes what the encoder has. False when that did not work: it is kept, and tried again.
 bool write() {
     static std::vector<uint8_t> bytes;  // what could not be written
@@ -442,7 +428,6 @@ bool write() {
 void housekeeping() {
     const app::Lock files(fileMutex);
     const app::Lock lock(stateMutex);
-    noteTime();
     for (const dash::LogEntry& e : index.dropOld(drive)) erase(dash::logName(e));
     keepLimit(recordingId);
     tidy(2);
@@ -521,14 +506,12 @@ void logTask(void*) {
     }
 }
 
-bool findItem(uint32_t id, dash::LogEntry& e, std::vector<dash::LogSegment>& segments, int64_t& start) {
+bool findItem(uint32_t id, dash::LogEntry& e, std::vector<dash::LogSegment>& segments) {
     const app::Lock lock(stateMutex);
     const dash::LogEntry* const found = index.find(id);
     if (found == nullptr) return false;
     e = *found;
     index.span(*found, drive, config.windowMs(), e.fromMs, e.toMs);
-    const dash::LogIndex::Drive* const d = index.findDrive(e.drive);
-    start = d != nullptr ? d->startUnixMs : 0;
     for (const dash::LogSegment& s : index.segments()) {
         if (s.drive == e.drive && s.fromMs <= e.toMs) segments.push_back(s);
     }
@@ -648,8 +631,6 @@ Status status() {
         i.log = e;
         index.span(e, drive, config.windowMs(), i.log.fromMs, i.log.toMs);
         i.bytes = index.bytesOf(e, drive, config.windowMs());
-        const dash::LogIndex::Drive* const d = index.findDrive(e.drive);
-        i.startUnixMs = d != nullptr ? d->startUnixMs : 0;
         i.running = e.drive == drive && e.toMs == 0;
         i.recording = e.id == recordingId;
         s.items.insert(s.items.begin(), i);
@@ -665,14 +646,12 @@ Work work() {
 bool read(uint32_t id, const std::function<bool(const uint8_t*, size_t)>& send) {
     dash::LogEntry e;
     std::vector<dash::LogSegment> segments;
-    int64_t start = 0;
-    if (!findItem(id, e, segments, start)) return false;
+    if (!findItem(id, e, segments)) return false;
     dash::LogInfo info;
     info.id = e.id;
     info.kind = uint8_t(e.kind);
     info.fromMs = e.fromMs;
     info.toMs = e.toMs;
-    info.startUnixMs = start;
     info.firmware = fwinfo::version();
     const std::vector<uint8_t> head = dash::logFileStart(info);
     if (!send(head.data(), head.size())) return true;

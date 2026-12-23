@@ -42,7 +42,6 @@ void mark(dash::LogMark::Kind kind, const std::string& text, uint32_t atMs);
 struct Item {
     dash::LogEntry log;       // with the times that it has now
     size_t bytes = 0;
-    int64_t startUnixMs = 0;  // of its drive; 0: not known
     bool running = false;     // it is still written
     bool recording = false;
 };

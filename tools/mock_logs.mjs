@@ -7,13 +7,12 @@ import { logKeys, logOf } from '../web/js/model/log_settings.js';
 import { driveValues } from './mock_maps.mjs';
 
 const MINUTE = 60 * 1000;
-const DAY = 24 * 60 * MINUTE;
 const RESERVE = 1024 * 1024;
 const NONE = [404, { ok: false, error: 'There is no such log. It may have made way for a newer one.' }];
 const DRIVES = 3;
 
 export class MockLogs {
-  #drives = new Map();  // id -> { head, samples: [[ms, values]], marks, gaps, start }
+  #drives = new Map();  // id -> { head, samples: [[ms, values]], marks, gaps }
   #logs = [];           // { id, kind, drive, from, to (0: goes on), }
   #last = 0;
   #removed = [];
@@ -24,12 +23,12 @@ export class MockLogs {
   #bytes = new Map();   // sizes that were counted
 
   /** `screen()`: display.json; `entryOf(key)`: { label, unit, decimals, available }; `now()`: the values on the bus; `free()`: bytes of the storage
-   *  without logs; `alarms()`: the names of the alerts that are on; `timeKnown()`. */
+   *  without logs; `alarms()`: the names of the alerts that are on. */
   constructor(options) {
     Object.assign(this, options, { t0: Date.now() });
-    this.#past(5 * DAY, 15, { known: true });
-    this.#past(2 * DAY, 4, { known: false, gap: true });
-    const drive = this.#past(DAY, 15, { known: true, marks: true });
+    this.#past(15);
+    this.#past(4, { gap: true });
+    const drive = this.#past(15, { marks: true });
     this.#logs.push({ id: ++this.#last, kind: 'recorded', drive, from: 5 * MINUTE, to: 9 * MINUTE });
   }
 
@@ -42,7 +41,7 @@ export class MockLogs {
     return { everyMs: Math.floor(1000 / rate), profile: this.profile(), values };
   }
 
-  #past(ago, minutes, { known, gap, marks }) {
+  #past(minutes, { gap, marks } = {}) {
     const id = ++this.#last;
     const head = this.#head();
     const usual = this.now();
@@ -56,7 +55,7 @@ export class MockLogs {
       samples.push([ms, head.values.map((v) => own[v.key] ?? value(v.key))]);
     }
     this.#drives.set(id, {
-      head, samples, gaps: gap ? [[gapFrom, gapTo]] : [], start: known ? this.t0 - ago : 0,
+      head, samples, gaps: gap ? [[gapFrom, gapTo]] : [],
       marks: marks ? [{ ms: 6 * MINUTE + 12300, kind: 'alarm', text: 'Oil P: LOW' }, { ms: 7 * MINUTE + 4000, kind: 'hand', text: '' }] : [],
     });
     this.#logs.push({ id, kind: 'automatic', drive: id, from: 3000, to: minutes * MINUTE });
@@ -74,10 +73,9 @@ export class MockLogs {
     if (!head.values.length || !Object.values(now).some((v) => v !== null)) return;
     if (!this.#now) {
       this.#now = ++this.#last;
-      this.#drives.set(this.#now, { head, samples: [], marks: [], gaps: [], start: 0, fresh: true });
+      this.#drives.set(this.#now, { head, samples: [], marks: [], gaps: [], fresh: true });
     }
     const drive = this.#drives.get(this.#now);
-    if (this.timeKnown()) drive.start = this.t0;
     if (JSON.stringify(drive.head) !== JSON.stringify(head)) {  // other values: this mock then begins the drive again
       drive.head = head;
       drive.samples = [];
@@ -159,11 +157,10 @@ export class MockLogs {
       ready: true, off: false, running: !!this.#now, recording: this.#wantsRecording, full: false, now: Math.round(this.ms()),
       kept: kept.reduce((n, l) => n + this.#size(l), 0), most: this.#most(), all: this.used(), ...(next ? { next: next.id } : {}), removed: this.#removed,
       logs: [...this.#logs].reverse().map((l) => {
-        const drive = this.#drives.get(l.drive);
         const { from, to } = this.#span(l);
         return {
           id: l.id, kind: l.kind, drive: l.drive, from: Math.round(from), to: Math.round(to), bytes: this.#size(l),
-          ...(drive.start ? { start: drive.start } : {}), ...(l.drive === this.#now && !l.to ? { running: true } : {}), ...(l.id === this.#recording ? { recording: true } : {}),
+          ...(l.drive === this.#now && !l.to ? { running: true } : {}), ...(l.id === this.#recording ? { recording: true } : {}),
         };
       }),
     };
@@ -173,7 +170,7 @@ export class MockLogs {
     const l = this.#logs.find((x) => x.id === id);
     if (!l) return NONE;
     const { from, to } = this.#span(l);
-    const start = logFileStart({ id, kind: l.kind, from: Math.round(from), to: Math.round(to), start: this.#drives.get(l.drive).start, firmware: 'mock' });
+    const start = logFileStart({ id, kind: l.kind, from: Math.round(from), to: Math.round(to), firmware: 'mock' });
     return { raw: Buffer.concat([start, this.#blocks(l)]), type: 'application/octet-stream' };
   }
 

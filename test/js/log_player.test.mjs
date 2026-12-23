@@ -21,7 +21,7 @@ function file() {
   for (let i = 0; i < 20; i++) e.sample(60000 + i * 100, [1000 + i, i === 3 ? null : 14.7, 0.5, i]);
   for (let i = 0; i < 20; i++) e.sample(67000 + i * 100, [3000 + i, 12.5, -0.5, 0]);
   e.mark({ ms: 60550, kind: 'hand', text: '' });
-  return Uint8Array.from([...logFileStart({ id: 3, kind: 'saved', from: 0, to: 0, start: null }), ...e.take()]);
+  return Uint8Array.from([...logFileStart({ id: 3, kind: 'saved', from: 0, to: 0 }), ...e.take()]);
 }
 
 test('a log plays at its own speed or faster, by way of every sample', () => {

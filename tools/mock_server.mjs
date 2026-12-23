@@ -1216,7 +1216,7 @@ const maps = new MockMaps(() => state.screen, (key) => catalog().find((e) => e.k
 });
 const logs = new MockLogs({
   screen: () => state.screen, entryOf: (key) => catalog().find((e) => e.key === key), now: maps.now, profile: () => active().profile.name || '',
-  free: () => FS_TOTAL - fsUsed(), timeKnown: () => !!timeStatus().valid,
+  free: () => FS_TOTAL - fsUsed(),
 });
 setInterval(() => {
   // A log goes sample by sample, however fast it plays: the maps count what they would have counted.

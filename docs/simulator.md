@@ -119,7 +119,7 @@ stopped.
 
 A drive that the dashboard logged can be driven again on the bench: download the log on the Logs tab ("The log itself") and
 
-    node tools/replay_log.mjs log-12-2026-12-23-1405.mxlog --port=COM5 --speed=4
+    node tools/replay_log.mjs log-12.mxlog --port=COM5 --speed=4
 
 with the simulator's port and no monitor open on it. It types `set <channel> <value>` on the console for you, 20 times a second, so any firmware of the
 simulator does. `--loop` begins again at the end; Ctrl+C stops. The marks of the log are written as they pass. While the ECU was silent in the log, the simulator sends

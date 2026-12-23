@@ -18,7 +18,7 @@ import {
 import { isUsed, removeDifference, usedKeys } from '../../web/js/model/own_values.js';
 
 const cpp = (name) => readFileSync(join(root, 'lib/dashcore/src/dashcore', name), 'utf8');
-const INFO = { id: 7, kind: 'recorded', from: 0, to: 0, start: null };
+const INFO = { id: 7, kind: 'recorded', from: 0, to: 0 };
 const RPM = { key: 'rpm', label: 'RPM', unit: 'rpm', decimals: 0 };
 const join2 = (...parts) => Uint8Array.from(parts.flatMap((p) => [...p]));
 
@@ -51,7 +51,6 @@ test('the examples are read as they were written', () => {
     assert.equal(log.damaged, false, f.name);
     assert.equal(log.info.id, f.info.id);
     assert.equal(log.info.kind, f.info.kind);
-    assert.equal(log.info.start, f.info.start);
     let head = null;
     const wanted = [];
     for (const s of f.steps) {
@@ -141,23 +140,18 @@ test('a file that was made to do harm ends with a message or with what is good, 
 test('names from a file stay texts, and never become a formula', () => {
   const values = [{ key: 'x', label: '=HYPERLINK("http://x")', unit: '<img src=x>', decimals: 1 }, { key: 'y', label: '+1;2', unit: '', decimals: 0 }];
   const log = readLog(fileOf(values, [[0, [-1.5, 2]], [100, [null, 3]]], { marks: [{ ms: 100, kind: 'hand', text: '@SUM(A1)' }] }));
-  for (const comma of [false, true]) {
-    const lines = logCsv(log, { comma }).join('').replace('\ufeff', '').trimEnd().split('\r\n');
-    assert.equal(lines.length, 3);
-    assert.ok(!/(^|[;,"])[=+@]/.test(lines[0].replace(/""/g, '')), lines[0]);
-    assert.ok(!/(^|[;,"])[=+@]/.test(lines[2]), lines[2]);
-    assert.equal(lines[1].split(comma ? ';' : ',')[1], comma ? '-1,5' : '-1.5', 'a number below 0 stays one');
-  }
+  const lines = logCsv(log).join('').replace('\ufeff', '').trimEnd().split('\r\n');
+  assert.equal(lines.length, 3);
+  assert.ok(!/(^|[;,"])[=+@]/.test(lines[0].replace(/""/g, '')), lines[0]);
+  assert.ok(!/(^|[;,"])[=+@]/.test(lines[2]), lines[2]);
+  assert.equal(lines[1].split(',')[1], '-1.5', 'a number below 0 stays one');
 });
 
-test('the CSV: standard and as Excel in Dutch wants it, with the date when it is known', () => {
+test('the CSV: a line for each sample, with the marks', () => {
   const samples = [[60000, [850, 14.7]], [60100, [900, null]], [60200, [950, 14.25]]];
   const values = [RPM, { key: 'afr', label: 'AFR', unit: '', decimals: 2 }];
   const plain = readLog(fileOf(values, samples, { marks: [{ ms: 60050, kind: 'alarm', text: 'CLT > 105 °C, high' }] }));
   assert.equal(logCsv(plain).join(''), '\ufeffTime (s),RPM (rpm),AFR,Marks\r\n0.00,850,14.70,\r\n0.10,900,,"CLT > 105 °C, high"\r\n0.20,950,14.25,\r\n');
-  assert.equal(logCsv(plain, { comma: true }).join('').split('\r\n')[3], '0,20;950;14,25;');
-  const dated = readLog(fileOf(values, samples, { info: { start: new Date(2026, 11, 23, 14, 5, 0).getTime() } }));
-  assert.equal(logCsv(dated).join('').split('\r\n')[1], '0.00,2026-12-23 14:06:00,850,14.70,');
   // In the unit that was chosen on the page.
   const shown = logCsv(plain, { showOf: (v) => ({ label: v.label, unit: 'x', decimals: 1, shown: (n) => n * 2 }) }).join('').split('\r\n');
   assert.equal(shown[0], '\ufeffTime (s),RPM (x),AFR (x),Marks');
@@ -223,12 +217,9 @@ test('the times below the graph are round, from the start of the log', () => {
   assert.equal(clockText(59960, true), '1:00.0');
 });
 
-test('what a log is called: its date, or only its number', () => {
-  const start = new Date(2026, 11, 23, 14, 0, 0).getTime();
-  assert.equal(logTitle({ id: 12, start: undefined, from: 5000 }), 'Log 12');
-  assert.match(logTitle({ id: 12, start, from: 300000 }), /05/);
-  assert.equal(logFileName({ id: 12, start, from: 300000 }), 'log-12-2026-12-23-1405');
-  assert.equal(logFileName({ id: 12, start: null, from: 0 }), 'log-12');
+test('a log is called after its number: the dashboard has no date of its own', () => {
+  assert.equal(logTitle({ id: 12, from: 5000 }), 'Log 12');
+  assert.equal(logFileName({ id: 12, from: 5000 }), 'log-12');
 });
 
 test('it begins with the values that say most, and only with those that are there', () => {
