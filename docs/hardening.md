@@ -13,10 +13,10 @@ and how that was tested, the choices made without the user, and where the work s
 |---|---|
 | 0. Baseline | busy |
 | 1. CAN, automatic mapping, sniffer | busy: the mapping is done, findings 1 and 8; still to do: every bitrate to a full bus, the ECU values, the sniffer for an hour |
-| 2. Storing, loading, updating | begun: `tools/bench_store.py` and `tools/bench_power.py` are written, not run yet |
+| 2. Storing, loading, updating | busy: everything stored and read back is the same (`tools/bench_store.py`); the resets while writing (`tools/bench_power.py`), logs, updates and the empty board still to do |
 | 3. Network | begun: findings 2 and 3 fixed and tried over 40 restarts; the web server under trouble (`tools/bench_web.py`): findings 16 and 17 |
 | 4. Updates of the screen a second | a pace per page and needles that glide are written; to be judged by an A/B measurement |
-| 5. The web page | begun: the layout of the tabs at 9 widths in 3 browsers; the loading is written; not yet all the windows, the speed, and losing work |
+| 5. The web page | nearly done: all tabs and windows at 9 widths in 3 browsers, loading, smoothness, losing work and an hour open are checked; the walk through as a new user is busy (findings 20 and 21) |
 | 6. Security | begun: all readers of files and messages fuzzed (findings 9 and 10); every address of the web server read, finding 17 |
 | 7. Dimming when hot | written with its tests; measured: 44 to 47 °C at rest, 45 to 48 °C at full use, so the standard limit is 80 °C (docs/roadmap.md) |
 | 8. Memory, size, tidying up | begun: 81.5 % full (was 93.0), and 54 KB of internal memory left instead of 18 (finding 15) |
@@ -24,9 +24,12 @@ and how that was tested, the choices made without the user, and where the work s
 
 **Next steps** (2026-12-23, evening):
 
-1. `tools/bench_store.py` (everything stored and read back), then `tools/bench_power.py --count 200` in the background (part 2).
-2. The rest of the baseline: the loading of the web page from the board on main and now (`tools/page_speed.mjs`), the chip's temperature at full brightness.
+1. `tools/bench_power.py --count 210` in the background, then the logs, updates and safe mode (part 2).
+2. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net`, part 3).
 3. The rest of part 1: every bitrate up to a full bus, the ECU values with their limits (`tools/bench.py compare`, `edges`, `flags`, `skip`, `noise`), the sniffer for an hour with 300 IDs.
+   - Asked by the user on 2026-12-23, to do with part 1: play a real drive on the board with the simulator as the ME442, a number of times. Ignition on, starting the engine with
+     messages that fall away for a moment or the dashboard that restarts, driving, switching off, starting again at once. Also with the dashboard on before the ECU, and the
+     other way round. Wanted: no false alarm at the start, values back quickly, and no broken log.
 4. Then parts 2, 3, 5, 6, 7, 8 and 9 as in the table.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
@@ -83,6 +86,10 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 15 | Memory | medium | Not more than 17 to 28 KB of internal memory was left on the heavier pages. Wi-Fi, the web server and the stacks need it, and without it the web page stops answering first | fixed: 54 KB at the least with everything that the screen reads in every update still in internal memory, and the pages as fast as before (four runs in turn) |
 | 16 | Network, screen | medium | Whenever the web page asked how things are (`/api/info`, the profiles, the pictures), the screen stood still for 0.18 s: LittleFS looked at every file to add up what is in use, twice | fixed: 40 ms (without any request 37 ms), and the answer comes in 0.07 s instead of 0.26 s |
 | 17 | Network, security | medium | Content that comes in a byte a second kept everybody else from the web page for as long as somebody liked; so did a message over the WebSocket, also of somebody who had not logged in. The screen and the CAN bus did not notice | fixed: 30 s of waiting for each 4 KB, 5 s for a message; `tools/bench_web.py slow-content slow-frame` got no answer within 40 s before |
+| 18 | Web page | medium | Every tab jumped while it loaded, as its cards came in one by one: a tap could land on another button. Shift of the layout (0 is none): Live 0.28, Display 0.69, Logs 0.17, CAN 0.18, Update 0.38 | fixed: a tab shows once its first answers are in (1.5 s at most), 0.003 or less on each |
+| 19 | Web page | low | With an iPhone on its side the title, the status, the tab bar and the Save bar were partly under the notch, and with the keyboard open a field could be under the Save bar | fixed, 42 views with a notch checked, nothing under it. The first version of this gave narrow screens far too wide margins; seen on a screenshot and repaired the same evening |
+| 20 | Web page | medium | A profile without any signal of an ECU ("Start without a DBC", which is what this dashboard has now) said nowhere why there were no engine values; the Live tab only showed empty tiles | fixed: Live says that there are no engine values and NO ALERTS, with a button to Profiles |
+| 21 | Web page | low | Nothing on the Display tab said that alerts are set by tapping a value | fixed: the card is called "Values and alerts", with the number of alerts, and its first line says so |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -205,6 +212,22 @@ Loading the web page from the dashboard itself, over the home network (3 to 5 ms
 | Reload | 1750 ms | **196 ms** |
 
 Display opened at that very moment, the first time: 1.3 s (main: 0.3 s, as it had loaded everything by then). An upload goes at 66 to 77 KB/s, on main as well as now.
+
+The web page itself, on a PC with the processor four times as slow and a slow link (mock server):
+
+| What | Result |
+|---|---|
+| Losing work (`tools/page_work.mjs`): connection gone while editing, two tabs, tapping Save twice, the back button, reloading | 7 cases, all right in Chromium, WebKit and Firefox |
+| A tap until something happens (`tools/page_smooth.mjs`) | 48 to 72 ms; once 104 ms while other tests ran beside it |
+| Scrolling, dragging in the editor, a graph with a log of an hour | 17 ms a picture |
+| All tabs and windows (`tools/page_layout.mjs`), 240 to 1440 wide, upright and on its side, large letters, notch | nothing sideways, cut off or too small. The only reports left are a toast that covers a button for a moment, and arrows that were still turning |
+| Keyboard open (380 high) | Chromium: every field in sight. Firefox: 5 fields a few pixels under a bar |
+
+Storing and reading back (`tools/bench_store.py`, on the board): built-in profiles, a picture of 2 MB, a startup animation, a display.json with 8 pages and a profile
+of 2356 messages (3141 KB, 53 s) all come back byte for byte. Eleven broken files were refused with a reason, and the room was back after removing.
+With the storage full, two logs made way for a picture and the settings could still be saved.
+
+Dimming when hot (`test heat`, on the board): 95 °C with the switch off changes nothing; with it on the screen dims, stays so at 77 °C, and the chosen brightness stays what it was.
 
 ## Proposed for CLAUDE.md
 

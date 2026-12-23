@@ -8,9 +8,10 @@ page answers again and looks at everything: the file is the one from before or t
 are as they were; the board started normally. Every version of a file is another one, so an old one is never taken for a
 newer one.
 
-At the end it puts display.json and the motion sensor's setting back and removes its picture (place 32) and its profile
-(`bench_power`). An uploaded startup picture and the automatic logs are not put back: make a backup of the whole flash first. A reset is not quite the same as the power going: the flash chip still
-finishes the 256 bytes that it was writing.
+It tests with the profile of --profile, as without values nothing is logged. At the end, also when it stops halfway, it puts
+display.json, the motion sensor's setting, the startup animation and the active profile back, and removes its picture (place 32)
+and its profile (`bench_power`). Automatic logs make way for newer ones. Make a backup of the whole flash first all the same. A
+reset is not quite the same as the power going: the flash chip still finishes the 256 bytes that it was writing.
 
 The page has to be open for this PC: firmware with tools/bench_hooks and `bopen <address of this PC>` on its console, or the page's
 password in DASH_PASSWORD. The simulator has to send (`scenario drive`), for the logs and the map.
@@ -277,6 +278,37 @@ class Bench:
         self.screen, self.warnings = a["config"], a["warnings"]
         self.info = self.dash.get("/api/info")["device"]
         self.turn = self.dash.get("/api/device")["motion"]["turn"]
+        self.active = self.dash.get("/api/profiles")["active"]
+        try:
+            self.startup = self.dash.raw("GET", "/api/startup/custom", None, 60)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            self.startup = None
+
+    def put_back(self):
+        """Everything as it was found; says what did not work."""
+        def startup():
+            if self.startup is None:
+                self.dash.raw("DELETE", "/api/startup/custom")
+            else:
+                self.dash.raw("PUT", "/api/startup/custom", self.startup, 90)
+
+        whole = True
+        for what, do in (
+                ("display.json", lambda: self.dash.call("PUT", "/api/screen", self.screen)),
+                ("the motion sensor", lambda: self.dash.call("PUT", "/api/device", {"motion": {"turn": self.turn}})),
+                ("the startup animation", startup),
+                ("the picture", lambda: self.dash.call("DELETE", "/api/background/" + PLACE)),
+                ("the profile", lambda: self.dash.call("DELETE", "/api/profiles?id=" + PROFILE)),
+                ("the active profile", lambda: self.dash.call("POST", "/api/profiles/active", {"id": self.active}))):
+            try:
+                do()
+            except Exception as e:
+                if not (isinstance(e, urllib.error.HTTPError) and e.code == 404):  # never written
+                    print("Not put back: %s (%s)" % (what, e))
+                    whole = False
+        return whole
 
     def reset(self):
         con = Console(self.port, "dashboard")
@@ -313,11 +345,27 @@ def main():
     p.add_argument("--kinds", default=",".join(k.name for k in KINDS))
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--out", help="a file that gets each round as a line of JSON")
+    p.add_argument("--profile", default="me442", help="the profile to test with: that of the ECU that the simulator plays, as without values nothing is logged")
     args = p.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     seed = args.seed if args.seed is not None else random.randrange(1 << 30)
     random.seed(seed)
     b = Bench(args)
+    try:
+        bad = run(b, args, seed)
+    finally:
+        whole = b.put_back()
+    sys.exit(1 if bad or not whole else 0)
+
+
+def run(b, args, seed):
+    b.dash.call("POST", "/api/profiles/active", {"id": args.profile})
+    for _ in range(40):  # until something is logged
+        if b.dash.get("/api/logs")["running"]:
+            break
+        time.sleep(0.5)
+    else:
+        sys.exit("Nothing is logged with the profile %s: let the simulator play its ECU and drive." % args.profile)
     kinds = [k(b) for k in KINDS if k.name in args.kinds.split(",")]
     print("seed %d, %s, %d resets" % (seed, ", ".join(k.name for k in kinds), args.count))
     n = 1
@@ -334,72 +382,63 @@ def main():
         print("  %-8s writing takes %.2f s" % (k.name, k.takes))
     bad = done = new = 0
     longest = 0.0
-    try:
-        for i in range(args.count):
-            k = kinds[i % len(kinds)]
-            n += 1
-            ended = []
+    for i in range(args.count):
+        k = kinds[i % len(kinds)]
+        n += 1
+        ended = []
 
-            def work():
+        def work():
+            try:
+                k.write(n)
+                ended.append("done")
+            except Exception as e:  # the reset cuts it off
+                ended.append(type(e).__name__)
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        after = random.uniform(0, k.takes * 1.1)
+        time.sleep(after)
+        answered = bool(ended and ended[0] == "done")
+        b.reset()
+        problems = []
+        info, wait = {}, None
+        try:
+            wait, info = b.back()
+            longest = max(longest, wait)
+            dev = info["device"]
+            if dev["reset"] != "resetPin" or dev["safeMode"] or dev["crashReport"] != b.info["crashReport"] or dev["storage"] != "ok":
+                problems.append("started with %s" % {x: dev[x] for x in ("reset", "safeMode", "crashReport", "storage", "crashesInARow")})
+            for other in kinds:
+                if other is not k and not other.small and i % 10:
+                    continue
                 try:
-                    k.write(n)
-                    ended.append("done")
-                except Exception as e:  # the reset cuts it off
-                    ended.append(type(e).__name__)
-
-            t = threading.Thread(target=work, daemon=True)
-            t.start()
-            after = random.uniform(0, k.takes * 1.1)
-            time.sleep(after)
-            answered = bool(ended and ended[0] == "done")
-            b.reset()
-            problems = []
-            info, wait = {}, None
-            try:
-                wait, info = b.back()
-                longest = max(longest, wait)
-                dev = info["device"]
-                if dev["reset"] != "resetPin" or dev["safeMode"] or dev["crashReport"] != b.info["crashReport"] or dev["storage"] != "ok":
-                    problems.append("started with %s" % {x: dev[x] for x in ("reset", "safeMode", "crashReport", "storage", "crashesInARow")})
-                for other in kinds:
-                    if other is not k and not other.small and i % 10:
-                        continue
-                    try:
-                        got = other.read()
-                    except (Damaged, urllib.error.HTTPError, ValueError, KeyError) as e:
-                        problems.append("%s: %s" % (other.name, e))
-                        continue
-                    allowed = {key_of(k, n)} if answered else {k.seen, key_of(k, n)}
-                    if other is not k:
-                        allowed = {other.seen}
-                    if got not in allowed:
-                        problems.append("%s: version %s, not %s" % (other.name, got, sorted(allowed)))
-                    if other is k:
-                        new += got == key_of(k, n)
-                    other.seen = got
-            except (Damaged, OSError) as e:
-                problems.append(str(e))
-            t.join(5)
-            done += 1
-            bad += bool(problems)
-            row = {"round": i, "kind": k.name, "after": round(after, 3), "answered": answered, "back": wait and round(wait, 1), "problems": problems}
-            if args.out:
-                with open(args.out, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(row) + "\n")
-            if problems:
-                print("FAIL  round %d, %s, reset after %.2f s of %.2f: %s" % (i, k.name, after, k.takes, "; ".join(problems)))
-            elif i % 20 == 19:
-                print("      %d resets, %d wrong; the new version was there %d times; the page is back after %.1f s at most" % (done, bad, new, longest))
-    finally:
-        for what, method, path, body in (
-                ("display.json", "PUT", "/api/screen", b.screen), ("the motion sensor", "PUT", "/api/device", {"motion": {"turn": b.turn}}),
-                ("the picture", "DELETE", "/api/background/" + PLACE, None), ("the profile", "DELETE", "/api/profiles?id=" + PROFILE, None)):
-            try:
-                b.dash.call(method, path, body)
-            except Exception as e:
-                print("Not put back: %s (%s)" % (what, e))
+                    got = other.read()
+                except (Damaged, urllib.error.HTTPError, ValueError, KeyError) as e:
+                    problems.append("%s: %s" % (other.name, e))
+                    continue
+                allowed = {key_of(k, n)} if answered else {k.seen, key_of(k, n)}
+                if other is not k:
+                    allowed = {other.seen}
+                if got not in allowed:
+                    problems.append("%s: version %s, not %s" % (other.name, got, sorted(allowed)))
+                if other is k:
+                    new += got == key_of(k, n)
+                other.seen = got
+        except (Damaged, OSError) as e:
+            problems.append(str(e))
+        t.join(5)
+        done += 1
+        bad += bool(problems)
+        row = {"round": i, "kind": k.name, "after": round(after, 3), "answered": answered, "back": wait and round(wait, 1), "problems": problems}
+        if args.out:
+            with open(args.out, "a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+        if problems:
+            print("FAIL  round %d, %s, reset after %.2f s of %.2f: %s" % (i, k.name, after, k.takes, "; ".join(problems)))
+        elif i % 20 == 19:
+            print("      %d resets, %d wrong; the new version was there %d times; the page is back after %.1f s at most" % (done, bad, new, longest))
     print(("PASS  " if not bad else "FAIL  ") + "%d resets while writing, %d with something wrong (new version %d times, back within %.1f s)" % (done, bad, new, longest))
-    sys.exit(1 if bad else 0)
+    return bad
 
 
 if __name__ == "__main__":
