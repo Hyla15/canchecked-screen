@@ -7,6 +7,9 @@ namespace {
 
 constexpr uint32_t kMagic = 0x314D584D;  // "MXM1"
 constexpr size_t kMaxKey = 1024;
+constexpr int64_t kMostSum = int64_t(1) << 61;  // more than any map gets to, and there is room to go on from it
+
+bool canBe(int64_t sum) { return sum > -kMostSum && sum < kMostSum; }
 
 }  // namespace
 
@@ -52,6 +55,7 @@ bool decodeMap(const uint8_t* data, size_t len, CorrectionMap& map, std::string&
         c.sum = r.difference();
         c.corrected = uint32_t(r.number());
         c.correction = r.difference();
+        if (!canBe(c.sum) || !canBe(c.correction)) return damaged();
     }
     if (!r.ok() || r.left() > 0) return damaged();
     map.setCells(cells);

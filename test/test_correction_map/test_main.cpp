@@ -328,6 +328,19 @@ void test_a_file_that_is_not_right_is_not_used() {
         ByteWriter(bad).u32(crc);
         decodeMap(bad.data(), bad.size(), map, err);
     }
+    // Sums that no more fits on.
+    for (const int64_t sum : {INT64_MAX, INT64_MIN}) {
+        for (const bool ofCorrection : {false, true}) {
+            CorrectionMap full = filled(MapMeasures{}, 5);
+            std::vector<CorrectionMap::Cell> cells = full.cells();
+            cells[0].count = cells[0].corrected = 1;
+            (ofCorrection ? cells[0].correction : cells[0].sum) = sum;
+            full.setCells(cells);
+            const std::vector<uint8_t> bad = encodeMap(full);
+            TEST_ASSERT_FALSE(decodeMap(bad.data(), bad.size(), map, err));
+            TEST_ASSERT_EQUAL_STRING("the file is damaged", err.c_str());
+        }
+    }
     map.begin(small().measures);
     TEST_ASSERT_FALSE(decodeMap(file.data(), file.size(), map, err));
     TEST_ASSERT_EQUAL_STRING("the file is of another map", err.c_str());
