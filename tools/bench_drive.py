@@ -104,8 +104,9 @@ class Drive:
             self.sim.cmd("set %s %s" % (key, value), quiet=0.02, timeout=0.5)
 
     def messages(self, on):
+        t = time.time()  # the dashboard can be quicker than the simulator's answer
         self.sim.cmd("start" if on else "stop", quiet=0.02, timeout=0.5)
-        return time.time()
+        return t
 
     def back(self, since, what, limit):
         """The values have to be there `limit` s after `since`."""
@@ -204,6 +205,8 @@ def main():
             v.pop("alerts", None)
             if v["key"] in ALERTS:
                 v["alerts"] = ALERTS[v["key"]]
+        # A startup animation plays before the values, for as long as somebody chose; after a dip of the voltage it is left out.
+        screen["startup"] = {"animation": "off"}
         b.dash.call("PUT", "/api/screen", screen)
         listener.start()
         time.sleep(1)

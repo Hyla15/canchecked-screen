@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "engine_run.h"
+#include "ms_time.h"
 #include "value_table.h"
 
 namespace dash {
@@ -19,6 +20,9 @@ namespace dash {
 // Time in which nothing came in at all does not count for a signal: after a gap (a bad contact, the ECU that starts again) the
 // slow ones have not had their turn yet. The same for time in which nobody looked (a page that took long to draw): only the
 // newest reading of each signal is known, so what came in meanwhile, and when it did not, cannot be seen.
+//
+// Messages that stop together are not old together: the one that had its turn first is, a moment before the others. So while
+// nothing at all comes in, no signal is named before it is clear that not all of them are gone.
 //
 // All data can be gone too: nothing comes in any more. Then the RPM is gone as well, so what
 // counts is whether the engine ran at the last one. Switching the ignition off can look exactly
@@ -43,6 +47,8 @@ public:
     static constexpr uint8_t kKnownAfter = 4;
     // One that comes less often than this is not watched.
     static constexpr uint32_t kMaxPeriodMs = 60000;
+    // Nothing at all for this long, or for three and a half times the usual time, is a silence of the whole bus.
+    static constexpr uint32_t kSilentMs = 100;
     // An update that comes this long after the one before it did not see what happened in between.
     static constexpr uint32_t kBlindMs = 150;
 
@@ -59,6 +65,8 @@ private:
         void excuse(uint32_t gapMs, uint32_t nowMs, uint32_t staleAfterMs);
         // How long nothing had come in before `atMs`, when that was longer than usual; otherwise 0.
         uint32_t gapBefore(uint32_t atMs) const;
+        // It should have come again by now.
+        bool missedTurn(uint32_t nowMs) const { return msAge(nowMs, lastMs) > periodMs + periodMs / 2; }
     };
 
     std::vector<Signal> signals_;  // by slot

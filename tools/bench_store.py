@@ -350,7 +350,14 @@ def case_early(b):
         con.cmd("brecord off")
         up = num(r"Uptime:\s+([\d.]+) s", con.cmd("stats"), None, float)
         con.close()
-        b.back()
+
+        def answers():
+            try:
+                return d.get("/api/logs")
+            except OSError:
+                return None
+
+        until(answers, 60)
         time.sleep(12)
         new = [g for g in d.get("/api/logs")["logs"] if g["id"] not in before and g["kind"] == "recorded"]
         length = (new[0]["to"] - new[0]["from"]) / 1000 if new else 0

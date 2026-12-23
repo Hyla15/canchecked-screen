@@ -1064,7 +1064,7 @@ their own after the 64 of the CAN bus, so they are never cut off.
   for the lowest value), and only for a signal that did come in: at least four times since the start,
   the last change of profile, the demo or a restart of CAN that was asked for. It is lost after 0.5 s,
   or three and a half times the usual time between its readings when that is longer. One that comes
-  less than once a minute is not watched.
+  less than once a minute is not watched. While nothing comes in at all no signal is named: after 0.5 s that is `No CAN data`.
 - **How long:** as long as the RPM says that the engine runs. Without an RPM that is not certain, as
   the ignition may be off: then 30 s at most, and again only when something came in and is gone once
   more. In a profile without an RPM, or with an ECU that never sends it, that is always so.

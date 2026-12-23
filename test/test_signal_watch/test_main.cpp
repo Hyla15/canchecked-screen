@@ -404,6 +404,28 @@ void test_all_data_gone_is_one_alarm() {
 }
 
 // Switching the ignition off: the ECU sends that the engine stands still, or stops at once.
+// The messages do not all have their turn at the same moment: the one that came first of the last ones is half a second old
+// before the others are. On the bench that gave "RPM signal lost" for a moment when everything was switched off at once.
+void test_all_data_gone_names_no_signal() {
+    uint32_t seed = 7;
+    const auto random = [&seed](uint32_t below) { return (seed = seed * 1103515245u + 12345u) / 65536u % below; };
+    for (int round = 0; round < 200; ++round) {
+        Bench b(kOilAndClt);
+        b.ecu[Bench::kRpm].everyMs = 20 + random(60);
+        b.ecu[Bench::kOil].everyMs = 50 + random(200);
+        b.ecu[Bench::kClt].everyMs = 100 + random(200);  // three times a second at the least
+        b.run(12000 + random(700));
+        b.silence();
+        bool named = false;
+        for (int i = 0; i < 70; ++i) {
+            b.tick();
+            named = named || b.alerts.state(0).signalLost || b.alerts.state(1).signalLost;
+        }
+        TEST_ASSERT_FALSE(named);
+        TEST_ASSERT_TRUE(b.alerts.noData());
+    }
+}
+
 void test_ignition_off() {
     Bench b(kOilFlashes);
     b.run(10000);
@@ -623,6 +645,7 @@ int main(int, char**) {
     RUN_TEST(test_a_signal_that_comes_and_goes);
     RUN_TEST(test_no_can_data_at_all);
     RUN_TEST(test_all_data_gone_is_one_alarm);
+    RUN_TEST(test_all_data_gone_names_no_signal);
     RUN_TEST(test_ignition_off);
     RUN_TEST(test_back_after_a_gap);
     RUN_TEST(test_not_back_after_a_gap);

@@ -55,7 +55,7 @@ void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t stale
     const uint32_t blind = looked_ ? msAge(nowMs, lookedMs_) : 0;
     lookedMs_ = nowMs;
     looked_ = true;
-    bool any = false, fresh = false;
+    bool any = false, turnToCome = false;  // turnToCome: one that is not old yet, and need not have come again
     uint32_t newestMs = 0;
     for (size_t i = 0; i < signals_.size(); ++i) {
         const ValueReading r = table.read(i, nowMs, staleAfterMs);
@@ -65,8 +65,7 @@ void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t stale
             continue;
         }
         s.take(r.atMs);
-        if (r.state == ValueState::Stale && s.overdue(nowMs, staleAfterMs)) s.late = true;
-        fresh = fresh || r.state == ValueState::Fresh;
+        turnToCome = turnToCome || (r.state == ValueState::Fresh && !s.missedTurn(nowMs));
         if (!any || msAge(nowMs, r.atMs) < msAge(nowMs, newestMs)) newestMs = r.atMs;
         any = true;
     }
@@ -85,7 +84,13 @@ void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t stale
         }
     }
     all_.take(newestMs);
-    if (!fresh && all_.overdue(nowMs, staleAfterMs)) all_.late = true;
+    const bool silent = all_.overdue(nowMs, staleAfterMs);
+    if (silent && !turnToCome) all_.late = true;
+    if (all_.late || (!silent && all_.readings >= kKnownAfter && msAge(nowMs, newestMs) > std::max(kSilentMs, all_.periodMs * 7 / 2))) return;
+    for (size_t i = 0; i < signals_.size(); ++i) {
+        Signal& s = signals_[i];
+        if (!s.late && s.readings > 0 && s.overdue(nowMs, staleAfterMs) && table.read(i, nowMs, staleAfterMs).state == ValueState::Stale) s.late = true;
+    }
 }
 
 bool SignalWatch::lost(int slot) const {
