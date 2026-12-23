@@ -3,7 +3,9 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <driver/gpio.h>
 #include <esp_attr.h>
+#include <esp_private/gpio.h>
 #include <esp_heap_caps.h>
 #include <esp_rtc_time.h>
 #include <esp_system.h>
@@ -95,6 +97,25 @@ void watchUsb(uint32_t nowMs) {
               (unsigned long)USB_SERIAL_JTAG.int_ena.val, (unsigned long)USB_SERIAL_JTAG.int_raw.val, (unsigned long)USB_SERIAL_JTAG.int_st.val,
               (unsigned long)USB_SERIAL_JTAG.ep1_conf.val, (unsigned long)USB_SERIAL_JTAG.out_ep1_st.val,
               console ? int(eTaskGetState(console)) : -1, console ? unsigned(uxTaskGetStackHighWaterMark(console)) : 0);
+}
+
+// What the CAN transceiver's lines do: how much of the time they are low (dominant), and how often they change.
+void showPins() {
+    const CanConfig can = app::getConfig().can;
+    const gpio_num_t pins[2] = {gpio_num_t(can.rxPin), gpio_num_t(can.txPin)};
+    gpio_input_enable(pins[1]);  // it stays an output as well
+    uint32_t low[2] = {}, changes[2] = {}, n = 0;
+    int was[2] = {1, 1};
+    for (const uint32_t t0 = micros(); micros() - t0 < 200000; ++n) {
+        for (int i = 0; i < 2; ++i) {
+            const int v = gpio_get_level(pins[i]);
+            low[i] += v == 0;
+            changes[i] += v != was[i];
+            was[i] = v;
+        }
+    }
+    Serial.printf("[pins] RX low %.1f %%, %lu changes; TX low %.1f %%, %lu changes in 200 ms\n", 100.0 * low[0] / n, (unsigned long)changes[0],
+                  100.0 * low[1] / n, (unsigned long)changes[1]);
 }
 
 // --- what the panel shows ------------------------------------------------------------------------------
@@ -406,6 +427,8 @@ bool command(const char* name, char* a1, char* a2) {
     } else if (is("bload")) {
         if (a1 && !strcmp(a1, "last")) Serial.println(lastLoad.c_str());
         else showLoad(uint32_t(a1 ? std::max(1, atoi(a1)) : 5));
+    } else if (is("bpins")) {
+        showPins();
     } else if (is("bheap")) {
         showHeap();
     } else if (is("brounds")) {

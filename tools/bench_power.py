@@ -280,9 +280,10 @@ class Bench:
 
     def reset(self):
         con = Console(self.port, "dashboard")
-        con.ser.rts = True
-        time.sleep(0.05)
-        con.ser.rts = False
+        for on in (True, False):
+            con.ser.rts = on
+            con.ser.dtr = False  # Windows only tells the board about RTS together with DTR
+            time.sleep(0.05)
         con.close()
 
     def back(self, timeout=60):
