@@ -1,6 +1,10 @@
 // For the bench only (hooks.h). What each command does is in tools/bench_hooks/README.md.
 #include "hooks.h"
 
+#if __has_include("app/own_heat.h")
+#include "app/own_heat.h"
+#endif
+
 #include <Arduino.h>
 #include <Preferences.h>
 #include <driver/gpio.h>
@@ -97,6 +101,15 @@ void watchUsb(uint32_t nowMs) {
               (unsigned long)USB_SERIAL_JTAG.int_ena.val, (unsigned long)USB_SERIAL_JTAG.int_raw.val, (unsigned long)USB_SERIAL_JTAG.int_st.val,
               (unsigned long)USB_SERIAL_JTAG.ep1_conf.val, (unsigned long)USB_SERIAL_JTAG.out_ep1_st.val,
               console ? int(eTaskGetState(console)) : -1, console ? unsigned(uxTaskGetStackHighWaterMark(console)) : 0);
+}
+
+// Newer firmware has the chip's sensor itself, and only one can have it.
+float chipHeat() {
+#if __has_include("app/own_heat.h")
+    return app::ownHeat();
+#else
+    return temperatureRead();
+#endif
 }
 
 // What the CAN transceiver's lines do: how much of the time they are low (dominant), and how often they change.
@@ -245,7 +258,7 @@ void showLoad(uint32_t seconds) {
     }
     std::sort(share.rbegin(), share.rend());
     char part[64];
-    snprintf(part, sizeof part, "[load] core0 %.1f %% core1 %.1f %% busy; chip %.1f C;", 100 - idle[0], 100 - idle[1], temperatureRead());
+    snprintf(part, sizeof part, "[load] core0 %.1f %% core1 %.1f %% busy; chip %.1f C;", 100 - idle[0], 100 - idle[1], chipHeat());
     lastLoad = part;
     for (const auto& s : share) {
         snprintf(part, sizeof part, " %s %.1f", s.second.c_str(), s.first);
@@ -328,6 +341,10 @@ void started() {
     askedUs = rtcAskedUs;
     rtcAsked = 0;
     appMs.store(sinceAsked());
+    Preferences p;
+    if (p.begin("bench", true)) {
+        if (const uint32_t from = p.getUInt("ext", 0)) heap_caps_malloc_extmem_enable(from);
+    }
 }
 
 void strip(const uint16_t* px, int x, int y, int w, int h) {
@@ -427,6 +444,10 @@ bool command(const char* name, char* a1, char* a2) {
     } else if (is("bload")) {
         if (a1 && !strcmp(a1, "last")) Serial.println(lastLoad.c_str());
         else showLoad(uint32_t(a1 ? std::max(1, atoi(a1)) : 5));
+    } else if (is("bext") && a1) {
+        Preferences p;
+        if (p.begin("bench", false)) p.putUInt("ext", strtoul(a1, nullptr, 10));
+        Serial.println("[ext] from the next restart on malloc() takes what is larger than that from PSRAM; 0: as built");
     } else if (is("bpins")) {
         showPins();
     } else if (is("bheap")) {
