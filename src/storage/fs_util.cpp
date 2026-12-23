@@ -273,8 +273,8 @@ size_t usedToShow() {
 }
 
 size_t freeToShow() {
-    const size_t total = totalBytes(), used = usedToShow();
-    return total > used ? total - used : 0;
+    const size_t total = totalBytes();
+    return total - std::min(total, usedToShow());
 }
 
 void contentsChanged() { changedSince.store(true); }
