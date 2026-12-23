@@ -27,9 +27,9 @@ export function mapSvg(rect, item, theme, shownOf) {
   const unit = mixtureUnit(measured.ownUnit, o.measured);
   const good = o.goodAt ?? (unit === 'lambda' ? 1 : STOICH_PETROL);
   const now = sampleMap(columns, rows, good);
-  const text = (x, y, size, room, value, color, weight = 400, anchor = 'middle') => svg('text', {
+  const text = (x, y, size, room, value, color, weight = 400, anchor = 'middle', longest = value.length) => svg('text', {
     class: 'plate-text', x: f1(rect.x + x), y: f1(rect.y + y),
-    style: `fill:${color};font-size:${f1(Math.min(size, room / (value.length * DIGIT)))}px;font-weight:${weight};text-anchor:${anchor};dominant-baseline:alphabetic`,
+    style: `fill:${color};font-size:${f1(Math.min(size, room / (longest * DIGIT)))}px;font-weight:${weight};text-anchor:${anchor};dominant-baseline:alphabetic`,
   }, value);
   const at = Math.floor(now.y + 0.5) * columns + Math.floor(now.x + 0.5);
   const cells = now.cells.map((cell, i) => {
@@ -50,8 +50,9 @@ export function mapSvg(rect, item, theme, shownOf) {
   const from = (points, size) => Math.floor((points.length - size) / 2);
   const point = (axis, i, size, d) => pointText(d.shown(axis.points[from(axis.points, size) + i]));
   const axes = [];
+  const longest = Math.max(...o.across.points.map((v) => pointText(across.shown(v)).length));  // all the same size, as on the screen
   for (let i = columns - 1; i >= 0; i -= g.everyColumn) {
-    axes.push(text(g.grid.x + (i + 0.5) * g.cellW, g.grid.y + g.grid.h + g.axisSize, g.axisSize, g.cellW * g.everyColumn * 0.88, point(o.across, i, columns, across), c.numbers));
+    axes.push(text(g.grid.x + (i + 0.5) * g.cellW, g.grid.y + g.grid.h + g.axisSize, g.axisSize, g.cellW * g.everyColumn * 0.88, point(o.across, i, columns, across), c.numbers, 400, 'middle', longest));
   }
   for (let i = rows - 1; i >= 0; i -= g.everyRow) {
     axes.push(text(g.grid.x - g.axisSize * 0.35, g.grid.y + g.grid.h - (i + 0.5) * g.cellH + g.axisSize * CAPITAL / 2, g.axisSize, g.grid.x, point(o.up, i, rows, up), c.numbers, 400, 'end'));

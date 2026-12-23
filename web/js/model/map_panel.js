@@ -9,7 +9,8 @@ import { cellFactor, cellMeasured, STOICH_PETROL } from './correction_map.js';
 
 export const MIN_WIDE_MAP = { w: 100, h: 80 };
 
-const EM = 2.1;        // how wide the numbers in the cells are: "1.05", "+12", "14.7"
+const EM = 2.3;        // how wide the numbers in the cells are: "1.05", "+12", "14.7"
+const APART = 4;       // pixels in a cell that stay free next to its number: two beside each other are not one
 const READABLE = 15;   // pixels: a number in a cell that can still be read while driving
 const LEAST = 6;       // and one that someone asked for anyway
 const DIGIT = 0.56;    // how wide a digit is
@@ -49,7 +50,7 @@ export function mapPanelPlace(w, h, o, columns, rows) {
   const least = Math.min(cellW, cellH);
   const gap = least >= 20 ? 2 : 1;
   const axisSize = Math.max(LEAST, 6 * unit);
-  const size = Math.min(0.5 * cellH, (cellW - gap - 2) / EM);
+  const size = Math.min(0.5 * cellH, (cellW - gap - APART) / EM);
   const cellSize = o.numbers !== 'off' && size >= (o.numbers === 'on' ? LEAST : READABLE) ? Math.min(size, 14 * unit) : 0;
   return {
     plate, size: o.wide ? { w, h } : null, columns, rows, cellW, cellH, gap, axisSize, cellSize, number, label,

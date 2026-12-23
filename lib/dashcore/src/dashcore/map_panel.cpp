@@ -12,7 +12,8 @@
 namespace dash {
 namespace {
 
-constexpr float kEm = 2.1f;         // how wide the numbers in the cells are: "1.05", "+12", "14.7"
+constexpr float kEm = 2.3f;         // how wide the numbers in the cells are: "1.05", "+12", "14.7"
+constexpr float kApart = 4;         // pixels in a cell that stay free next to its number: two beside each other are not one
 constexpr float kReadable = 15;     // pixels: a number in a cell that can still be read while driving
 constexpr float kLeast = 6;         // and one that someone asked for anyway
 constexpr float kDigit = 0.56f;     // how wide a digit is
@@ -92,7 +93,7 @@ MapPlace mapPanelPlace(int16_t w, int16_t h, const MapView& v, size_t columns, s
     p.axisSize = std::max(kLeast, 6 * unit);
     p.everyColumn = every(p.axisSize * (4 * kDigit + 0.2f), float(p.cellW));
     p.everyRow = every(p.axisSize, float(p.cellH));
-    const float size = std::min(0.5f * float(p.cellH), float(p.cellW - p.gap - 2) / kEm);
+    const float size = std::min(0.5f * float(p.cellH), (float(p.cellW - p.gap) - kApart) / kEm);
     const float from = v.numbers == MapNumbers::On ? kLeast : kReadable;
     p.cellSize = v.numbers != MapNumbers::Off && size >= from ? std::min(size, 14 * unit) : 0;
     return p;
@@ -364,24 +365,31 @@ void MapPanel::texts(TextPainter& painter, std::vector<PlacedText>& out) const {
         stillNew_ = false;
         still_.clear();
         stillCell_.clear();
-        const auto add = [&](float x, float baseline, float size, float room, const std::string& text, uint32_t color, int cell) {
-            still_.push_back(placeText(painter, textAt(x, baseline, size, room, LookRole::Digits, GaugeText::What::Number), text, "", text));
+        const auto add = [&](float x, float baseline, float size, float room, const std::string& text, const std::string& widest, uint32_t color, int cell) {
+            still_.push_back(placeText(painter, textAt(x, baseline, size, room, LookRole::Digits, GaugeText::What::Number), text, "", widest));
             still_.back().color = still_.back().unitColor = toRgb565(color);
             stillCell_.push_back(cell);
         };
         const Rect& g = place_.grid;
         const uint32_t axis = shownColors_[LookRole::Numbers];
+        // As large as the longest of them can be, also of those out of view: all the same, and no change while the part moves.
+        std::string longest;
+        for (const float point : options_.measures.across.points) {
+            const std::string text = mapPointText(across_.number(point));
+            if (text.size() > longest.size()) longest = text;
+        }
         // From the end, so that the highest point has one.
         for (size_t c = place_.columns; c-- > 0;) {
             if ((place_.columns - 1 - c) % place_.everyColumn != 0) continue;
             const float x = float(g.x) + (float(c) + 0.5f) * float(place_.cellW) - 0.5f * float(place_.gap);
             const float room = float(place_.cellW) * float(place_.everyColumn) * 0.88f;  // and some between them
-            add(x, float(g.bottom()) + place_.axisSize, place_.axisSize, room, mapPointText(across_.number(options_.measures.across.points[size_t(columns_.from()) + c])), axis, -1);
+            add(x, float(g.bottom()) + place_.axisSize, place_.axisSize, room, mapPointText(across_.number(options_.measures.across.points[size_t(columns_.from()) + c])), longest, axis, -1);
         }
         for (size_t r = place_.rows; r-- > 0;) {
             if ((place_.rows - 1 - r) % place_.everyRow != 0) continue;
             const float y = float(g.bottom()) - (float(r) + 0.5f) * float(place_.cellH) - 0.5f * float(place_.gap);
-            add(0, y + place_.axisSize * kCapital / 2, place_.axisSize, float(g.x), mapPointText(up_.number(options_.measures.up.points[size_t(rows_.from()) + r])), axis, -1);
+            const std::string text = mapPointText(up_.number(options_.measures.up.points[size_t(rows_.from()) + r]));
+            add(0, y + place_.axisSize * kCapital / 2, place_.axisSize, float(g.x), text, text, axis, -1);
             still_.back().x = int16_t(g.x - still_.back().w - whole(place_.axisSize * 0.35f));
         }
         for (size_t i = 0; place_.cellSize > 0 && i < numbers_.size(); ++i) {
@@ -390,7 +398,7 @@ void MapPanel::texts(TextPainter& painter, std::vector<PlacedText>& out) const {
             const float y = float(g.bottom()) - (float(i / place_.columns) + 0.5f) * float(place_.cellH) - 0.5f * float(place_.gap);
             const uint32_t color = grid_.cell(i);
             const uint32_t on = color != MapGrid::kEmpty ? textColorOn(toRgb888(uint16_t(color))) : shownColors_[LookRole::Label];
-            add(x, y + place_.cellSize * kCapital / 2, place_.cellSize, float(place_.cellW - place_.gap), numbers_[i], on, int(i));
+            add(x, y + place_.cellSize * kCapital / 2, place_.cellSize, float(place_.cellW - place_.gap), numbers_[i], numbers_[i], on, int(i));
         }
         out.clear();
         still_.push_back(placeText(painter, place_.label, label_, "", label_));

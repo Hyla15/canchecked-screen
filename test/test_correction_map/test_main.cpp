@@ -472,6 +472,24 @@ void test_everything_goes_where_the_web_page_puts_it() {
     TEST_ASSERT_FALSE(mapPanelPlace(60, 60, MapView{}, 6, 6).valid());
 }
 
+// As seen on the board on 2026-12-23: "1.04" and "0.97" beside each other read as one number. In the screen's font four of
+// these characters are 2.26 times as wide as the letters are high.
+void test_numbers_beside_each_other_do_not_touch() {
+    for (const bool wide : {false, true}) {
+        for (int size = 150; size <= 466; ++size) {
+            for (const size_t cells : {2, 4, 6, 8, 10, 12, 14, 16}) {
+                MapView v;
+                v.wide = wide;
+                const MapPlace p = mapPanelPlace(int16_t(size), int16_t(size), v, cells, cells);
+                if (p.cellSize == 0) continue;
+                TEST_ASSERT_TRUE(2.26f * p.cellSize + 4 <= float(p.cellW - p.gap));
+            }
+        }
+    }
+    // On a full screen 6 x 6 has its numbers.
+    TEST_ASSERT_TRUE(mapPanelPlace(462, 462, MapView{}, 6, 6).cellSize >= 15);
+}
+
 void test_the_colours_are_those_of_the_web_page() {
     for (JsonObjectConst l : fixture()["tones"].as<JsonArrayConst>()) {
         const LookColors c = lookColors(lookOf(l["look"], GaugeDesign::Map), Theme{});
@@ -538,6 +556,31 @@ GaugeLook seeThrough() {
     l.setOpacity(LookRole::Face, 40);
     l.setOpacity(LookRole::Track, 50);
     return l;
+}
+
+// Letters as wide as those of the screen.
+class WideBlocks : public Blocks {
+public:
+    int width(const std::string& text, const std::string& unit, float size) override { return int(float(text.size() + unit.size()) * size * 0.64f); }
+};
+
+void test_the_numbers_of_an_axis_have_one_size() {
+    MapOptions o;
+    Drawn drawn(Rect{2, 2, 462, 462}, 0, o);
+    CorrectionMap map = filled(o.measures, 1);
+    WideBlocks wide;
+    std::vector<PlacedText> texts;
+    drawn.panel.update(map, 1, 1, Behind{});
+    drawn.panel.texts(wide, texts);
+    const auto sizeOf = [&](const char* t) {
+        for (const PlacedText& p : texts) {
+            if (p.text == t) return p.size;
+        }
+        TEST_FAIL_MESSAGE(t);
+        return 0.0f;
+    };
+    TEST_ASSERT_EQUAL_FLOAT(sizeOf("1000"), sizeOf("500"));
+    TEST_ASSERT_TRUE(sizeOf("500") < sizeOf("0"));  // those of the other axis have the room
 }
 
 void test_pieces_give_the_same_as_all_of_it() {
@@ -661,7 +704,9 @@ int main(int, char**) {
     RUN_TEST(test_at_most_four_different_maps);
     RUN_TEST(test_two_maps_have_their_own_name);
     RUN_TEST(test_everything_goes_where_the_web_page_puts_it);
+    RUN_TEST(test_numbers_beside_each_other_do_not_touch);
     RUN_TEST(test_the_colours_are_those_of_the_web_page);
+    RUN_TEST(test_the_numbers_of_an_axis_have_one_size);
     RUN_TEST(test_pieces_give_the_same_as_all_of_it);
     RUN_TEST(test_a_still_map_is_not_drawn_again);
     RUN_TEST(test_what_the_numbers_say);
