@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-// Dims the screen while the dashboard itself gets too hot (config.json "display".dimHot): an AMOLED panel is most of
-// its heat. The temperature is that of the display and of nothing else, so it is no value for a page, an alert, a rule
+// Dims the screen while the dashboard itself gets too hot (device.json "display"."hot"): an AMOLED panel wears faster when it is
+// both hot and bright. The temperature is that of the display and of nothing else, so it is no value for a page, an alert, a rule
 // or a log: people would take it for their engine's.
 namespace dash {
 

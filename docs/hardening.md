@@ -18,7 +18,7 @@ and how that was tested, the choices made without the user, and where the work s
 | 4. Updates of the screen a second | a pace per page and needles that glide are written; to be judged by an A/B measurement |
 | 5. The web page | begun: the layout of the tabs at 9 widths in 3 browsers; the loading is written; not yet all the windows, the speed, and losing work |
 | 6. Security | begun: all readers of files and messages fuzzed (findings 9 and 10); every address of the web server read, finding 17 |
-| 7. Dimming when hot | written with its tests; the sensor still has to be measured for the standard limit (80 °C until then) |
+| 7. Dimming when hot | written with its tests; measured: 44 to 47 °C at rest, 45 to 48 °C at full use, so the standard limit is 80 °C (docs/roadmap.md) |
 | 8. Memory, size, tidying up | begun: 81.5 % full (was 93.0), and 54 KB of internal memory left instead of 18 (finding 15) |
 | 9. Long run and last round | finding 5 (stamps of weeks ago); the rest not started |
 

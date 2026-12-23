@@ -1198,6 +1198,20 @@ as the PC (the median of five). Not on the dashboard or a phone yet.
 
 Display opened at that very moment, the first time: 1.3 s more (12 ms per request), 1.7 s (20 ms). A few seconds later every tab opens within 0.1 s.
 
+## Dimming when the display gets hot (asked 2026-12-23)
+
+- **A switch, off by default,** "Dim the screen when the display gets too hot", with a limit of 50 to 100 °C. Off is exactly as before.
+- **The sensor is the one in the chip,** right behind the panel; the board has no other. Measured on 2026-12-23 at room temperature, lying on a desk: 44 to 47 °C at rest
+  (a quiet page, brightness 8), 45 to 48 °C at full use (the heaviest pages with logs, brightness 255, 12 minutes).
+- **So the limit is 80 °C by default:** more than 30 °C above anything that normal use gives. A lower one would dim on an ordinary warm day, in the sun, just when the
+  brightness is needed.
+- **It does not cool much.** Full brightness makes at most 3 °C of difference to this sensor. What dimming saves is the panel, which wears faster when it is hot and bright.
+- **Calm:** it dims to 30 % of the brightness that was chosen, in 40 to 45 s, never below what can be read (level 40 of 255, or what was chosen when that is darker), and gets brighter
+  again once it is 5 °C under the limit. The brightness that was chosen is never changed. Without a reading nothing happens.
+- **The notice is about the display:** "Display hot, screen dimmed", in the strip at the bottom, looks different from an alert, and never comes over one: 10 s at first, then 4 s of every minute.
+- **No value.** This temperature is not in a log and cannot be chosen for a page, an alert or a rule: people would take it for their engine's. It is on the web page with the device's details,
+  as "Temperature of the display itself", and on the console (`stats`). `test heat <°C>` there pretends that it is so warm.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16
