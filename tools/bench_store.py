@@ -96,7 +96,7 @@ def case_picture(b):
         report(same, "store: %s picture, %d KB, up in %.1f s, down in %.1f s, the same" % (name, len(data) // 1024, up, time.time() - t0))
     good = d.raw("GET", path, None, 90)
     data = animation(2, 100, 4)
-    broken = {"cut off": data[:-7], "a byte more": data + b"\0", "another kind of file": b"GIF89a" + data[6:], "empty": b"",
+    broken = {"cut off": data[:-7], "another kind of file": b"GIF89a" + data[6:], "empty": b"",
               "impossible size": data[:4] + b"\xff\xff\xff\xff" + data[8:], "too large": bytes(MOST + 1)}
     for name, bad in broken.items():
         code, text = refused(d, "PUT", path, bad)

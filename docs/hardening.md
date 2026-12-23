@@ -76,7 +76,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 8 | CAN | high | With only the ECU and the dashboard on the bus, and a bitrate that is half of the ECU's, the dashboard itself keeps the bus busy for good: no messages, no errors, and it does not look for another bitrate | fixed: 40 changes on such a bus, half back within 1.07 s, the slowest 1.32 s (before: 2 of 6 never) |
 | 9 | Security | high | A log with more than 64 KB of names read outside an empty buffer, which can crash the dashboard; one name of over 256 bytes made the whole log unreadable | fixed, found by fuzzing; not on the board yet |
 | 10 | Security | medium | Broken or hostile files: a display.json of 96 KB grew to 3 MB in memory, a JSON object with 30,000 members took 4 s on a PC, profile.json and mapping.json up to 4 MB were read whole, a GIF of 50 bytes made the page ask for 4 GB, and nine smaller ones | fixed, each with a test; the readers are fuzzed in both test suites now (`tools/fuzz.mjs` for a long run) |
-| 11 | Web page | medium | Every visit asked for all 102 modules one by one: 2.3 s until it can be used at first, 1.7 s after that (mock server, slow link, slow processor) | fixed: 1.0 and 0.5 s there; to be measured from the board |
+| 11 | Web page | medium | Every visit asked for all 102 modules one by one: 2.3 s until it can be used at first, 1.7 s after that (mock server, slow link, slow processor) | fixed: from the board 0.80 and 0.32 s, on main 2.38 and 1.76 s |
 | 12 | CAN | high | A storm of bus errors (a wrong bitrate, or noise) restarts the dashboard: up to 40 error interrupts every ms, and once in 12 changes of the bitrate the processor got to nothing else for 300 ms, so that the interrupt watchdog stepped in | fixed; some 350 disturbances on three kinds of bus after it without a restart |
 | 13 | Console | low | When a computer types on the USB console before the dashboard is ready, the console never hears anything again, also after a restart (8 of 8 times) | fixed, 0 of 10 |
 | 14 | Web page | high | Two phones, or two tabs of a browser: Save wrote over what the other one had saved in the meantime, without a word, when its live message had not come (a phone that was out of reach) | fixed: the page asks the dashboard before it saves. The Display tab then lets you choose whose changes to keep, the Profiles tab asks "Save over the other changes?". Save is also locked from the first tap on, not only after a question. Tests of both tabs fail without it |
@@ -194,6 +194,17 @@ What `malloc()` takes from PSRAM, larger than 512 bytes instead of 4096, in turn
 | heavy, logs, download, the same | 45 / 18 to 22 | 72 / 55 | 75 and 86 of 765 | 89 and 68 |
 
 The last two are how it is now.
+
+Loading the web page from the dashboard itself, over the home network (3 to 5 ms away), Chrome 159 with a processor four times as slow, the median of three
+(`tools/page_speed.mjs http://<address>/`), ME442 with values coming in:
+
+| Until the Live tab can be used | main | Now |
+|---|---|---|
+| First visit | 2380 ms (109 requests, 368 KB) | **796 ms** (38 requests, 120 KB) |
+| Second visit | 1758 ms (107 requests, 40 KB) | **318 ms** (6 requests, 11 KB) |
+| Reload | 1750 ms | **196 ms** |
+
+Display opened at that very moment, the first time: 1.3 s (main: 0.3 s, as it had loaded everything by then). An upload goes at 66 to 77 KB/s, on main as well as now.
 
 ## Proposed for CLAUDE.md
 
