@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../../web/js/dbc/parser.js';
 import { decodeSignal } from '../../web/js/dbc/decode.js';
 import { autoMap, looksLikeInput, isPlausible } from '../../web/js/profile/automap.js';
-import { CHANNELS, CHANNEL_IDS, channelById, normalizeName, aliasRank } from '../../web/js/profile/channels.js';
+import { CHANNELS, CHANNEL_IDS, channelById, normalizeName } from '../../web/js/profile/channels.js';
+import { commonWords, doubtfulMessage, nameWords, readName } from '../../web/js/profile/signal_names.js';
 import { unitConversion, conversionFor } from '../../web/js/profile/units.js';
 import { encodeSignal, bytesToHex } from '../../tools/can_encode.mjs';
 import { ME442 } from '../../tools/profiles/me442.mjs';
@@ -60,7 +61,7 @@ test('aliases are normalized, unique per channel and never shared', () => {
   const owner = new Map();
   for (const c of CHANNELS) {
     assert.ok(c.aliases.length > 0, c.id);
-    for (const a of c.aliases) {
+    for (const a of [...c.aliases, ...(c.weak || []), ...Object.keys(c.ask || {})]) {
       assert.equal(normalizeName(a), a, `${c.id}: alias ${a} is not normalized`);
       assert.ok(!owner.has(a), `alias ${a} of ${c.id} is also an alias of ${owner.get(a)}`);
       owner.set(a, c.id);
@@ -68,8 +69,35 @@ test('aliases are normalized, unique per channel and never shared', () => {
   }
   assert.equal(normalizeName('Oil_Pressure'), 'oilpressure');
   assert.equal(normalizeName(' Engine.Speed-1 '), 'enginespeed1');
-  assert.equal(aliasRank(channelById('rpm'), 'Engine_Speed') >= 0, true);
-  assert.equal(aliasRank(channelById('rpm'), 'RPM_Limit'), -1);  // exact names only
+  assert.equal(normalizeName('Öldruck'), 'oldruck');
+});
+
+test('the name of a signal: which channel, how sure, and what is in doubt', () => {
+  assert.deepEqual(nameWords('ECU1_EngRPM_x'), ['ecu', '1', 'eng', 'rpm', 'x']);
+  assert.deepEqual(nameWords('IATSensor kPa'), ['iat', 'sensor', 'kpa']);
+  assert.deepEqual(nameWords(''), []);
+  const read = (name, ...known) => readName(name, ...known).map((h) => [h.channel.id, h.tier, h.unit, h.doubt].join('|'));
+  assert.deepEqual(read('Engine_Speed'), ['rpm|0||']);
+  assert.deepEqual(read('ECU1_EngRPM_x'), ['rpm|1||']);
+  assert.deepEqual(read('CLT_deg_F'), ['clt|0|degf|']);
+  assert.deepEqual(read('EGT_1'), ['egt1|0||']);
+  assert.deepEqual(read('Lambda1'), ['lambda|1||']);
+  assert.deepEqual(read('Speed'), ['speed|2||']);
+  assert.deepEqual(read('Lambda_Target'), ['lambda_target|0||'], 'not lambda');
+  assert.deepEqual(read('EGT2'), ['egt1|0||By its name it is not the first EGT of the engine']);
+  assert.deepEqual(read('Block_CLT'), ['clt|0||Its name says more than CLT: "block"']);
+  assert.deepEqual(read('Timing'), ['ign_adv|2||Timing can be that of the ignition, or of the injection']);
+  for (const other of ['RPM_Limit', 'Fan_RPM', 'CLT_Voltage', 'Soll_Motordrehzahl', 'Gearbox_Oil_Temp', 'TPS_MAP', 'Display_Speed', 'Pressure', '']) {
+    assert.deepEqual(read(other), [], other);
+  }
+  // What all names start with tells nothing apart; the name of the message neither, except its number.
+  assert.deepEqual([...commonWords(['MX5_2_RPM', 'MX5_2_CLT', 'MX5_2_Fan'])], ['mx', '5', '2']);
+  assert.equal(commonWords(['MX5_RPM', 'MX5_CLT']).size, 0, 'two can be chance');
+  assert.deepEqual(read('MX5_2_CLT', commonWords(['MX5_2_RPM', 'MX5_2_CLT', 'MX5_2_Fan'])), ['clt|0||']);
+  assert.deepEqual(read('Block_CLT', new Set(), new Set(['block'])), ['clt|0||']);
+  assert.match(read('EGT_2', new Set(), new Set(['2']))[0], /not the first/);
+  assert.equal(doubtfulMessage(channelById('rpm'), 'Cooling_Fans'), true);
+  assert.equal(doubtfulMessage(channelById('gear'), 'Gearbox'), false);
 });
 
 test('units: conversions to the channel unit', () => {
@@ -231,7 +259,7 @@ test('a multiplexed signal counts only when its part of the message is sent', ()
   const rpm = (value) => autoMap(layer(value), { frames }).found.find((f) => f.channel === 'rpm');
   assert.equal(rpm(1).value, 1000);
   assert.equal(rpm(2).value, null);
-  assert.equal(autoMap(layer(1), { frames }).found.find((f) => f.channel === 'clt').value, null, 'its switch does not exist');
+  assert.equal(autoMap(layer(1), { frames }).doubts.find((d) => d.channel === 'clt').candidates[0].value, null, 'its switch does not exist');
 });
 
 test('only: maps just the given channels', () => {
@@ -248,7 +276,7 @@ test('rejections: units, single bits, ranges and bit masks', () => {
         { name: 'Coolant_Temp', start: 0, len: 8, order: 'intel', signed: false, type: 'int', factor: 1, offset: 0, unit: 'kPa', min: 0, max: 255 },
         { name: 'RPM', start: 8, len: 1, order: 'intel', signed: false, type: 'int', factor: 1, offset: 0, unit: '', min: 0, max: 1 },
         { name: 'Oil_Temp', start: 16, len: 8, order: 'intel', signed: false, type: 'int', factor: 1, offset: 1000, unit: 'C', min: 1000, max: 1255 },
-        { name: 'IAT', start: 24, len: 8, order: 'intel', signed: false, type: 'int', factor: 1, offset: -40, unit: 'K', min: 233, max: 488 },
+        { name: 'IAT', start: 24, len: 8, order: 'intel', signed: false, type: 'int', factor: 1, offset: 233, unit: 'K', min: 233, max: 488 },
         { name: 'Protection_Flags', start: 32, len: 8, order: 'intel', signed: false, type: 'int', factor: 2, offset: 0, unit: '', min: 0, max: 255 },
       ],
     }],

@@ -138,7 +138,7 @@ export async function makeProfileJson({ id, name, source = null, can = null, cre
  * autoMap() result.
  */
 export async function newProfileFiles({ name, fileName, bytes, parsed = readDbc(bytes), frames = [], taken = [], createdAt, can = null }) {
-  const auto = autoMap(parsed.signals, { frames, lost: parsed.dbc.lost });
+  const auto = autoMap(parsed.signals, { frames, dbc: parsed.dbc });
   const mapping = buildMapping(parsed.signals, auto.channels, { auto: true });
   const id = makeId(name, taken);
   const profile = await makeProfileJson({

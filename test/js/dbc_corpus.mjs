@@ -68,6 +68,20 @@ const CAMEL = {
   oil_press: 'EngineOilPressure', oil_temp: 'EngineOilTemp', fuel_press: 'FuelRailPressure', batt: 'BatteryVoltage',
   speed: 'VehicleSpeed', gear: 'GearPosition', ign_adv: 'IgnitionTiming',
 };
+const DUTCH = {
+  rpm: 'Motortoerental', clt: 'Koelwatertemperatuur', iat: 'Inlaatluchttemperatuur', map: 'Inlaatdruk', tps: 'Gasklepstand',
+  oil_press: 'Oliedruk', oil_temp: 'Olietemperatuur', fuel_press: 'Brandstofdruk', batt: 'Accuspanning',
+  speed: 'Rijsnelheid', gear: 'Versnelling', ign_adv: 'Ontstekingstijdstip',
+};
+const ITALIAN = {
+  rpm: 'Giri_Motore', clt: 'Temperatura_Acqua', iat: 'Temperatura_Aria', map: 'Pressione_Collettore', tps: 'Posizione_Farfalla',
+  oil_press: 'Pressione_Olio', oil_temp: 'Temperatura_Olio', fuel_press: 'Pressione_Benzina', batt: 'Tensione_Batteria',
+  speed: 'Velocita_Veicolo', gear: 'Marcia_Inserita', ign_adv: 'Anticipo_Accensione',
+};
+const LETTERS = {
+  rpm: 'N_Engine', clt: 'T_Water', iat: 'T_Air', map: 'P_Manifold', tps: 'Throttle_Pos', oil_press: 'P_Oil', oil_temp: 'T_Oil',
+  fuel_press: 'P_Fuel', batt: 'U_Batt', speed: 'V_Vehicle', gear: 'Gear_No', ign_adv: 'Ign_Advance',
+};
 const with_ = (names, change) => Object.fromEntries(Object.entries(names).map(([ch, n]) => [ch, change(n)]));
 const twoSpeeds = dbc(M(0x100, 'Dash_1', [S('Vehicle_Speed', 0, 16, 'km/h', kPa), S('RPM', 16, 16, 'rpm')]),
   M(0x200, 'Dash_2', [S('Vehicle_Speed', 0, 16, 'km/h', kPa)]));
@@ -76,7 +90,8 @@ const good = [S('RPM', 0, 16, 'rpm'), S('CLT', 16, 16, '°C', tempC)];
 // ---- the files ------------------------------------------------------------------------------------
 // is:     the channels with one right answer: "signal", or "id:signal" when the name is there twice
 // unsure: the channels of which the file does not tell: the signals a person has to choose from
-// Every other channel has to stay without a signal. def: fields of a mapped signal to check as well.
+// Every other channel has to stay without a signal. def: fields of a mapped signal to check as well;
+// shows: [value in the DBC's unit, what the channel has to make of it].
 
 const committed = {
   'ME1_4.dbc': {
@@ -106,6 +121,70 @@ export const CORPUS = [
   { name: 'German', text: engine(GERMAN), is: GERMAN },
   { name: 'French', text: engine(FRENCH), is: FRENCH },
   { name: 'Spanish', text: engine(SPANISH), is: SPANISH },
+  { name: 'Dutch', text: engine(DUTCH), is: DUTCH },
+  { name: 'Italian', text: engine(ITALIAN), is: ITALIAN },
+  { name: 'a letter for what it is, as Bosch does', text: engine(LETTERS), is: LETTERS },
+  {
+    name: 'names as rusEFI has them',
+    text: dbc(M(0x200, 'BASE0', [S('WarningCounter', 0, 16), S('RevLimAct', 32, 1), S('Fan', 37, 1), S('CurrentGear', 40, 8, 'gear')]),
+      M(0x201, 'BASE1', [S('RPM', 0, 16, 'RPM'), S('IgnitionTiming', 16, 16, 'deg', { f: 0.02, signed: true }), S('InjDuty', 32, 8, '%', { f: 0.5 }), S('VehicleSpeed', 48, 8, 'kph')]),
+      M(0x202, 'BASE2', [S('PPS', 0, 16, '%', { f: 0.01 }), S('TPS1', 16, 16, '%', { f: 0.01 }), S('TPS2', 32, 16, '%', { f: 0.01 }), S('Wastegate', 48, 16, '%', { f: 0.01 })]),
+      M(0x203, 'BASE3', [S('MAP', 0, 16, 'kPa', { f: 1 / 30 }), S('CoolantTemp', 16, 8, 'deg C', { o: -40 }), S('IntakeTemp', 24, 8, 'deg C', { o: -40 }), S('AUX1Temp', 32, 8, 'deg C', { o: -40 }), S('MCUTemp', 48, 8, 'deg C', { o: -40 }), S('FuelLevel', 56, 8, '%', { f: 0.5 })]),
+      M(0x204, 'BASE4', [S('OilPress', 16, 16, 'kPa', { f: 1 / 30 }), S('OilTemperature', 32, 8, 'deg C', { o: -40 }), S('FuelTemperature', 40, 8, 'deg C', { o: -40 }), S('BattVolt', 48, 16, 'mV')]),
+      M(0x207, 'BASE7', [S('Lam1', 0, 16, 'lambda', { f: 0.0001 }), S('Lam2', 16, 16, 'lambda', { f: 0.0001 }), S('FpLow', 32, 16, 'kPa', { f: 1 / 30 }), S('FpHigh', 48, 16, 'bar', { f: 0.1 })])),
+    is: {
+      rpm: 'RPM', gear: 'CurrentGear', ign_adv: 'IgnitionTiming', speed: 'VehicleSpeed', tps: 'TPS1', map: 'MAP', clt: 'CoolantTemp',
+      iat: 'IntakeTemp', oil_press: 'OilPress', oil_temp: 'OilTemperature', batt: 'BattVolt', lambda: 'Lam1', fuel_press: 'FpLow',
+    },
+    shows: { batt: [13800, 13.8] },
+  },
+  {
+    name: 'names as MaxxECU has them',
+    text: dbc(M(0x520, 'Msg1', [S('RPM', 0, 16, 'rpm'), S('ThrottlePosition', 16, 16, 'procent:%', kPa), S('MAP', 32, 16, 'pressure:kPa', kPa), S('Lambda', 48, 16, 'afr:LA', { f: 0.001 })]),
+      M(0x521, 'Msg2', [S('LambdaA', 0, 16, 'afr:LA', { f: 0.001 }), S('LambdaB', 16, 16, 'afr:LA', { f: 0.001 }), S('IgnitionAngle', 32, 16, 'angle:deg', tempC), S('IgnitionCut', 48, 16)]),
+      M(0x522, 'Msg3', [S('VehicleSpeed', 48, 16, 'speed:km/h', kPa), S('DrivenWheelsAvgSpd', 16, 16, 'speed:km/h', kPa)]),
+      M(0x530, 'Msg4', [S('ECU_BatteryVoltage', 0, 16, 'voltage:V', { f: 0.01 }), S('Baro_Pressure', 16, 16, 'pressure:kPa', kPa), S('IntakeAirTemp', 32, 16, 'temperature:C', tempC), S('CoolantTemp', 48, 16, 'temperature:C', tempC)]),
+      M(0x531, 'Msg5', [S('EGT1', 0, 16, 'temperature:C'), S('EGT2', 16, 16, 'temperature:C'), S('EGT_Highest', 32, 16, 'temperature:C'), S('CPU_Temp', 48, 16, 'temperature:C', tempC)]),
+      M(0x536, 'Msg6', [S('Gear', 0, 16), S('BoostSolenoidDuty', 16, 16, 'procent:%', kPa), S('OilPressure', 32, 16, 'pressure:kPa', kPa), S('OilTemp', 48, 16, 'temperature:C', tempC)]),
+      M(0x537, 'Msg7', [S('FuelPressure1', 0, 16, 'pressure:kPa', kPa), S('WastegatePressure', 16, 16, 'pressure:kPa', kPa), S('CoolantPressure', 32, 16, 'pressure:kPa', kPa)])),
+    is: {
+      rpm: 'RPM', tps: 'ThrottlePosition', map: 'MAP', lambda: 'Lambda', ign_adv: 'IgnitionAngle', speed: 'VehicleSpeed', batt: 'ECU_BatteryVoltage',
+      iat: 'IntakeAirTemp', clt: 'CoolantTemp', egt1: 'EGT1', gear: 'Gear', oil_press: 'OilPressure', oil_temp: 'OilTemp', fuel_press: 'FuelPressure1',
+    },
+  },
+  {
+    name: 'names as MoTeC has them',
+    text: dbc(M(0x640, 'M1_General_0x640', [S('Engine_Speed', 7, 16, 'rpm', { be: true }), S('Inlet_Manifold_Pressure', 23, 16, 'kPa', { ...kPa, be: true }), S('Inlet_Air_Temperature', 39, 16, 'C', { ...tempC, be: true }), S('Throttle_Position', 55, 16, '%', { ...kPa, be: true })]),
+      M(0x641, 'M1_General_0x641', [S('Engine_Speed_Limit', 7, 16, 'rpm', { be: true }), S('Ignition_Timing_Main', 23, 16, 'dBTDC', { ...tempC, be: true }), S('Exhaust_Lambda', 39, 8, 'LA', { f: 0.01, be: true })]),
+      M(0x649, 'M1_General_0x649', [S('Coolant_Temperature', 7, 8, 'C', { o: -40, be: true }), S('Engine_Oil_Temperature', 15, 8, 'C', { o: -40, be: true }), S('ECU_Battery_Voltage', 47, 8, 'V', { f: 0.1, be: true })])),
+    is: {
+      rpm: 'Engine_Speed', map: 'Inlet_Manifold_Pressure', iat: 'Inlet_Air_Temperature', tps: 'Throttle_Position', ign_adv: 'Ignition_Timing_Main',
+      lambda: 'Exhaust_Lambda', clt: 'Coolant_Temperature', oil_temp: 'Engine_Oil_Temperature', batt: 'ECU_Battery_Voltage',
+    },
+  },
+  {
+    name: 'names as Megasquirt has them, in American units',
+    text: dbc(M(1512, 'megasquirt_dash0', [S('map', 7, 16, 'kPa', { ...tempC, be: true }), S('rpm', 23, 16, 'RPM', { be: true }), S('clt', 39, 16, 'deg F', { ...tempC, be: true }), S('tps', 55, 16, '%', { ...tempC, be: true })]),
+      M(1513, 'megasquirt_dash1', [S('pw1', 7, 16, 'ms', { f: 0.001, be: true }), S('mat', 39, 16, 'deg F', { ...tempC, be: true }), S('adv_deg', 55, 16, 'deg BTDC', { ...tempC, be: true })]),
+      M(1514, 'megasquirt_dash2', [S('afrtgt1', 7, 8, 'AFR', { f: 0.1, be: true }), S('AFR1', 15, 8, 'AFR', { f: 0.1, be: true }), S('EGOcor1', 23, 16, '%', { ...tempC, be: true }), S('egt1', 39, 16, 'deg F', { ...tempC, be: true })]),
+      M(1515, 'megasquirt_dash3', [S('batt', 7, 16, 'V', { ...tempC, be: true }), S('VSS1', 39, 16, 'm/s', { ...kPa, be: true }), S('launch_timing', 55, 16, 'deg', { ...tempC, be: true })])),
+    is: {
+      map: 'map', rpm: 'rpm', clt: 'clt', tps: 'tps', iat: 'mat', ign_adv: 'adv_deg', afr_target: 'afrtgt1', afr: 'AFR1', egt1: 'egt1', batt: 'batt', speed: 'VSS1',
+    },
+    shows: { clt: [212, 100], iat: [32, 0], speed: [10, 36], egt1: [1472, 800] },
+  },
+  {
+    name: 'names of J1939',
+    text: dbc(M(ext(0x18fef100), 'CCVS1', [S('WheelBasedVehicleSpeed', 8, 16, 'km/h', { f: 0.00390625 }), S('CruiseCtrlSetSpeed', 40, 8, 'km/h')]),
+      M(ext(0x18feef00), 'EFL_P1', [S('EngFuelDeliveryPress', 0, 8, 'kPa', { f: 4 }), S('EngOilPress', 24, 8, 'kPa', { f: 4 }), S('EngCoolantPress', 48, 8, 'kPa', { f: 2 }), S('EngCoolantLevel', 56, 8, '%', { f: 0.4 })]),
+      M(ext(0x18feee00), 'ET1', [S('EngCoolantTemp', 0, 8, 'deg C', { o: -40 }), S('EngFuelTemp1', 8, 8, 'deg C', { o: -40 }), S('EngOilTemp1', 16, 16, 'deg C', { f: 0.03125, o: -273 })])),
+    is: { speed: 'WheelBasedVehicleSpeed', oil_press: 'EngOilPress', clt: 'EngCoolantTemp', oil_temp: 'EngOilTemp1' },
+  },
+  {
+    name: 'names with a dash, a point or a digit in front, and no space before the colon',
+    text: dbc(M(0x100, 'Data-1', [S('Oil-Pressure', 0, 16, 'kPa', kPa), S('Coolant.Temp', 16, 16, '°C', tempC), S('1_RPM', 32, 16, 'rpm')])).replaceAll(' : ', ': '),
+    is: { oil_press: 'Oil-Pressure', clt: 'Coolant.Temp', rpm: '1_RPM' },
+  },
   { name: 'every name starts with ECU1_', text: engine(with_(SNAKE, (n) => `ECU1_${n}`)), is: with_(SNAKE, (n) => `ECU1_${n}`) },
   {
     name: 'words around the name',
@@ -144,6 +223,44 @@ export const CORPUS = [
     text: dbc(M(0x100, 'Engine', [S('RPM', 0, 16, 'tr/min'), S('CLT', 16, 16, 'Deg. C', tempC), S('IAT', 32, 16, 'Grad C', tempC), S('MAP', 48, 16, 'kPa abs', kPa)]),
       M(0x101, 'Engine_2', [S('Vehicle_Speed', 0, 16, 'mi/h', kPa), S('Battery_Voltage', 16, 16, 'Vdc', { f: 0.01 }), S('Ignition_Angle', 32, 16, '°KW', tempC)])),
     is: { rpm: 'RPM', clt: 'CLT', iat: 'IAT', map: 'MAP', speed: 'Vehicle_Speed', batt: 'Battery_Voltage', ign_adv: 'Ignition_Angle' },
+    shows: { rpm: [3000, 3000], clt: [90, 90], iat: [30, 30], map: [100, 100], speed: [100, 160.9344], batt: [13.8, 13.8] },
+  },
+  {
+    name: 'a degree sign that another program broke',
+    text: dbc(M(0x100, 'Engine', [S('CLT', 0, 16, 'Â°C', tempC), S('IAT', 16, 16, '?C', tempC), S('Oil_Temp', 32, 16, '\uFFFDF', tempC)])),
+    is: { clt: 'CLT', iat: 'IAT', oil_temp: 'Oil_Temp' }, shows: { clt: [90, 90], oil_temp: [212, 100] },
+  },
+  {
+    name: 'the unit is in the name',
+    text: dbc(M(0x100, 'Engine', [S('MAP_kPa', 0, 16, '', kPa), S('Vehicle_Speed_km_h', 16, 16, '', kPa), S('CLT_F', 32, 16, '', tempC), S('Oil_Press_bar', 48, 16, 'kPa', kPa)])),
+    is: { map: 'MAP_kPa', speed: 'Vehicle_Speed_km_h' }, unsure: { clt: ['CLT_F'], oil_press: ['Oil_Press_bar'] },
+  },
+  {
+    name: 'a pressure without a unit, another in kPa',
+    text: dbc(M(0x100, 'Engine', [S('MAP', 0, 16, 'kPa', kPa), S('Oil_Pressure', 16, 16, '', kPa)])),
+    is: { map: 'MAP' }, unsure: { oil_press: ['Oil_Pressure'] },
+  },
+  {
+    name: 'a temperature without a unit that is not scaled as the others are',
+    text: dbc(M(0x100, 'Engine', [S('CLT', 0, 16), S('IAT', 16, 16, '°C', tempC), S('Oil_Temp', 32, 16, '°C', tempC)])),
+    is: { iat: 'IAT', oil_temp: 'Oil_Temp' }, unsure: { clt: ['CLT'] },
+  },
+  {
+    name: 'without a unit, but the range tells',
+    text: dbc(M(0x100, 'Engine', [S('TPS', 0, 16, '', { f: 0.1, range: '[0|100]' }), S('Battery_Voltage', 16, 8, '', { f: 0.1 }), S('AFR', 24, 8, '', { f: 0.1 }), S('Lambda', 32, 8, '', { f: 0.01 })]),
+      M(0x101, 'More', [S('Throttle', 0, 16)])),
+    is: { tps: 'TPS', batt: 'Battery_Voltage', afr: 'AFR', lambda: 'Lambda' },
+  },
+  { name: 'raw steps of a sensor', text: dbc(M(0x100, 'Engine', [S('TPS_Raw', 0, 10), S('Battery_Voltage', 16, 16)])), unsure: { tps: ['TPS_Raw'], batt: ['Battery_Voltage'] } },
+  {
+    name: 'a MAP that starts at -101.3 kPa',
+    text: dbc(M(0x100, 'Engine', [S('MAP', 0, 16, 'kPa', { f: 0.1, o: -101.3 }), S('Oil_Pressure', 16, 16, 'kPa', { f: 0.1, o: -101.3 })])),
+    is: { oil_press: 'Oil_Pressure' }, unsure: { map: ['MAP'] },
+  },
+  {
+    name: 'values that cannot go far enough',
+    text: dbc(M(0x100, 'Engine', [S('RPM', 0, 8, 'rpm'), S('MAP', 8, 8, 'kPa', { f: 0.01 }), S('Vehicle_Speed', 16, 16, 'km/h', kPa)])),
+    is: { speed: 'Vehicle_Speed' }, unsure: { rpm: ['RPM'], map: ['MAP'] },
   },
   {
     name: 'American units',
@@ -241,6 +358,33 @@ export const CORPUS = [
     name: 'switches with the name of a value',
     text: dbc(M(0x100, 'Switches', [S('IGN', 0, 2), S('MAP', 2, 4), S('Gear', 6, 2), S('Coolant', 8, 2), S('Throttle', 10, 2), S('Speed', 12, 3)])),
   },
+  {
+    name: 'peaks, sensor voltages, and other parts of the car',
+    text: dbc(M(0x100, 'Data', [S('CLT_Peak', 0, 16, '°C', tempC), S('RPM_Max', 16, 16, 'rpm'), S('MAP_Sensor_Voltage', 32, 16, 'V', { f: 0.001 }), S('TPS_Volts', 48, 16, 'V', { f: 0.001 })]),
+      M(0x101, 'Data_2', [S('Idle_Speed', 0, 16, 'rpm'), S('Speed_Limit', 16, 16, 'km/h', kPa), S('Gear_Ratio', 32, 16, '', { f: 0.01 }), S('Throttle_Pedal', 48, 16, '%', kPa)]),
+      M(0x102, 'Data_3', [S('Soll_Motordrehzahl', 0, 16, '1/min'), S('Consigne_Regime_Moteur', 16, 16, 'tr/min'), S('Exhaust_Manifold_Pressure', 32, 16, 'kPa', kPa), S('Throttle_Angle', 48, 16, 'deg', tempC)])),
+  },
+  { name: 'boost instead of a MAP', text: dbc(M(0x100, 'Engine', [S('Boost_Pressure', 0, 16, 'psi', tempC)])), unsure: { map: ['Boost_Pressure'] } },
+  { name: 'the temperature of the engine', text: dbc(M(0x100, 'Engine', [S('Engine_Temp', 0, 16, '°C', tempC)])), unsure: { clt: ['Engine_Temp'] } },
+  { name: 'the same beside that of the coolant', text: dbc(M(0x100, 'Engine', [S('Engine_Temp', 0, 16, '°C', tempC), S('Coolant_Temp', 16, 16, '°C', tempC)])), is: { clt: 'Coolant_Temp' } },
+  {
+    name: 'names with a word that nobody knows',
+    text: dbc(M(0x100, 'Data', [S('Head_CLT', 0, 16, '°C', tempC), S('Dash_RPM', 16, 16, 'rpm'), S('Trip_Speed', 32, 16, 'km/h', kPa)])),
+    unsure: { clt: ['Head_CLT'], rpm: ['Dash_RPM'] },
+  },
+  { name: 'the air in the cabin', text: dbc(M(0x100, 'Climate', [S('Air_Temp', 0, 16, '°C', tempC)])), unsure: { iat: ['Air_Temp'] } },
+  {
+    name: 'the battery of a hybrid, by its range',
+    text: dbc(M(0x100, 'Power', [S('Battery_Voltage', 0, 16, 'V', { f: 0.1, range: '[0|450]' })])), unsure: { batt: ['Battery_Voltage'] },
+  },
+  {
+    name: 'a gear of which 1 is reverse',
+    text: dbc(M(0x100, 'Gearbox', [S('Gear', 0, 4)]), 'VAL_ 256 Gear 0 "P" 1 "R" 2 "N" 3 "D1" 4 "D2";'), unsure: { gear: ['Gear'] },
+  },
+  {
+    name: 'a gear with the names of its values',
+    text: dbc(M(0x100, 'Gearbox', [S('Gear', 0, 4)]), 'VAL_ 256 Gear 0 "N" 1 "1st" 2 "2nd" 3 "Third" 7 "R" 15 "Unknown";'), is: { gear: 'Gear' },
+  },
   { name: 'the timing of the injection', text: dbc(M(0x100, 'Injection', [S('Timing', 0, 16, 'deg', tempC)])), unsure: { ign_adv: ['Timing'] } },
   {
     name: 'only the second bank',
@@ -271,6 +415,28 @@ export const CORPUS = [
   {
     name: 'the same, both possible', text: twoSpeeds, frames: [frame(0x100, u16(600, 3000, 0, 0)), frame(0x200, u16(823, 0, 0, 0))],
     is: { rpm: 'RPM' }, unsure: { speed: ['256:Vehicle_Speed', '512:Vehicle_Speed'] },
+  },
+  {
+    name: 'the engine and the gearbox both have oil',
+    text: dbc(M(0x100, 'Gearbox', [S('Oil_Temp', 0, 16, '°C', tempC)]), M(0x101, 'Engine', [S('Oil_Temp', 0, 16, '°C', tempC)])),
+    is: { oil_temp: '257:Oil_Temp' },
+  },
+  {
+    name: 'two names for the same bits',
+    text: dbc(M(0x100, 'Engine', [S('RPM', 0, 16, 'rpm'), S('Engine_Speed', 0, 16, 'rpm'), S('CLT', 16, 16, '°C', tempC), S('Whole_Message', 0, 64)])),
+    is: { rpm: 'RPM', clt: 'CLT' },
+  },
+  {
+    name: 'a value on the bus that cannot be', text: dbc(M(0x100, 'Engine', good)), frames: [frame(0x100, u16(40000, 900, 0, 0))],
+    is: { clt: 'CLT' }, unsure: { rpm: ['RPM'] },
+  },
+  {
+    name: 'the ignition is on and the engine is off', text: engine(SNAKE),
+    frames: [frame(0x100, u16(0, 200, 200, 1013)), frame(0x101, u16(0, 0, 200, 0)), frame(0x102, u16(1240, 0, 0, 0))], is: SNAKE,
+  },
+  {
+    name: 'a temperature without a unit that is too high for °C', text: dbc(M(0x100, 'Engine', [S('CLT', 0, 16, '', tempC)])),
+    frames: [frame(0x100, u16(1850, 0, 0, 0))], unsure: { clt: ['CLT'] },
   },
   {
     name: 'an average, and its two sensors',
@@ -311,8 +477,40 @@ export const CORPUS = [
     is: { clt: 'CLT' }, unsure: { rpm: ['RPM'], map: ['MAP'] },
   },
   {
+    name: 'a line that starts a message is gone, and no signals are on top of each other',
+    text: dbc(M(0x100, 'Engine', good), M(0x101, 'More', [S('MAP', 40, 16, 'kPa', kPa)]), M(0x102, 'A', [S('A', 0, 8)]), M(0x103, 'B', [S('B', 0, 8)]))
+      .replace('BO_ 257 More: 8 ECU\n', ''),
+    is: { rpm: 'RPM', clt: 'CLT' }, unsure: { map: ['MAP'] },
+  },
+  {
+    name: 'empty lines between signals, everywhere',
+    text: dbc(M(0x100, 'Engine', good), M(0x101, 'More', [S('MAP', 32, 16, 'kPa', kPa), S('IAT', 0, 16, '°C', tempC)])).replaceAll(' SG_', '\n SG_'),
+    is: { rpm: 'RPM', clt: 'CLT', map: 'MAP', iat: 'IAT' },
+  },
+  {
     name: 'a line that starts a message is damaged',
     text: dbc(M(0x100, 'Engine', good), M(0x101, 'More', [S('MAP', 48, 16, 'kPa', kPa)])).replace('More: 8', 'More 8'),
+    is: { rpm: 'RPM', clt: 'CLT' },
+  },
+  {
+    name: 'the first letters of a message are gone',
+    text: dbc(M(0x100, 'Engine', good), M(0x101, 'More', [S('MAP', 32, 16, 'kPa', kPa)])).replace('BO_ 257', '_ 257'),
+    is: { rpm: 'RPM', clt: 'CLT' },
+  },
+  {
+    name: 'one of two that have the name is on a damaged line',
+    text: twoSpeeds.replace('Vehicle_Speed : 0|16@1+', 'Vehicle_Speed : 0;16@1+'),
+    is: { rpm: 'RPM' }, unsure: { speed: ['512:Vehicle_Speed'] },
+  },
+  {
+    name: 'a comment without an end, before what says that a value is a float',
+    text: dbc(M(0x100, 'Engine', [S('RPM', 0, 32, 'rpm', { signed: true }), S('CLT', 32, 16, '°C', tempC)]), 'CM_ SG_ 256 CLT "of the head;', 'SIG_VALTYPE_ 256 RPM : 1;'),
+    is: { rpm: 'RPM', clt: 'CLT' }, def: { rpm: { type: 'float32' } },
+  },
+  { name: 'a float that is not marked as one', text: dbc(M(0x100, 'Engine', [S('RPM', 0, 32, 'rpm', { signed: true }), S('CLT', 32, 16, '°C', tempC)])), is: { clt: 'CLT' }, unsure: { rpm: ['RPM'] } },
+  {
+    name: 'ranges as an old program writes endless',
+    text: dbc(M(0x100, 'Engine', [S('RPM', 0, 16, 'rpm', { range: '[-1.#INF|1.#INF]' }), S('CLT', 16, 16, '°C', { ...tempC, range: '[|]' })])),
     is: { rpm: 'RPM', clt: 'CLT' },
   },
   { name: 'length 0', text: dbc(M(0x100, 'Engine', [...good, S('MAP', 32, 0, 'kPa')])), is: { rpm: 'RPM', clt: 'CLT' } },
@@ -376,7 +574,9 @@ export async function judge(c) {
     if (mapped) {
       const sig = findSignal(r.signals, mapped)?.sig;
       const def = c.def?.[channel];
-      const ok = !!is && matches(is, mapped) && (!c.isExt || mapped.ext)
+      const [read, shown] = c.shows?.[channel] || [0, null];
+      const shows = mapped.convert ? read * mapped.convert.scale + mapped.convert.offset : read;
+      const ok = !!is && matches(is, mapped) && (!c.isExt || mapped.ext) && (shown === null || Math.abs(shows - shown) < 0.05)
         && (!def || Object.entries(def).every(([k, v]) => JSON.stringify(sig[k]) === JSON.stringify(v)));
       out.push({ channel, got: ok ? 'right' : 'wrong', detail: `${mapped.msg}:${mapped.signal}` });
     } else if (doubt) {

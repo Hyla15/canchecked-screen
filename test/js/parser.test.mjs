@@ -275,6 +275,15 @@ test('a damaged line that starts a message costs its signals too: nobody knows w
   assert.deepEqual([names(loose), loose.skipped], [[['A', 'RPM']], [6]]);
 });
 
+test('signals after an empty line may be of a message that is gone', () => {
+  const file = (...messages) => parseDbc(`${HEAD}${messages.join('\n')}`);
+  const one = (id) => `BO_ ${id} M${id}: 8 X\n${RPM}`;
+  const dbc = file(one(1), CLT, one(2), one(3));
+  assert.deepEqual(dbc.loose, [{ msg: 1, ext: false, signal: 'CLT' }]);
+  assert.deepEqual(names(dbc)[0], ['M1', 'RPM', 'CLT'], 'it is kept');
+  assert.deepEqual(file(one(1), CLT, one(2), CLT, one(3)).loose, [], 'this file is written like that');
+});
+
 test('a file that stops halfway is refused, unless it is in use already', () => {
   const whole = `${HEAD}BO_ 1 A: 8 X\n${RPM}${CLT}CM_ SG_ 1 RPM "speed";\nVAL_ 1 RPM 0 "off" ;\n`;
   const at = (what, more = 0) => whole.slice(0, whole.indexOf(what) + what.length + more);

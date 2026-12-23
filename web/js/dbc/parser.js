@@ -313,8 +313,9 @@ function linkMultiplexed(m, stated, note) {
  * @param {{cutOff?: boolean}} [opts]  cutOff: take a file that stops halfway as it is, with a note (one
  *        that is in use already)
  * @returns {{version: string, messages: object[], warnings: string[], skipped: number[],
- *            lost: {name: string, line: number}[]}}
- *   skipped: the numbers of the lines that could not be read; lost: the signals that were on them.
+ *            lost: {name: string, line: number}[], loose: {msg: number, ext: boolean, signal: string}[]}}
+ *   skipped: the numbers of the lines that could not be read; lost: the signals that were on them;
+ *   loose: signals that may be of another message, as the line that starts theirs seems to be gone.
  * Throws an English message when nothing in it can be read, or when it stops halfway.
  */
 export function parseDbc(text, { cutOff = false } = {}) {
@@ -329,6 +330,7 @@ export function parseDbc(text, { cutOff = false } = {}) {
   const out = { comments: [], values: [], valTypes: [], switches: [] };
   const skipped = [];
   const lost = [];
+  const apart = new Map();  // message with an empty line between its signals -> how many are above it
   let version = '';
   let current = null;      // the message the signals are of
   let unread = null;       // instead of it, a line that could not be read: { line, why, signals }
@@ -391,7 +393,10 @@ export function parseDbc(text, { cutOff = false } = {}) {
       }
       try {
         const sig = parseSignal(new LineReader(line), i + 1, note);
-        if (sig) current.signals.push(sig);
+        if (!sig) continue;
+        const { signals: list } = current;
+        list.push(sig);
+        if (list.length > 1 && !lines[i - 1].trim() && !apart.has(current)) apart.set(current, list.length - 1);
       } catch (e) {
         if (e.cut && i === last) { stopsHalfway(i); break; }
         firstProblem ??= { line: i + 1, why: e.message };
@@ -490,7 +495,10 @@ export function parseDbc(text, { cutOff = false } = {}) {
   for (const { messages: list, switches } of index.values()) for (const m of list) linkMultiplexed(m, switches, note);
 
   if (moreNotes) warnings.push(`And ${moreNotes} more notes like these.`);
-  return { version, messages: kept, warnings, skipped, lost };
+  // An empty line between signals is how some write a file. As an exception, it is more likely that a line is gone.
+  const loose = apart.size * 3 > kept.length ? [] : [...apart].flatMap(([m, above]) => (
+    m.signals.slice(above).map((s) => ({ msg: m.id, ext: m.ext, signal: s.name }))));
+  return { version, messages: kept, warnings, skipped, lost, loose };
 }
 
 // The messages, without the ones that are there twice, exactly the same. Two that differ both stay: which of
