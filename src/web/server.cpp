@@ -51,6 +51,31 @@ std::string liveKeyText;
 uintptr_t liveKeyNumber = 0;
 uint32_t liveKeyAccess = 0;  // net::accessGeneration() it was made for
 
+// What comes in outside a handler: the heads of requests, and what is left of one that was refused. Server task only.
+dash::HeadPace headPace;
+int handling = 0;
+
+struct Handling {
+    Handling() { ++handling; }
+    ~Handling() {
+        if (--handling == 0) headPace.begin();
+    }
+};
+
+int receive(httpd_handle_t, int fd, char* buf, size_t len, int flags) {
+    if (buf == nullptr) return HTTPD_SOCK_ERR_INVALID;
+    if (handling == 0 && !headPace.goesOn(fd, millis())) return HTTPD_SOCK_ERR_FAIL;  // the server closes it
+    const int n = recv(fd, buf, len, flags);
+    if (n < 0) return errno == EAGAIN || errno == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
+    if (handling == 0) headPace.got(uint32_t(n));
+    return n;
+}
+
+esp_err_t onOpen(httpd_handle_t hd, int fd) {
+    headPace.begin();
+    return httpd_sess_set_recv_override(hd, fd, receive);
+}
+
 // A route's handler, behind guarded().
 struct Route {
     esp_err_t (*fn)(httpd_req_t*);
@@ -129,6 +154,7 @@ esp_err_t handleStatic(httpd_req_t* req) {
 }
 
 esp_err_t handleNotFound(httpd_req_t* req, httpd_err_code_t) {
+    const Handling now;
     if (forAnotherName(req)) return redirectToPortal(req);
     sendError(req, "404 Not Found", "Not found.");
     return ESP_OK;
@@ -147,6 +173,7 @@ bool handleWsMessage(httpd_req_t* req, const std::string& text) {
 }
 
 esp_err_t handleWs(httpd_req_t* req) {
+    const Handling now;
     // Older ESP-IDF versions call this once with GET after the handshake; 5.5 does not.
     if (req->method == HTTP_GET) return ESP_OK;
     httpd_ws_frame_t pkt = {};
@@ -405,6 +432,7 @@ bool allowed(httpd_req_t* req, coded::Request& coded, const Route& route) {
 }
 
 esp_err_t guarded(httpd_req_t* req) {
+    const Handling now;
     const Route* r = static_cast<const Route*>(req->user_ctx);
     if (r->uri.compare(0, 5, "/api/") != 0) return r->fn(req);
     coded::Request coded;
@@ -491,6 +519,7 @@ bool start() {
     cfg.lru_purge_enable = true;  // phones open many connections (captive checks)
     cfg.send_wait_timeout = 3;    // a sleeping phone must not stall the server for long
     cfg.recv_wait_timeout = 5;
+    cfg.open_fn = onOpen;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     // The default is 1024. Chromium sends up to 612 bytes of its own, and on another network than the own
     // Wi-Fi the code of a request (dash::kCodeHeader) adds 172. Memory is only taken for what comes in.

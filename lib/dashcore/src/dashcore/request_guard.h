@@ -133,4 +133,24 @@ private:
     uint32_t lastMs_ = 0;  // of the last wrong one
 };
 
+// The time that a request's head gets. The server handles one request at a time and only limits the wait for the next
+// byte, so a head that comes one byte a second would keep everybody else waiting for as long as it likes. What is left of
+// a request that was refused goes the same way: that may go on for as long as it comes at a normal pace.
+class HeadPace {
+public:
+    static constexpr uint32_t kMostMs = 5000;
+    static constexpr uint32_t kEnough = 8192;  // in that time; a head is never that long (the server's max_req_hdr_len)
+
+    // A connection opens, or a request has been answered.
+    void begin() { conn_ = -1; }
+    // Before reading from connection `conn`. False: it takes too long.
+    bool goesOn(int conn, uint32_t nowMs);
+    void got(uint32_t bytes) { bytes_ += bytes; }
+
+private:
+    int conn_ = -1;
+    uint32_t sinceMs_ = 0;
+    uint32_t bytes_ = 0;
+};
+
 }  // namespace dash

@@ -52,6 +52,9 @@ stays at an older commit until the end: bring it along with `git merge --ff-only
 - Dimming when hot: the sensor is the one in the chip, right behind the screen. A limit of 50 to 100 °C can be chosen. It dims to 30 % of what was chosen, never
   below level 40 of 255 (or what was chosen, when that is darker), in 40 to 45 s, and comes back once it is 5 °C under the limit. The notice stands in the
   strip at the bottom of the page for 10 s and then 4 s of every minute, and only while no alert is on.
+- What is built into the firmware and is not for a browser (the ECU profiles, the startup animations, the walking animals, the icons) is packed now, and unpacked into PSRAM
+  by the chip's own ROM when it is needed. That made room without leaving anything out: 93.0 % full before, 81.5 % after.
+- A request that takes more than 5 s to send its head is dropped. The web server takes one request at a time, so it kept everybody else waiting.
 - The sniffer keeps 384 IDs apart instead of 96. The memory for it (22 KB) is PSRAM.
 
 ## Findings
@@ -68,10 +71,12 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 5 | All | low | A stamp of 25 to 49 days ago counted as one of the future, so as brand new: something that had not happened for that long was held back for weeks. Only when the dashboard stays on that long | fixed, unit tests fail without it; not on the board yet |
 | 6 | Mapping | high | The automatic mapping gave wrong signals: on 66 DBC files of which the right answer is known 125 right, 48 wrong, 106 not found, and only 3 of the 8 files that cannot be used got a message that says why | fixed: 227 right, 0 wrong, 0 not found, 39 asked with the reason; 8 of 8 messages. Not with a real ECU |
 | 7 | Web page | low | Buttons of 28 to 40 pixels high on every tab, texts over their edge at 320 wide on the Logs tab, and with large letters the tab bar stuck out | fixed, checked in three browsers with `tools/page_layout.mjs` |
-| 8 | CAN | high | With only the ECU and the dashboard on the bus, and a bitrate that is half of the ECU's, the dashboard itself keeps the bus busy for good: no messages, no errors, and it does not look for another bitrate | fix written, unit tests fail without it; not on the board yet |
+| 8 | CAN | high | With only the ECU and the dashboard on the bus, and a bitrate that is half of the ECU's, the dashboard itself keeps the bus busy for good: no messages, no errors, and it does not look for another bitrate | fixed: 40 changes on such a bus, half back within 1.07 s, the slowest 1.32 s (before: 2 of 6 never) |
 | 9 | Security | high | A log with more than 64 KB of names read outside an empty buffer, which can crash the dashboard; one name of over 256 bytes made the whole log unreadable | fixed, found by fuzzing; not on the board yet |
 | 10 | Security | medium | Broken or hostile files: a display.json of 96 KB grew to 3 MB in memory, a JSON object with 30,000 members took 4 s on a PC, profile.json and mapping.json up to 4 MB were read whole, a GIF of 50 bytes made the page ask for 4 GB, and nine smaller ones | fixed, each with a test; the readers are fuzzed in both test suites now (`tools/fuzz.mjs` for a long run) |
 | 11 | Web page | medium | Every visit asked for all 102 modules one by one: 2.3 s until it can be used at first, 1.7 s after that (mock server, slow link, slow processor) | fixed: 1.0 and 0.5 s there; to be measured from the board |
+| 12 | CAN | high | A storm of bus errors (a wrong bitrate, or noise) restarts the dashboard: up to 40 error interrupts every ms, and once in 12 changes of the bitrate the processor got to nothing else for 300 ms, so that the interrupt watchdog stepped in | fixed; 240 disturbances on the bus after it without a restart |
+| 13 | Console | low | When a computer types on the USB console before the dashboard is ready, the console never hears anything again, also after a restart (8 of 8 times) | fixed, 0 of 10 |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -94,6 +99,22 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 - **Fix:** the guard also looks at the line itself: a second without a good message in which the line does move is a wrong bitrate too. The dashboard then lets go of the bus and looks
   for the bitrate. That second begins at the last good message now, not at the next whole second, which saves up to a second for every wrong bitrate.
 - **In the car** an ECU does not change its bitrate while it runs, so it is unlikely there; but nothing except pulling the plug would have ended it.
+
+### 12. A storm of errors restarts the dashboard
+
+- **Again:** `tools/bench.py recover --kinds bitrate --buses alone` on the firmware before the fix. The crash report on the console (`crash`): "interrupts were off for too long on
+  core 1", in `CanDriver::onError`.
+- **Cause:** the driver has an interrupt for each bus error. Its handler runs from flash, that is shared with the picture memory, so it takes a few microseconds to tens of them. At 40 errors
+  a millisecond the next one is there before this one is done.
+- **Fix:** after 25 errors the interrupt goes off until the CAN task has had its turn, at most every 5 ms (`dash::ErrorBudget`, `twai_diag::allowErrors`). So at most 5000 errors a
+  second are counted. The rules of the guard need 20.
+- **In the car** a bad contact or a disturbance on the wires could have done the same, so this one mattered.
+
+### 13. A console that hears nothing
+
+- **Cause:** what the PC sent before `Serial.begin()` stays in the USB port, `begin()` clears the interrupt for it, and the port takes nothing new until somebody reads the old. The port
+  is not restarted with the chip, so a restart does not help either; flashing did.
+- **Fix:** read what is in the port once, right after `begin()`. Only the bench and somebody with a serial monitor ever notice it.
 
 ### 5. Stamps of weeks ago
 

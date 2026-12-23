@@ -262,8 +262,8 @@ header (J1 on the schematic), outer row, at the bottom:
 - `listen on` switches to listen-only (no ACK, no error frames).
 - **Too many bus errors:** in normal mode the controller answers a frame it reads wrong with an error
   frame, which destroys that frame for every node. So with a bad contact of its own, or a wrong bitrate,
-  the dashboard stops acknowledging and only listens (`dash::BusGuard`): after a second with 20 errors
-  and no good frame, after 5 seconds of the last 10 with 2 % errors or more, or after 3 with 10 % or
+  the dashboard stops acknowledging and only listens (`dash::BusGuard`): after a second without a good
+  frame in which there were 20 errors or the line did move (an overload frame is no error, but it does destroy the frame), after 5 seconds of the last 10 with 2 % errors or more, or after 3 with 10 % or
   more. The screen shows "CAN 500k LO errors", the web page "CAN error", the log why. It acknowledges
   again after two quiet seconds (at most 0.5 % errors), but not before 2 s, and the next times 10, 30, 60 s
   and 5 minutes; ten minutes without trouble start that again.

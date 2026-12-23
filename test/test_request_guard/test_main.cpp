@@ -298,6 +298,29 @@ void test_the_policy_of_the_page() {
     TEST_ASSERT_EQUAL_STRING(without.c_str(), pagePolicy(std::string(101, 'a')).c_str());
 }
 
+void test_a_head_gets_five_seconds() {
+    dash::HeadPace p;
+    // A byte a second.
+    p.begin();
+    uint32_t now = 0xFFFFFFFFu - 2000;
+    int seconds = 0;
+    for (; seconds < 60 && p.goesOn(51, now); ++seconds, now += 1000) p.got(1);
+    TEST_ASSERT_EQUAL(5, seconds);
+    // The next one, on another connection or on the same after the answer.
+    TEST_ASSERT_TRUE(p.goesOn(52, now));
+    p.got(300);
+    TEST_ASSERT_TRUE(p.goesOn(52, now + 4999));
+    TEST_ASSERT_FALSE(p.goesOn(52, now + 5000));
+    p.begin();
+    TEST_ASSERT_TRUE(p.goesOn(52, now + 60000));
+    // The rest of a file of 4 MB that was refused, at 100 KB/s.
+    p.begin();
+    for (int ms = 0; ms < 40000; ms += 10) {
+        TEST_ASSERT_TRUE(p.goesOn(53, now + uint32_t(ms)));
+        p.got(1024);
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_content_types_of_the_page_pass);
@@ -320,5 +343,6 @@ int main(int, char**) {
     RUN_TEST(test_five_wrong_passwords_pause_for_a_minute);
     RUN_TEST(test_a_right_password_starts_the_count_again);
     RUN_TEST(test_the_policy_of_the_page);
+    RUN_TEST(test_a_head_gets_five_seconds);
     return UNITY_END();
 }
