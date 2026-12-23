@@ -22,6 +22,10 @@ constexpr size_t kSendChunk = 4096;
 esp_err_t sendJson(httpd_req_t* req, const JsonDocument& doc, const char* status) {
     std::string body;
     serializeJson(doc, body);
+    return sendJsonText(req, body, status);
+}
+
+esp_err_t sendJsonText(httpd_req_t* req, const std::string& body, const char* status) {
     coded::answered(status, body);
     httpd_resp_set_status(req, status);
     httpd_resp_set_type(req, "application/json");

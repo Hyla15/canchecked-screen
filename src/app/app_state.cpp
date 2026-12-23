@@ -8,7 +8,7 @@ namespace app {
 
 dash::ValueTable values(kSlotCount + dash::kMaxOwnValues);
 dash::Latest<dash::MotionReading> motion;
-dash::FrameStats frameStats(128, 1000);
+dash::FrameStats frameStats(512, 1000);  // room for 384 IDs
 SemaphoreHandle_t statsMutex = nullptr;
 QueueHandle_t rawLogQueue = nullptr;
 Status status;
@@ -30,7 +30,7 @@ struct LogLine {
 }  // namespace
 
 bool framesComeIn(uint32_t nowMs) {
-    return status.anyFrame.load() && dash::msSince(nowMs, status.lastFrameMs.load()) <= int32_t(kStaleAfterMs);
+    return status.anyFrame.load() && dash::msAge(nowMs, status.lastFrameMs.load()) <= kStaleAfterMs;
 }
 
 bool readFresh(int slot, uint32_t nowMs, float& value) {

@@ -11,6 +11,8 @@
 namespace web {
 
 esp_err_t sendJson(httpd_req_t* req, const JsonDocument& doc, const char* status = "200 OK");
+// The same with JSON that is a text already.
+esp_err_t sendJsonText(httpd_req_t* req, const std::string& body, const char* status = "200 OK");
 esp_err_t sendError(httpd_req_t* req, const char* status, const std::string& message);
 esp_err_t sendOk(httpd_req_t* req);
 

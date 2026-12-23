@@ -14,7 +14,6 @@
 namespace web {
 namespace {
 
-constexpr size_t kMaxFrames = 128;  // as app::frameStats
 constexpr TickType_t kStatsWait = pdMS_TO_TICKS(50);
 
 esp_err_t sendBusy(httpd_req_t* req) {
@@ -34,7 +33,7 @@ void hexBytes(const uint8_t* data, uint8_t len, char* out) {
 // {"now":123456,"ids":12,"untracked":0,"rx":4567,"frames":[
 //   {"id":768,"ext":false,"dlc":8,"data":"D007000000000000","hz":50.0,"n":1234,"age":12}]}
 esp_err_t getFrames(httpd_req_t* req) {
-    std::unique_ptr<dash::FrameStatsEntry[]> entries(new (std::nothrow) dash::FrameStatsEntry[kMaxFrames]);
+    std::unique_ptr<dash::FrameStatsEntry[]> entries(new (std::nothrow) dash::FrameStatsEntry[app::frameStats.most()]);
     if (!entries) return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
     size_t count = 0;
     size_t ids = 0;
@@ -42,32 +41,31 @@ esp_err_t getFrames(httpd_req_t* req) {
     {
         const app::Lock lock(app::statsMutex, kStatsWait);
         if (!lock) return sendBusy(req);
-        count = app::frameStats.snapshot(entries.get(), kMaxFrames);
+        count = app::frameStats.copy(entries.get());
         ids = app::frameStats.size();
         untracked = app::frameStats.untracked();
     }
 
+    dash::FrameStats::sort(entries.get(), count);
+
+    // Written as it is: hundreds of IDs, a few times a second, are too many for a JsonDocument.
     const uint32_t now = millis();
-    JsonDocument doc;
-    doc["now"] = now;
-    doc["ids"] = ids;
-    doc["untracked"] = untracked;
-    doc["rx"] = app::status.framesRx.load();
-    JsonArray frames = doc["frames"].to<JsonArray>();
-    char hex[17];
+    char line[128], hex[17];
+    std::string body;
+    body.reserve(100 + count * 100);
+    snprintf(line, sizeof line, R"({"now":%lu,"ids":%u,"untracked":%lu,"rx":%lu,"frames":[)", (unsigned long)now, unsigned(ids),
+             (unsigned long)untracked, (unsigned long)app::status.framesRx.load());
+    body += line;
     for (size_t i = 0; i < count; ++i) {
         const dash::FrameStatsEntry& e = entries[i];
-        JsonObject o = frames.add<JsonObject>();
-        o["id"] = e.id;
-        o["ext"] = e.extended;
-        o["dlc"] = e.dlc;
         hexBytes(e.data, e.dlc > 8 ? 8 : e.dlc, hex);
-        o["data"] = hex;
-        o["hz"] = serialized(String(e.rateHz, 1));
-        o["n"] = e.total;
-        o["age"] = dash::msAge(now, e.lastMs);
+        snprintf(line, sizeof line, R"(%s{"id":%lu,"ext":%s,"dlc":%u,"data":"%s","hz":%.1f,"n":%lu,"age":%lu})", i > 0 ? "," : "",
+                 (unsigned long)e.id, e.extended ? "true" : "false", unsigned(e.dlc), hex, double(e.rateHz), (unsigned long)e.total,
+                 (unsigned long)dash::msAge(now, e.lastMs));
+        body += line;
     }
-    return sendJson(req, doc);
+    body += "]}";
+    return sendJsonText(req, body);
 }
 
 // POST /api/frames/reset: clears the counters (the IDs reappear with their next frame).

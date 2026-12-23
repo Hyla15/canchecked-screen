@@ -19,6 +19,7 @@ struct ValueReading {
     float value = 0.0f;
     uint32_t ageMs = 0;  // only meaningful when state != Missing
     uint32_t atMs = 0;   // when it was written, likewise
+    uint32_t periodMs = 0;  // about the time between two of them; 0: not known yet
 };
 
 // The time between two readings, smoothed: `period` so far (0: not known yet) and the `gap`
@@ -45,11 +46,9 @@ public:
     // Reader side. Values older than `staleAfterMs` are reported as Stale; a value that comes
     // slowly (a temperature 5 times a second, or once) only after three and a half of its own
     // periods, so one or two lost frames do not blank it, but never later than
-    // kMaxStaleAfterMs. A value written up to kMaxAheadMs after `nowMs` (the writer was
-    // quicker than the reader) is fresh.
+    // kMaxStaleAfterMs. A value written just after `nowMs` (the writer was quicker than the reader) is fresh.
     ValueReading read(size_t slot, uint32_t nowMs, uint32_t staleAfterMs) const;
 
-    static constexpr uint32_t kMaxAheadMs = 60000;
     static constexpr uint32_t kMaxStaleAfterMs = 3000;
 
 private:

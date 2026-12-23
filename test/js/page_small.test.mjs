@@ -254,7 +254,7 @@ test('CAN: changed bytes light up, old frames are dimmed, and a frame can be too
   assert.ok(rows()[0].classList.contains('stale'));
   assert.ok(hasText(rows()[0], 'span', '3 s ago'));
   assert.equal(rows()[1].querySelector('.fid').textContent, '0x18FF50E5');
-  assert.ok(hasText(view, 'div', '2 IDs on the bus (1 in the DBC) · 3 frames of IDs that did not fit'));
+  assert.ok(hasText(view, 'div', '2 IDs on the bus (1 in the DBC) · more IDs than the dashboard can keep apart: 3 messages of the others are not shown. Clear counters to begin again'));
   frames = [frame('')];
   await until(() => rows().length === 1);
   rows()[0].querySelector('.frame-row').click();

@@ -37,7 +37,7 @@ void printSummary(uint32_t now) {
 
     static uint32_t lastIdleNotice = 0;
     const bool recent = app::status.anyFrame.load() &&
-                        dash::msSince(now, app::status.lastFrameMs.load()) < int32_t(kSummaryPeriodMs * 2);
+                        dash::msAge(now, app::status.lastFrameMs.load()) < kSummaryPeriodMs * 2;
     if (!recent) {
         if (dash::msElapsed(now, lastIdleNotice, kIdleNoticeMs)) {
             lastIdleNotice = now;
@@ -52,7 +52,7 @@ void printSummary(uint32_t now) {
     Serial.printf("--- %.1f s, %u IDs ---\n", now / 1000.0, unsigned(count));
     for (size_t i = 0; i < count; ++i) {
         const dash::FrameStatsEntry& e = entries[i];
-        if (dash::msSince(now, e.lastMs) > 5000) continue;  // gone quiet
+        if (dash::msAge(now, e.lastMs) > 5000) continue;  // gone quiet
         char line[96];
         const int n = snprintf(line, sizeof line, "%s%08lX %6.1f Hz [%u]", e.extended ? "x" : " ",
                                (unsigned long)e.id, double(e.rateHz), unsigned(e.dlc));

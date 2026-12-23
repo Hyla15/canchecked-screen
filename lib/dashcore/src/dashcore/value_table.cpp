@@ -86,12 +86,10 @@ ValueReading ValueTable::read(size_t slot, uint32_t nowMs, uint32_t staleAfterMs
     if (!valid) return r;
     r.value = bitsToFloat(bits);
     r.atMs = ts;
+    r.periodMs = period;
     // A reader takes `nowMs` once and may read a value the writer stored after that moment:
-    // the timestamp is then a little ahead of `nowMs`. That value is brand new (age 0), not
-    // ~49 days old, which the plain unsigned subtraction would make of it. Further ahead
-    // than kMaxAheadMs it is a value from more than 49 days ago (millis() wrapped).
-    const int32_t since = msSince(nowMs, ts);
-    r.ageMs = (since < 0 && since >= -int32_t(kMaxAheadMs)) ? 0 : nowMs - ts;
+    // the timestamp is then a little ahead of `nowMs`. That value is brand new (ms_time.h).
+    r.ageMs = msAge(nowMs, ts);
     const uint32_t limit = std::max(staleAfterMs, std::min(period * 7 / 2, kMaxStaleAfterMs));
     r.state = (r.ageMs > limit) ? ValueState::Stale : ValueState::Fresh;
     return r;

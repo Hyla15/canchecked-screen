@@ -48,6 +48,15 @@ export function decodeFrame(message, bytes, dlc) {
   return out;
 }
 
+// With hundreds of IDs, a few times a second, most of the page stays as it is: only what differs is written.
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function setClass(el, name) {
+  if (el.className !== name) el.className = name;
+}
+
 export async function mount(view, ctx) {
   const { toast } = ctx;
   let signals = null;
@@ -74,6 +83,7 @@ export async function mount(view, ctx) {
       try {
         await api('POST', '/api/frames/reset');
         prev.clear();
+        rows.clear();
         toast('Counters cleared.', 'ok');
         poll();
       } catch (e) {
@@ -88,7 +98,7 @@ export async function mount(view, ctx) {
   const summary = h('div', { class: 'small muted' }, 'Waiting for the dashboard…');
   replace(head,
     h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'CAN sniffer'), pauseBtn, resetBtn),
-    h('p', { class: 'small muted' }, 'Every CAN ID on the bus with its latest frame. Tap a row for its signals, decoded with the profile. Changed bytes light up. The dashboard only listens: it never sends on the bus.'),
+    h('p', { class: 'small muted' }, 'Every CAN ID on the bus, with the bytes of its latest message and how often it comes. Tap a row for its signals, decoded with the profile. Bytes that change light up: press the throttle, and you see which ID carries it. The dashboard only listens: it never sends on the bus.'),
     search,
     switchRow('Only IDs that are not in the DBC', unknownOnly, (on) => { unknownOnly = on; draw(); }),
     summary);
@@ -130,16 +140,17 @@ export async function mount(view, ctx) {
     const stale = f.age > STALE_MS;
     const p = prev.get(key);
     const now = performance.now();
-    row.el.className = `item frame${stale ? ' stale' : ''}`;
-    row.button.setAttribute('aria-expanded', String(isOpen));
-    row.rate.textContent = stale ? `${Math.round(f.age / 1000)} s ago` : `${Number(f.hz).toFixed(f.hz < 10 ? 1 : 0)}/s`;
+    setClass(row.el, `item frame${stale ? ' stale' : ''}`);
+    if (row.isOpen !== isOpen) row.button.setAttribute('aria-expanded', String(isOpen));
+    setText(row.rate, stale ? `${Math.round(f.age / 1000)} s ago` : `${Number(f.hz).toFixed(f.hz < 10 ? 1 : 0)}/s`);
     if (row.bytes.childElementCount !== bytes.length) replace(row.bytes, Array.from(bytes, () => h('span')));
     [...row.bytes.children].forEach((el, i) => {
-      el.className = p && now - p.changedAt[i] < CHANGED_MS ? 'byte changed' : 'byte';
-      el.textContent = bytes[i].toString(16).toUpperCase().padStart(2, '0');
+      setClass(el, p && now - p.changedAt[i] < CHANGED_MS ? 'byte changed' : 'byte');
+      setText(el, bytes[i].toString(16).toUpperCase().padStart(2, '0'));
     });
-    row.count.textContent = `${f.dlc} B · ${f.n}`;
-    replace(row.signalsHost, isOpen ? signalsView(message, bytes, f.dlc) : null);
+    setText(row.count, `${f.n} received`);
+    if (isOpen || row.isOpen) replace(row.signalsHost, isOpen ? signalsView(message, bytes, f.dlc) : null);
+    row.isOpen = isOpen;
   }
 
   const listHost = h('div', { class: 'list' });
@@ -164,7 +175,7 @@ export async function mount(view, ctx) {
     empty.textContent = last.frames.length ? 'No ID matches the filter.' : 'No CAN frames yet. Is the dashboard connected to the car, with the ignition on? The CAN pill at the top shows the bus state.';
     const known = last.frames.filter((f) => messages.has(frameKey(f.id, f.ext))).length;
     summary.textContent = `${last.ids} ID${last.ids === 1 ? '' : 's'} on the bus (${known} in the DBC)`
-      + (last.untracked ? ` · ${last.untracked} frames of IDs that did not fit` : '')
+      + (last.untracked ? ` · more IDs than the dashboard can keep apart: ${last.untracked} messages of the others are not shown. Clear counters to begin again` : '')
       + (paused ? ' · paused' : '');
   }
 

@@ -4,9 +4,11 @@
 
 #include <atomic>
 #include <thread>
+#include <vector>
 
 #include "dashcore/channels.h"
 #include "dashcore/frame_stats.h"
+#include "dashcore/ms_time.h"
 #include "dashcore/value_smoother.h"
 #include "dashcore/value_table.h"
 
@@ -95,7 +97,7 @@ void test_written_after_reader_now_is_fresh() {
     TEST_ASSERT_EQUAL(int(ValueState::Fresh), int(r.state));
 
     // Far "ahead" is not a race but a value from long ago: stale.
-    t.set(0, 3.0f, 1000 + dash::ValueTable::kMaxAheadMs + 1);
+    t.set(0, 3.0f, 1000 + dash::kMsMostAhead + 1);
     TEST_ASSERT_EQUAL(int(ValueState::Stale), int(t.read(0, 1000, 500).state));
 }
 
@@ -153,6 +155,36 @@ void test_frame_stats_capacity_limit() {
     for (uint32_t id = 1; id <= 5; ++id) s.record(frame(id, false, 0));
     TEST_ASSERT_EQUAL_size_t(3, s.size());
     TEST_ASSERT_EQUAL_UINT32(2, s.untracked());
+}
+
+void test_frame_stats_with_hundreds_of_ids() {
+    dash::FrameStats s(512, 1000);
+    s.tick(0);
+    TEST_ASSERT_EQUAL_size_t(384, s.most());
+    // Standard and extended, in an order that is all over the place; every one ten times.
+    for (uint32_t round = 0; round < 10; ++round) {
+        for (uint32_t i = 0; i < 300; ++i) {
+            const uint32_t k = i * 7919 % 300;
+            s.record(frame(k % 2 ? k * 6 : 0x18FF0000u + k, k % 2 == 0, round * 100));
+        }
+    }
+    s.tick(1000);
+    std::vector<dash::FrameStatsEntry> all(s.most());
+    const size_t n = s.copy(all.data());
+    TEST_ASSERT_EQUAL_size_t(300, n);
+    TEST_ASSERT_EQUAL_UINT32(0, s.untracked());
+    dash::FrameStats::sort(all.data(), n);
+    for (size_t i = 0; i < n; ++i) {
+        TEST_ASSERT_EQUAL_UINT32(10, all[i].total);
+        TEST_ASSERT_EQUAL_FLOAT(10.0f, all[i].rateHz);
+        TEST_ASSERT_EQUAL(i >= 150, all[i].extended);
+        if (i > 0 && all[i].extended == all[i - 1].extended) TEST_ASSERT_TRUE(all[i - 1].id < all[i].id);
+    }
+    // More than fit: those that came first stay, and the rest is counted.
+    for (uint32_t id = 0; id < 200; ++id) s.record(frame(0x1000000u + id, true, 2000));
+    TEST_ASSERT_EQUAL_size_t(384, s.size());
+    TEST_ASSERT_EQUAL_size_t(384, s.copy(all.data()));
+    TEST_ASSERT_EQUAL_UINT32(116, s.untracked());
 }
 
 void test_channel_lookup() {
@@ -328,6 +360,7 @@ int main(int, char**) {
     RUN_TEST(test_frame_stats_rate_and_sort);
     RUN_TEST(test_frame_stats_bounded_snapshot_keeps_lowest);
     RUN_TEST(test_frame_stats_capacity_limit);
+    RUN_TEST(test_frame_stats_with_hundreds_of_ids);
     RUN_TEST(test_channel_lookup);
     RUN_TEST(test_smoother_interval_zero_passes_everything);
     RUN_TEST(test_smoother_averages_per_interval);

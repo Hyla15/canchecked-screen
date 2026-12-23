@@ -232,7 +232,7 @@ pre.report { overflow-wrap: anywhere; }
 
 /* CAN sniffer */
 .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
-.frame { padding: 0; }
+.frame { padding: 0; content-visibility: auto; contain-intrinsic-size: auto 62px; }
 .frame.stale { opacity: 0.5; }
 .frame-row { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 0; height: auto; padding: 10px 12px 2px; background: none; border: 0; border-radius: 0; text-align: left; color: var(--text); font-weight: 400; }
 .frame-row .fid { font-weight: 700; }

@@ -1,5 +1,6 @@
 #include "frame_stats.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include "ms_time.h"
@@ -35,8 +36,7 @@ FrameStats::Slot* FrameStats::find(uint32_t id, bool extended, bool insert) {
     for (size_t probe = 0; probe < capacity_; ++probe, i = (i + 1) & mask_) {
         Slot& s = slots_[i];
         if (!s.used) {
-            // Keep the table at most 3/4 full so probing stays short.
-            if (!insert || (used_ + 1) * 4 > capacity_ * 3) return nullptr;
+            if (!insert || used_ >= most()) return nullptr;
             s.used = true;
             s.entry = FrameStatsEntry{};
             s.entry.id = id;
@@ -111,5 +111,15 @@ size_t FrameStats::snapshot(FrameStatsEntry* out, size_t max) const {
     }
     return n;
 }
+
+size_t FrameStats::copy(FrameStatsEntry* out) const {
+    size_t n = 0;
+    for (size_t i = 0; i < capacity_ && n < used_; ++i) {
+        if (slots_[i].used) out[n++] = slots_[i].entry;
+    }
+    return n;
+}
+
+void FrameStats::sort(FrameStatsEntry* entries, size_t count) { std::sort(entries, entries + count, lessThan); }
 
 }  // namespace dash

@@ -50,7 +50,7 @@ void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t stale
         s.take(r.atMs);
         if (r.state == ValueState::Stale && s.overdue(nowMs, staleAfterMs)) s.late = true;
         fresh = fresh || r.state == ValueState::Fresh;
-        if (!any || msSince(r.atMs, newestMs) > 0) newestMs = r.atMs;
+        if (!any || msAge(nowMs, r.atMs) < msAge(nowMs, newestMs)) newestMs = r.atMs;
         any = true;
     }
     if (!any) {

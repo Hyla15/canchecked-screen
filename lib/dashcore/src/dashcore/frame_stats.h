@@ -34,10 +34,15 @@ public:
     void reset();
 
     size_t size() const { return used_; }
+    size_t most() const { return capacity_ / 4 * 3; }  // IDs that fit: probing stays short
     uint32_t untracked() const { return untracked_; }  // frames of IDs that did not fit
 
-    // Copies the `max` lowest entries, sorted by (extended, id). Returns the number copied.
+    // Copies the `max` lowest entries, sorted by (extended, id). Returns the number copied. For a few of them.
     size_t snapshot(FrameStatsEntry* out, size_t max) const;
+    // Copies all of them as they come, most() at most: quick, as whoever counts has to wait meanwhile. sort() can be
+    // done after that.
+    size_t copy(FrameStatsEntry* out) const;
+    static void sort(FrameStatsEntry* entries, size_t count);
 
 private:
     struct Slot {

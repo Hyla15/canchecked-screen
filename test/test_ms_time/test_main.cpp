@@ -4,6 +4,8 @@
 
 #include <unity.h>
 
+#include <initializer_list>
+
 #include "dashcore/ms_time.h"
 
 using namespace dash;
@@ -64,6 +66,30 @@ void test_age() {
     TEST_ASSERT_EQUAL_UINT32(30, msAge(10, kWrap - 19));
 }
 
+// What nothing happened to for weeks: counted signed, a stamp of 25 to 49 days ago was one of the future.
+void test_weeks_ago_is_long_ago() {
+    constexpr uint32_t kDay = 24u * 3600 * 1000;
+    for (const uint32_t start : std::initializer_list<uint32_t>{0u, 12345u, 0x80000000u, kWrap - 5}) {
+        for (uint32_t days = 1; days <= 49; ++days) {
+            const uint32_t now = start + days * kDay;
+            TEST_ASSERT_TRUE(msElapsed(now, start, 2000));
+            TEST_ASSERT_TRUE(msElapsed(now, start, kDay));
+            TEST_ASSERT_EQUAL_UINT32(days * kDay, msAge(now, start));
+            TEST_ASSERT_TRUE(msDue(now, start, 1000));
+        }
+    }
+}
+
+void test_due_after_weeks() {
+    TEST_ASSERT_FALSE(msDue(999, 1000, 100));
+    TEST_ASSERT_FALSE(msDue(900, 1000, 100));
+    TEST_ASSERT_TRUE(msDue(899, 1000, 100));  // never that far ahead: long ago
+    TEST_ASSERT_TRUE(msDue(1000, 1000, 100));
+    TEST_ASSERT_TRUE(msDue(1001, 1000, 100));
+    TEST_ASSERT_FALSE(msDue(kWrap, 3, 100));
+    TEST_ASSERT_TRUE(msDue(3, kWrap, 100));
+}
+
 // The patterns this replaces, kept as a reminder of why: the unsigned difference says a
 // stamp 1 ms after `now` is 49 days old.
 void test_unsigned_difference_was_wrong() {
@@ -84,6 +110,8 @@ int main(int, char**) {
     RUN_TEST(test_elapsed);
     RUN_TEST(test_reached);
     RUN_TEST(test_age);
+    RUN_TEST(test_weeks_ago_is_long_ago);
+    RUN_TEST(test_due_after_weeks);
     RUN_TEST(test_unsigned_difference_was_wrong);
     return UNITY_END();
 }

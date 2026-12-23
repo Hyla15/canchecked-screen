@@ -573,9 +573,9 @@ void sample(const app::Runtime& rt, uint32_t runtimeGeneration, bool demo, uint3
         profile = rt.profileGeneration;
         planned = rt.screen.log;
     }
-    if (demo || now->slots.empty() || !dash::msReached(nowMs, dueMs)) return;
+    if (demo || now->slots.empty() || !dash::msDue(nowMs, dueMs, now->head.everyMs)) return;
     dueMs += now->head.everyMs;
-    if (dash::msElapsed(nowMs, dueMs, 0)) dueMs = nowMs + now->head.everyMs;  // it was late, or this is the first
+    if (dash::msDue(nowMs, dueMs, now->head.everyMs)) dueMs = nowMs + now->head.everyMs;  // it was late, or this is the first
     // Something of the ECU, whether or not it is in the log: without that the car is off.
     const size_t fromCan = rt.profile.catalog.fromCan();
     const auto fresh = [&](size_t slot, float& v) { return app::readFresh(int(slot), nowMs, v); };
