@@ -12,9 +12,9 @@ namespace dash {
 // What a file of `bytes` takes on LittleFS: whole blocks, each but the first with a few pointers to earlier ones.
 size_t littleFsBytes(size_t bytes, size_t block);
 
-// The files that are open for reading. LittleFS 2.11 counts a file as in use once more while it is open and was opened
-// again in the meantime, until the first of the two is closed (measured on 2026-12-23: a picture that the screen reads while
-// the web page asks for the list of pictures). Without this an upload was refused, or cost logs, with room enough.
+// The files that are open for reading. When a file is open twice and one of the two is closed, LittleFS 2.11 counts it as in
+// use once more until the other one is closed too (measured on 2026-12-23: a picture that the screen reads while the web page
+// asks for the list of pictures). Without this an upload was refused, or cost logs, with room enough.
 class OpenReads {
 public:
     // Around opening one. In between, a count is worth nothing: see steady().

@@ -57,15 +57,16 @@ void test_opened_again_meanwhile() {
     TEST_ASSERT_EQUAL_UINT(0, r.countedTwice(kBlock));
 }
 
-// A slow phone downloads it while the screen opens and closes it: until the phone is done.
+// A slow phone downloads it while the screen opens and closes it: from the closing on, until the phone is done.
 void test_the_first_one_stays_open() {
     OpenReads r;
     const uint32_t phone = open(r, "/bg/1.anim", 792858);
     const uint32_t screen = open(r, "/bg/1.anim", 792858);
-    TEST_ASSERT_EQUAL_UINT(776 * 1024, r.countedTwice(kBlock));
+    TEST_ASSERT_EQUAL_UINT(0, r.countedTwice(kBlock));  // both open: it is still counted well
     r.closed(screen);
     TEST_ASSERT_EQUAL_UINT(776 * 1024, r.countedTwice(kBlock));
     r.closed(phone);
+    r.closed(phone);  // once is enough
     TEST_ASSERT_EQUAL_UINT(0, r.countedTwice(kBlock));
 }
 

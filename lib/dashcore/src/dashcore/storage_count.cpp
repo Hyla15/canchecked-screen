@@ -21,7 +21,6 @@ size_t littleFsBytes(size_t bytes, size_t block) {
 }
 
 uint32_t OpenReads::opened(const std::string& path, size_t bytes) {
-    for (One& o : open_) o.twice |= o.path == path;
     open_.push_back({++next_, path, bytes, false});
     --busy_;
     return next_;
@@ -29,7 +28,11 @@ uint32_t OpenReads::opened(const std::string& path, size_t bytes) {
 
 void OpenReads::closed(uint32_t number) {
     ++version_;
-    open_.erase(std::remove_if(open_.begin(), open_.end(), [&](const One& o) { return o.number == number; }), open_.end());
+    const auto it = std::find_if(open_.begin(), open_.end(), [&](const One& o) { return o.number == number; });
+    if (it == open_.end()) return;
+    const std::string path = it->path;
+    open_.erase(it);
+    for (One& o : open_) o.twice |= o.path == path;
 }
 
 size_t OpenReads::countedTwice(size_t block) const {
