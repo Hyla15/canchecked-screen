@@ -97,6 +97,7 @@ test('a damaged backup is refused, whichever part it is', () => {
   refused({ active: 'emu_black' }, /profile that was in use is not in it/);
   refused({ profiles: [exported('haltech'), exported('haltech')] }, /same profile twice/);
   refused({ profiles: [null] }, /in the profile "without a name"/);
+  refused({ profiles: [{ profile: { name: { toString: 1 } } }] }, /in the profile "without a name"/);
 
   const changed = (fn) => {
     const p = exported('haltech');
@@ -120,4 +121,8 @@ test('the pictures that the pages show', () => {
     page({ type: 'gif', file: '2' }), page({ type: 'picture', file: '2' }), page({ type: 'picture', file: 1 }), page({ animal: 'cat' }),
     page(undefined), page({ type: 'picture' }), page({ type: 'theme', file: '3' }),
   ] }), ['2', '1']);
+  // The screen settings of a backup can hold anything: the dashboard checks them, but after this.
+  assert.deepEqual(backgroundFiles({ pages: [
+    null, 5, { custom: { items: 'x' } }, { custom: { items: [null, 1, { type: 'picture' }, { type: 'picture', file: {} }, { type: 'picture', file: '7' }] } },
+  ] }), ['7']);
 });

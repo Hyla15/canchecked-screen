@@ -43,11 +43,12 @@ export function backupFileName(savedAt) {
 }
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const textOf = (v) => (typeof v === 'string' ? v : '');
 const isWhole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
 
 // One profile of the file, read and checked; throws a message that names it.
 function readProfile(doc) {
-  const name = (isObject(doc) && isObject(doc.profile) && doc.profile.name) || 'without a name';
+  const name = textOf(isObject(doc) && isObject(doc.profile) && doc.profile.name) || 'without a name';
   let data;
   try {
     data = readExportDoc(doc);
@@ -93,7 +94,7 @@ export function readBackup(text) {
   if (new Set(ids).size < ids.length) throw new Error('The backup is damaged: it has the same profile twice.');
   if (!ids.includes(doc.active)) throw new Error('The backup is damaged: the profile that was in use is not in it.');
   return {
-    savedAt: String(doc.savedAt || ''), firmware: String(doc.firmware || ''), screen,
+    savedAt: textOf(doc.savedAt), firmware: textOf(doc.firmware), screen,
     device: deviceSettings(device), active: doc.active, profiles,
   };
 }

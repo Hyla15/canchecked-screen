@@ -251,6 +251,9 @@ test('a line: every peak shows, and a pause of the ECU is no straight line', () 
 test('the times below the graph are round, from the start of the log', () => {
   assert.deepEqual(timeTicks({ from: 3000, to: 63000 }, 3000, 5).map((t) => [t.ms, t.text]), [[3000, '0:00'], [18000, '0:15'], [33000, '0:30'], [48000, '0:45'], [63000, '1:00']]);
   assert.deepEqual(timeTicks({ from: 0, to: 1000 }, 0, 3).map((t) => t.text), ['0:00.0', '0:00.5', '0:01.0']);
+  const hour = 3600000;
+  assert.deepEqual(timeTicks({ from: 0, to: 14 * hour }, 0, 5).map((t) => t.text), ['0:00', '3:00:00', '6:00:00', '9:00:00', '12:00:00'], 'also of a very long drive');
+  assert.ok(timeTicks({ from: 0, to: 1190 * hour }, 0, 5).length <= 6);
   assert.equal(clockText(3723000), '1:02:03');
   assert.equal(clockText(59960, true), '1:00.0');
 });

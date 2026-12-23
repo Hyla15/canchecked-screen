@@ -116,7 +116,7 @@ test('a cold engine that looks at one that is removed goes off, and not on with 
 
 test('the keys that the firmware knows', () => {
   for (const key of ['rpm', 'oil_temp', 'g_lat', 'diff1', 'diff8', '768:RPM', 'x419360254:Oil temp', '0:a']) assert.ok(isKey(key), key);
-  for (const key of ['', 'diff9', 'diff0', 'nothing', '768:', ':RPM', '2048:RPM', 'x536870912:A', 'x:A', null, undefined, 5, {}, ['rpm'], 'constructor']) assert.ok(!isKey(key), String(key));
+  for (const key of ['', 'diff9', 'diff0', 'nothing', '768:', ':RPM', '2048:RPM', 'x536870912:A', 'x:A', null, undefined, 5, {}, ['rpm'], ['diff1'], 'constructor']) assert.ok(!isKey(key), String(key));
 });
 
 test('one that is removed goes everywhere', () => {

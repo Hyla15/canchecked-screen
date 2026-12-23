@@ -22,7 +22,7 @@ const motionOf = (key) => MOTION.find((m) => m.key === key);
 export const differencesOf = (cfg) => cfg?.differences || [];
 // { id, a, b } of a key that is a difference; undefined for any other.
 export const differenceOf = (key, cfg) => differencesOf(cfg).find((d) => differenceKey(d.id) === key);
-export const isDifference = (key) => /^diff[1-8]$/.test(key || '');
+export const isDifference = (key) => typeof key === 'string' && /^diff[1-8]$/.test(key);
 export const fromCan = (key) => !motionOf(key) && !isDifference(key);
 
 // Whether the firmware knows `key` as that of a value (ValueSource::fromKey()): a channel, a signal of the

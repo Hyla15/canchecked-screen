@@ -41,6 +41,7 @@ test('connects, passes every message on and remembers the last live one', () => 
   ws().message({ t: 'live', page: 1 });
   ws().message({ t: 'other' });
   ws().message('{broken');
+  for (const nothing of ['null', '5', '"live"', 'true']) ws().message(nothing);
   assert.deepEqual(got, [{ t: 'live', page: 1 }, { t: 'other' }]);
 
   const late = [];
