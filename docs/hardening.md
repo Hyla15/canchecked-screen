@@ -222,6 +222,7 @@ The web page itself, on a PC with the processor four times as slow and a slow li
 | Losing work (`tools/page_work.mjs`): connection gone while editing, two tabs, tapping Save twice, the back button, reloading | 7 cases, all right in Chromium, WebKit and Firefox |
 | A tap until something happens (`tools/page_smooth.mjs`) | 48 to 72 ms; once 104 ms while other tests ran beside it |
 | Scrolling, dragging in the editor, a graph with a log of an hour | 17 ms a picture |
+| Open for an hour with values coming in (`tools/page_smooth.mjs --open=60`) | memory 1801 -> 1837 KB, 458 -> 465 elements, 4 to 6 % busy all the time |
 | All tabs and windows (`tools/page_layout.mjs`), 240 to 1440 wide, upright and on its side, large letters, notch | nothing sideways, cut off or too small. The only reports left are a toast that covers a button for a moment, and arrows that were still turning |
 | Keyboard open (380 high) | Chromium: every field in sight. Firefox: 5 fields a few pixels under a bar |
 

@@ -36,6 +36,7 @@ namespace bench {
 std::atomic<bool> trialOn{false};
 std::string trial;
 std::atomic<size_t> taken{0};
+std::atomic<bool> saying{false};  // `bsay on`: tells at once when an alarm begins, and when the RPM is gone or there again
 std::atomic<uint32_t> openTo{0};  // the address of the PC that is let in as on the own Wi-Fi
 
 namespace {
@@ -375,9 +376,6 @@ void flushed() {
     memcpy(shot, shadow.load(), kSide * kSide * 2);
     wanted.store(false);
 }
-
-// `bsay on`: tells at once when an alarm begins, and when the RPM is gone or there again.
-std::atomic<bool> saying{false};
 
 void sayValues() {
     static bool there = false;
