@@ -11,7 +11,7 @@ namespace {
 constexpr size_t kMostMembers = 300;
 
 // Whether an object in this text has more members than that. ArduinoJson compares the name of each one that comes in with
-// all it has: ten thousand of them keep the dashboard busy for minutes.
+// all it has, so the time goes with the square of their number: 30,000 took 4 s on a PC.
 bool tooManyMembers(const char* json, size_t len) {
     constexpr size_t kDeep = 16;  // deeper than ArduinoJson goes: it refuses those itself
     size_t members[kDeep] = {};

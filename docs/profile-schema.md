@@ -1355,8 +1355,8 @@ exactly. That covers DBC factors and offsets. Values in the value table are `flo
 
 A number of more than 10^9 in `display.json`, for a scale, a line or a setting, is no number: as if it was not there.
 
-A file in which an object has more than 300 members is refused: ArduinoJson gets very slow at those, and nothing here needs
-them. Of what is wrong in a file, the first 100 warnings are kept.
+A file in which an object has more than 300 members is refused: the time that ArduinoJson takes goes with the square of their
+number, and nothing here needs so many. Of what is wrong in a file, the first 100 warnings are kept.
 
 ## Seed profiles and tests
 
