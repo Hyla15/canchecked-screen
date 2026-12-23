@@ -54,7 +54,7 @@ ValueWidget::Style styleFor(const dash::CustomItem& how, const Rect& r, const da
 
 // The colours (0xRRGGBB) that texts, lines, alerts and the strip are drawn in.
 std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen, const dash::PageConfig& page) {
-    const dash::Theme& t = screen.theme;
+    const dash::Theme& t = screen.themeOf(page);
     std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
     for (const dash::ScreenValue& v : screen.values) {
         for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
@@ -102,19 +102,18 @@ const char* LayoutEngine::peakWordOf(const Source& s) const {
 }
 
 void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how) {
-    const dash::ScreenConfig& screen = rt_->screen;
-    // Its own look, or the default look of display.json.
-    const dash::GaugeLook& look = how.hasLook ? how.look : screen.gaugeLook;
+    // Its own look, or the default look of the page or of display.json.
+    const dash::GaugeLook& look = how.hasLook ? how.look : rt_->screen.lookOf(pageNow());
     if (dash::hasDial(how.style) && dash::designHasPlate(look.design) && addPlate(a, r, how, look)) return;
     auto item = std::make_unique<Item>();
     static_cast<Source&>(*item) = sourceFor(a, how.big);
     const dash::ValueDisplay& d = item->display;  // the widget keeps its texts
-    const ValueWidget::Style style = styleFor(how, r, screen.theme);
+    const ValueWidget::Style style = styleFor(how, r, theme());
     item->baseValue = style.valueColor;
     item->widget.setup(display_, r, d.label.c_str(), d.unit.c_str(), d.decimals, d.sample.c_str(), style);
     item->widget.setBar(how.bar, d.number(how.barMin), d.number(how.barMax));
     item->widget.setPeak(peakWordOf(*item));
-    if (dash::hasDial(how.style)) item->widget.setGauge(how.style, d.scale, zonesOf(*item), look, dash::lookColors(look, screen.theme));
+    if (dash::hasDial(how.style)) item->widget.setGauge(how.style, d.scale, zonesOf(*item), look, dash::lookColors(look, theme()));
     widgets_.push_back(&item->widget);
     items_.push_back(std::move(item));
 }
@@ -144,7 +143,7 @@ bool LayoutEngine::addPlate(const dash::AssignedValue& a, const Rect& r, const d
         plate->sources.push_back(std::move(s));
     }
     const dash::WidgetStyle style = places > 1 ? dash::WidgetStyle::Both : how.style;
-    if (!plate->widget.setup(display_, r, style, look, rt_->screen.theme, std::move(values))) return false;
+    if (!plate->widget.setup(display_, r, style, look, theme(), std::move(values))) return false;
     plate->now.resize(places);
     widgets_.push_back(&plate->widget);
     plates_.push_back(std::move(plate));
@@ -159,7 +158,7 @@ void LayoutEngine::addGMeter(const Rect& r, const dash::CustomItem& how) {
     if (a.slot < 0) return;
     auto meter = std::make_unique<Meter>();
     meter->total = sourceFor(a, false);
-    if (!meter->widget.setup(display_, r, how.look, rt_->screen.theme, how.meter, meter->total.display)) return;
+    if (!meter->widget.setup(display_, r, how.look, theme(), how.meter, meter->total.display)) return;
     widgets_.push_back(&meter->widget);
     meters_.push_back(std::move(meter));
 }
@@ -172,7 +171,7 @@ void LayoutEngine::addGraph(const dash::AssignedValue& a, const Rect& r, const d
     graph->memory = memory->get();
     graph->value = sourceFor(a, false);
     if (!how.graph.helpKey.empty()) graph->helpSlot = dash::namedValue(how.graph.helpKey, rt_->screen, rt_->profile.catalog).slot;
-    if (!graph->widget.setup(display_, r, at, how.look, rt_->screen.theme, how.graph, graph->value.display, graph->value.gradient)) return;
+    if (!graph->widget.setup(display_, r, at, how.look, theme(), how.graph, graph->value.display, graph->value.gradient)) return;
     widgets_.push_back(&graph->widget);
     graphs_.push_back(std::move(graph));
 }
@@ -333,7 +332,7 @@ void LayoutEngine::configureCold() {
 
 void LayoutEngine::rebuild() {
     const dash::ScreenConfig& screen = rt_->screen;
-    const dash::PageConfig& page = screen.pages[shownPage_];
+    const dash::PageConfig& page = pageNow();
     widgets_.clear();
     items_.clear();
     plates_.clear();
@@ -347,8 +346,8 @@ void LayoutEngine::rebuild() {
     moodRpmSlot_ = rt_->profile.catalog.findChannel(dash::Channel::Rpm);
     speedSlot_ = rt_->profile.catalog.findChannel(dash::Channel::Speed);
     backgrounds_ = app::requests.backgrounds.load();
-    statusText_ = dash::toRgb565(screen.theme.unit);
-    clockColor_ = dash::toRgb565(screen.theme.value);
+    statusText_ = dash::toRgb565(theme().unit);
+    clockColor_ = dash::toRgb565(theme().value);
 
     // Alerts cover every value with rules, also those on other pages: a flash shows on
     // whatever page is up.
@@ -389,7 +388,7 @@ void LayoutEngine::rebuild() {
 
     // From the bottom up. The text's soft edges fade into the see-through colour: close to the
     // background's, but not a colour that something is drawn in, which would not show then.
-    backdrop_.build(*display_, page.background, dash::toRgb565(screen.theme.background), dx, dy, occupied_, backgrounds_);
+    backdrop_.build(*display_, page.background, dash::toRgb565(theme().background), dx, dy, occupied_, backgrounds_);
     app::status.bgBytes.store(uint32_t(backdrop_.memoryBytes()));
     page_ = dash::Behind{};
     page_.color = dash::toRgb888(backdrop_.averageColor());
@@ -458,7 +457,7 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
     const uint32_t files = app::requests.backgrounds.load();
     if (files != backgrounds_) {
         backgrounds_ = files;
-        if (rt_->screen.pages[shownPage_].usesFiles()) return true;
+        if (pageNow().usesFiles()) return true;
     }
     if (!rt_->screen.pixelShift || !dash::msElapsed(nowMs, lastShiftMs_, kShiftIntervalMs)) return false;
     lastShiftMs_ = nowMs;

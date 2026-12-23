@@ -61,6 +61,8 @@ This file adds what is easy to get wrong.
   - A tab is `mount(view, ctx)` in `web/js/pages/`. A large tab is split into card modules,
     `createXCard({ st, changed, ... })` returning `{ el, render }` (see `pages/display.js`).
   - How a CAN ID is written, read and looked up: `dbc/can_id.js`.
+  - A page as a file for someone else: `profile/page_file.js` (what goes in, how it is checked, how it is opened), `pages/display_share.js`
+    (the dialog). A new field of a page, an item or a value has to be added there too: what is not named does not go along.
   - Converting and uploading a picture or GIF: `pages/picture_upload.js`. Screen settings:
     `model/screen.js`.
   - Logic that can be tested without a browser goes in `model/`, `dbc/` or `profile/`, with

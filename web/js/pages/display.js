@@ -13,7 +13,7 @@ import { createLayoutEditor } from './layout_editor.js';
 import { gaugeSvg } from './gauge_svg.js';
 import { pickFromGallery } from './gauge_gallery.js';
 import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
-import { DEFAULT_LOOK, DESIGNS, storedLook } from '../model/gauge_design.js';
+import { DESIGNS, storedLook } from '../model/gauge_design.js';
 import { STYLES, designOf, designValues, gaugeFraction, gaugeMiddle, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
 import { filledParts, keysOf } from '../model/gauge_values.js';
 import { gradientTints } from '../model/gradient.js';
@@ -28,11 +28,12 @@ import { ownNumber, shownNumber } from '../profile/units.js';
 import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import {
   MAX_PAGES, addPage, canonical, clone, commonAlign, commonStyle, movePage, removePage, sameConfig, setAllAligns, setAllStyles,
-  setAuto, setSlot, setSlotAlign, setSlotStyle, slotAlign, slotLabel, slotStyle, switchLayout, themeOf, unofferedLabel, valueDisplay,
+  setAuto, setSlot, setSlotAlign, setSlotStyle, slotAlign, slotLabel, slotStyle, switchLayout, lookOf, themeOf, unofferedLabel, valueDisplay,
 } from '../model/screen.js';
 import { createLookCard } from './display_look.js';
 import { createMotionCard } from './display_motion.js';
 import { createRulesCard } from './display_rules.js';
+import { openPageFile, removePictures, savePage } from './display_share.js';
 import { createScreenCard } from './display_screen.js';
 import { createShiftCard } from './display_shift.js';
 import { createStartupCard } from './display_startup.js';
@@ -66,6 +67,7 @@ export async function mount(view, ctx) {
     conflict: null,   // display.json changed elsewhere while there are edits
     openValue: null,  // key of the value whose editor is open
     bgPage: 0,        // the page whose background "Background and colours" shows
+    opened: [],       // pictures on the dashboard that came with a page opened in this draft
     saving: false,
   };
 
@@ -117,6 +119,7 @@ export async function mount(view, ctx) {
     if (stored && stored.draft && !sameConfig(stored.draft, stored.base)) {
       st.draft = stored.draft;
       st.selected = stored.selected || 0;
+      st.opened = stored.opened || [];
       if (!sameIgnoringPage(stored.base, screen.config)) st.conflict = 'changed';
       else if (stored.draft.activePage === stored.base.activePage) st.draft.activePage = screen.config.activePage;
     } else if (!st.draft || !dirtyAgainst(prevBase)) {
@@ -149,7 +152,7 @@ export async function mount(view, ctx) {
   function changed({
     pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false, rules = false,
   } = {}) {
-    saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected });
+    saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected, opened: st.opened });
     keepPlace(() => {
       if (pages) renderPages();
       if (editor) renderEditor();
@@ -222,6 +225,7 @@ export async function mount(view, ctx) {
         st.conflict = null;
         clearDraft(DRAFT_KEY);
       }
+      st.opened = [];
       const notes = (res.warnings || []).filter(Boolean);
       toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The screen shows it now.', 'ok', notes.length ? 7000 : 3000);
     } catch (e) {
@@ -279,6 +283,31 @@ export async function mount(view, ctx) {
     st.selected = Math.min(st.selected, st.draft.pages.length - 1);
     renderAll();
     schedulePreview();
+    await dropOpened();
+  }
+
+  // The pictures that came with an opened page go again when it is not kept, unless a page that is saved
+  // shows one of them by now.
+  async function dropOpened() {
+    const kept = lookCard.pictures.taken();
+    const gone = st.opened.filter((id) => !kept.has(id));
+    st.opened = [];
+    if (!gone.length) return;
+    await removePictures(gone);
+    for (const id of gone) await lookCard.pictures.uploaded(id);
+  }
+
+  // Adds a page from a file to the draft (display_share.js).
+  async function openFile() {
+    const opened = await openPageFile({ st, toast, screenInfo, taken: lookCard.pictures.taken });
+    if (!opened) return;
+    st.selected = opened.index;
+    st.bgPage = opened.index;
+    st.preview = null;
+    st.opened = [...st.opened, ...opened.files];
+    for (const id of opened.files) await lookCard.pictures.uploaded(id);
+    changed({ values: true, look: true });
+    toast(`Page ${opened.index + 1} is the page from the file. Save to keep it.`, 'ok', 5000);
   }
 
   async function showOnScreen(index) {
@@ -320,6 +349,9 @@ export async function mount(view, ctx) {
 
   // ---- rendering ---------------------------------------------------------------------
 
+  // The page that is edited: it can have colours and a default look of its own.
+  const pageNow = () => st.draft.pages[st.selected];
+
   // What a value's dial looks like: its scale, the zones of its alerts and the needle colour.
   // `own`: an item's own look; otherwise the default look of the Display tab. `item`: where it puts
   // the zones and the middle of its design.
@@ -333,8 +365,8 @@ export async function mount(view, ctx) {
     return {
       cold: normalizeColdEngine(st.draft.coldEngine).enabled ? ifCold : undefined, coldSample: ifCold,
       tints: tintsOf(key),
-      scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft),
-      look: own || st.draft.gaugeLook || DEFAULT_LOOK,
+      scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft, pageNow()),
+      look: own || lookOf(st.draft, pageNow()),
       values: item && designValues(designOf(item.look)) > 1 ? gaugeValues(item) : undefined,
       low: place(item?.zoneLow), high: place(item?.zoneHigh), middle: place(item?.middle) ?? autoMiddle, autoMiddle,
     };
@@ -430,9 +462,10 @@ export async function mount(view, ctx) {
         limitNote,
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         pictures: lookCard.pictures,
-        defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,
+        defaultLook: () => lookOf(st.draft, pageNow()),
         setDefaultLook: (look) => {
           const stored = storedLook(look);
+          delete pageNow().gaugeLook;  // it is for every page, so for this one too
           if (stored) st.draft.gaugeLook = stored;
           else delete st.draft.gaugeLook;
         },
@@ -440,7 +473,7 @@ export async function mount(view, ctx) {
           .map((v) => ({ key: v.key, label: valueDisplay(v.key, st.draft, st.cat).label })),
         clockStatus: () => api('GET', '/api/time'),
         shiftLights: shownLamps,
-        theme: () => themeOf(st.draft),
+        theme: () => themeOf(st.draft, pageNow()),
         helpValues: (key) => differenceChoices(st.draft, st.cat, key).map((e) => ({ key: e.key, label: valueDisplay(e.key, st.draft, st.cat).label })),
         motionNote: () => {
           const m = motionOf(st.device);
@@ -594,7 +627,8 @@ export async function mount(view, ctx) {
             changed();
           },
         }, '+ Add page'),
-        h('button', { disabled: d.pages.length >= MAX_PAGES || !offeredKeys().length, onclick: addGaugePage }, '+ Full-screen gauge…')));
+        h('button', { disabled: d.pages.length >= MAX_PAGES || !offeredKeys().length, onclick: addGaugePage }, '+ Full-screen gauge…'),
+        h('button', { onclick: openFile }, 'Open a page from a file…')));
   }
 
   function renderEditor() {
@@ -621,6 +655,7 @@ export async function mount(view, ctx) {
 
     const parts = [
       pageHeader(page, i),
+      ownColours(page),
       h('div', { class: 'page-preview screen-stack' }, lookCard.backdrop(i, occupiedOf(pv)), previewSvg(pv, lay)),
     ];
     if (pv && pv.error) parts.push(h('p', { class: 'small muted' }, `Preview not available: ${pv.error}`));
@@ -726,6 +761,7 @@ export async function mount(view, ctx) {
       h('h2', null, `Page ${i + 1}`),
       h('div', { class: 'row' },
         showHost,
+        h('button', { class: 'small', onclick: () => savePage({ st, toast, screenInfo }, i) }, 'Save as a file'),
         h('button', {
           class: 'small danger', disabled: d.pages.length <= 1,
           onclick: async () => {
@@ -758,9 +794,25 @@ export async function mount(view, ctx) {
     ];
   }
 
+  // A page from a file can have the colours and the gauges of the dashboard that it was made on.
+  function ownColours(page) {
+    if (!page.theme && !page.gaugeLook) return null;
+    return h('div', { class: 'banner banner-info', style: { margin: '12px 0 0' } },
+      `This page came from a file and keeps ${[page.theme ? 'its own colours' : '', page.gaugeLook ? 'its own default look for gauges' : ''].filter(Boolean).join(' and ')}. "Background and colours" does not change them.`,
+      h('div', { class: 'row' }, h('button', {
+        class: 'small',
+        onclick: () => {
+          delete page.theme;
+          delete page.gaugeLook;
+          changed({ look: true });
+        },
+      }, 'Use mine instead')));
+  }
+
   function renderCustomEditor(page, i) {
     replace(editorHost, h('div', { class: 'stack' },
       pageHeader(page, i),
+      ownColours(page),
       customEditor(page),
       ...layoutChoice(page, i)));
   }

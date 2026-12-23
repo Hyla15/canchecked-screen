@@ -83,6 +83,8 @@ export function createValuesCard({ st, changed, toast }) {
           field('Label', label, isOwn ? '' : 'Empty: the name from the profile.'),
           unitField(i),
           field('Decimals', dec),
+          v.auto === false ? switchRow('Also on pages that choose their values themselves', false, () => { delete v.auto; changed({ values: true }); },
+            'It came with a page from a file, so it is only on the pages where you put it.') : null,
           field('Also show', peak, 'A number has it behind its label, a gauge as a mark on its scale. A click on the knob, a double tap on the screen or the middle button on the Live tab starts it again.'),
           h('div', null, h('div', { class: 'grid2' },
             field('Gauge from', gaugeEnd('gaugeMin', now.min, scale.min)), field('Gauge to', gaugeEnd('gaugeMax', now.max, scale.max))), scaleNote),

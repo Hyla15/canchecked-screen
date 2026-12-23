@@ -145,6 +145,8 @@ private:
     void addShiftLights(int16_t dx, int16_t dy);
     void configureCold();
     bool needsRebuild(uint32_t nowMs);
+    const dash::PageConfig& pageNow() const { return rt_->screen.pages[shownPage_]; }
+    const dash::Theme& theme() const { return rt_->screen.themeOf(pageNow()); }
     void configureRules(uint32_t nowMs);
     bool followRules(uint32_t nowMs);
     dash::Behind showAlertColor(uint32_t nowMs, bool& animationWaits);

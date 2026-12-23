@@ -355,7 +355,9 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
 }
 ```
 
-A page may also have a `"background"` (see [Page backgrounds](#page-backgrounds)).
+A page may also have a `"background"` (see [Page backgrounds](#page-backgrounds)). A page that was opened from
+[a file](#page-file) can have a `"theme"` and a `"gaugeLook"` of its own, written as those of the screen, for that page
+only. Without them it has those of the screen.
 
 A page can also hold `"saved"`, the setup of layouts it used before. It has the same
 `assign`, `settings`, `styles` and `labelAligns` per layout id, for example
@@ -767,7 +769,8 @@ If the file is missing, the defaults apply.
   or the lowest the value has been (see [Highest and lowest value](#highest-and-lowest-value)).
   `gradient` lets its colour go along with it (see [Colour gradients](#colour-gradients)). A
   channel that the active profile does not provide is
-  allowed: it is skipped, or shows `--` when it is assigned explicitly.
+  allowed: it is skipped, or shows `--` when it is assigned explicitly. `"auto": false` (since 2026-12-23) keeps a value off the
+  pages with `"assign": "auto"`; it is only shown where someone put it. Values that come with a [page file](#page-file) have it.
 - **`assign`:**
   - `"auto"`: each layout slot first gets its preferred channel. The remaining slots are
     filled with the enabled values in list order, skipping values the profile cannot
@@ -1032,6 +1035,9 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 
 ### Older firmware
 
+- `theme` and `gaugeLook` of a page and `auto` of a value are optional (since 2026-12-23). Firmware before them shows such a page
+  in the colours of the screen, can show such a value on a page with `"assign": "auto"`, and drops all three when it saves the file
+  itself.
 - The item types `gmeter`, `graph`, `text`, `icon` and `picture` are optional. Firmware before them (up to 0.9) leaves them out, with a warning, and
   drops them when it saves the file itself.
 - `differences` and the keys `diff1` … `diff8`, `g_lat`, `g_long` and `g_total` are optional. Firmware before them
@@ -1067,6 +1073,50 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
   it with a warning.
   Firmware from phase 2 reads the file and ignores them, so a rollback after an update
   keeps working.
+
+## Page file
+
+One page as a file, to give to someone else (Display tab, "Save as a file" and "Open a page from a file…"). Made, checked
+and opened by the web page (`web/js/profile/page_file.js`); the dashboard itself never sees one. Its name ends in
+`.page.json`.
+
+```json
+{
+  "format": "canchecked-page", "schema": 1, "savedAt": "2026-12-23T09:00:00.000Z",
+  "screen": { "w": 466, "h": 466 },
+  "page": { "layout": "custom", "assign": "auto", "settings": {}, "custom": { }, "background": { "type": "picture", "file": "4" } },
+  "theme": { "background": "#000000", "value": "#FFFFFF", "label": "#808080", "unit": "#BDBDBD", "bar": "#9C9C9C", "needle": "#FF4A1C" },
+  "gaugeLook": { "design": "sport" },
+  "values": [ { "key": "rpm", "gaugeMax": 7500, "alerts": [ { "when": "above", "limit": 7000, "style": "flash" } ] } ],
+  "differences": [ { "id": 1, "a": "afr", "b": "afr_target" } ],
+  "names": { "rpm": "RPM", "diff1": "AFR - target" },
+  "pictures": { "4": { "sha256": "…", "data": "<base64 of the picture as the dashboard has it>" } }
+}
+```
+
+- **`page`:** as in `display.json`, without `saved`. A page with automatic values has the values that were on it when it was saved.
+- **`theme`, `gaugeLook`:** all colours and the default look the page was made with.
+- **`values`:** what was set for the values that are on the page, as in `display.json`, without `enabled` and `auto`.
+- **`differences`:** A and B of every difference that the page or the condition of an alert in the file uses. Its `id` only means
+  something within the file.
+- **`names`:** what each value was called, for a dashboard whose profile does not have it.
+- **`pictures`:** the background and the pictures that are items, by their id within the file. A picture that was not on the
+  dashboard is not in it, and neither is what showed it.
+- **Not in it:** Wi-Fi, passwords, units, shift lights, page rules, the startup screen, the profile, and settings of the device.
+
+**Reading one.** A file from someone else can hold anything. At most 16 MB; only the fields above are read, each checked for its type and
+range; texts are cut to 64 bytes and only ever shown as text. It is refused as a whole, with the reason, when it is not JSON, has another `format`, a newer
+`schema`, a layout this dashboard does not have, a value key that cannot exist, a difference without its A and B, or a picture that is missing, does not have
+its `sha256` or cannot be decoded.
+
+**Opening one** adds a page to the draft on the Display tab:
+
+- Values that are in the value list keep the settings they have. Others are added with those of the file and `"auto": false`.
+- A difference with the same A and B is used; another one gets a free number. Every place that names it follows: items, parts, `helpKey` of a
+  graph and the condition of an alert.
+- Alerts only when someone turns them on. They come after those the value has, four at most.
+- Pictures get an empty place, never one that is in use.
+- `theme` and `gaugeLook` are only kept on the page when they differ from those of the screen.
 
 ## Wi-Fi: /config/wifi.json
 

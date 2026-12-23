@@ -75,10 +75,10 @@ export function createShiftCard({ st, changed, toast, screenInfo }) {
         }
         set({ enabled: on });
       }, 'Until the engine is warm the lights come on at a lower RPM, all in one colour. After that they work as set above, or stay off when they are off.'),
-      h('div', { class: 'banner banner-info small', style: { margin: 0 } },
+      h('div', { class: 'banner banner-info small', style: { margin: '12px 0 0' } },
         'This is only a picture on the screen. The dashboard sends nothing to the ECU and never changes its rev limiter: the engine can still rev higher, so it is up to you to shift.'),
     ];
-    if (lost) parts.push(h('div', { class: 'banner banner-warn', style: { margin: 0 } }, 'The value it looked at was removed, so this is off. Choose another one to turn it on again.'));
+    if (lost) parts.push(h('div', { class: 'banner banner-warn', style: { margin: '12px 0 0' } }, 'The value it looked at was removed, so this is off. Choose another one to turn it on again.'));
     if (!cold.enabled && !lost) return parts;
 
     const choices = temperatureChoices(d, st.cat);

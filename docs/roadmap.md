@@ -985,6 +985,11 @@ The Rolling scale and half see-through plates over a GIF, and the colours of a g
 - **Checked on the board** by copying what was sent to the panel: 16 pages, five of them the user's own with a picture behind them,
   are the same to the pixel as on main, and 19 the same drawn in pieces as at once. So are the clock and the status line, after
   a minute went by and the bus had been quiet.
+- **The helper's stack** (`draw_help`) had 844 bytes left of 3072, with every design, a gradient, an alert and a GIF. It has 4096
+  now and keeps 1876. `stats` shows it with the others.
+- **After the cold engine, the page rules and the shared pages**, measured the same way against main (b1795de): every page still makes 30
+  updates a second, with as many late ones as before (at most 3 %, the Rolling scale over a GIF). Limit mark over a GIF: 1 %. Eight
+  rules make no difference. The least internal RAM that was free went from 32 to 30 KB, of which 1 KB is the helper's stack.
 
 ## A cold engine (asked 2026-12-23)
 
@@ -1029,6 +1034,24 @@ At most eight rules: a value, above or below a limit, for how long, and which pa
 - **Rules follow their page** when it is moved, and go with it when it is deleted; the question says which. A difference that is
   removed takes its rules with it.
 - **"Save and show this page" is a choice, "Save" is not.** The web page asks for the page after saving.
+
+## Sharing a page (asked 2026-12-23)
+
+A page as a file, for someone else's dashboard. The format and the rules for reading one are in [profile-schema.md](profile-schema.md#page-file).
+
+- **The web page does all of it.** A page file is a few settings and pictures that the dashboard already knows how to store, so the firmware
+  got no new request for it, only three optional fields.
+- **Colours and the default look go on the page itself** (`theme`, `gaugeLook` of a page). Putting them in the settings of the screen would change every page that is
+  there; leaving them out would make the page look different. The page says so, with a button to use the dashboard's own.
+- **Values that come with a page are not placed automatically** (`"auto": false`). A page that chooses its values itself fills its places from the value list, so
+  a longer list would have changed pages that nobody touched. The value list has a switch for it.
+- **A value that someone has keeps its settings**, also when the page was made with another scale or label. The dialog names them.
+- **Alerts are never on by themselves.** They are listed with their limits, and one that is chosen is added to what the value has.
+- **A value the profile does not have** shows "--", or another value is chosen. Someone who gets the right profile later has the page as it was meant.
+- **Differences go by what they are of**, not by their number. Without a free number the dialog says so, and the place stays empty or gets another value.
+- **Pictures go to the dashboard when the page is opened, before Save**, as a picture that is chosen by hand does. Only empty places are used, so no picture
+  is replaced, also not one that no page shows. Discard takes them off again. If one cannot be stored, those before it go too and nothing changes.
+- **A page that has to go when all eight are in use** is chosen by the person, and the rules that show it are named.
 
 ## Later
 

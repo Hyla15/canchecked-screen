@@ -280,7 +280,7 @@ function assign(layout, page) {
     page.assign.slice(0, keys.length).forEach((k, i) => { keys[i] = cat.some((c) => c.key === k) && !isOff(state.screen, k) ? k : ''; });
     return keys;
   }
-  const candidates = state.screen.values.filter((v) => v.enabled !== false && cat.some((c) => c.key === v.key)).map((v) => v.key);
+  const candidates = state.screen.values.filter((v) => v.enabled !== false && v.auto !== false && cat.some((c) => c.key === v.key)).map((v) => v.key);
   const taken = new Set();
   layout.slots.forEach(([, , pref], i) => {
     const k = pref.find((p) => candidates.includes(p) && !taken.has(p));

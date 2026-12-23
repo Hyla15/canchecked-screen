@@ -14,7 +14,7 @@ export const MOTION = [
 ];
 export const MAX_DIFFERENCES = 8;
 
-const differenceKey = (id) => `diff${id}`;
+export const differenceKey = (id) => `diff${id}`;
 const motionOf = (key) => MOTION.find((m) => m.key === key);
 
 export const differencesOf = (cfg) => cfg?.differences || [];

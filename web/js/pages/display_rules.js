@@ -30,7 +30,7 @@ export function createRulesCard({ st, changed }) {
     replace(el,
       h('summary', null, `Pages that switch by themselves${rules.length ? ` (${rules.length})` : ''}`),
       h('div', { class: 'stack' },
-        h('p', { class: 'small muted' }, `While a value is above or below a limit, the screen shows the page of that rule; after it, the page that was there comes back. Do more rules apply at once, then the first one in the list counts. A page stays for at least ${LEAST_ON_PAGE_MS / 1000} seconds.`),
+        h('p', { class: 'small muted' }, `While a value is above or below a limit, the screen shows the page of that rule; after it, the page that was there comes back. When more rules apply at once, the first one in the list counts. A page stays for at least ${LEAST_ON_PAGE_MS / 1000} seconds.`),
         h('p', { class: 'small muted' }, 'Changing the page yourself always wins, with a swipe, the knob or this page: the rule that was on waits until it has been over. Alerts work on every page.'),
         rules.length ? h('div', { class: 'list' }, rules.map((r, i) => ruleItem(r, i, rules.length))) : null,
         few ? h('p', { class: 'small muted' }, 'Add a second page first: there is nothing to switch to.') : null,

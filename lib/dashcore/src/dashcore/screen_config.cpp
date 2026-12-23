@@ -165,6 +165,28 @@ bool readCondition(JsonVariantConst v, AlertCondition& out) {
     return true;
 }
 
+// The colours of a theme, of the screen or of one page.
+void readTheme(JsonObjectConst o, Theme& out, const std::string& where, std::vector<std::string>& warnings) {
+    struct {
+        const char* key;
+        uint32_t* dst;
+    } colors[] = {{"background", &out.background}, {"value", &out.value}, {"label", &out.label},
+                  {"unit", &out.unit},             {"bar", &out.bar},     {"needle", &out.needle}};
+    for (const auto& c : colors) {
+        JsonVariantConst v = o[c.key];
+        if (!v.isNull() && !parseHexColor(v.as<const char*>(), *c.dst)) warnings.push_back(where + "." + c.key + " is not #RRGGBB");
+    }
+}
+
+void writeTheme(JsonObject o, const Theme& t) {
+    o["background"] = colorText(t.background);
+    o["value"] = colorText(t.value);
+    o["label"] = colorText(t.label);
+    o["unit"] = colorText(t.unit);
+    o["bar"] = colorText(t.bar);
+    o["needle"] = colorText(t.needle);
+}
+
 // The pages that switch by themselves ("pageRules"). One that is not complete, or shows a page that is not
 // there, is left out: showing another page would be a rule that nobody made.
 void readPageRules(JsonArrayConst list, size_t pages, std::vector<PageRule>& out, std::vector<std::string>& warnings) {
@@ -285,6 +307,12 @@ void readLook(JsonObjectConst o, GaugeDesign design, GaugeLook& out) {
             out.setOpacity(role, clampRound(kv.value().as<double>(), 1, 100));
         }
     }
+}
+
+// The look of the gauges without one of their own. A design with more values is only for a gauge that says which.
+void readDefaultLook(JsonObjectConst o, GaugeLook& out) {
+    readLook(o, out);
+    if (designValues(out.design) > 1) out = GaugeLook{};
 }
 
 // Only what differs from the design's defaults (the design of a gauge always).
@@ -745,6 +773,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 continue;
             }
             v.enabled = o["enabled"] | true;
+            v.autoPlace = o["auto"] | true;
             v.label = o["label"] | "";
             v.unit = o["unit"] | "";
             if (!o["showIn"].isNull()) {
@@ -832,6 +861,14 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             if (o["background"].is<JsonObjectConst>()) {
                 readBackground(o["background"].as<JsonObjectConst>(), p.background, where, warnings);
             }
+            if (o["theme"].is<JsonObjectConst>()) {
+                p.theme.emplace();
+                readTheme(o["theme"].as<JsonObjectConst>(), *p.theme, where + ": theme", warnings);
+            }
+            if (o["gaugeLook"].is<JsonObjectConst>()) {
+                p.gaugeLook.emplace();
+                readDefaultLook(o["gaugeLook"].as<JsonObjectConst>(), *p.gaugeLook);
+            }
             cfg.pages.push_back(p);
         }
     }
@@ -881,9 +918,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         cfg.startup.sweep = startup["sweep"] | false;
     }
 
-    if (root["gaugeLook"].is<JsonObjectConst>()) readLook(root["gaugeLook"].as<JsonObjectConst>(), cfg.gaugeLook);
-    // A design with more values is only for a gauge that says which.
-    if (designValues(cfg.gaugeLook.design) > 1) cfg.gaugeLook = GaugeLook{};
+    if (root["gaugeLook"].is<JsonObjectConst>()) readDefaultLook(root["gaugeLook"].as<JsonObjectConst>(), cfg.gaugeLook);
 
     JsonObjectConst still = root["stillWhileDriving"];
     if (!still.isNull()) {
@@ -901,20 +936,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     cfg.units.pressure = readShownUnit(units["pressure"], Quantity::Pressure, "units.pressure", warnings);
     cfg.units.speed = readShownUnit(units["speed"], Quantity::VehicleSpeed, "units.speed", warnings);
 
-    JsonObjectConst theme = root["theme"];
-    struct {
-        const char* key;
-        uint32_t* dst;
-    } colors[] = {{"background", &cfg.theme.background}, {"value", &cfg.theme.value},
-                  {"label", &cfg.theme.label},           {"unit", &cfg.theme.unit},
-                  {"bar", &cfg.theme.bar},               {"needle", &cfg.theme.needle}};
-    for (const auto& c : colors) {
-        JsonVariantConst v = theme[c.key];
-        if (v.isNull()) continue;
-        if (!parseHexColor(v.as<const char*>(), *c.dst)) {
-            warnings.push_back(std::string("display.json: theme.") + c.key + " is not #RRGGBB");
-        }
-    }
+    readTheme(root["theme"].as<JsonObjectConst>(), cfg.theme, "display.json: theme", warnings);
     out = cfg;
     return true;
 }
@@ -959,6 +981,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         JsonObject o = values.add<JsonObject>();
         o["key"] = v.key;
         if (!v.enabled) o["enabled"] = false;
+        if (!v.autoPlace) o["auto"] = false;
         if (!v.label.empty()) o["label"] = v.label;
         if (!v.unit.empty()) o["unit"] = v.unit;
         if (v.showIn != ShownUnit::Own) o["showIn"] = shownUnitName(v.showIn);
@@ -1004,17 +1027,13 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         }
         if (p.custom.isSet() || !p.custom.items.empty()) writeCustomLayout(o["custom"].to<JsonObject>(), p.custom);
         if (!p.background.isDefault()) writeBackground(o["background"].to<JsonObject>(), p.background);
+        if (p.theme) writeTheme(o["theme"].to<JsonObject>(), *p.theme);
+        if (p.gaugeLook) writeLook(o["gaugeLook"].to<JsonObject>(), *p.gaugeLook);
     }
     doc["activePage"] = cfg.activePage;
     doc["pixelShift"] = cfg.pixelShift;
     doc["refresh"] = cfg.refresh;
-    JsonObject theme = doc["theme"].to<JsonObject>();
-    theme["background"] = colorText(cfg.theme.background);
-    theme["value"] = colorText(cfg.theme.value);
-    theme["label"] = colorText(cfg.theme.label);
-    theme["unit"] = colorText(cfg.theme.unit);
-    theme["bar"] = colorText(cfg.theme.bar);
-    theme["needle"] = colorText(cfg.theme.needle);
+    writeTheme(doc["theme"].to<JsonObject>(), cfg.theme);
     JsonObject shift = doc["shiftLight"].to<JsonObject>();
     shift["enabled"] = cfg.shiftLight.enabled;
     shift["rpm"] = cfg.shiftLight.rpm;
