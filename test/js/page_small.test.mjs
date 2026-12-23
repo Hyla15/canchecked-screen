@@ -28,10 +28,10 @@ const toasted = (text) => bench.toasted(text);
 // ---- Live --------------------------------------------------------------------------------------
 
 const CATALOG = {
-  pg: 1, profile: { name: 'Test ECU' },
+  pg: 1, profile: { id: 'test', name: 'Test ECU' },
   values: [
-    { key: 'rpm', label: 'RPM', unit: '', decimals: 0, available: true, min: 0, max: 12000 },
-    { key: 'clt', label: 'Coolant', unit: '°C', decimals: 1, available: true, min: -40, max: 150 },
+    { key: 'rpm', label: 'RPM', unit: '', decimals: 0, available: true, min: 0, max: 12000, signal: 'EngineSpeed' },
+    { key: 'clt', label: 'Coolant', unit: '°C', decimals: 1, available: true, min: -40, max: 150, signal: 'Coolant' },
     { key: '5:X', label: 'X', unit: 'V', decimals: 2, available: false },
   ],
 };
@@ -174,15 +174,19 @@ test('Live: the values come after all when the first request failed', async () =
   assert.equal(tries, 3, 'not asked again');
 });
 
-test('Live: another profile brings other values; a profile may have none', async () => {
+test('Live: another profile brings other values; one without signals says so, and where to go', async () => {
   let values = CATALOG.values;
   let asked = 0;
   const catalog = { get: async (force) => { asked += force ? 1 : 0; return { ...CATALOG, pg: 1 + asked, values }; } };
-  await open(livePage, { catalog });
-  values = [];
+  const went = [];
+  await open(livePage, { catalog, navigate: (tab) => went.push(tab) });
+  assert.ok(!hasText(view, 'button', 'Open Profiles'));
+  values = [{ key: 'g_lat', label: 'G lat', unit: 'g', decimals: 2, available: true }, { ...CATALOG.values[0], available: false, signal: undefined }];
   live.say({ pg: 2 });
   live.say({ pg: 2 });
-  await until(() => hasText(view, 'p', 'The profile has no values.'));
+  await until(() => hasText(view, 'div', /^The profile "Test ECU" has no signals of an ECU yet, so there are no engine values and NO ALERTS\./));
+  press(view, 'Open Profiles');
+  assert.deepEqual(went, ['profiles']);
   assert.equal(asked, 1);
   bench.leave();
   assert.equal(live.listeners.size, 0);

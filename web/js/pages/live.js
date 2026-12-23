@@ -23,7 +23,7 @@ const NAV = [
 ];
 
 export async function mount(view, ctx) {
-  const { live, catalog, toast } = ctx;
+  const { live, catalog, toast, navigate } = ctx;
   let cat = null;
   let config = null;  // display.json, for the units
   let tiles = [];
@@ -37,6 +37,7 @@ export async function mount(view, ctx) {
   const prevBtn = h('button', { class: 'icon', 'aria-label': 'Previous page', onclick: () => step(-1) }, '◀');
   const nextBtn = h('button', { class: 'icon', 'aria-label': 'Next page', onclick: () => step(1) }, '▶');
   const valuesGrid = h('div', { class: 'values' });
+  const noSignals = h('div', { class: 'banner banner-warn', role: 'status', hidden: true, style: { margin: '0 0 12px' } });
   const profileNote = h('p', { class: 'small muted' });
   const canInfo = h('dl', { class: 'kv small' });
   const demoHost = h('div');
@@ -47,6 +48,7 @@ export async function mount(view, ctx) {
       pageDots),
     h('section', null,
       h('div', { class: 'row between' }, h('h2', null, 'Values'), profileNote),
+      noSignals,
       valuesGrid),
     h('div', { style: { height: '14px' } }),
     h('details', { class: 'card' },
@@ -140,8 +142,14 @@ export async function mount(view, ctx) {
       };
       return tile;
     }));
-    if (!values.length) valuesGrid.append(h('p', { class: 'muted' }, 'The profile has no values.'));
     profileNote.textContent = cat ? cat.profile.name : '';
+    // A profile that was made without a DBC, or of which nothing was recognised: nobody has to find out in the car.
+    noSignals.hidden = !cat || !cat.profile.id || values.some((v) => v.available && v.signal);
+    if (!noSignals.hidden) {
+      replace(noSignals, h('div', null, `The profile "${cat.profile.name}" has no signals of an ECU yet, so there are no engine values and NO ALERTS. `
+        + 'Choose the profile of your ECU, or upload its DBC file.'),
+      h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => navigate('profiles') }, 'Open Profiles')));
+    }
   }
 
   function renderPages(n, page, rule) {
