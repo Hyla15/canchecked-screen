@@ -5,6 +5,7 @@
 
 #include <Arduino.h>
 #include <esp_chip_info.h>
+#include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <hal/usb_serial_jtag_ll.h>
@@ -113,6 +114,10 @@ void beginSerial() {
 
 void setup() {
     beginSerial();
+    // What malloc() and new take beyond this many bytes comes from PSRAM, instead of beyond 4096. Everything that needs
+    // internal RAM asks for it by name (stacks, Wi-Fi, the small sprites). Measured on the board: 62 KB of it left at the
+    // least instead of 28, and no page slower.
+    heap_caps_malloc_extmem_enable(512);
     // Native USB: when a computer is on the USB port, give a serial monitor a moment to attach
     // so the boot report is visible. In the car there is no computer (or only a charger): no
     // USB frames arrive, isPlugged() is false and the dashboard starts at once.
