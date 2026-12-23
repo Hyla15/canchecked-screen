@@ -89,6 +89,9 @@ main, .locked { max-width: 720px; margin: 0 auto; padding: 12px 16px; }
   margin: 0 0 14px;
 }
 .card[inert] { opacity: 0.45; }
+/* In index.html, until the first tab takes its place: only seen when a file of the page did not come. */
+.late { visibility: hidden; animation: late 0s 15s forwards; }
+@keyframes late { to { visibility: visible; } }
 .card > h2:first-child { margin-top: 0; }
 details.card > summary {
   list-style: none; cursor: pointer;

@@ -151,6 +151,9 @@ Tests keep each pair the same:
 - the animals, against a recorded run in `test/fixtures/critter_trace.json`
   (`tools/critter_trace.mjs`).
 
+And once in Python and in JS: how `index.html` gets its addresses and lists, for the firmware (`tools/web_page.py`) and the
+mock server (`tools/web_page.mjs`). `test/js/web_page.test.mjs` runs both.
+
 A change to one side needs the same change on the other, and the trace written again.
 
 **Windows:** the ESP32 libraries contain paths longer than 260 characters. Either enable

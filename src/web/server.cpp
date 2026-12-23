@@ -82,35 +82,49 @@ bool forAnotherName(httpd_req_t* req) {
     return onOwnWifi(req) && !dash::isOwnHost(header(req, "Host"), net::status().hostname);
 }
 
-esp_err_t redirectToPortal(httpd_req_t* req) {
+esp_err_t redirect(httpd_req_t* req, const char* to, const char* text) {
     httpd_resp_set_status(req, "302 Found");
-    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_set_hdr(req, "Location", to);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, "Redirecting to the dashboard", HTTPD_RESP_USE_STRLEN);
+    return httpd_resp_send(req, text, HTTPD_RESP_USE_STRLEN);
 }
 
+esp_err_t redirectToPortal(httpd_req_t* req) { return redirect(req, "http://192.168.4.1/", "Redirecting to the dashboard"); }
+
+constexpr char kIndex[] = "/index.html";
+
+// What index.html named before there was a fingerprint in it (up to 0.9.1): a browser can still have that one. The
+// imports in the script go on from where it is sent.
+bool isOldAddress(const std::string& path) { return path == "/js/app.js" || path == "/css/app.css"; }
+
+// The page's files are asked for under webassets::kFiles, with the fingerprint of the whole page in it (tools/web_page.py),
+// so a browser may keep them for good. index.html alone it asks for each time (a cheap 304): after a firmware update that
+// names the new files. A page that was open meanwhile gets nothing under its own, older fingerprint, never a file of this one.
 esp_err_t handleStatic(httpd_req_t* req) {
     std::string path = req->uri;
     const size_t q = path.find('?');
     if (q != std::string::npos) path.resize(q);
-    if (path == "/") path = "/index.html";
     // Also for the page itself: under another name its requests would be refused.
     if (forAnotherName(req)) return redirectToPortal(req);
+    if (isOldAddress(path)) return redirect(req, (webassets::kFiles + path).c_str(), "Moved");
+    const bool index = path == "/" || path == kIndex;
+    constexpr size_t before = sizeof webassets::kFiles - 1;
+    if (index) path = kIndex;
+    else if (path.compare(0, before, webassets::kFiles) == 0 && path.substr(before) != kIndex) path.erase(0, before);
+    else return sendError(req, "404 Not Found", "Not found.");
     const webassets::Asset* a = findAsset(path);
     if (a == nullptr) return sendError(req, "404 Not Found", "Not found.");
     // Also with "not modified", for a page that was stored with the policy of older firmware.
     const std::string policy = dash::pagePolicy(header(req, "Host"));
     httpd_resp_set_hdr(req, "Content-Security-Policy", policy.c_str());
+    httpd_resp_set_hdr(req, "Cache-Control", index ? "no-cache" : "public, max-age=31536000, immutable");
+    httpd_resp_set_hdr(req, "ETag", a->etag);
     if (header(req, "If-None-Match") == a->etag) {
         httpd_resp_set_status(req, "304 Not Modified");
-        httpd_resp_set_hdr(req, "ETag", a->etag);
         return httpd_resp_send(req, nullptr, 0);
     }
     httpd_resp_set_type(req, a->type);
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
-    // Revalidate every time (cheap 304): after a firmware update the new files show at once.
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    httpd_resp_set_hdr(req, "ETag", a->etag);
     return httpd_resp_send(req, reinterpret_cast<const char*>(a->data), a->size);
 }
 

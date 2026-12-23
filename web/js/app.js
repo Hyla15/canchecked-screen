@@ -3,7 +3,7 @@
 import { api, onLocked } from './api.js';
 import { LiveConnection } from './live.js';
 import { phoneClock } from './model/clock.js';
-import { pageBuildWatcher } from './model/page_build.js';
+import { buildOf, pageBuildWatcher } from './model/page_build.js';
 import { profileProblemText } from './profile/device.js';
 import { ask, h, icon, keepRoomForSafeArea, keyboardOnlyByTap, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
@@ -14,6 +14,10 @@ import * as networkPage from './pages/network.js';
 import * as canPage from './pages/can.js';
 import * as updatePage from './pages/update.js';
 import { lockCard } from './pages/login.js';
+
+// What every file of this page has in its address (model/page_build.js).
+const ownBuild = buildOf(import.meta.url);
+newIndexFirst();
 
 const PAGES = [
   { id: 'live', title: 'Live', icon: 'live', mod: livePage },
@@ -96,6 +100,26 @@ async function show() {
   }
 }
 
+// An index.html of older software (up to 0.9.1), that the browser showed without asking for it: going back, or opening a tab
+// again. The dashboard gives it this script, but it may not have all that this script looks for. Asked for once more it is
+// the new one; nothing was typed yet.
+function newIndexFirst() {
+  const script = document.querySelector('script[type="module"]');
+  const key = 'dash.reloaded';
+  try {
+    if (buildOf(script.src) === ownBuild) {
+      sessionStorage.removeItem(key);
+      return;
+    }
+    if (sessionStorage.getItem(key) === ownBuild) return;  // that did not help
+    sessionStorage.setItem(key, ownBuild);
+  } catch (e) {
+    return;  // storage blocked: it could go on for ever
+  }
+  location.reload();
+  throw new Error('This page is from before an update of the dashboard: it is loaded again.');
+}
+
 // Locked: on another network than the dashboard's own, until this device has logged in (or the
 // page is opened there). A new password locks a page that is open.
 let lock = '';
@@ -130,7 +154,7 @@ const offline = document.getElementById('offline');
 // New firmware means a restart, so the page asks each time it connects (again).
 // Unsaved changes: the browser asks first (beforeunload below).
 const newPage = document.getElementById('newpage');
-const pageChanged = pageBuildWatcher();
+const pageChanged = pageBuildWatcher(ownBuild);
 document.getElementById('newpage-reload').addEventListener('click', () => location.reload());
 
 // Safe mode (after crashes in a row): the dashboard shows the standard screen, with your profile and
