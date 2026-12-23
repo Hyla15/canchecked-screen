@@ -6,7 +6,7 @@ import { parseDbc, decodeDbcBytes, toSignalsLayer } from '../../web/js/dbc/parse
 import { autoMap } from '../../web/js/profile/automap.js';
 import {
   buildMapping, updateMapping, effectiveSignal, setChannel, setOverrideField, overrideOf, checkManual,
-  putManual, removeManual, normalizeMapping, mappedChannels, followUnit,
+  putManual, removeManual, normalizeMapping, mappedChannels, followUnit, chooseCandidate, withCorrections,
 } from '../../web/js/profile/mapping.js';
 import { root } from '../../tools/cli.mjs';
 
@@ -22,7 +22,7 @@ function variant() {
   const egt = ' SG_ EGT_1 : 0|16@1+ (0.1,0) [0|0] "deg C" Vector__XXX';
   assert.ok(t.includes(egt));
   t = t.replace(`${egt}\n`, '').replace(`${egt}\r\n`, '');
-  t = t.replace(' SG_ Fuel_Press : 24|8@1+ (5,0) [0|0] "kPa" Vector__XXX', ' SG_ EGT_1 : 32|16@1+ (0.1,0) [0|0] "deg C" Vector__XXX');
+  t = t.replace(' SG_ Fuel_Press : 24|8@1+ (5,0) [0|0] "kPa" Vector__XXX', ' SG_ EGT_1 : 24|8@1+ (5,0) [0|0] "deg C" Vector__XXX');
   t = t.replace(' SG_ CLT : 32|16@1- (0.1,0) [0|0] "deg C"', ' SG_ CLT : 32|16@1- (0.01,0) [0|0] "deg C"');
   return layerOf(t);
 }
@@ -46,7 +46,7 @@ test('re-upload: moved, changed and missing signals are reported', () => {
 
   // EGT_1 follows its name to ME1_7.
   assert.deepEqual(mapping.channels.egt1, { msg: 774, ext: false, signal: 'EGT_1', auto: true, convert: null });
-  assert.equal(mapping.snapshot.egt1.start, 32);
+  assert.equal(mapping.snapshot.egt1.start, 24);
   assert.ok(kinds.includes('moved:egt1'));
   // CLT is still there, with another factor: kept, reported, and the correction is flagged.
   assert.equal(mapping.channels.clt.signal, 'CLT');
@@ -63,6 +63,58 @@ test('re-upload: moved, changed and missing signals are reported', () => {
   assert.ok(!changes.some((c) => /RPM/.test(c.text)));
   // Oil pressure was chosen by hand and is unchanged.
   assert.equal(mapping.channels.oil_press.auto, false);
+});
+
+test('re-upload: what the new DBC leaves in doubt is not mapped, and can be chosen', () => {
+  const old = autoMapping(me14);
+  const next = layerOf(me14Text
+    // CLT without a scale and with a unit that says nothing, a second oil pressure instead of the first, EGT_1 in a message of limits
+    .replace(' SG_ CLT : 32|16@1- (0.1,0) [0|0] "deg C"', ' SG_ CLT : 32|16@1- (1,0) [0|0] "counts"')
+    .replace(' SG_ Oil_P : ', ' SG_ Oil_P_2 : ')
+    .replace(' SG_ EGT_1 : 0|16@1+ (0.1,0) [0|0] "deg C" Vector__XXX', '')
+    .replace('BO_ 768 ', 'BO_ 1000 Limits: 8 X\n SG_ EGT_1 : 0|16@1+ (0.1,0) [0|0] "deg C" X\n\nBO_ 768 '));
+  const { mapping, changes, doubts } = updateMapping(old, next, { oldSignals: me14 });
+  const text = (ch) => changes.find((c) => c.channel === ch)?.text;
+  for (const ch of ['clt', 'oil_press', 'egt1']) {
+    assert.equal(mapping.channels[ch], undefined, ch);
+    assert.equal(mapping.snapshot[ch], undefined, ch);
+    assert.ok(doubts.some((d) => d.channel === ch), ch);
+  }
+  assert.equal(text('clt'), 'CLT: the unit of its signal CLT is another one. Which one it is now is not certain: choose it yourself.');
+  assert.match(text('oil_press'), /^Oil P: its signal is gone\. Which one/);
+  assert.match(text('egt1'), /^EGT: its signal EGT_1 moved to Limits\. Which one/);
+  assert.equal(mapping.channels.rpm.signal, 'RPM');
+  // By hand, a signal is followed wherever it goes.
+  const own = autoMapping(me14);
+  setChannel(own, me14, 'egt1', { msg: 775, signal: 'EGT_1' });
+  assert.equal(updateMapping(own, next, { oldSignals: me14 }).mapping.channels.egt1.msg, 1000);
+});
+
+test('a candidate that was chosen: by hand, with the unit as a correction', () => {
+  const layer = layerOf('BO_ 1 A: 8 X\n SG_ CLT : 0|16@1- (0.1,0) [0|0] "" X\n SG_ MAP : 16|16@1- (0.1,0) [0|0] "psig" X\n');
+  const { doubts, channels } = autoMap(layer);
+  assert.deepEqual(channels, {});
+  const m = buildMapping(layer, channels, { auto: true });
+  const [map, clt] = ['map', 'clt'].map((ch) => doubts.find((d) => d.channel === ch));
+  assert.deepEqual(clt.candidates[0].units, ['°C', '°F', 'K']);
+  chooseCandidate(m, layer, clt, clt.candidates[0], '°F');
+  assert.deepEqual(m.channels.clt, { msg: 1, ext: false, signal: 'CLT', auto: false, convert: { from: '°F', to: '°C', scale: 0.555555556, offset: -17.7777778 } });
+  assert.deepEqual(m.overrides, [{ msg: 1, ext: false, signal: 'CLT', set: { unit: '°F' } }]);
+  // With the correction in it, nothing is left to ask: mapped again, it is the same signal.
+  assert.deepEqual(autoMap(withCorrections(layer, m), { only: ['clt'] }).channels.clt.convert, m.channels.clt.convert);
+  assert.equal(withCorrections(layer, null), layer);
+
+  // The outside air is added; the unit is the one of the DBC, so there is nothing to correct.
+  chooseCandidate(m, layer, map, map.candidates[0], 'psig');
+  assert.deepEqual(m.channels.map.convert, { from: 'psig', to: 'kPa', scale: 6.89475729, offset: 101.325 });
+  assert.equal(m.overrides.length, 1);
+  chooseCandidate(m, layer, map, null);
+  assert.equal(m.channels.map, null, 'none of them: switched off');
+  // Another choice undoes the first one.
+  chooseCandidate(m, layer, clt, clt.candidates[0], 'K');
+  assert.equal(m.channels.clt.convert.from, 'K');
+  chooseCandidate(m, layer, clt, null);
+  assert.deepEqual([m.channels.clt, m.overrides], [null, []]);
 });
 
 test('re-upload: a signal chosen by hand that is gone stays, and is reported', () => {

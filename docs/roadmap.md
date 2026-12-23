@@ -1155,6 +1155,20 @@ numbers and the shift lights. "Before" is the firmware without the map and the l
 - **At most eight at once**, as there are no more colours that everybody can tell apart. A value keeps its colour when another one goes.
 - **Of what falls in one pixel, the lowest and the highest are drawn**, so a short peak shows in a log of half an hour.
 
+## The automatic mapping asks instead of guessing (2026-12-23)
+
+The rules are in [profile-schema.md](profile-schema.md#automatic-mapping). Tried with the mock server in Chrome at 360 and 1280 pixels wide, not on the board.
+
+- **A wrong mapping is worse than none:** somebody then drives with a wrong oil pressure on the screen. So with any doubt a channel stays without a signal, and the page says why and offers the
+  candidates. On 66 DBC files with the faults that people's files have, 48 channels got a wrong signal and 106 none; now none is wrong and 39 are asked.
+- **A new profile is in use at once, with what is certain.** The questions come after that and may stay open. A question before it would keep somebody who does not know the answer from the rest.
+- **The buttons show the value of now** in each unit, as that is what a person can judge: 92 °C or 33 °C. Units that would give an impossible value are left out.
+- **A choice is a change in Advanced**, with the Save that is there, and a unit that was chosen is a correction of the signal. So there is one place that keeps it, and it stays after a new version of the DBC.
+- **A pressure without a unit is always asked**, also when another one in the file is in kPa. A temperature is not, when all others in the file are in °C and one has the same scale.
+- **"0" on the bus is no reason to doubt:** with the ignition on and the engine off, half of the values are 0.
+- **One damaged line of a DBC costs that line,** and the page names it. A file that stops halfway is refused, as nobody can tell what is missing.
+- **Not found out:** a digit that is gone from an identifier or a factor, when the rest of the line is right. The value on the bus shows that, on the Live tab.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

@@ -147,10 +147,23 @@ nothing corrected.
 | `factor`, `offset` | physical = raw × factor + offset |
 | `min`, `max` | The DBC range. `[0\|0]` in the DBC means "not given" and is stored as `null`. A range is never used to clamp values. |
 | `unit` | As written in the DBC (`deg C`, `kph`, ...). The display unit is derived from it (`°C`, `km/h`). |
-| `mux` | `null`; `{"role":"multiplexor"}`; or `{"switch":"Mode","value":3}`. A multiplexed signal is only present when the multiplexor has that value. Extended multiplexing (`SG_MUL_VAL_`) is not supported, and the parser warns about it. |
+| `mux` | `null`; `{"role":"multiplexor"}`; or `{"switch":"Mode","value":3}`. A multiplexed signal is only present when the multiplexor has that value. `SG_MUL_VAL_` says which multiplexor when there are more; of nested ones only the last is followed. `"switch": null`: the file does not say which. Such a signal is read from every message, so the automatic mapping never chooses it by itself. |
 | `comment` | `CM_ SG_` text, which may span several lines. |
 | `values` | Value table from `VAL_`, for example `{"0":"N","1":"1st"}`. |
 | `bits` | Bit descriptions taken from the comment when at least two lines look like `0 - Oil Temperature` or `bit 3: Lambda`, for example `{"0":"Oil Temperature", ...}`. |
+
+Two lists are only there when the DBC has something wrong, for the automatic mapping (the device skips them):
+
+- **`lost`:** `[{ "name": "Oil_P", "line": 84 }]`, the signals on lines that could not be read.
+- **`loose`:** `[{ "msg": 100, "ext": false, "signal": "CLT" }]`, signals after an empty line in a file that has no
+  others: the line that starts their message (`BO_`) may be gone.
+
+Two messages with one identifier both stay in the list; a reference is the first signal of that name in either.
+
+**What the parser reads.** UTF-8, UTF-16 and Windows-1252, any line end, indented lines. A line that cannot be read
+is skipped, with its number in the notes; when it starts a message, the signals below it are skipped too. A file in
+which nothing can be read, that stops halfway, that has more than 8000 signals, or that is something else (a zip file,
+a web page, a PDF, ...) is refused with what to do. The DBC of a profile that exists already is not refused for these.
 
 The device reads this file one message at a time (`dash::loadSignals`). It keeps only the
 signals that are mapped or shown, so its memory use does not grow with the DBC's size.
@@ -191,8 +204,9 @@ signals that are mapped or shown, so its memory use does not grow with the DBC's
   - `null` means "switched off by hand": a new DBC does not map it again by itself.
   - `convert` is an affine conversion applied after decoding: `value × scale + offset`.
     `from` and `to` are for display only. Every conversion needed (K→°C, °F→°C, bar and
-    psi→kPa, mph→km/h, λ↔AFR with 14.7) is affine. The units the page knows are in
-    `web/js/profile/units.js`.
+    psi→kPa, mph→km/h, λ↔AFR with 14.7) is affine. A unit that says what a pressure counts from (`psig`,
+    `bar abs`) gets 101.325 kPa added or taken off when the channel counts from the other: MAP from vacuum, oil
+    and fuel pressure from the outside air. The units the page knows are in `web/js/profile/units.js`.
   - Unknown channel ids are ignored with a warning.
 - **`overrides`:** change single fields of a signal (`start`, `len`, `order`, `signed`,
   `type`, `factor`, `offset`, `unit`), or move it to another CAN message with `msg` and
@@ -311,22 +325,42 @@ plus the names each channel is recognised by (a test keeps the two equal).
 
 ### Automatic mapping
 
-`web/js/profile/automap.js` runs in the browser when a DBC is uploaded. For each channel,
-every signal whose name is one of the channel's aliases (ignoring case, `_`, `.`, `-` and
-spaces; `Oil_Pressure`, `OILP`, `EngOilPres`, ...) is a candidate. A candidate is dropped
-when its unit measures something else, when it is a single bit, or when its DBC range
-cannot hold a plausible value. Of the rest, the best one wins:
+`web/js/profile/automap.js` runs in the browser when a DBC is uploaded. **A wrong mapping is worse than none**, so it
+maps a channel only when one signal is left without any doubt. Otherwise the channel is not in `channels` (so the
+value is not shown), and the page has the candidates with the reason. What the user chooses is `auto: false`; a unit
+that was chosen with it is an override of `unit`; "none of them" is `null`.
 
-1. with CAN data on the bus (`GET /api/frames`): a message that is received beats one
-   that is not (a channel whose signal is not received is not mapped, and is listed), and
-   a plausible value beats an unlikely one;
-2. the earlier alias, i.e. the more specific name;
-3. a message whose name does not look like an input to the ECU (`ME1_In_1`);
-4. a known unit, then: not multiplexed, standard frame, lower ID.
+1. **The name** (`web/js/profile/signal_names.js`) is read as words, without accents. All of them have to be a name of
+   the channel (`Oil_Pressure`, `OILP`, `Öldruck`), a word that says nothing (`ECU1_EngRPM_x`), a unit, or what the
+   message or every signal of the file is called. A word about something else (`RPM_Limit`, `Fan_RPM`) makes it no
+   candidate; one that nobody knows (`Block_CLT`) or a second one (`EGT2`) makes it a doubt. A general name (`Speed`)
+   only counts when there is no better one.
+2. **Dropped**, with the reason on the page: another quantity as unit, too few bits, a range that cannot hold a plausible
+   value, a factor of 0, a place outside 8 bytes, a multiplexor that depends on another.
+3. **With CAN data** (`GET /api/frames`) only messages that are received count (a channel that has none is listed), and an
+   impossible value only when there is nothing else. CAN data without any message of the DBC is ignored, with a warning.
+4. **In doubt** is what is left when:
+   - more signals have an equally clear name (one in a message to the ECU, `ME1_In_1`, is less clear);
+   - the message is called after something else (`Limits`, `Gearbox`, `Cooling_Fan`);
+   - there is no unit, or one that says too little (`counts`, `deg` for a temperature). Without one it is still clear for
+     RPM, gear, the bit mask and an angle; for the throttle, voltage, AFR and lambda when the range and the steps leave
+     one unit; for a temperature or the speed when all others in the file have the channel's unit, and one of them has
+     the same scale. Never for a pressure;
+   - the unit counts from the outside air and the channel from vacuum, or the other way round; or the name says another
+     unit than the file;
+   - bits are shared with another signal, or lie beyond the length of the message; two messages have the identifier, or
+     two signals the name; the multiplexor is not known; 32 bits have no scale (a float that is not marked);
+   - it cannot get as high as the channel has to (`needs`), its range goes far beyond it (the battery of a hybrid), or
+     its value table says that gear 1 is reverse;
+   - the value on the bus is impossible now (0 is not: the engine may be off);
+   - a line that could not be read, or an empty line where a message may be missing, has to do with it.
 
-CAN data in which none of the DBC's messages appear (another ECU, or the wrong DBC) is
-ignored, with a warning. The tests check the result for ME1_4 (the same as the
-hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
+A new version of the DBC follows the same rules: an automatic signal that moved or has another unit is only followed when
+there is no doubt. Profiles that exist keep their mapping as it is.
+
+`test/js/dbc_corpus.mjs` has DBC files as people have them, with the right answer of each;
+`node test/js/dbc_corpus.mjs --all` shows what became of them, and with the name of a file what the page makes of that
+one. `test/js/automap_corpus.test.mjs` keeps the wrong ones at 0. ME1_4 gives the hand-made ME442 table.
 
 ## Screen configuration: /config/display.json
 

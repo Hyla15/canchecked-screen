@@ -49,11 +49,30 @@ export function normalizeMapping(m) {
   return out;
 }
 
-/** The signals.json entry for a reference: { msg, sig } or null. */
+/** The signals.json entry for a reference: { msg, sig } or null. (A DBC can have two messages with one identifier.) */
 export function findSignal(signalsLayer, ref) {
-  const msg = (signalsLayer?.messages || []).find((m) => m.id === ref.msg && !!m.ext === !!ref.ext);
-  const sig = msg?.signals.find((s) => s.name === ref.signal);
-  return sig ? { msg, sig } : null;
+  for (const msg of signalsLayer?.messages || []) {
+    if (msg.id !== ref.msg || !!msg.ext !== !!ref.ext) continue;
+    const sig = msg.signals.find((s) => s.name === ref.signal);
+    if (sig) return { msg, sig };
+  }
+  return null;
+}
+
+/** The signals layer with the corrections of the user in it, for the automatic mapping. A signal that is moved
+ * to another message stays where the DBC has it: that is the name it is known by. */
+export function withCorrections(signalsLayer, mapping) {
+  const sets = new Map((mapping?.overrides || []).map((o) => {
+    const { msg, ext, ...set } = o.set || {};
+    return [`${frameKey(o.msg, o.ext)}:${o.signal}`, set];
+  }));
+  if (!sets.size) return signalsLayer;
+  return {
+    ...signalsLayer,
+    messages: (signalsLayer.messages || []).map((m) => ({
+      ...m, signals: m.signals.map((s) => ({ ...s, ...sets.get(`${frameKey(m.id, m.ext)}:${s.name}`) })),
+    })),
+  };
 }
 
 export function findManual(mapping, ref) {
@@ -135,6 +154,21 @@ export function setChannel(mapping, signalsLayer, ch, ref, { auto = false, conve
   else delete mapping.snapshot[ch];
 }
 
+/**
+ * What a person chose when the automatic mapping was in doubt (one of autoMap().doubts): one of its candidates,
+ * or null for none of them. `unit`: the one that was chosen when the unit was in doubt; it becomes a correction of
+ * the signal, so it also counts after a new version of the DBC. What was chosen before is undone.
+ */
+export function chooseCandidate(mapping, signalsLayer, doubt, candidate, unit = null) {
+  for (const c of doubt.candidates.filter((x) => x.units)) {
+    const ref = refOf(c);
+    const now = candidate && sameRef(candidate, c) ? unit : c.unit;
+    setOverrideField(mapping, ref, 'unit', now === (findSignal(signalsLayer, ref)?.sig.unit || '') ? undefined : now);
+    followUnit(mapping, signalsLayer, ref);  // other channels that show it
+  }
+  setChannel(mapping, signalsLayer, doubt.channel, candidate && refOf(candidate));
+}
+
 /** Channel ids that are mapped to a signal. */
 export function mappedChannels(mapping) {
   return Object.keys(mapping.channels || {}).filter((ch) => mapping.channels[ch]);
@@ -172,18 +206,28 @@ export function diffText(diff) {
  *    mapping follows it ("moved"); otherwise an automatic mapping is made again, and a
  *    mapping made by hand stays as it is (the channel then shows "--").
  *  - Channels that were not mapped (and not switched off by hand) are mapped automatically.
+ *  - Where the automatic mapping is in doubt, also about a signal it chose before that moved or got another
+ *    unit, the channel stays without a signal, and `doubts` has what the user can choose from.
  *  - Corrections and manual signals are kept; corrections of signals that are gone or changed
  *    are reported.
  * @param {object} oldMapping   mapping.json of the profile
  * @param {object} newSignals   signals.json of the new DBC
  * @param {{oldSignals?: object, frames?: object[], screenKeys?: string[]}} [opts]
- * @returns {{mapping: object, changes: {kind: string, channel?: string, text: string}[]}}
+ * @returns {{mapping: object, changes: {kind: string, channel?: string, text: string}[], doubts: object[]}}
  */
 export function updateMapping(oldMapping, newSignals, opts = {}) {
   const mapping = normalizeMapping(oldMapping);
   const changes = [];
   const label = (ch) => channelById(ch)?.label || ch;
-  const toRemap = [];
+  const toRemap = new Map();  // channel -> what happened to its signal
+  const corrected = withCorrections(newSignals, mapping);
+  // Whether the automatic mapping would choose this signal for the channel now, by itself.
+  const stillClear = (ch, ref) => autoMap(corrected, { only: [ch] }).found.some((f) => sameRef(f, ref));
+  const mapAgain = (ch, why) => {
+    toRemap.set(ch, why);
+    delete mapping.channels[ch];
+    delete mapping.snapshot[ch];
+  };
 
   for (const ch of Object.keys(mapping.channels)) {
     const m = mapping.channels[ch];
@@ -198,6 +242,10 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
       const diff = snap ? snapshotDiff(snap, now) : [];
       let note = '';
       if (m.auto && diff.some((d) => d.field === 'unit')) {
+        if (!stillClear(ch, ref)) {
+          mapAgain(ch, `the unit of its signal ${ref.signal} is another one`);
+          continue;
+        }
         m.convert = conversionFor(effectiveSignal(newSignals, mapping, ref).sig.unit, channel);
         note = m.convert ? ` The value is now converted from ${m.convert.from}.` : '';
       }
@@ -214,9 +262,9 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
     for (const msg of newSignals.messages || []) {
       for (const s of msg.signals) if (s.name === ref.signal) elsewhere.push({ msg, sig: s });
     }
-    if (elsewhere.length === 1) {
-      const to = elsewhere[0];
-      const next = { msg: to.msg.id, ext: !!to.msg.ext, signal: ref.signal };
+    const to = elsewhere.length === 1 ? elsewhere[0] : null;
+    const next = to && { msg: to.msg.id, ext: !!to.msg.ext, signal: ref.signal };
+    if (next && (!m.auto || stillClear(ch, next))) {
       setChannel(mapping, newSignals, ch, next, { auto: !!m.auto, convert: m.convert });
       const snap = oldMapping.snapshot?.[ch];
       const diff = snap ? snapshotDiff(snap, signalSnapshot(to.sig)) : [];
@@ -225,9 +273,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
         text: `${label(ch)}: ${ref.signal} moved from message ${idText(ref.msg, ref.ext)} to ${idText(next.msg, next.ext)} (${to.msg.name})${diff.length ? `, and is defined differently (${diffText(diff)})` : ''}.`,
       });
     } else if (m.auto) {
-      toRemap.push(ch);
-      delete mapping.channels[ch];
-      delete mapping.snapshot[ch];
+      mapAgain(ch, to ? `its signal ${ref.signal} moved to ${to.msg.name}` : 'its signal is gone');
     } else {
       changes.push({
         kind: 'missing', channel: ch,
@@ -237,26 +283,30 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
   }
 
   // Channels that are free now: the ones whose signal is gone, and the ones never mapped.
-  const free = CHANNELS.map((c) => c.id).filter((ch) => !(ch in mapping.channels) || toRemap.includes(ch));
-  const auto = autoMap(newSignals, { only: free, frames: opts.frames });
+  const free = CHANNELS.map((c) => c.id).filter((ch) => !(ch in mapping.channels) || toRemap.has(ch));
+  const auto = autoMap(corrected, { only: free, frames: opts.frames });
   for (const f of auto.found) {
     setChannel(mapping, newSignals, f.channel, f, { auto: true });
-    const was = toRemap.includes(f.channel);
+    const was = toRemap.get(f.channel);
     changes.push({
       kind: was ? 'remapped' : 'new', channel: f.channel,
       text: was
-        ? `${label(f.channel)}: its signal is gone; now ${f.signal} in ${f.msgName}.`
+        ? `${label(f.channel)}: ${was}; now ${f.signal} in ${f.msgName}.`
         : `${label(f.channel)}: newly found, ${f.signal} in ${f.msgName}.`,
     });
   }
-  for (const ch of toRemap) {
+  for (const [ch, was] of toRemap) {
     if (mapping.channels[ch]) continue;
+    if (auto.doubts.some((d) => d.channel === ch)) {
+      changes.push({ kind: 'unmapped', channel: ch, text: `${label(ch)}: ${was}. Which one it is now is not certain: choose it yourself.` });
+      continue;
+    }
     const n = auto.notReceived.find((x) => x.channel === ch);
     changes.push({
       kind: 'unmapped', channel: ch,
       text: n
-        ? `${label(ch)}: its signal is gone. ${n.signal} in ${n.msgName} would fit, but that message is not on the bus now, so ${label(ch)} is not shown.`
-        : `${label(ch)}: its signal is not in the new DBC, and no other signal was found. It is no longer shown.`,
+        ? `${label(ch)}: ${was}. ${n.signal} in ${n.msgName} would fit, but that message is not on the bus now, so ${label(ch)} is not shown.`
+        : `${label(ch)}: ${was}, and no other signal was found. It is no longer shown.`,
     });
   }
   if (auto.busMismatch) {
@@ -288,7 +338,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
       changes.push({ kind: 'screen-missing', text: `The screen shows ${ref.signal} (message ${idText(ref.msg, ref.ext)}), which is not in the new DBC: it shows "--".` });
     }
   }
-  return { mapping, changes };
+  return { mapping, changes, doubts: auto.doubts };
 }
 
 // ---- Advanced: corrections and manual signals --------------------------------------------
