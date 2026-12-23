@@ -22,7 +22,8 @@ and how that was tested, the choices made without the user, and where the work s
 | 8. Memory, size, tidying up | not started |
 | 9. Long run and last round | not started |
 
-**Next step:** finish the backup check, then the baseline of `03e5ed3` and of `5a47110` (main before the logs).
+**Next step:** the baseline of `03e5ed3` and of `5a47110` (main before the logs), with the trial builds in
+`C:/repo/canchecked-bench` and `C:/repo/canchecked-old`.
 
 ## The bench
 
@@ -30,11 +31,14 @@ and how that was tested, the choices made without the user, and where the work s
 - The PC has a wired network and no Wi-Fi: it reaches the dashboard over the home network only, and cannot join the
   dashboard's own Wi-Fi.
 - Backup of the dashboard's whole flash (16 MB) from before the first change: outside the repository, in the user's
-  documents, folder `MX5-Dash backup 2026-12-23 before-hardening`. It has Wi-Fi passwords in plain text: never commit it.
+  documents, folder `MX5-Dash backup 2026-12-23 before-hardening`. It has Wi-Fi passwords in plain text: never commit it. Read twice,
+  both the same; its 27 files are unpacked there with their hashes in `manifest.txt`.
+- As found, to put back at the end: the dashboard on firmware a13c8b7 (built locally), CAN pins 43/44, brightness 8, rotation 0; the
+  simulator on `ecu me442`, `scenario alerts`, 250 kbit/s, no faults.
 
 ## Choices made without the user
 
-None yet.
+- The baseline runs with a trial build (`tools/bench_hooks`), so the user's own settings, pages and page password stay as they are.
 
 ## Findings
 
@@ -43,6 +47,15 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 
 | # | Part | Severity | What | State |
 |---|---|---|---|---|
+| 1 | CAN | high | After a restart while the ECU sends, the bitrate is sometimes found only after 8.6 s (2 of 7 restarts): the right bitrate is rejected for a few error frames, and the next try waits 5 s | reproduced |
+
+### 1. The right bitrate is rejected for a few error frames
+
+- **Again:** simulator on 250 kbit/s, the dashboard's profile on auto. `reboot` in the dashboard's console a few times and look at the
+  lines with `[can] probe`. When it goes wrong: `250 kbit/s: 119 frames, 5 errors`, "no clean frames; using 500 kbit/s", and only 6 s
+  later "detected 250 kbit/s".
+- **Cause:** with only the ECU and the dashboard on the bus nobody acknowledges while the dashboard listens, so the ECU's first frames end
+  in error frames. `bitrate::detect` wants a window without any error, although 119 frames with a right checksum are proof enough.
 
 ## Measurements
 
