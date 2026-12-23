@@ -41,8 +41,10 @@ esp_err_t sendFilePart(httpd_req_t* req, fs::File& f, size_t from, size_t to, co
 // Sends bytes built into the firmware (an animal's sprites, a startup animation).
 esp_err_t sendBytes(httpd_req_t* req, const uint8_t* data, size_t size);
 
+// Another request is handled: the waiting for its content starts from nothing.
+void contentBegins();
 // The next piece of the request body, at most `len` bytes into `buf`, waiting out a stalled
-// client for half a minute and keeping the Live tab going meanwhile. The number of bytes; 0
+// client for half a minute (dash::kContentPace) and keeping the Live tab going meanwhile. The number of bytes; 0
 // when the client stopped sending, -1 when the connection is gone. Also 0 in the place of the last
 // piece when the whole body is not what the request's code says (coded_request.h): so whoever has
 // read all of it has the right one.

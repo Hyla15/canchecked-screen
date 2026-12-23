@@ -130,13 +130,10 @@ void LoginLimit::wrong(uint32_t nowMs) {
     lastMs_ = nowMs;
 }
 
-bool HeadPace::goesOn(int conn, uint32_t nowMs) {
-    if (conn != conn_ || bytes_ >= kEnough) {
-        conn_ = conn;
-        sinceMs_ = nowMs;
-        bytes_ = 0;
-    }
-    return !msElapsed(nowMs, sinceMs_, kMostMs);
+void ReadPace::read(uint32_t waitedMs, uint32_t bytes) {
+    waitedMs_ += waitedMs;
+    bytes_ += bytes;
+    if (bytes_ >= enough_) begin();
 }
 
 }  // namespace dash

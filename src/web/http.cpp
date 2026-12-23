@@ -7,6 +7,8 @@
 
 #include "app/logs.h"
 #include "coded_request.h"
+#include "dashcore/ms_time.h"
+#include "dashcore/request_guard.h"
 #include "dashcore/upload_room.h"
 #include "server.h"
 #include "storage/fs_util.h"
@@ -14,8 +16,9 @@
 namespace web {
 namespace {
 
-constexpr int kMaxRecvTimeouts = 6;        // x recv_wait_timeout (5 s)
 constexpr size_t kSendChunk = 4096;
+
+dash::ReadPace contentPace = dash::kContentPace;
 
 }  // namespace
 
@@ -131,14 +134,18 @@ esp_err_t sendBytes(httpd_req_t* req, const uint8_t* data, size_t size) {
     return httpd_resp_send(req, reinterpret_cast<const char*>(data), ssize_t(size));
 }
 
+void contentBegins() { contentPace.begin(); }
+
 int receivePiece(httpd_req_t* req, void* buf, size_t len) {
-    for (int timeouts = 0;;) {
-        const int n = httpd_req_recv(req, static_cast<char*>(buf), len);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
-            if (++timeouts < kMaxRecvTimeouts) continue;
+    for (;;) {
+        if (!contentPace.goesOn()) {
             coded::contentBrokeOff();
             return 0;
         }
+        const uint32_t from = millis();
+        const int n = httpd_req_recv(req, static_cast<char*>(buf), len);
+        contentPace.read(dash::msAge(millis(), from), n > 0 ? uint32_t(n) : 0);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;  // after 5 s (recv_wait_timeout)
         if (n <= 0) {
             coded::contentBrokeOff();
             return -1;

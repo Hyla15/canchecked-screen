@@ -51,23 +51,36 @@ std::string liveKeyText;
 uintptr_t liveKeyNumber = 0;
 uint32_t liveKeyAccess = 0;  // net::accessGeneration() it was made for
 
-// What comes in outside a handler: the heads of requests, and what is left of one that was refused. Server task only.
-dash::HeadPace headPace;
+// What comes in, but for the content of a request that is handled (receivePiece). Server task only.
+dash::ReadPace headPace = dash::kHeadPace;
+int headPaceOf = -1;  // the connection it is about
 int handling = 0;
 
 struct Handling {
-    Handling() { ++handling; }
+    Handling() {
+        ++handling;
+        contentBegins();
+    }
     ~Handling() {
         if (--handling == 0) headPace.begin();
     }
 };
 
-int receive(httpd_handle_t, int fd, char* buf, size_t len, int flags) {
-    if (buf == nullptr) return HTTPD_SOCK_ERR_INVALID;
-    if (handling == 0 && !headPace.goesOn(fd, millis())) return HTTPD_SOCK_ERR_FAIL;  // the server closes it
+int receiveSome(int fd, char* buf, size_t len, int flags) {
     const int n = recv(fd, buf, len, flags);
     if (n < 0) return errno == EAGAIN || errno == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
-    if (handling == 0) headPace.got(uint32_t(n));
+    return n;
+}
+
+int receive(httpd_handle_t, int fd, char* buf, size_t len, int flags) {
+    if (buf == nullptr) return HTTPD_SOCK_ERR_INVALID;
+    if (handling > 0) return receiveSome(fd, buf, len, flags);
+    if (fd != headPaceOf) headPace.begin();
+    headPaceOf = fd;
+    if (!headPace.goesOn()) return HTTPD_SOCK_ERR_FAIL;  // the server closes it
+    const uint32_t from = millis();
+    const int n = receiveSome(fd, buf, len, flags);
+    headPace.read(dash::msAge(millis(), from), n > 0 ? uint32_t(n) : 0);
     return n;
 }
 
@@ -172,8 +185,8 @@ bool handleWsMessage(httpd_req_t* req, const std::string& text) {
     return true;
 }
 
+// Reads at the pace of a head: no Handling here.
 esp_err_t handleWs(httpd_req_t* req) {
-    const Handling now;
     // Older ESP-IDF versions call this once with GET after the handshake; 5.5 does not.
     if (req->method == HTTP_GET) return ESP_OK;
     httpd_ws_frame_t pkt = {};
@@ -186,6 +199,7 @@ esp_err_t handleWs(httpd_req_t* req) {
     pkt.payload = reinterpret_cast<uint8_t*>(&buf[0]);
     err = httpd_ws_recv_frame(req, &pkt, pkt.len);
     if (err != ESP_OK) return err;
+    headPace.begin();
     if (pkt.type == HTTPD_WS_TYPE_TEXT && !handleWsMessage(req, buf)) return ESP_FAIL;
     return ESP_OK;
 }

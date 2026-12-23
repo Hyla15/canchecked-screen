@@ -298,27 +298,40 @@ void test_the_policy_of_the_page() {
     TEST_ASSERT_EQUAL_STRING(without.c_str(), pagePolicy(std::string(101, 'a')).c_str());
 }
 
-void test_a_head_gets_five_seconds() {
-    dash::HeadPace p;
-    // A byte a second.
-    p.begin();
-    uint32_t now = 0xFFFFFFFFu - 2000;
-    int seconds = 0;
-    for (; seconds < 60 && p.goesOn(51, now); ++seconds, now += 1000) p.got(1);
-    TEST_ASSERT_EQUAL(5, seconds);
-    // The next one, on another connection or on the same after the answer.
-    TEST_ASSERT_TRUE(p.goesOn(52, now));
-    p.got(300);
-    TEST_ASSERT_TRUE(p.goesOn(52, now + 4999));
-    TEST_ASSERT_FALSE(p.goesOn(52, now + 5000));
-    p.begin();
-    TEST_ASSERT_TRUE(p.goesOn(52, now + 60000));
-    // The rest of a file of 4 MB that was refused, at 100 KB/s.
-    p.begin();
-    for (int ms = 0; ms < 40000; ms += 10) {
-        TEST_ASSERT_TRUE(p.goesOn(53, now + uint32_t(ms)));
-        p.got(1024);
+// Reads `bytes` after every `ms` of waiting until it takes too long (or for `most` ms); how long that was.
+uint32_t waitedFor(dash::ReadPace p, uint32_t ms, uint32_t bytes, uint32_t most) {
+    uint32_t total = 0;
+    while (total < most && p.goesOn()) {
+        p.read(ms, bytes);
+        total += ms;
     }
+    return total;
+}
+
+void test_a_head_gets_five_seconds() {
+    TEST_ASSERT_EQUAL(5000, waitedFor(dash::kHeadPace, 1000, 1, 60000));
+    TEST_ASSERT_EQUAL(5000, waitedFor(dash::kHeadPace, 5000, 0, 60000));  // nothing at all
+    // The rest of a file of 4 MB that was refused, at 100 KB/s.
+    TEST_ASSERT_EQUAL(40000, waitedFor(dash::kHeadPace, 10, 1024, 40000));
+}
+
+void test_content_that_trickles_in_is_dropped() {
+    TEST_ASSERT_EQUAL(30000, waitedFor(dash::kContentPace, 1000, 1, 600000));
+    TEST_ASSERT_EQUAL(30000, waitedFor(dash::kContentPace, 5000, 0, 600000));
+    // A phone far away, 1 KB/s; and one that stands still for 20 s now and then.
+    TEST_ASSERT_EQUAL(600000, waitedFor(dash::kContentPace, 100, 100, 600000));
+    TEST_ASSERT_EQUAL(600000, waitedFor(dash::kContentPace, 20000, 8192, 600000));
+}
+
+void test_only_the_waiting_for_a_request_counts() {
+    dash::ReadPace p = dash::kHeadPace;
+    p.read(4999, 300);
+    TEST_ASSERT_TRUE(p.goesOn());
+    p.begin();  // answered; the next one
+    p.read(4999, 300);
+    TEST_ASSERT_TRUE(p.goesOn());
+    p.read(1, 300);
+    TEST_ASSERT_FALSE(p.goesOn());
 }
 
 int main(int, char**) {
@@ -344,5 +357,7 @@ int main(int, char**) {
     RUN_TEST(test_a_right_password_starts_the_count_again);
     RUN_TEST(test_the_policy_of_the_page);
     RUN_TEST(test_a_head_gets_five_seconds);
+    RUN_TEST(test_content_that_trickles_in_is_dropped);
+    RUN_TEST(test_only_the_waiting_for_a_request_counts);
     return UNITY_END();
 }

@@ -133,24 +133,31 @@ private:
     uint32_t lastMs_ = 0;  // of the last wrong one
 };
 
-// The time that a request's head gets. The server handles one request at a time and only limits the wait for the next
-// byte, so a head that comes one byte a second would keep everybody else waiting for as long as it likes. What is left of
-// a request that was refused goes the same way: that may go on for as long as it comes at a normal pace.
-class HeadPace {
+// How long the server waits in all for what somebody sends. It handles one request at a time and by itself only limits the
+// wait for the next byte, so what comes one byte a second would keep everybody else waiting for as long as it likes.
+// Only the waiting counts: not what the dashboard does with it meanwhile (writing to the flash), nor the time between
+// two requests of the same connection.
+class ReadPace {
 public:
-    static constexpr uint32_t kMostMs = 5000;
-    static constexpr uint32_t kEnough = 8192;  // in that time; a head is never that long (the server's max_req_hdr_len)
+    // At most `mostMs` of waiting for each `enough` bytes.
+    constexpr ReadPace(uint32_t mostMs, uint32_t enough) : mostMs_(mostMs), enough_(enough) {}
 
-    // A connection opens, or a request has been answered.
-    void begin() { conn_ = -1; }
-    // Before reading from connection `conn`. False: it takes too long.
-    bool goesOn(int conn, uint32_t nowMs);
-    void got(uint32_t bytes) { bytes_ += bytes; }
+    // Another request, or another connection.
+    void begin() { waitedMs_ = bytes_ = 0; }
+    // False: it takes too long.
+    bool goesOn() const { return waitedMs_ < mostMs_; }
+    // After each read: how long it waited, and how much came.
+    void read(uint32_t waitedMs, uint32_t bytes);
 
 private:
-    int conn_ = -1;
-    uint32_t sinceMs_ = 0;
-    uint32_t bytes_ = 0;
+    uint32_t mostMs_, enough_;
+    uint32_t waitedMs_ = 0, bytes_ = 0;
 };
+
+// A request's head, a message over the WebSocket, and what is left of a request that was refused. A head is never as long
+// as 8 KB (the server's max_req_hdr_len).
+constexpr ReadPace kHeadPace{5000, 8192};
+// The content of a request: a phone at the edge of the Wi-Fi may stand still for a while.
+constexpr ReadPace kContentPace{30000, 4096};
 
 }  // namespace dash

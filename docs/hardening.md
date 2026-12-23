@@ -55,6 +55,8 @@ stays at an older commit until the end: bring it along with `git merge --ff-only
 - What is built into the firmware and is not for a browser (the ECU profiles, the startup animations, the walking animals, the icons) is packed now, and unpacked into PSRAM
   by the chip's own ROM when it is needed. That made room without leaving anything out: 93.0 % full before, 81.5 % after.
 - A request that takes more than 5 s to send its head is dropped. The web server takes one request at a time, so it kept everybody else waiting.
+- `malloc()` takes from PSRAM what is larger than 512 bytes, instead of 4096. What the drawing uses in every update asks for internal RAM by name (`psram::NotInPsram`).
+- When another phone or tab saved something in the meantime, Save does not go on without a choice of whose changes to keep.
 - The sniffer keeps 384 IDs apart instead of 96. The memory for it (22 KB) is PSRAM.
 
 ## Findings
@@ -77,6 +79,8 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 11 | Web page | medium | Every visit asked for all 102 modules one by one: 2.3 s until it can be used at first, 1.7 s after that (mock server, slow link, slow processor) | fixed: 1.0 and 0.5 s there; to be measured from the board |
 | 12 | CAN | high | A storm of bus errors (a wrong bitrate, or noise) restarts the dashboard: up to 40 error interrupts every ms, and once in 12 changes of the bitrate the processor got to nothing else for 300 ms, so that the interrupt watchdog stepped in | fixed; some 350 disturbances on three kinds of bus after it without a restart |
 | 13 | Console | low | When a computer types on the USB console before the dashboard is ready, the console never hears anything again, also after a restart (8 of 8 times) | fixed, 0 of 10 |
+| 14 | Web page | high | Two phones, or two tabs of a browser: Save wrote over what the other one had saved in the meantime, without a word, when its live message had not come (a phone that was out of reach) | fixed: the page asks the dashboard before it saves. The Display tab then lets you choose whose changes to keep, the Profiles tab asks "Save over the other changes?". Save is also locked from the first tap on, not only after a question. Tests of both tabs fail without it |
+| 15 | Memory | medium | Not more than 17 to 28 KB of internal memory was left on the heavier pages. Wi-Fi, the web server and the stacks need it, and without it the web page stops answering first | fixed: 62 KB at the least, on the same pages |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -162,6 +166,31 @@ values 8.98 / 9.21 s; internal memory free 72.5 / 55.7 KB, at the least 67.3 / 4
 Joining the home network after `reboot`, firmware a13c8b7, 19 restarts (20 started, the last one not counted): 13 times within 6 s, once 7.7 s, once 11.8 s and then
 lost again, 4 times 25 to 33 s. Half within 5.2 s, 90 % within 25.8 s. The CAN bitrate (250 kbit/s, simulator on `drive`): found after 2.2 to 2.6 s, once 8.6 s.
 
+### Now, on the same pages
+
+Firmware 20efd81, before the change of the memory limit (finding 15), measured in the same way on the same evening. No message was lost.
+
+| Page | Updates/s | Longer than 33 ms | Took: half / 95 % / most | Longest pause | GIF/s | Free | Lowest |
+|---|---|---|---|---|---|---|---|
+| quiet | **58.8** | 0 of 1484 | 4.0 / 5.5 / 9.5 | **19.7** | - | 66 | 30.7 |
+| heavy | 30.3 | 31 of 764 | 26.5 / 32.5 / 49.3 | 49.5 | 20.0 | 52 | 30.2 |
+| heavy, logs | 30.3 | 28 of 766 | 26.5 / 32.5 / 73.6 | 73.7 | 20.0 | 47 | 28.3 |
+| heavy, most logs | 30.3 | 37 of 765 | 27.0 / 33.0 / 53.8 | 54.0 | 20.0 | 44 | 22.6 |
+| heavy, logs, download | 30.3 | 179 of 765 | 29.0 / 38.5 / 60.0 | 60.1 | 20.0 | 44 | 20.1 |
+| map over GIF, logs | 30.3 | 5 of 764 | 25.5 / 28.5 / 78.1 | 78.6 | 19.9 | 40 | 19.9 |
+| rolling scale over GIF | 30.3 | 25 of 764 | 30.5 / 33.0 / 40.5 | 43.5 | 20.0 | 40 | 17.6 |
+
+The start, five restarts: the program after 0.49 s, the first picture 3.51 s, the page and the values 9.11 s (main: 0.56, 3.58 and 9.21).
+
+What `malloc()` takes from PSRAM, larger than 512 bytes instead of 4096, in turn on the board, 25 s a page:
+
+| Page | 4096: free / lowest | 512: free / lowest | 4096: longer than 33 ms | 512: longer than 33 ms |
+|---|---|---|---|---|
+| heavy, most logs | 45 / 22 to 27 | 79 / 62 | 38 and 39 of 765 | 50 and 29 |
+| heavy, logs, download | 45 / 21 to 22 | 80 / 62 | 98 and 80 of 765 | 134 and 115 |
+
+What the parts of a page keep (1 to 4 KB each, read in every update) stays in internal RAM since then.
+
 ## Proposed for CLAUDE.md
 
 That file has the user's instructions, so it is not changed in this round. What is out of date in it or worth adding:
@@ -169,6 +198,7 @@ That file has the user's instructions, so it is not changed in this round. What 
 - "The mock fixes the web build id when it starts, so after changing web files it reports "new software" until it is restarted": not any more, it reads `web/` again when
   the page is opened.
 - `tools/web_page.py` and `tools/web_page.mjs` are a pair (what index.html lists, the version in the addresses). A new tab needs `load: () => import('./pages/<id>.js')` in `app.js`.
+- "A `malloc` of over 4096 bytes comes from PSRAM": over 512 bytes now (`src/main.cpp`), and `psram::NotInPsram` for what has to stay in internal RAM.
 - The rules of the automatic mapping: `dbc/signal_names.js`, `dbc/signal_choice.js`, with `test/js/dbc_corpus.mjs` as the list of files and right answers.
 
 ## Left for the user

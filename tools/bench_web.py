@@ -91,11 +91,31 @@ def half_head(l):
 def slow_head(l):
     s = l.connect()
     s.sendall(b"GET / HTTP/1.1\r\nX-Slow: ")
+    drip(l, s)
 
+
+def drip(l, s):
     def work():
         s.sendall(b"a")
         time.sleep(1)
     l.threads(1, work)
+
+
+def slow_content(l):
+    """What anybody may ask on a network where the page is open: logging in, a byte a second."""
+    s = l.connect()
+    s.sendall(("POST /api/login HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n" % l.host).encode())
+    drip(l, s)
+
+
+def slow_frame(l):
+    """A message over the WebSocket, a byte a second."""
+    s = l.connect()
+    s.sendall(("GET /ws HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\nSec-WebSocket-Version: 13\r\n\r\n" % l.host).encode())
+    s.recv(500)
+    s.sendall(bytes((0x81, 0x80 | 126, 0, 200, 0, 0, 0, 0)))
+    drip(l, s)
 
 
 def nothing_said(l):
@@ -140,6 +160,7 @@ def deaf_live(l):
 
 
 CASES = {"many": many, "reconnect": reconnect, "nothing-said": nothing_said, "half-head": half_head, "slow-head": slow_head,
+         "slow-content": slow_content, "slow-frame": slow_frame,
          "deaf-live": deaf_live, "half-upload": half_upload, "slow-reader": slow_reader}
 WITH_LOGIN = ("half-upload", "slow-reader")
 
