@@ -9,13 +9,15 @@
 namespace touchpanel {
 
 // Wakes the controller when it is asleep, and puts it in its normal mode, as the vendor demo does. Keeps the
-// bus for itself for up to 20 ms. False when it does not answer. At the start, and after a reading without an
-// answer.
+// bus for itself for up to 20 ms. False when it does not answer. At the start, after a reading without an answer,
+// and every kSetUpEveryMs: it can start again by itself, and then it falls asleep after 13.75 s.
 bool begin();
-// Lets it start counting again to when it falls asleep: at least every kStayAwakeMs, without a finger on the
-// screen. False when it does not answer.
-bool stayAwake();
-constexpr uint32_t kStayAwakeMs = 10000;
+constexpr uint32_t kSetUpEveryMs = 5000;
+// Puts it to sleep and wakes it at once, with the bus for itself: up to 60 ms. Then it starts counting again to
+// when it falls asleep of its own accord, which has to be prevented (see touch_panel.cpp). Every kNapEveryMs,
+// without a finger on the screen. False when it did not go as planned.
+bool nap();
+constexpr uint32_t kNapEveryMs = 60000;
 
 // One reading: how many fingers are on the screen and where the first one is, in the panel's own
 // pixels (as with rotation 0). False when the controller did not answer or answered nonsense.

@@ -81,16 +81,22 @@ feeding the rest of the 3V3 rail. Waveshare's product page: "SH1.0 RTC battery h
 
 ## Touch controller (FT3168)
 
-At address 0x38 on the same bus. Two things that no data sheet says, both measured on the board on 2026-12-23:
+At address 0x38 on the same bus. No data sheet says any of this; it was measured on the board on 2026-12-23:
 
 - **300 kHz, not 400.** At 400 kHz an answer of 32 bytes had a byte that was sent twice in 234 of 300 readings. At
   300 kHz in none of 300. All of the bus goes at 300 kHz (`src/app/i2c_bus.cpp`).
 - **It falls asleep** without a finger on it, after 13.75 s, and does not answer the first time that it is asked again.
-  With nothing else on the bus that costs one reading in 14 s. With the motion sensor's traffic beside it, it stays deaf
-  for seconds. Register 0x87 is the time it waits, in steps of 1.25 s: at most 320 s. That time starts again when the
-  controller goes to its test mode and back (0x40 and then 0x00 in register 0x00, half a millisecond together), and not
-  by reading, or by writing 0x86, 0x87, 0x88 or 0xA5. So `src/tasks/touch_task.cpp` does that every 10 s while there is no
-  finger on the screen.
+  With nothing else on the bus that costs one reading in 14 s. With the motion sensor at work beside it, it is often
+  deaf then: for 4 s as a rule, up to 30 s was seen; with that sensor quiet, never. Register 0x87 is the time that it waits, in steps of
+  1.25 s, one more than its value: at most 320 s. Nothing starts that time again but a finger, or having slept: not reading
+  it, not its test mode, and not writing 0x86, 0x87, 0x88 or 0xA5 = 0.
+- **So it takes a nap** every minute that there is no finger on the screen: 1 in register 0xA5 puts it to sleep, the next
+  question wakes it, and no other device uses the bus meanwhile (50 ms, of which the motion sensor misses five readings).
+  Measured with the motion sensor at work: 120 readings without an answer in a minute without naps (0x87 = 4), 1 in ten
+  minutes with 199 naps, of which one did not wake it for 3 s, and none in 15 minutes with a nap every minute.
+- **It can forget its settings**, and does so in the first seconds after every start of the dashboard: then it falls asleep
+  after 13.75 s again. So they are written every 5 s. It can also be deaf at the start: `src/tasks/touch_task.cpp` goes on
+  trying every 2 s.
 
 ## Motion sensor (QMI8658)
 

@@ -120,7 +120,7 @@ void motionTask(void*) {
 
 void startMotion() {
     mutex = xSemaphoreCreateMutex();
-    // 5 KB: a change of the settings copies them, and a log line is formatted (vsnprintf).
+    // 4 KB: a change of the settings copies them, and a log line is formatted (vsnprintf).
     xTaskCreatePinnedToCore(motionTask, "motion", 4096, nullptr, kMotionPriority, nullptr, kMotionCore);
 }
 

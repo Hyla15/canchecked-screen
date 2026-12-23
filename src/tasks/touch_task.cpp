@@ -39,10 +39,10 @@ void touchTask(void*) {
         const i2cbus::Hold quiet;  // the motion sensor could keep it from waking
         for (int i = 0; i < kStartTries && !(ok = touchpanel::begin()); ++i) vTaskDelay(pdMS_TO_TICKS(100));
     }
-    if (!ok) {
-        app::logf("[touch] the touch controller does not answer; no touch");
-        vTaskDelete(nullptr);
-        return;
+    if (!ok) app::logf("[touch] the touch controller does not answer yet; no touch until it does");
+    while (!ok) {  // after a restart it can be deaf for a while (touch_panel.cpp)
+        vTaskDelay(pdMS_TO_TICKS(kRestMs));
+        ok = touchpanel::begin();
     }
     found.store(true);
 
@@ -51,7 +51,8 @@ void touchTask(void*) {
     bool use = false;      // touch was on when this contact began
     DisplayConfig shape;   // rotation and panel size, read with it
     uint32_t failsInARow = 0;
-    uint32_t awakeMs = millis();  // when it was last told to stay awake
+    uint32_t awakeMs = millis();  // the last finger or nap
+    uint32_t setUpMs = awakeMs;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(failsInARow >= kFailuresToRest ? kRestMs : kReadEveryMs));
         uint8_t fingers = 0;
@@ -70,7 +71,13 @@ void touchTask(void*) {
         }
         contact = fingers > 0;
         if (contact) awakeMs = millis();
-        else if (millis() - awakeMs >= touchpanel::kStayAwakeMs && touchpanel::stayAwake()) awakeMs = millis();
+        else if (millis() - awakeMs >= touchpanel::kNapEveryMs) {
+            touchpanel::nap();
+            awakeMs = millis();
+        } else if (millis() - setUpMs >= touchpanel::kSetUpEveryMs) {
+            touchpanel::begin();
+            setUpMs = millis();
+        }
         if (!use) continue;
 
         int16_t x = 0, y = 0;
