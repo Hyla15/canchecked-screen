@@ -74,7 +74,8 @@ class Load:
 # --- the cases: each starts its trouble and returns ------------------------------------------------------------
 
 def many(l):
-    files = itertools.cycle(["/", "/js/app.js", "/css/app.css", "/js/ui.js", "/api/info", "/js/api.js"])
+    page = l.b.dash.page_files()
+    files = itertools.cycle(["/", page + "/js/app.js", page + "/css/app.css", page + "/js/ui.js", "/api/info", page + "/js/api.js"])
     l.threads(12, lambda: urllib.request.urlopen("http://%s%s" % (l.host, next(files)), timeout=10).read())
 
 

@@ -12,24 +12,22 @@ and how that was tested, the choices made without the user, and where the work s
 | Part | State |
 |---|---|
 | 0. Baseline | busy |
-| 1. CAN, automatic mapping, sniffer | begun: findings 1 and 4 written, not on the board yet |
+| 1. CAN, automatic mapping, sniffer | busy: the mapping is done, findings 1 and 8; still to do: every bitrate to a full bus, the ECU values, the sniffer for an hour |
 | 2. Storing, loading, updating | not started |
-| 3. Network | begun: findings 2 and 3 written, not on the board yet |
+| 3. Network | begun: findings 2 and 3 fixed and tried over 40 restarts |
 | 4. Updates of the screen a second | a pace per page and needles that glide are written; to be judged by an A/B measurement |
-| 5. The web page | begun: the layout of the tabs at 9 widths in 3 browsers; not yet the windows, the loading, the speed, and losing work |
-| 6. Security | not started |
+| 5. The web page | begun: the layout of the tabs at 9 widths in 3 browsers; the loading is written; not yet all the windows, the speed, and losing work |
+| 6. Security | begun: all readers of files and messages fuzzed (findings 9 and 10); the addresses of the web server not yet |
 | 7. Dimming when hot | written with its tests; the sensor still has to be measured for the standard limit (80 °C until then) |
 | 8. Memory, size, tidying up | not started |
 | 9. Long run and last round | finding 5 (stamps of weeks ago); the rest not started |
 
-**Next steps** (2026-12-23, second session):
+**Next steps** (2026-12-23, evening):
 
-1. Baseline, part 0: `tools/bench_speed.py pages` and `boot` with `.pio/hardening/fw-old.bin` (5a47110) and `fw-main.bin` (03e5ed3), both with the
-   hooks of `tools/bench_hooks`; the simulator on `drive`, 250 kbit/s.
-2. Findings 1 to 4 are written and pass their unit tests; build the firmware and try them on the board: `tools/bench.py recover` (needs the simulator
-   firmware of this branch: `resend`, `jam`, `crowd`), `bootlog.py` for the Wi-Fi.
-3. Two agents work in worktrees of their own: the loading of the web page, and the fuzzing. Their work comes on branches
-   `worktree-agent-*` and is looked at before it is taken over.
+1. Build and flash the merged code, then `tools/bench.py recover` on the buses `others`, `alone` and `once` (finding 8), the long run of it in the background.
+2. The A/B of part 4: `.pio/hardening/baseline.sh new .pio/hardening/fw-new.bin all` against main above, and what `bheap` says (part 8).
+3. The rest of the baseline: the loading of the web page from the board on main and now (`tools/page_speed.mjs`), the chip's temperature at full brightness.
+4. Then parts 2, 3, 5, 6, 7, 8 and 9 as in the table. The three agents are done and their work is in this branch.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
 stays at an older commit until the end: bring it along with `git merge --ff-only origin/hardening`.
@@ -63,13 +61,17 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 
 | # | Part | Severity | What | State |
 |---|---|---|---|---|
-| 1 | CAN | high | After a restart while the ECU sends, the bitrate is sometimes found only after 8.6 s (2 of 7 restarts): the right bitrate is rejected for a few error frames, and the next try waits 5 s | fix written, unit tests pass; not built for or tried on the board |
-| 2 | Network | medium | When the first try to join the home network fails, the dashboard waits 20 s although the router takes the next try: 25 to 33 s in 4 of 19 restarts (reasons 2, 4 and 200) | fix written, unit tests pass; not on the board yet |
-| 3 | Network | medium | Joined, but deaf: nothing of the router comes in and after 6 s the connection is lost (reason 200), 2 of 19 restarts | cause not proven; first suspect: the own Wi-Fi starts on channel 1 and has to move to the router's channel at that moment |
+| 1 | CAN | high | After a restart while the ECU sends, the bitrate is sometimes found only after 8.6 s (2 of 7 restarts): the right bitrate is rejected for a few error frames, and the next try waits 5 s | fixed; on the board over 40 restarts found within 2.3 s each time (before: 8.6 s) |
+| 2 | Network | medium | When the first try to join the home network fails, the dashboard waits 20 s although the router takes the next try: 25 to 33 s in 4 of 19 restarts (reasons 2, 4 and 200) | fixed: 40 restarts, the slowest 11.9 s (before 33.2 s); 8 first tries failed and were joined at 6.3 s |
+| 3 | Network | medium | Joined, but deaf: nothing of the router comes in and after 6 s the connection is lost (reason 200), 2 of 19 restarts | not seen in 40 restarts since the own Wi-Fi starts on the channel of last time; that this was the cause is likely, not proven |
 | 4 | Sniffer | medium | Not more than 96 IDs; the messages of the others were only counted. And every row was written again three times a second | fix written, unit tests pass; not on the board yet |
 | 5 | All | low | A stamp of 25 to 49 days ago counted as one of the future, so as brand new: something that had not happened for that long was held back for weeks. Only when the dashboard stays on that long | fixed, unit tests fail without it; not on the board yet |
 | 6 | Mapping | high | The automatic mapping gave wrong signals: on 66 DBC files of which the right answer is known 125 right, 48 wrong, 106 not found, and only 3 of the 8 files that cannot be used got a message that says why | fixed: 227 right, 0 wrong, 0 not found, 39 asked with the reason; 8 of 8 messages. Not with a real ECU |
 | 7 | Web page | low | Buttons of 28 to 40 pixels high on every tab, texts over their edge at 320 wide on the Logs tab, and with large letters the tab bar stuck out | fixed, checked in three browsers with `tools/page_layout.mjs` |
+| 8 | CAN | high | With only the ECU and the dashboard on the bus, and a bitrate that is half of the ECU's, the dashboard itself keeps the bus busy for good: no messages, no errors, and it does not look for another bitrate | fix written, unit tests fail without it; not on the board yet |
+| 9 | Security | high | A log with more than 64 KB of names read outside an empty buffer, which can crash the dashboard; one name of over 256 bytes made the whole log unreadable | fixed, found by fuzzing; not on the board yet |
+| 10 | Security | medium | Broken or hostile files: a display.json of 96 KB grew to 3 MB in memory, a JSON object with 30,000 members took 4 s on a PC, profile.json and mapping.json up to 4 MB were read whole, a GIF of 50 bytes made the page ask for 4 GB, and nine smaller ones | fixed, each with a test; the readers are fuzzed in both test suites now (`tools/fuzz.mjs` for a long run) |
+| 11 | Web page | medium | Every visit asked for all 102 modules one by one: 2.3 s until it can be used at first, 1.7 s after that (mock server, slow link, slow processor) | fixed: 1.0 and 0.5 s there; to be measured from the board |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -80,7 +82,18 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
   in error frames. `bitrate::detect` wants a window without any error, although 119 frames with a right checksum are proof enough.
 - **Fix:** `dash::BitrateProbe` judges what is heard (5 frames in a row without an error, or 2 on a slow bus), the detection goes round more
   than once, stays where it is on a silent bus and goes on at the first error; after only errors it tries again after 1 s instead of 5.
-- **Tested:** `test/test_bitrate_probe` (10 cases, one with the numbers above). Not on the board.
+- **Tested:** `test/test_bitrate_probe` (10 cases, one with the numbers above). On the board 40 restarts: 2.3 s, half of them and the slowest alike (before: 2.2 and 8.6 s).
+
+### 8. The dashboard keeps the bus busy itself
+
+- **Again:** only the two boards on the bus, the simulator with `ack on`, `resend on`, running at 250 kbit/s, and then `bitrate 500`. In about half of the tries the dashboard
+  stays on "running, 250 kbit/s" with not one message or error more, until it is restarted. `tools/bench.py recover --kinds bitrate --buses alone` has it.
+- **Cause, measured** with `bpins` of the measuring build: the dashboard's TX line is low 36 % of the time, and the simulator counts 30 stuff errors every ms. The controller
+  answers what it cannot read with an overload frame, that destroys the ECU's next try, and so on. The driver reports an overload frame as nothing at all, so the guard, which
+  looked at errors, saw a silent bus.
+- **Fix:** the guard also looks at the line itself: a second without a good message in which the line does move is a wrong bitrate too. The dashboard then lets go of the bus and looks
+  for the bitrate. That second begins at the last good message now, not at the next whole second, which saves up to a second for every wrong bitrate.
+- **In the car** an ECU does not change its bitrate while it runs, so it is unlikely there; but nothing except pulling the plug would have ended it.
 
 ### 5. Stamps of weeks ago
 
@@ -126,7 +139,16 @@ The start (five restarts each, with the user's own startup animation of 5 s): th
 values 8.98 / 9.21 s; internal memory free 72.5 / 55.7 KB, at the least 67.3 / 49.9 KB.
 
 Joining the home network after `reboot`, firmware a13c8b7, 19 restarts (20 started, the last one not counted): 13 times within 6 s, once 7.7 s, once 11.8 s and then
-lost again, 4 times 25 to 33 s. The CAN bitrate (250 kbit/s, simulator on `drive`): found after 2.2 to 2.6 s, once 8.6 s.
+lost again, 4 times 25 to 33 s. Half within 5.2 s, 90 % within 25.8 s. The CAN bitrate (250 kbit/s, simulator on `drive`): found after 2.2 to 2.6 s, once 8.6 s.
+
+## Proposed for CLAUDE.md
+
+That file has the user's instructions, so it is not changed in this round. What is out of date in it or worth adding:
+
+- "The mock fixes the web build id when it starts, so after changing web files it reports "new software" until it is restarted": not any more, it reads `web/` again when
+  the page is opened.
+- `tools/web_page.py` and `tools/web_page.mjs` are a pair (what index.html lists, the version in the addresses). A new tab needs `load: () => import('./pages/<id>.js')` in `app.js`.
+- The rules of the automatic mapping: `dbc/signal_names.js`, `dbc/signal_choice.js`, with `test/js/dbc_corpus.mjs` as the list of files and right answers.
 
 ## Left for the user
 

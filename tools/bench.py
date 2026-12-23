@@ -31,6 +31,7 @@ The simulator must play the ECU of the dashboard's active profile, at its bitrat
 import argparse
 import base64
 import csv
+import gzip
 import hashlib
 import hmac
 import itertools
@@ -161,6 +162,13 @@ class Dash:
         devices = json.loads(self.send("POST", "/api/login", json.dumps(proof).encode(), 20))["devices"]
         self.key = hmac_hex(hashed, "mx5dash device\n" + devices)
         return self.key
+
+    def page_files(self):
+        """What the address of the web page's files begins with: a fingerprint of the page, or nothing in older firmware."""
+        page = self.raw("GET", "/")
+        if page[:2] == b"\x1f\x8b":
+            page = gzip.decompress(page)
+        return re.search(r'src="([^"]*)/js/app\.js"', page.decode()).group(1)
 
     def raw(self, method, path, data=None, timeout=20):
         """The answer's bytes; `data` is sent as it is."""
@@ -866,6 +874,7 @@ class Load:
 
     def __init__(self, bench):
         self.dash = bench.dash
+        self.files = self.dash.page_files()
         self.halt = threading.Event()
         self.lock = threading.Lock()
         self.count = {"reads": 0, "live": 0, "pages": 0, "profiles": 0, "checks": 0}
@@ -915,7 +924,8 @@ class Load:
             self.slowest[kind] = max(self.slowest[kind], seconds)
 
     def read(self, step):
-        self.dash.raw("GET", self.READS[step % len(self.READS)])
+        path = self.READS[step % len(self.READS)]
+        self.dash.raw("GET", (self.files if path.startswith("/js/") else "") + path)
 
     def listen(self, _):
         last = time.time()
