@@ -47,6 +47,8 @@ esp_err_t getLogs(httpd_req_t* req) {
     doc["all"] = s.all;
     if (s.next != 0) doc["next"] = s.next;
     if (s.lostMs != 0) doc["lostMs"] = s.lostMs;
+    doc["mostLogs"] = dash::LogIndex::kMostKept;
+    if (s.drive != 0) doc["drive"] = s.drive;
     JsonArray removed = doc["removed"].to<JsonArray>();
     for (const uint32_t id : s.removed) removed.add(id);
     JsonArray out = doc["logs"].to<JsonArray>();

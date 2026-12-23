@@ -10,8 +10,10 @@
 #include <string>
 #include <vector>
 
+#include "app/logs.h"
 #include "app/runtime.h"
 #include "dashcore/profile.h"
+#include "dashcore/upload_room.h"
 #include "http.h"
 #include "server.h"
 #include "storage/fs_util.h"
@@ -125,25 +127,34 @@ esp_err_t putFile(httpd_req_t* req) {
     File f = LittleFS.open(part.c_str(), "w");
     if (!f) return sendError(req, "500 Internal Server Error", "Cannot write " + path + ".");
 
+    // It is only whole when it is in the storage: so a log makes way for the piece that comes next, not for all of it.
+    std::vector<uint32_t> gone;
+    dash::PieceRoom room(len, storage::freeBytes(), storage::kSpareBytes);
     size_t got = 0;
     while (got < len) {
         const int n = receivePiece(req, buf.get(), len - got < kChunk ? len - got : kChunk);
         if (n <= 0) {
             f.close();
             LittleFS.remove(part.c_str());
-            return sendBrokenUpload(req);
+            return sendBrokenUpload(req, gone);
+        }
+        const size_t needed = room.before(size_t(n));
+        if (needed > 0 && !logs::makeRoom(needed, gone)) {
+            f.close();
+            LittleFS.remove(part.c_str());
+            return sendError(req, "507 Insufficient Storage", dash::joined(storage::noRoomMessage(), dash::logsGoneText(gone)));
         }
         if (f.write(reinterpret_cast<const uint8_t*>(buf.get()), size_t(n)) != size_t(n)) {
             f.close();
             LittleFS.remove(part.c_str());
-            return sendError(req, "507 Insufficient Storage", "Writing failed: the dashboard's storage is full.");
+            return sendError(req, "507 Insufficient Storage", dash::joined("Writing failed: the dashboard's storage is full.", dash::logsGoneText(gone)));
         }
         got += size_t(n);
     }
     f.close();
     if (!LittleFS.rename(part.c_str(), path.c_str())) {
         LittleFS.remove(part.c_str());
-        return sendError(req, "500 Internal Server Error", "Cannot write " + path + ".");
+        return sendError(req, "500 Internal Server Error", dash::joined("Cannot write " + path + ".", dash::logsGoneText(gone)));
     }
     JsonDocument doc;
     doc["ok"] = true;

@@ -180,7 +180,7 @@ function question({ st, taken, life }, file, plan, there, done) {
       busy = false;
       okBtn.hidden = true;
       cancelBtn.disabled = false;
-      say(`Nothing was changed: a picture could not be stored. ${e.message}`, true);
+      say(`The page was not added: a picture could not be stored. ${e.message}`, true);
       replace(host, h('p', { class: 'muted' }, 'Close this and open the file again when there is room, or when the dashboard is in reach.'));
       return;
     }

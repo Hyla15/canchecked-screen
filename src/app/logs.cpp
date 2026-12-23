@@ -218,34 +218,45 @@ bool shorten(uint32_t id) {
     return true;
 }
 
+constexpr size_t kMostNoted = 20;  // of those that went: somebody can press "Save" a thousand times
+
+// Takes a log away for lack of room, and remembers that when somebody wanted to have it.
+void giveUp(const dash::LogEntry& e, std::vector<uint32_t>* gone = nullptr) {
+    if (gone != nullptr) gone->push_back(e.id);
+    if (e.kept()) {
+        removedForRoom.push_back(e.id);
+        if (removedForRoom.size() > kMostNoted) removedForRoom.erase(removedForRoom.begin());
+    }
+    forget(e);
+}
+
 // Takes away the log that is missed least; `keptToo`: also one that was recorded or saved. False when there is nothing left to take.
-bool giveWay(bool keptToo) {
+bool giveWay(bool keptToo, std::vector<uint32_t>* gone = nullptr) {
     if (const dash::LogEntry* const old = index.oldestAutomatic(drive)) {
         app::logf("[log] log %lu makes way", (unsigned long)old->id);
-        forget(*old);
+        giveUp(*old, gone);
         return true;
     }
     if (!keptToo) return false;
     if (const dash::LogEntry* const old = index.oldestKept(recordingId)) {
         app::logf("[log] log %lu makes way, the oldest that was kept", (unsigned long)old->id);
-        removedForRoom.push_back(old->id);
-        forget(*old);
+        giveUp(*old, gone);
         return true;
     }
     return false;
 }
 
-// What was recorded and saved stays under the limit: the oldest goes, and when only `newest` is left the beginning of that.
+// What was recorded and saved stays under the limits, in bytes and in number: the oldest goes, and when only `newest` is left the
+// beginning of that.
 void keepLimit(uint32_t newest) {
-    while (index.keptBytes() > config.maxBytes()) {
-        const dash::LogEntry* const old = index.oldestKept(newest);
+    while (index.tooMuchKept(config.maxBytes())) {
+        const dash::LogEntry* const old = index.oldestKept(recordingId, newest);
         if (old == nullptr) {
             if (!shorten(newest)) return;
             continue;
         }
-        app::logf("[log] log %lu goes: the logs take more than %u MB", (unsigned long)old->id, unsigned(config.maxMB));
-        removedForRoom.push_back(old->id);
-        forget(*old);
+        app::logf("[log] log %lu goes: more than %u logs or %u MB", (unsigned long)old->id, unsigned(dash::LogIndex::kMostKept), unsigned(config.maxMB));
+        giveUp(*old);
     }
 }
 
@@ -615,6 +626,7 @@ Status status() {
     s.running = running();
     s.recording = recording();
     const app::Lock lock(stateMutex);
+    s.drive = drive;
     s.ready = loaded;
     s.full = full;
     s.kept = index.keptBytes();
@@ -707,7 +719,16 @@ bool remove(uint32_t id) {
     return true;
 }
 
-bool makeRoom(size_t bytes) {
+bool canMakeRoom(size_t bytes) {
+    if (storage::freeBytes() >= bytes) return true;
+    if (off.load()) return false;
+    const app::Lock files(fileMutex);
+    const app::Lock lock(stateMutex);
+    load();
+    return storage::freeBytes() + index.allBytes() >= bytes;
+}
+
+bool makeRoom(size_t bytes, std::vector<uint32_t>& gone) {
     if (off.load() || storage::freeBytes() >= bytes) {
         lookAtRoom.store(true);  // what is stored now, the logs did not know of
         return storage::freeBytes() >= bytes;
@@ -717,7 +738,7 @@ bool makeRoom(size_t bytes) {
     load();
     freeNow = storage::freeBytes();
     if (freeNow + index.allBytes() < bytes) return false;  // not even without any log: then they stay
-    while (freeNow < bytes && giveWay(true)) {
+    while (freeNow < bytes && giveWay(true, &gone)) {
         tidy(SIZE_MAX);
         freeNow = storage::freeBytes();
     }
@@ -728,15 +749,17 @@ bool makeRoom(size_t bytes) {
     startAgain.store(true);
     recordingId = 0;
     recordOn.store(false);
-    index.entries().clear();
     drive = 0;
+    while (!index.entries().empty()) giveUp(dash::LogEntry(index.entries().front()), &gone);
     tidy(SIZE_MAX);
     return storage::freeBytes() >= bytes;
 }
 
 size_t bytesToGive() {
     if (off.load()) return 0;
+    const app::Lock files(fileMutex);
     const app::Lock lock(stateMutex);
+    load();
     return index.allBytes();
 }
 

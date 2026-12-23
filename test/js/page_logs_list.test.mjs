@@ -49,8 +49,11 @@ test('the list: which logs there are, what can be done with them, and which goes
   assert.match(row(4).textContent, /Recorded · 4:00 · \d+ KB.*goes first when there is no room/);
   assert.ok(!hasText(row(4), 'button', 'Save'), 'it is kept already');
   assert.ok(hasText(row(2), 'b', 'Log 2'));
-  assert.match(row(2).textContent, /Automatic · 3:57.*from 0:03 after the start/);
-  assert.match(view.textContent, /Recorded and saved: \d+ KB of 4\.00 MB\. When it is full, log 4 goes first/);
+  assert.match(row(2).textContent, /^Log 2Automatic · 3:57 · \d+ KBView/, 'nothing about when: the dashboard does not know');
+  const now = (await until(async () => (await status()).logs.find((l) => l.running), 'the drive of now')).id;
+  await until(() => /this drive · goes on now/.test(row(now)?.textContent), 'the log of this drive');
+  assert.ok(!row(3).textContent.includes('this drive'));
+  assert.match(view.textContent, /Recorded and saved: \d+ KB of 4\.00 MB, and 1 of at most 50 logs\. When it is full, log 4 goes first/);
 });
 
 test('recording and a mark, on the page', async () => {

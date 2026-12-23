@@ -1106,8 +1106,14 @@ The format is in [profile-schema.md](profile-schema.md#log-file), the addresses 
 - **A drive counts after one minute.** A shorter one is dropped at the next start and never takes the place of another, so ignition on for the Wi-Fi costs nothing.
 - **When there is no room:** recorded and saved logs together stay within the MB that were chosen, the oldest goes first, and of a single one its beginning. 1 MB always stays free, for the settings and the profiles;
   an upload that needs more makes logs go. The page names the log that goes first, and those that went.
+- **An upload that goes wrong costs no log** (asked 2026-12-23): it used to make room before the content was there. Now the dashboard first only looks whether there can be room. A picture or GIF is whole and checked
+  before a log goes. A file of a profile goes to the storage while it arrives, so there room is made for the next 64 KB each time; when it breaks off after that, the message names the logs that went.
+- **Fifty recorded and saved logs at most**, next to the limit in MB: every press on "Save" makes one, and small ones never reach the MB. The oldest goes, with the same message.
+- **A log file with more than 24 million numbers is not opened** (values × samples): that is a drive of almost 14 hours with 24 values, 20 times a second. The largest that 8 MB holds of a real drive is about 11 million.
+  Only 24 values that all stand still, 20 times a second for over 14 hours, would be more.
+  A value that stands still takes next to nothing in the file, but a place for every sample in the browser: a file of 400 KB could ask for hundreds of MB, and one of 32 MB for 6 GB.
 - **The values are in the units of their channels**, not those of the screen: another unit later does not make an old log wrong. The page and the CSV show the unit that is chosen now.
-- **No date, only a number and the time since the start** (asked 2026-12-23, after a first version with a date). The dashboard only knows the date after a phone or the internet gave it, and without a cell for the RTC
+- **No date, only a number, and "this drive" for those of now; times count from the start of the log** (asked 2026-12-23, after a first version with a date). The dashboard only knows the date after a phone or the internet gave it, and without a cell for the RTC
   only until the ignition goes off. Everything has to work without either, so nothing of a log depends on it: not the list, the name of the file, the CSV or the format.
 - **CSV is made in the browser, in one form:** commas between the columns and a decimal point. There was a second one for Excel in Dutch, and a switch for copied numbers; both are gone, as everything is in one language.
 

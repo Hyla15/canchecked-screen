@@ -152,6 +152,33 @@ void test_a_recorded_log_keeps_its_file_after_a_restart() {
     TEST_ASSERT_EQUAL(1, index.unused(0, 15 * kMinute).size());
 }
 
+// However small they are: every press on "Save" makes one.
+void test_there_are_fifty_kept_logs_at_most() {
+    LogIndex index = indexOf({{"1-0.seg", 1000}, {"1-1-a-0-90000.log", 0}});
+    const auto save = [&] {
+        LogEntry e;
+        e.id = index.nextNumber();
+        e.drive = 1;
+        e.kind = e.id % 2 ? Kind::Saved : Kind::Recorded;
+        e.toMs = 90000;
+        index.entries().push_back(e);
+        return e.id;
+    };
+    for (size_t i = 0; i < LogIndex::kMostKept; ++i) save();
+    TEST_ASSERT_EQUAL(50, index.keptCount());
+    TEST_ASSERT_FALSE(index.tooMuchKept(1000));
+    TEST_ASSERT_TRUE(index.tooMuchKept(999));
+    const uint32_t newest = save();
+    TEST_ASSERT_TRUE(index.tooMuchKept(1000));
+    // The oldest goes; not the automatic one, the one that is recorded now or the newest.
+    TEST_ASSERT_EQUAL(2, index.oldestKept(0, newest)->id);
+    TEST_ASSERT_EQUAL(3, index.oldestKept(2, newest)->id);
+    TEST_ASSERT_EQUAL(4, index.oldestKept(2, 3)->id);
+    index.remove(2);
+    TEST_ASSERT_FALSE(index.tooMuchKept(1000));
+    TEST_ASSERT_NOT_NULL(index.find(1));
+}
+
 void test_a_part_of_a_file_has_the_heads_that_belong_to_it() {
     LogEncoder e;
     LogHead h;
@@ -655,6 +682,7 @@ int main(int, char**) {
     RUN_TEST(test_a_full_buffer_says_what_it_missed);
     RUN_TEST(test_two_threads_lose_nothing_unsaid);
     RUN_TEST(test_a_recorded_log_keeps_its_file_after_a_restart);
+    RUN_TEST(test_there_are_fifty_kept_logs_at_most);
     RUN_TEST(test_a_part_of_a_file_has_the_heads_that_belong_to_it);
     RUN_TEST(test_the_settings_and_what_they_are_without);
     RUN_TEST(test_settings_that_make_no_sense);

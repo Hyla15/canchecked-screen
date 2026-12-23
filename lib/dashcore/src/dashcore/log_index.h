@@ -40,6 +40,7 @@ class LogIndex {
 public:
     static constexpr size_t kDrives = 3;              // whose last minutes are kept
     static constexpr uint32_t kShortestMs = 60 * 1000;  // a shorter drive does not count
+    static constexpr size_t kMostKept = 50;           // recorded and saved logs, however small they are
 
     struct Drive {
         uint32_t id = 0;
@@ -71,6 +72,9 @@ public:
     size_t bytesOf(const LogEntry& e, uint32_t running, uint32_t windowMs) const;
     // Of all recorded and saved logs together: a file that two of them need counts once.
     size_t keptBytes() const;
+    size_t keptCount() const;
+    // Whether one of them has to go: they take more than `mostBytes`, or there are too many.
+    bool tooMuchKept(size_t mostBytes) const { return keptCount() > kMostKept || keptBytes() > mostBytes; }
     size_t allBytes() const;
 
     // After a start: gives the logs without an end that of their drive (Drive::endMs), and an automatic one the last `windowMs`
@@ -81,8 +85,8 @@ public:
     // the drive that runs now is never one, and only counts once it is long enough. Returns them.
     std::vector<LogEntry> dropOld(uint32_t running);
     // The recorded or saved log that goes first when there is no room; nullptr without one. Never the one that is
-    // recorded now (`recording`).
-    const LogEntry* oldestKept(uint32_t recording) const;
+    // recorded now (`recording`), nor `newest`.
+    const LogEntry* oldestKept(uint32_t recording, uint32_t newest = 0) const;
     // The automatic log that goes first, not that of `running`.
     const LogEntry* oldestAutomatic(uint32_t running) const;
     void remove(uint32_t id);

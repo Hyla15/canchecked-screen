@@ -138,11 +138,11 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
   function row(l) {
     const size = h('div', { class: 'small muted' }, sizeText(l));
     sizes.set(l.id, size);
-    const about = [`from ${clockText(l.from)} after the start`, l.recording ? 'recording now' : (l.running ? 'goes on now' : ''),
+    const about = [logs.drive && l.drive === logs.drive ? 'this drive' : '', l.recording ? 'recording now' : (l.running ? 'goes on now' : ''),
       l.id === logs.next && logs.kept > 0 ? 'goes first when there is no room' : ''].filter(Boolean).join(' · ');
     return h('div', { class: 'item log', 'data-log': String(l.id) },
       h('div', { class: 'row' }, l.recording ? h('span', { class: 'rec-dot', 'aria-hidden': 'true' }) : null,
-        h('div', { class: 'grow' }, h('b', null, logTitle(l)), size, h('div', { class: 'small muted' }, about))),
+        h('div', { class: 'grow' }, h('b', null, logTitle(l)), size, about ? h('div', { class: 'small muted' }, about) : null)),
       h('div', { class: 'row actions' },
         h('button', { class: 'small', disabled: !!busy, onclick: () => view(l) }, busy === l.id ? 'Reading…' : 'View'),
         l.kind === 'automatic' ? h('button', { class: 'small', onclick: () => change('POST', `/api/logs/${l.id}/save`, 'Saved: a new drive does not replace it.') }, 'Save') : null,
@@ -155,7 +155,7 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
     const less = logs.most < settings().maxMB * 1024 * 1024;
     return [
       h('div', { class: 'meter', role: 'img', 'aria-label': `${Math.round(share * 100)} % of the room for logs is used` }, h('span', { style: { width: `${(share * 100).toFixed(1)}%` } })),
-      h('p', { class: 'small muted' }, `Recorded and saved: ${fmtBytes(logs.kept)} of ${fmtBytes(logs.most)}.${less ? ' That is less than you chose, as the dashboard needs the rest for pages, pictures and profiles.' : ''} ${
+      h('p', { class: 'small muted' }, `Recorded and saved: ${fmtBytes(logs.kept)} of ${fmtBytes(logs.most)}, and ${logs.logs.filter((l) => l.kind !== 'automatic').length} of at most ${logs.mostLogs} logs.${less ? ' That is less than you chose, as the dashboard needs the rest for pages, pictures and profiles.' : ''} ${
         logs.next ? `When it is full, log ${logs.next} goes first.` : 'When it is full, the oldest goes first.'} The automatic logs of the last three drives come on top of that.`),
     ];
   }

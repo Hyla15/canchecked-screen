@@ -15,6 +15,9 @@ const BLOCK = { info: 0, head: 1, samples: 2, mark: 3, gap: 4 };
 const MARK_KINDS = ['hand', 'alarm'];
 const MOST_TEXT = 256;       // bytes of a name in it
 const MOST_SAMPLES = 4e6;    // of all files that the dashboard can hold
+// Values x samples, each a number in memory (192 MB): a drive of almost 14 hours with 24 values, 20 times a second. The largest log
+// of a real drive is not half of that; a file made for it asked for 6 GB, as a value that stands still costs next to nothing.
+export const MOST_LOG_NUMBERS = 24e6;
 const MOST_MS = 2 ** 32;
 
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => {
@@ -100,9 +103,10 @@ export function readLog(bytes) {
   if (bytes.length > MAX_LOG_BYTES) throw new Error('This file is too large to be a log.');
   if (bytes.length < START.length || START.some((b, i) => bytes[i] !== b)) throw new Error('This is not a log of a dashboard.');
   const info = { id: 0, kind: 'automatic', from: 0, to: MOST_MS, firmware: '' };
-  const columns = [];      // { key, label, unit, decimals, parts: [[first sample, codes]] }
+  const columns = [];      // { key, label, unit, decimals, by, data }; `data` has room for `room` samples
   const byKey = new Map();
   const times = [];
+  let room = 1024;
   const marks = [];
   const gaps = [];
   let head = null;
@@ -110,6 +114,15 @@ export function readLog(bytes) {
   let everyMs = 0;
   let broken = 0;
   let newer = false;
+
+  function notTooMuch(samples) {
+    if (samples * columns.length > MOST_LOG_NUMBERS) throw new Error(`This log is too large to open: ${columns.length} values, more than ${times.length} times each.`);
+  }
+  const more = (data = []) => {
+    const out = new Float64Array(room).fill(NaN);
+    out.set(data);
+    return out;
+  };
 
   function readHead(r, check) {
     head = null;
@@ -131,7 +144,9 @@ export function readLog(bytes) {
         const id = JSON.stringify([v.key, v.unit, v.decimals]);
         if (!byKey.has(id)) {
           if (columns.length >= 8 * MAX_LOG_VALUES) throw new Broken();
-          byKey.set(id, columns.push({ ...v, points: [], codes: [] }) - 1);
+          byKey.set(id, columns.push({ ...v, by: 10 ** v.decimals, data: null }) - 1);
+          notTooMuch(times.length);
+          columns.at(-1).data = more();
         }
         return columns[byKey.get(id)];
       }),
@@ -157,12 +172,13 @@ export function readLog(bytes) {
       if (!(ms >= 0 && ms < MOST_MS) || (times.length && ms <= times[times.length - 1])) continue;
       if (ms < info.from || ms > info.to) continue;
       if (times.length >= MOST_SAMPLES) throw new Broken();
+      notTooMuch(times.length + 1);
       const at = times.push(ms) - 1;
-      for (let i = 0; i < n; i++) {
-        if (last[i] === 0) continue;
-        head.columns[i].points.push(at);
-        head.columns[i].codes.push(last[i]);
+      if (at >= room) {
+        room = Math.min(Math.ceil(room * 1.5), Math.floor(MOST_LOG_NUMBERS / columns.length));
+        for (const c of columns) c.data = more(c.data);
       }
+      for (let i = 0; i < n; i++) if (last[i] !== 0) head.columns[i].data[at] = (last[i] > 0 ? last[i] - 1 : last[i]) / head.columns[i].by;
     }
   }
 
@@ -203,15 +219,8 @@ export function readLog(bytes) {
   marks.sort((a, b) => a.ms - b.ms);
   return {
     info: { ...info, from: times[0] ?? info.from, to: times.at(-1) ?? info.from }, profile, everyMs: everyMs || 100,
-    times: Float64Array.from(times), values: columns.map(asValues), marks, gaps, damaged: lost > 0 || broken > 0,
+    times: Float64Array.from(times), values: columns.map(({ by, data, ...v }) => ({ ...v, data: data.subarray(0, times.length) })), marks, gaps, damaged: lost > 0 || broken > 0,
   };
-
-  function asValues({ points, codes, ...v }) {
-    const data = new Float64Array(times.length).fill(NaN);
-    const by = 10 ** v.decimals;
-    for (let i = 0; i < points.length; i++) data[points[i]] = (codes[i] > 0 ? codes[i] - 1 : codes[i]) / by;
-    return { ...v, data };
-  }
 }
 
 // ---- writing one -----------------------------------------------------------------------------

@@ -1080,7 +1080,7 @@ said the defaults; when all of them are the defaults, it is not written.
 
 - `auto` (default `true`): keeps the last `minutes` (5, 15 or 30; default 15) of every drive by itself, of the last three drives.
 - `rate`: 1 to 20 samples a second (default 10).
-- `maxMB`: 1 to 8 (default 4): so much of what was recorded and saved is kept, together.
+- `maxMB`: 1 to 8 (default 4): so much of what was recorded and saved is kept, together, and never more than 50 logs. The oldest goes first.
 - `values`: up to 24 value keys, of any kind ([Value keys](#value-keys)). Not there or empty: the values that are on in `values`. A key that the
   profile does not have is not logged; it stays in the list.
 - `touch` (default `true`): a finger that is held on the screen sets a mark, or starts and stops recording.

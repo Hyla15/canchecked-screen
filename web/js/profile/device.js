@@ -55,7 +55,8 @@ export async function storeProfile(id, files, { activate = false, onProgress = (
     const body = content instanceof Uint8Array ? content : new Blob([content], { type: 'application/json' });
     const label = `Sending ${name} (${i + 1} of ${names.length})`;
     onProgress(label);
-    await upload(`/api/profiles/file?${q(id, name)}`, body, (f) => onProgress(`${label}: ${Math.round(f * 100)}%`), { method: 'PUT' });
+    // Not "nothing": a log may have made way for what did arrive (the Logs tab says which).
+    await upload(`/api/profiles/file?${q(id, name)}`, body, (f) => onProgress(`${label}: ${Math.round(f * 100)}%`), { method: 'PUT', same: 'The profile was not changed' });
   }
   onProgress('The dashboard checks the profile…');
   return api('POST', '/api/profiles/commit', { id, files: names, activate }, { timeout: 30000 });

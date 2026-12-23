@@ -221,6 +221,7 @@ The logs:
 - [ ] The CSV opens in a spreadsheet with a column for each value (in an Excel that expects semicolons: Data, From text/CSV).
 - [ ] Two fingers on the graph zoom, one finger moves it, and up and down still scrolls the page.
 - [ ] Ignition off in the middle of a drive: at the next start only the last seconds are not there.
+- [ ] With the storage almost full and a saved log: walk out of the Wi-Fi while a GIF is sent. The log is still there. Send it again: it is stored, and the Logs tab says which log made way.
 
 Texts, icons and pictures:
 

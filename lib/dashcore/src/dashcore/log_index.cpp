@@ -164,6 +164,10 @@ size_t LogIndex::keptBytes() const {
     return sum;
 }
 
+size_t LogIndex::keptCount() const {
+    return size_t(std::count_if(entries_.begin(), entries_.end(), [](const LogEntry& e) { return e.kept(); }));
+}
+
 size_t LogIndex::allBytes() const {
     size_t sum = 0;
     for (const LogSegment& s : segments_) sum += s.bytes;
@@ -201,8 +205,8 @@ std::vector<LogEntry> LogIndex::dropOld(uint32_t running) {
     return out;
 }
 
-const LogEntry* LogIndex::oldestKept(uint32_t recording) const {
-    const auto it = std::find_if(entries_.begin(), entries_.end(), [&](const LogEntry& e) { return e.kept() && e.id != recording; });
+const LogEntry* LogIndex::oldestKept(uint32_t recording, uint32_t newest) const {
+    const auto it = std::find_if(entries_.begin(), entries_.end(), [&](const LogEntry& e) { return e.kept() && e.id != recording && e.id != newest; });
     return it != entries_.end() ? &*it : nullptr;
 }
 

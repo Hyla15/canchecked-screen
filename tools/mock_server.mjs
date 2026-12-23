@@ -1,7 +1,7 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
 //   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe[=novalues]]
-//        [--no-profile] [--bad-contact] [--storage=error|new] [--elsewhere] [--replay=drive.mxlog [--speed=4]]
+//        [--no-profile] [--bad-contact] [--storage=error|new] [--free=<KB>] [--elsewhere] [--replay=drive.mxlog [--speed=4]]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
 // the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -14,7 +14,7 @@
 // --safe=novalues after more of them, without a profile. --no-profile: it is not known which profile
 // was in use, until one is chosen. --bad-contact: many bus errors between the good frames, so the
 // dashboard only listens. --storage=error: the storage cannot be opened, so nothing is saved until it
-// is erased; --storage=new: it was empty and has been prepared. --replay plays a log that was downloaded
+// is erased; --storage=new: it was empty and has been prepared; --free=<KB>: so much room is left at the start. --replay plays a log that was downloaded
 // from a dashboard instead of the made-up drive, over and over, --speed times as fast: what is not in the log is "--",
 // and the demo values are off. --elsewhere answers as to a device on another network than the
 // dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device, and
@@ -81,7 +81,7 @@ let storage = option('storage', 'ok');  // as dash::storageStartName()
 const replay = option('replay', '') ? new LogPlayer(openLog(option('replay', '')), { speed: speedOf(option('speed', '1')), begin: Date.now() }) : null;
 const NOT_OPEN = 'The storage with your settings, profiles and pictures cannot be opened.';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
-const FS_TOTAL = 10354688;
+let FS_TOTAL = 10354688;
 const MAX_FILE = 4 * 1024 * 1024;
 
 // ---- profiles (in memory) ------------------------------------------------------------------
@@ -131,7 +131,8 @@ function profileChanged() {
   state.gen++;
 }
 
-const fsUsed = () => 61440 + [...store.values()].reduce((n, files) => n + [...files.values()].reduce((m, b) => m + b.length + 4096, 0), 0);
+const fsUsed = () => 61440 + [...store.values()].reduce((n, files) => n + [...files.values()].reduce((m, b) => m + b.length + 4096, 0), 0)
+  + [...state.backgrounds.values()].reduce((n, d) => n + d.length, 0) + (state.startupCustom?.length ?? 0);
 
 function profileProblem() {
   if (safeMode === 'novalues') return 'Safe mode: the profile is not read, because the dashboard kept crashing.';
@@ -690,10 +691,7 @@ async function receiveAnimation(req, what, store) {
     return [413, { ok: false, error: `The ${what} is larger than ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB, too large for the dashboard.` }];
   }
   if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
-  const free = backgroundRoom();
-  if (data.length + 65536 > free) {
-    return [507, { ok: false, error: noRoom(free) }];
-  }
+  if (!logs.canMakeRoom(data.length + SPARE)) return [507, { ok: false, error: noRoom() }];
   let anim;
   try {
     anim = decodeAnimation(new Uint8Array(data));
@@ -703,20 +701,21 @@ async function receiveAnimation(req, what, store) {
   } catch (e) {
     return [400, { ok: false, error: `The dashboard cannot show this file: ${e.message}.` }];
   }
+  logs.makeRoom(data.length + SPARE);  // only now that it is known to be good
   store(data);
   return { ok: true, size: data.length, width: anim.width, height: anim.height, frames: anim.frameCount, frameMs: anim.frameMs };
 }
 
 // As the firmware says it (src/web/http.cpp checkUpload).
-function noRoom(free) {
-  return `Not enough room on the dashboard (${Math.floor(free / 1024)} KB free). Delete a background or a profile you no longer use.`;
+const SPARE = 64 * 1024;
+function noRoom() {
+  return `Not enough room on the dashboard (${Math.floor((logs.free() - logs.used()) / 1024)} KB free). Delete a background or a profile you no longer use.`;
 }
 
 // What is free for pictures: LittleFS is about 9.9 MB on the board; the profiles and the rest
 // take some.
 function backgroundRoom() {
-  return 9 * 1024 * 1024 - [...state.backgrounds.values()].reduce((a, d) => a + d.length, 0)
-    - (state.startupCustom ? state.startupCustom.length : 0);
+  return FS_TOTAL - fsUsed();  // with what the logs have: they make way
 }
 
 async function body(req, limit = 4 * 1024 * 1024) {
@@ -858,8 +857,8 @@ const routes = {
       return [413, { ok: false, error: 'The file is larger than 4 MB, too large for the dashboard.' }];
     }
     if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
-    const free = FS_TOTAL - fsUsed();
-    if (data.length + 65536 > free) return [507, { ok: false, error: noRoom(free) }];
+    if (!logs.canMakeRoom(data.length + SPARE)) return [507, { ok: false, error: noRoom() }];
+    logs.makeRoom(data.length + SPARE);
     staged.set(`${f.id}/${f.name}`, data);
     return { ok: true, size: data.length };
   },
@@ -1218,6 +1217,7 @@ const logs = new MockLogs({
   screen: () => state.screen, entryOf: (key) => catalog().find((e) => e.key === key), now: maps.now, profile: () => active().profile.name || '',
   free: () => FS_TOTAL - fsUsed(),
 });
+if (option('free', '')) FS_TOTAL = fsUsed() + logs.used() + Number(option('free', '')) * 1024;
 setInterval(() => {
   // A log goes sample by sample, however fast it plays: the maps count what they would have counted.
   if (replay) for (const ms of replay.advance(Date.now())) if (!state.demo) maps.step(ms);

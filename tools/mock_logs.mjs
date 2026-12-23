@@ -10,6 +10,8 @@ const MINUTE = 60 * 1000;
 const RESERVE = 1024 * 1024;
 const NONE = [404, { ok: false, error: 'There is no such log. It may have made way for a newer one.' }];
 const DRIVES = 3;
+const MOST_KEPT = 50;   // as dash::LogIndex::kMostKept
+const MOST_NOTED = 20;  // of those that went
 
 export class MockLogs {
   #drives = new Map();  // id -> { head, samples: [[ms, values]], marks, gaps }
@@ -137,14 +139,37 @@ export class MockLogs {
 
   #kept() { return this.#logs.filter((l) => l.kind !== 'automatic'); }
 
-  // Recorded and saved logs over the limit: the oldest goes, but never the newest.
+  #giveUp(old) {
+    if (old.kind !== 'automatic') this.#removed = [...this.#removed, old.id].slice(-MOST_NOTED);
+    if (old.id === this.#recording) this.record(false);
+    this.#logs = this.#logs.filter((l) => l !== old);
+    return old.id;
+  }
+
+  // Recorded and saved logs over the limits, in bytes and in number: the oldest goes, but never the newest or the one that is recorded.
   #limit() {
     const most = this.#most();
-    while (this.#kept().length > 1 && this.#kept().reduce((n, l) => n + this.#size(l), 0) > most) {
-      const [old] = this.#kept();
-      this.#removed.push(old.id);
-      this.#logs = this.#logs.filter((l) => l !== old);
+    for (;;) {
+      const kept = this.#kept();
+      if (kept.length <= MOST_KEPT && kept.reduce((n, l) => n + this.#size(l), 0) <= most) return;
+      const old = kept.slice(0, -1).find((l) => l.id !== this.#recording);
+      if (!old) return;
+      this.#giveUp(old);
     }
+  }
+
+  /** Whether `bytes` can be free, if it has to be without any log. Takes nothing away. */
+  canMakeRoom(bytes) { return this.free() >= bytes; }
+
+  /** Right before something is stored: the logs that have to make way for it. Returns { ok, gone }, with their numbers. */
+  makeRoom(bytes) {
+    const gone = [];
+    if (!this.canMakeRoom(bytes)) return { ok: false, gone };
+    while (this.free() - this.used() < bytes && this.#logs.length) {
+      const old = this.#logs.find((l) => l.kind === 'automatic' && l.drive !== this.#now) || this.#kept().find((l) => l.id !== this.#recording) || this.#logs[0];
+      gone.push(this.#giveUp(old));
+    }
+    return { ok: true, gone };
   }
 
   #most() { return Math.max(0, Math.min(logOf(this.screen()).maxMB * 1024 * 1024, this.free() - RESERVE)); }
@@ -155,7 +180,7 @@ export class MockLogs {
     const next = kept.find((l) => l.id !== this.#recording);
     return {
       ready: true, off: false, running: !!this.#now, recording: this.#wantsRecording, full: false, now: Math.round(this.ms()),
-      kept: kept.reduce((n, l) => n + this.#size(l), 0), most: this.#most(), all: this.used(), ...(next ? { next: next.id } : {}), removed: this.#removed,
+      kept: kept.reduce((n, l) => n + this.#size(l), 0), most: this.#most(), all: this.used(), ...(next ? { next: next.id } : {}), removed: this.#removed, mostLogs: MOST_KEPT, ...(this.#now ? { drive: this.#now } : {}),
       logs: [...this.#logs].reverse().map((l) => {
         const { from, to } = this.#span(l);
         return {

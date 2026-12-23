@@ -7,6 +7,7 @@
 
 #include "app/logs.h"
 #include "coded_request.h"
+#include "dashcore/upload_room.h"
 #include "server.h"
 #include "storage/fs_util.h"
 
@@ -143,11 +144,11 @@ int receivePiece(httpd_req_t* req, void* buf, size_t len) {
     }
 }
 
-esp_err_t sendBrokenUpload(httpd_req_t* req) {
+esp_err_t sendBrokenUpload(httpd_req_t* req, const std::vector<uint32_t>& gone) {
     if (coded::contentWasChanged()) {
-        return sendError(req, "400 Bad Request", "What arrived is not what was sent. Nothing was changed; try again.");
+        return sendError(req, "400 Bad Request", dash::brokenUploadText("What arrived is not what was sent.", gone));
     }
-    return sendError(req, "408 Request Timeout", "The upload broke off. Nothing was changed; try again.");
+    return sendError(req, "408 Request Timeout", dash::brokenUploadText("The upload broke off.", gone));
 }
 
 bool receiveAll(httpd_req_t* req, uint8_t* buf, size_t len) {
@@ -172,7 +173,7 @@ bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge) {
         sendError(req, "413 Payload Too Large", tooLarge);
         return false;
     }
-    if (!logs::makeRoom(len + storage::kSpareBytes)) {
+    if (!logs::canMakeRoom(len + storage::kSpareBytes)) {
         sendError(req, "507 Insufficient Storage", storage::noRoomMessage());
         return false;
     }

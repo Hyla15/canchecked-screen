@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { root } from '../../tools/cli.mjs';
 import { makeLogTrace } from '../../tools/log_trace.mjs';
 import { NEW_MAP, correctionMap } from '../../web/js/model/correction_map.js';
-import { MAX_LOG_BYTES, logEncoder, logFileStart, readLog } from '../../web/js/model/log_file.js';
+import { MAX_LOG_BYTES, MOST_LOG_NUMBERS, logEncoder, logFileStart, readLog } from '../../web/js/model/log_file.js';
 import { LOG_DEFAULTS, MAX_LOG_VALUES, draftWithLog, logKeys, logOf, setLog } from '../../web/js/model/log_settings.js';
 import { logCsv, mapOfLog } from '../../web/js/model/log_use.js';
 import {
@@ -135,6 +135,32 @@ test('a file that was made to do harm ends with a message or with what is good, 
   for (let i = 8; i + 1 < nasty.length; i += 2) { nasty[i] = 0x4c; nasty[i + 1] = 0x47; }
   assert.throws(() => readLog(nasty), /damaged/);
   assert.ok(performance.now() - began < 20000);
+});
+
+test('a small file that would take all of the memory is refused, and the longest drive is not', () => {
+  // Values that stand still cost two bytes a sample; every other one that the file names has a place for each of them too.
+  const heads = Array.from({ length: 8 }, (_, h) => Array.from({ length: 24 }, (_, i) => ({ key: `${h}:${i}`, label: 'x', unit: '', decimals: 0 })));
+  const e = logEncoder();
+  for (const values of heads) e.head({ everyMs: 1, profile: '', values });
+  e.head({ everyMs: 1, profile: '', values: [heads[0][0]] });
+  const most = Math.floor(MOST_LOG_NUMBERS / 192);
+  const parts = [];
+  const fill = (from, to) => {
+    for (let ms = from; ms < to; ms++) {
+      e.sample(ms, [5]);
+      if (ms % 20000 === 0) parts.push(e.take());
+    }
+    parts.push(e.take());
+    return Uint8Array.from(Buffer.concat([logFileStart(INFO), ...parts]));
+  };
+  const small = fill(1, most);
+  assert.ok(small.length < 400 * 1024);
+  assert.equal(readLog(small).times.length, most - 1);
+  const began = performance.now();
+  assert.throws(() => readLog(fill(most, most + 10)), { name: 'Error', message: `This log is too large to open: 192 values, more than ${most} times each.` });
+  assert.ok(performance.now() - began < 5000);
+  // 8 MB is the most that is kept: a drive of over six hours with 24 values, 20 times a second.
+  assert.ok(MOST_LOG_NUMBERS > 2 * 24 * 20 * 3600 * 6);
 });
 
 test('names from a file stay texts, and never become a formula', () => {

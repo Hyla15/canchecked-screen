@@ -319,7 +319,7 @@ test('a picture that cannot be stored halfway: what came before it goes again, a
   await choose(text);
   const box = await bench.dialog();
   press(box, 'Open');
-  await until(() => dialogText(box).includes('Nothing was changed: a picture could not be stored. Not enough room on the dashboard.'));
+  await until(() => dialogText(box).includes('The page was not added: a picture could not be stored. Not enough room on the dashboard.'));
   assert.deepEqual(await files(), []);
   press(box, 'Cancel');
   await wait(5);

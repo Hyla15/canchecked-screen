@@ -53,11 +53,12 @@ struct Status {
     bool full = false;        // no room to write at all
     std::vector<Item> items;  // the newest first
     uint32_t next = 0;        // the one that goes first when there is no room for a recorded one; 0: none
+    uint32_t drive = 0;       // the one of now; 0: nothing was logged since the start
     size_t kept = 0;          // bytes of what was recorded or saved
     size_t most = 0;          // and may be, as there is room now
     size_t all = 0;           // with the automatic ones
     size_t free = 0;          // of the storage, with what the logs use
-    std::vector<uint32_t> removed;  // recorded or saved, and gone for lack of room, since the start
+    std::vector<uint32_t> removed;  // recorded or saved, and gone as there was no room or there were too many: the last ones since the start
     uint32_t lostMs = 0;      // that writing could not keep up with, since the start
 };
 Status status();
@@ -73,9 +74,12 @@ bool read(uint32_t id, const std::function<bool(const uint8_t*, size_t)>& send);
 bool save(uint32_t id);
 bool remove(uint32_t id);
 
-// Before something of the user is stored: whether so many bytes are free, once the logs that have to have made way. When it would not fit
-// without any log either, they all stay.
-bool makeRoom(size_t bytes);
+// Whether so many bytes can be free, if it has to be without any log. Takes nothing away: for an upload that has yet to come.
+bool canMakeRoom(size_t bytes);
+// Right before something of the user is stored, and once it is known to be good: whether so many bytes are free, once the logs
+// that have to have made way. When it would not fit without any log either, they all stay. `gone` gets the numbers of those
+// that went: whoever says that nothing was changed has to name them.
+bool makeRoom(size_t bytes, std::vector<uint32_t>& gone);
 // So much more can be stored than is free now.
 size_t bytesToGive();
 
