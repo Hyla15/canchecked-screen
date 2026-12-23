@@ -335,16 +335,18 @@ bool openFor(uint32_t peer) {  // 0: for anybody at all?
 
 bool simProfile() { return simBoot || trialOn.load(); }
 
+size_t extmem(size_t built) {
+    Preferences p;
+    const size_t tried = p.begin("bench", true) ? p.getUInt("ext", 0) : 0;
+    return tried ? tried : built;
+}
+
 void started() {
     timed = esp_reset_reason() == ESP_RST_SW && (rtcAsked == kAsked || rtcAsked == kAskedSim);
     simBoot = timed && rtcAsked == kAskedSim;
     askedUs = rtcAskedUs;
     rtcAsked = 0;
     appMs.store(sinceAsked());
-    Preferences p;
-    if (p.begin("bench", true)) {
-        if (const uint32_t from = p.getUInt("ext", 0)) heap_caps_malloc_extmem_enable(from);
-    }
 }
 
 void strip(const uint16_t* px, int x, int y, int w, int h) {

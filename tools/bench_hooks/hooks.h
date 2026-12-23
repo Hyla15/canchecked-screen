@@ -17,6 +17,7 @@ extern std::atomic<size_t> taken;  // `btake`: as if this much more of the stora
 bool openFor(uint32_t peer);  // `bopen`: this address gets the web page as on the own Wi-Fi
 bool simProfile();  // a trial is on, or `bboot me442` was asked for: the ECU that the simulator plays is the active profile
 
+size_t extmem(size_t built);  // `bext`: what malloc() takes from PSRAM is larger than this
 void started();                                                   // first thing in setup()
 void strip(const uint16_t* px, int x, int y, int w, int h);       // what goes to the panel
 void flushed();                                                   // a whole update of the page did

@@ -39,6 +39,9 @@ def main():
         shutil.copy(os.path.join(HERE, name), os.path.join(tree, "src", name))
 
     sub("src/main.cpp", ("void setup() {\n", "void setup() {\n    bench::started();\n"))
+    with open(os.path.join(tree, "src/main.cpp"), encoding="utf-8") as f:
+        if "heap_caps_malloc_extmem_enable(512)" in f.read():  # not in the firmware of before
+            sub("src/main.cpp", ("heap_caps_malloc_extmem_enable(512)", "heap_caps_malloc_extmem_enable(bench::extmem(512))"), include=False)
     sub("src/app/runtime.cpp",
         ("    if (!storage::readFile(kScreenPath, text)) return dash::defaultScreenConfig();\n",
          "    if (bench::trialOn.load()) text = bench::trial;\n"
