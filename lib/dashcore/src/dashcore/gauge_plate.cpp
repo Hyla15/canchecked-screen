@@ -103,13 +103,9 @@ void dialShapes(const GaugeGeometry& g, const GaugeLook& look, const LookColors&
     if (designValues(look.design) > 1) return partsDial(g, look, c, values, out);
     Pen pen(g, out);
     const GaugeValue& v = values[0];
-    const uint32_t rim = c[LookRole::Rim], track = c[LookRole::Track];
+    const uint32_t track = c[LookRole::Track];
     const uint32_t base = behindOf(c, 0x000000);
-    if (c[LookRole::Face] != kNoColor) {
-        pen.disc(rim != kNoColor ? 78 : kPlateEdge, c[LookRole::Face]);
-        pen.veil(GaugeShape::Veil::Face);
-    }
-    if (rim != kNoColor) pen.arc(kPlateEdge, 77, 77, 0, 360, rim);
+    pen.plate(c);
 
     const Band b = bandOf(look);
     // The empty band, and the zones of the alerts in it, dimmed.

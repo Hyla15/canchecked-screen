@@ -23,10 +23,10 @@ void StatusWidget::update(const char* text, uint16_t dotColor, uint16_t textColo
     strlcpy(shown_, text, sizeof shown_);
     shownDot_ = dotColor;
     shownText_ = textColor;
-    drawnOnce_ = true;
 
     lgfx::LGFX_Sprite& s = sprite_;
-    s.fillScreen(background_);
+    clear(Rect{0, 0, area_.w, area_.h});
+    drawnOnce_ = true;
     s.setFont(font_);
     s.setTextSize(scale_);
     const int16_t textW = int16_t(s.textWidth(text));

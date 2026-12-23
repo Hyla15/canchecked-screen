@@ -143,6 +143,11 @@ bool defaultGaugeScale(Channel ch, GaugeScale& out) {
 }
 
 bool defaultGaugeMiddle(const ValueSource& source, float& out) {
+    if (!source.fromCan()) {  // both ways from nothing
+        if (source.kind == ValueSource::Kind::Motion && !motionInfo(source.motion).twoWays) return false;
+        out = 0;
+        return true;
+    }
     if (source.kind != ValueSource::Kind::Channel) return false;
     switch (source.channel) {
         case Channel::Afr:
@@ -156,6 +161,7 @@ bool defaultGaugeMiddle(const ValueSource& source, float& out) {
 GaugeScale defaultGaugeScale(const CatalogEntry& e) {
     GaugeScale s;
     if (e.source.kind == ValueSource::Kind::Channel && defaultGaugeScale(e.source.channel, s)) return s;
+    if (e.hasScale) return GaugeScale{e.scaleMin, e.scaleMax};
     if (e.hasRange && e.rangeMin < e.rangeMax) {
         s.min = e.rangeMin;
         s.max = e.rangeMax;

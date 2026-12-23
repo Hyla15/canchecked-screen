@@ -11,6 +11,7 @@
 #include <atomic>
 
 #include "app/app_state.h"
+#include "app/i2c_bus.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/touch_gestures.h"
 #include "dashcore/viewport.h"
@@ -34,11 +35,14 @@ std::atomic<uint32_t> lastGestureMs{0};
 
 void touchTask(void*) {
     bool ok = false;
-    for (int i = 0; i < kStartTries && !(ok = touchpanel::begin()); ++i) vTaskDelay(pdMS_TO_TICKS(100));
-    if (!ok) {
-        app::logf("[touch] the touch controller does not answer; no touch");
-        vTaskDelete(nullptr);
-        return;
+    {
+        const i2cbus::Hold quiet;  // the motion sensor could keep it from waking
+        for (int i = 0; i < kStartTries && !(ok = touchpanel::begin()); ++i) vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if (!ok) app::logf("[touch] the touch controller does not answer yet; no touch until it does");
+    while (!ok) {  // after a restart it can be deaf for a while (touch_panel.cpp)
+        vTaskDelay(pdMS_TO_TICKS(kRestMs));
+        ok = touchpanel::begin();
     }
     found.store(true);
 
@@ -47,11 +51,14 @@ void touchTask(void*) {
     bool use = false;      // touch was on when this contact began
     DisplayConfig shape;   // rotation and panel size, read with it
     uint32_t failsInARow = 0;
+    uint32_t awakeMs = millis();  // the last finger or nap
+    uint32_t setUpMs = awakeMs;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(failsInARow >= kFailuresToRest ? kRestMs : kReadEveryMs));
         uint8_t fingers = 0;
         int16_t px = 0, py = 0;
-        if (!touchpanel::read(fingers, px, py)) {
+        // Without an answer it was asleep after all.
+        if (!touchpanel::read(fingers, px, py) && !(touchpanel::begin() && touchpanel::read(fingers, px, py))) {
             readFailures.fetch_add(1, std::memory_order_relaxed);
             ++failsInARow;
             continue;
@@ -63,6 +70,14 @@ void touchTask(void*) {
             if (!use) reader.reset();
         }
         contact = fingers > 0;
+        if (contact) awakeMs = millis();
+        else if (millis() - awakeMs >= touchpanel::kNapEveryMs) {
+            touchpanel::nap();
+            awakeMs = millis();
+        } else if (millis() - setUpMs >= touchpanel::kSetUpEveryMs) {
+            touchpanel::begin();
+            setUpMs = millis();
+        }
         if (!use) continue;
 
         int16_t x = 0, y = 0;

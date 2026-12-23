@@ -113,7 +113,7 @@ test('value keys and display', () => {
   assert.equal(valueDisplay('774:Knock', cfg, catalog).label, 'Knock');
   const signals = { messages: [{ id: 774, ext: false, name: 'ME1_7', signals: [{ name: 'Knock' }] }] };
   const add = addableValues(cfg, catalog, signals).map((a) => a.key);
-  assert.deepEqual(add, ['egt1', '774:Knock']);
+  assert.deepEqual(add, ['egt1', 'g_lat', 'g_long', 'g_total', '774:Knock']);
 });
 
 test('config comparison ignores key order', () => {

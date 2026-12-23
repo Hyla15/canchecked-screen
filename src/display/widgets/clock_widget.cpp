@@ -25,10 +25,10 @@ void ClockWidget::update(const char* text, uint16_t color) {
     if (drawnOnce_ && color == shownColor_ && std::strcmp(text, shown_) == 0) return;
     strlcpy(shown_, text, sizeof shown_);
     shownColor_ = color;
-    drawnOnce_ = true;
 
     lgfx::LGFX_Sprite& s = sprite_;
-    s.fillScreen(background_);
+    clear(Rect{0, 0, area_.w, area_.h});
+    drawnOnce_ = true;
     s.setFont(font_);
     s.setTextSize(scale_);
     s.setTextColor(color);

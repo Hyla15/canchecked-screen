@@ -24,6 +24,14 @@ bool readFile(const char* path, std::string& out) {
     return true;
 }
 
+size_t pieceUntil(uint32_t untilUs) {
+    constexpr uint32_t kReadUsPerKb = 650;  // measured
+    constexpr size_t kLeast = 8 * 1024, kMost = 48 * 1024;
+    const int32_t leftUs = int32_t(untilUs - micros());
+    const size_t fits = leftUs > 0 ? size_t(leftUs) * 1024 / kReadUsPerKb : 0;
+    return std::clamp(fits, kLeast, kMost);
+}
+
 psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& size, std::string& why) {
     size = 0;
     PieceReader reader;

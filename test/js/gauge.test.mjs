@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  GAUGE_DEFAULTS, STYLES, gaugeAngle, gaugeFraction, gaugeGeometry, gaugeMaxIntervals, gaugePoint, gaugeScale,
+  STYLES, gaugeAngle, gaugeFraction, gaugeGeometry, gaugeMaxIntervals, gaugePoint, gaugeScale,
   gaugeTickLabels, gaugeTickText, gaugeTicks, gaugeZones, hasDial, normalizeStyle,
 } from '../../web/js/model/gauge.js';
+import { GAUGE_DEFAULTS } from '../../web/js/model/gauge_defaults.js';
 import {
   commonAlign, commonStyle, sameConfig, setAllAligns, setAllStyles, setSlotAlign, setSlotStyle, setValueOverride, slotAlign,
   slotStyle, switchLayout, trimStyles,

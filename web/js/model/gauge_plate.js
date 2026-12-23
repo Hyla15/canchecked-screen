@@ -60,8 +60,7 @@ export function plateDial(g, n, c, values) {
   const band = bandWith(g, p);
   const v = valueOf(values[0]);
   const base = c.face || '#000000';
-  if (c.face) p.disc(c.rim ? 78 : PLATE_EDGE, c.face, { veil: 'face' });
-  if (c.rim) p.arc(PLATE_EDGE, 77, 77, 0, 360, c.rim);
+  p.plate(c);
   const b = bandOf(n);
   const plain = (from, to, color, more) => band(b.outer, b.inner, b.inner, from, to, color, more);
   const swell = (from, to, color, more) => band(SWELL_OUTER, swellInner(n, from), swellInner(n, to), from, to, color, more);

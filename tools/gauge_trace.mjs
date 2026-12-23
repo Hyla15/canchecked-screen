@@ -19,7 +19,7 @@ export const THEME = {
 
 const SIZES = [[466, 466], [300, 200], [200, 300], [160, 160], [120, 90], [80, 64], [400, 120], [240, 140]];
 
-const n3 = (v) => Math.round(v * 1000) / 1000;
+export const n3 = (v) => Math.round(v * 1000) / 1000;
 const boxOut = (b) => (b ? [b.x, b.y, b.w, b.h] : null);
 
 // One line per case: [w, h, style, design, arc, valid, cx, cy, r, start, sweep, half, bottom,
@@ -59,7 +59,7 @@ function ownLook(design) {
   return look;
 }
 
-function shapeOut(s) {
+export function shapeOut(s) {
   const o = { k: s.k };
   for (const f of ['x', 'y', 'r', 'x0', 'y0', 'x1', 'y1', 't0', 't1', 'w', 'h', 'r0', 'r1', 'r2', 'a0', 'a1', 'a', 'rIn', 'size']) {
     if (s[f] !== undefined) o[f] = n3(s[f]);

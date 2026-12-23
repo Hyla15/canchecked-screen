@@ -54,7 +54,7 @@ async function changeElsewhere(change) {
 }
 
 test('settings that are too large are refused', async () => {
-  const answer = await fetch('/api/screen', { method: 'PUT', body: JSON.stringify({ ...original, x: 'x'.repeat(64 * 1024) }), headers: JSON_TYPE });
+  const answer = await fetch('/api/screen', { method: 'PUT', body: JSON.stringify({ ...original, x: 'x'.repeat(96 * 1024) }), headers: JSON_TYPE });
   assert.equal(answer.status, 413);
   assert.deepEqual((await (await fetch('/api/screen')).json()).config, original);
 });
@@ -607,6 +607,56 @@ test('the list of values: order, off, remove and add', async () => {
   assert.ok((await save()).values.some((v) => v.key === signal));
 });
 
+// The value of the list whose second line begins with `text`.
+const itemOf = (text) => [...list().querySelectorAll('.item')].find((it) => hasText(it, 'div', text));
+
+test('one value minus another: added, changed, used as any other value, and removed everywhere', async () => {
+  await open(['Values (']);
+  press(list(), '+ One value minus another');
+  assert.deepEqual(draft().differences, [{ id: 1, a: 'afr', b: 'afr_target' }]);
+  assert.equal(draft().values.at(-1).key, 'diff1');
+  assert.ok(hasText(list(), 'div', /^AFR minus AFR tgt/));
+  assert.ok(!hasText(itemOf(/^AFR minus/), 'span', 'No data'), 'the profile has both');
+
+  enter(control(list(), 'The value'), 'oil_temp');
+  assert.deepEqual(draft().differences, [{ id: 1, a: 'oil_temp', b: 'clt' }], 'and something that goes with it');
+  enter(control(list(), 'The value that is taken off'), 'iat');
+  enter(control(list(), 'Label'), 'Oil over air');
+  enter(control(list(), 'Unit'), 'degF');
+  enter(control(list(), 'Decimals'), '1');
+  press(list(), '+ Add alert');
+  enter(control(list(), 'Limit'), '90');
+  const cfg = await save();
+  assert.deepEqual(cfg.differences, [{ id: 1, a: 'oil_temp', b: 'iat' }]);
+  const { alerts, ...value } = cfg.values.at(-1);
+  assert.deepEqual(value, { key: 'diff1', label: 'Oil over air', showIn: 'degF', decimals: 1 });
+  assert.equal(alerts[0].limit, 50, '90 degrees Fahrenheit more is 50 degrees Celsius more');
+  const cat = await (await fetch('/api/catalog')).json();
+  assert.deepEqual(cat.values.slice(-4).map((v) => v.key), ['g_lat', 'g_long', 'g_total', 'diff1']);
+
+  byText(list(), 'button', /^RPMrpm/).click();
+  press(list(), '+ Add alert');
+  enter(control(list(), 'Condition'), 'diff1');
+  byText(list(), 'button', /^Oil over air/).click();
+  press(list(), 'Remove', 'button');
+  // Of its alert first, then of the value itself.
+  assert.equal(draft().differences.length, 1);
+  [...list().querySelectorAll('button')].filter((b) => b.textContent === 'Remove').at(-1).click();
+  await until(() => hasText(document.body, 'button', 'Cancel'), 'the question');
+  press(document.body.querySelector('.overlay'), 'Remove');
+  await until(() => !draft().values.some((v) => v.key === 'diff1'), 'it to go');
+  assert.equal(draft().differences, undefined);
+  assert.equal(draft().values.find((v) => v.key === 'rpm').alerts[0].if, undefined);
+  assert.equal((await save()).differences, undefined);
+});
+
+test('the G-forces of the dashboard are values to add, also without CAN', async () => {
+  await open(['Values (']);
+  enter(control(list(), 'Value to add'), 'g_lat');
+  assert.ok(!hasText(itemOf(/^g_lat/), 'span', 'No data'));
+  assert.ok((await save()).values.some((v) => v.key === 'g_lat'));
+});
+
 test('alerts: limits, bits, texts and colours', async () => {
   await open(['Values (']);
   const alerts = () => draft().values.find((v) => v.key === 'clt').alerts;
@@ -1145,6 +1195,45 @@ test('a GIF that pages use can be removed too: those pages get their colour, sav
   assert.ok(!hasText(view, 'p', /changed somewhere else/) && !hasText(view, 'div', /changed somewhere else/), 'no question about a change elsewhere');
 });
 
+test('a picture between the values: choose, upload, count it as in use, and remove', async () => {
+  const { background: _, ...plain } = original.pages[0];
+  const own = { ...plain, layout: 'custom', custom: { mode: 'free', w: 466, h: 466, items: [{ type: 'value', key: 'rpm', x: 100, y: 20, w: 200, h: 80 }] } };
+  await changeElsewhere({ pages: [own, plain] });
+  const before = (await (await fetch('/api/background')).json()).files.map((f) => f.id);
+  await open(['Background and colours']);
+  const chip = () => byText(view, 'button', '+ Picture');
+  await until(chip, 'the editor');
+  chip().fire('keydown', { key: 'Enter' });
+  press(await bench.dialog(), 'Cancel');
+  await wait(5);
+  assert.equal(savebar().hidden, true, 'none without a picture');
+
+  chip().fire('keydown', { key: 'Enter' });
+  choose(await bench.dialog(), photo(600, 300));
+  await until(() => !document.body.querySelector('.overlay'), 'the upload');
+  const item = () => draft().pages[0].custom.items[1];
+  const { file } = item();
+  assert.ok(item().type === 'picture' && !before.includes(file));
+  const there = (await (await fetch('/api/background')).json()).files.find((f) => f.id === file);
+  assert.deepEqual([there.width, there.height, there.frames], [item().w, item().w / 2, 1], 'made for its place');
+  await save();
+  assert.equal(saved().pages[0].custom.items[1].file, file);
+
+  // The next upload does not take its place, and removing it says who has it.
+  press(look(), 'Page 2');
+  press(look(), 'Picture');
+  await until(() => hasText(look(), 'button', 'Choose a picture'));
+  const tile = () => [...look().querySelectorAll('.bg-file')].find((f) => f.textContent.startsWith(`Picture ${file}`));
+  await until(tile, 'its tile');
+  press(tile(), 'Remove');
+  const dialog = await bench.dialog();
+  assert.ok(hasText(dialog, 'p', 'Page 1 has it between the values: it is taken off. It is deleted from the dashboard.'), dialog.textContent);
+  press(dialog, 'Remove');
+  await until(() => !tile(), 'the picture to go');
+  assert.deepEqual(saved().pages[0].custom.items.map((it) => it.type), ['value']);
+  assert.ok(!(await (await fetch('/api/background')).json()).files.some((f) => f.id === file));
+});
+
 test('colour, pictures and GIFs are tabs to look at; the small previews get the first frame only', async () => {
   for (const id of ['1', '2']) forgetBackgroundFile(id);  // what other tests had the previews load
   const anim = (colors) => encodeAnimation({ width: 4, height: 4, frameMs: 100, frames: colors.map((c) => new Array(16).fill(c)) });
@@ -1332,4 +1421,59 @@ test('the touch screen is turned off and on at once; a refusal shows the switch 
   touch().click();
   await bench.toasted('Busy.');
   await until(() => touch().checked === false);
+});
+
+// ---- the motion sensor ---------------------------------------------------------------------------
+
+const motion = (change) => fetch('/__motion', { method: 'POST', body: JSON.stringify(change), headers: JSON_TYPE });
+const deviceMotion = async () => (await (await fetch('/api/device')).json()).motion;
+
+test('the motion sensor is levelled after a question, and why not when it cannot be', async () => {
+  await motion({ levelled: false, problem: 'The dashboard moves. Try again.' });
+  await open(['Motion sensor']);
+  const c = () => card('Motion sensor');
+  const level = async () => {
+    press(c(), /^Level/);
+    press(await bench.dialog(), 'Level now');
+  };
+  assert.ok(hasText(c(), 'p', /^Not levelled yet/));
+  await level();
+  await until(() => hasText(c(), 'div', 'The dashboard moves. Try again.'), 'the reason');
+  assert.equal((await deviceMotion()).levelled, false);
+
+  await motion({ problem: '' });
+  await level();
+  await bench.toasted('Levelled.');
+  assert.ok(hasText(c(), 'p', /^The sensor is levelled/));
+  assert.ok(!hasText(c(), 'div', 'The dashboard moves. Try again.'));
+  assert.equal((await deviceMotion()).levelled, true);
+  assert.equal(savebar().hidden, true, 'nothing to save');
+});
+
+test('how the screen is turned and the filter of the motion sensor are saved at once', async () => {
+  await open(['Motion sensor']);
+  const c = () => card('Motion sensor');
+  const turn = () => control(c(), 'Screen turned (degrees)');
+  enter(turn(), '-20');
+  await until(async () => (await deviceMotion()).turn === -20);
+  press(c(), 'Quick');
+  await until(async () => (await deviceMotion()).filter === 'quick');
+  assert.deepEqual(dash.asked('PUT /api/device').map((r) => r.body), [{ motion: { turn: -20 } }, { motion: { filter: 'quick' } }]);
+  for (const wrong of ['200', '', 'x']) {
+    enter(turn(), wrong);
+    assert.equal(turn().value, '-20');
+  }
+  await motion({ turn: 0, filter: 'calm' });
+});
+
+test('without a motion sensor its card says so; older software has no such card', async () => {
+  await motion({ sensor: false });
+  await open(['Motion sensor']);
+  assert.ok(hasText(card('Motion sensor'), 'p', /does not answer/));
+  assert.equal(byText(card('Motion sensor'), 'button', /^Level/).disabled, true);
+  await motion({ sensor: true });
+  bench.leave();
+  dash.answers['GET /api/device'] = { json: { brightness: 200, rotation: 0, touch: true } };
+  await open();
+  assert.equal(card('Motion sensor'), undefined);
 });

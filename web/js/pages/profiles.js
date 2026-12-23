@@ -5,6 +5,7 @@
 
 import { api } from '../api.js';
 import { idText } from '../dbc/can_id.js';
+import { usedKeys } from '../model/own_values.js';
 import { summarize } from '../profile/automap.js';
 import { toJsonText } from '../profile/build.js';
 import { channelById } from '../profile/channels.js';
@@ -204,7 +205,7 @@ export async function mount(view, ctx) {
       let screenKeys = [];
       let frames = [];
       if (p.active) {
-        screenKeys = await api('GET', '/api/screen').then((s) => s.config.values.map((v) => v.key)).catch(() => []);
+        screenKeys = await api('GET', '/api/screen').then((s) => usedKeys(s.config)).catch(() => []);
         frames = await liveFrames();
       }
       const { mapping, changes } = updateMapping(oldMapping, parsed.signals, { oldSignals, frames, screenKeys });

@@ -338,6 +338,8 @@ class FakeCanvas extends FakeElement {
     }
     return this.#context;
   }
+
+  toDataURL() { return `data:image/png,${this.width}x${this.height}`; }
 }
 
 const CLASSES = { option: FakeOption, select: FakeSelect, details: FakeDetails, canvas: FakeCanvas };

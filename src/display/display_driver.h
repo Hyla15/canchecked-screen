@@ -67,6 +67,7 @@ public:
     uint16_t* strip() override { return strips_[nextStrip_]; }
     size_t stripPixels() const override { return kStripPixels; }
     void sendStrip(const Rect& area) override;
+    bool busy() const override { return sending_ && int32_t(micros() - sentAtUs_) < 0; }
 
     // Sends a sprite made by createSprite to `area` (logical coordinates, even-aligned): the
     // startup screen, which has nothing over or under it.
@@ -92,6 +93,8 @@ private:
     uint8_t nextStrip_ = 0;
     spi_transaction_t pixels_ = {};  // the strip that is on its way
     bool sending_ = false;
+    uint32_t sentAtUs_ = 0;             // when it will have gone (micros())
+    uint32_t pixelsPerMs_ = 0;
     Viewport viewport_;
     PanelType panel_ = PanelType::CO5300;
     uint8_t chipId_ = 0;

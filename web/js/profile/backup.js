@@ -1,18 +1,23 @@
-// The backup file (docs/profile-schema.md): the screen settings, brightness, rotation and touch, and
-// every profile in one JSON file. Made and put back by the page with the dashboard's normal API
+// The backup file (docs/profile-schema.md): the screen settings, brightness, rotation, touch and the motion
+// sensor's settings, and every profile in one JSON file. Made and put back by the page with the dashboard's normal API
 // (pages/backup_card.js). Pure functions, tested with node (test/js/backup.test.mjs).
 //
 // Not in it: Wi-Fi settings (the dashboard never gives a password away) and pictures and GIFs.
 
+import { filesOf } from '../model/item_art.js';
 import { checkName, readExportDoc, VALID_ID } from './files.js';
 import { sha256Hex } from './sha256.js';
+import { MAX_TURN, motionOf } from '../model/motion.js';
 
 export const BACKUP_FORMAT = 'canchecked-backup';
 
-// What a backup keeps of GET /api/device. Touch came later: a backup without it leaves it as it is.
+// What a backup keeps of GET /api/device. Touch and the motion sensor came later: a backup without them
+// leaves them as they are. That the sensor is levelled is not in it: that goes with where it is now.
 function deviceSettings(device) {
   const out = { brightness: device.brightness, rotation: device.rotation };
   if (typeof device.touch === 'boolean') out.touch = device.touch;
+  const motion = motionOf(device);
+  if (motion) out.motion = { filter: motion.filter, turn: Math.max(-MAX_TURN, Math.min(MAX_TURN, Math.round(motion.turn))) };
   return out;
 }
 
@@ -93,8 +98,7 @@ export function readBackup(text) {
   };
 }
 
-/** The page backgrounds (ids "1" to "32") that `screen` shows, without doubles. */
+/** The pictures and GIFs (ids "1" to "32") that the pages of `screen` need, without doubles. */
 export function backgroundFiles(screen) {
-  const used = screen.pages.map((p) => p && p.background).filter((b) => b && b.file && ['picture', 'gif'].includes(b.type));
-  return [...new Set(used.map((b) => String(b.file)))];
+  return [...new Set(screen.pages.flatMap(filesOf))];
 }

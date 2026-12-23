@@ -14,12 +14,17 @@
 //
 // Format "DBA1", little-endian:
 //   0  "DBA1"
-//   4  u16 width, u16 height, u16 frame count, u16 ms per frame, u16 palette size (1..256), u16 0
+//   4  u16 width, u16 height, u16 frame count, u16 ms per frame, u16 palette size (1..256), u16 flags
 //   16 the palette: palette size x u16 RGB565
 //   then frame count + 1 x u32: where each frame starts (from the start of the file); the
 //   last one is the end of the last frame
+//   with kBootAnimSeeThrough in the flags: palette size x u8, how much of each colour is seen (0: none
+//   of it, 255: all)
 //   then every frame: runs of (count 1..255, palette index), row after row; a run may go
 //   on into the next row.
+//
+// The flags were 0 in every file before there were any, and firmware up to 0.9 does not look at them, nor at
+// what lies between the frame table and the first frame: it shows a see-through picture in its colours.
 
 namespace dash {
 
@@ -46,6 +51,7 @@ constexpr size_t kBootAnimHeaderBytes = 16;
 constexpr uint16_t kBootAnimMaxSide = 1024;
 constexpr uint16_t kBootAnimMaxFrames = 255;
 constexpr uint16_t kBootAnimMaxPalette = 256;
+constexpr uint16_t kBootAnimSeeThrough = 1;  // flag: there is a table of how much of each colour is seen
 // An uploaded animation (your own startup picture, a page background), as the web page's
 // MAX_UPLOAD_BYTES (web/js/model/startup_upload.js). While one is replaced the old and the new
 // one are both in PSRAM: 4 of the 7 MB that are free there; the rest is for the gauges' dials.
@@ -60,13 +66,14 @@ struct BootAnim {
     uint16_t frameMs = 0;
     uint16_t paletteCount = 0;
     uint16_t palette[kBootAnimMaxPalette] = {};
+    const uint8_t* seen = nullptr;  // per colour, in `data`: how much of it is seen, 0..255; nullptr: all of all
 };
 
-// The most that the header, the palette and the frame table take: what parseBootAnim() reads.
+// The most that the header, the palette and the tables take: what parseBootAnim() reads.
 constexpr size_t kBootAnimMaxHeadBytes =
-    kBootAnimHeaderBytes + size_t(kBootAnimMaxPalette) * 2 + (size_t(kBootAnimMaxFrames) + 1) * 4;
+    kBootAnimHeaderBytes + size_t(kBootAnimMaxPalette) * 3 + (size_t(kBootAnimMaxFrames) + 1) * 4;
 
-// Checks the header, the palette and the frame table. False with `err` for a broken file.
+// Checks the header, the palette and the tables. False with `err` for a broken file.
 // `size` is that of the whole file, but only its first kBootAnimMaxHeadBytes (or all of a
 // smaller one) have to be there yet: a large file is shown while the rest is read.
 bool parseBootAnim(const uint8_t* data, size_t size, BootAnim& out, std::string& err);
@@ -80,7 +87,7 @@ size_t bootAnimFrameEnd(const BootAnim& anim, uint16_t index);
 uint16_t nextBootAnimFrame(uint16_t frame, uint32_t steps, uint16_t count, uint16_t ready);
 
 // A file of the first frame only, for the web page's small previews (GET /api/background/<id>
-// ?first=1): returns its head (the header with one frame, the palette, a table of two entries);
+// ?first=1): returns its head (the header with one frame, the palette, the tables with one frame);
 // the bytes [from, to) of the file of `anim` follow it as they are. Only the head of that file
 // has to be there. web/js/model/boot_anim.js firstFrameFile() is the same.
 std::vector<uint8_t> bootAnimFirstFrameHead(const BootAnim& anim, size_t& from, size_t& to);

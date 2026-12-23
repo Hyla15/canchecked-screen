@@ -50,6 +50,7 @@ beforeEach(() => {
     defaultLook: () => defaultLook,
     setDefaultLook: (look) => { defaultLook = look; },
     wantPeak: (key) => peaks.push(key),
+    helpValues: (key) => (key === 'afr' ? [{ key: 'clt', label: 'CLT' }] : []),
   });
   document.getElementById('view').append(editor.el);
   edit([
@@ -611,6 +612,99 @@ test('a design with more values: which they are, and how each looks', () => {
   assert.ok(!('parts' in item()));
   press(editor.el, 'Undo');
   assert.equal(item().parts[1].key, 'afr');
+});
+
+test('a G-meter: one on a page, with its settings and colours', () => {
+  edit([]);
+  chip('G-meter').fire('keydown', { key: 'Enter' });
+  const item = () => custom.items[0];
+  assert.equal(item().type, 'gmeter');
+  assert.ok(!hasText(editor.el, 'button', '+ G-meter'), 'there is one');
+  assert.ok(hasText(panel(), 'h3', 'G-meter'));
+  assert.ok(svgEl().querySelectorAll('.plate-text').length >= 5, 'the number and the most in each direction');
+  press(panel(), '1.5 g');
+  assert.equal(item().range, 1.5);
+  enter(control(panel(), 'Length of the trail'), '0');
+  assert.equal(item().trail, 0);
+  assert.ok(hasText(panel(), 'span', 'Trail: none'));
+  const ball = control(panel(), 'Ball');
+  enter(ball, '#00FF00');
+  assert.deepEqual(item().look, { colors: { needle: '#00FF00' } });
+  press(editor.el, 'Undo');
+  assert.ok(!('look' in item()));
+});
+
+test('a graph: its value, time, scale and dashed line, and the other plate', () => {
+  edit([]);
+  chip('Graph').fire('keydown', { key: 'Enter' });
+  const item = () => custom.items[0];
+  assert.equal(item().type, 'graph');
+  assert.equal(item().seconds, 30);
+  assert.ok(hasText(editor.el, 'button', '+ RPM'), 'its value can be on the page as well');
+  assert.ok(svgEl().querySelector('.graph-line'));
+  enter(control(panel(), 'Value'), 'afr');
+  assert.equal(item().key, 'afr');
+  enter(control(panel(), 'Time'), '45');
+  assert.equal(item().seconds, 45);
+  enter(control(panel(), 'Scale from'), '10');
+  enter(control(panel(), 'Scale to'), '9');
+  assert.deepEqual([item().min, item().max], [10, undefined], 'not upside down');
+  enter(control(panel(), 'Scale to'), '20');
+  assert.equal(item().max, 20);
+  enter(control(panel(), 'Scale from'), '');
+  assert.ok(!('min' in item()));
+  press(panel(), 'A number');
+  assert.ok(Number.isFinite(item().helpAt));
+  enter(control(panel(), 'Dashed line at'), '14.7');
+  assert.equal(item().helpAt, 14.7);
+  press(panel(), 'A value');
+  assert.equal(item().helpKey, 'clt');
+  assert.ok(!('helpAt' in item()));
+  press(panel(), 'None');
+  assert.ok(!('helpKey' in item()));
+
+  Object.assign(item(), { x: 2, y: 2, w: 462, h: 462 });
+  press(panel(), 'Rectangle');
+  assert.equal(item().wide, true);
+  assert.ok(item().w < 462, 'its corners would be off the round screen');
+  enter(control(panel(), 'Value'), 'rpm');
+  assert.ok(!('max' in item()), 'the scale was that of another value');
+});
+
+test('a text: what the screen does not have is said while it is typed', () => {
+  edit([]);
+  chip('Text').fire('keydown', { key: 'Enter' });
+  const item = () => custom.items[0];
+  assert.equal(item().type, 'text');
+  assert.ok(!panel().querySelector('.warn-text') || panel().querySelector('.warn-text').hidden);
+  const input = control(panel(), 'Text');
+  input.value = 'Café 90°C';
+  input.fire('input');
+  assert.match(panel().querySelector('.warn-text').textContent, /does not have é and leaves it out/);
+  assert.equal(svgEl().querySelector('.art-text').textContent, 'Caf 90°C');
+  enter(input, 'it’s hot');
+  assert.equal(item().text, "it's hot");
+  enter(control(panel(), 'Text'), '');
+  assert.equal(item().text, "it's hot", 'an item needs a text');
+  press(panel(), 'Left');
+  assert.equal(item().align, 'left');
+  enter(control(panel(), 'Opacity'), '40');
+  assert.equal(item().opacity, 40);
+  enter(control(panel(), 'Opacity'), '100');
+  assert.ok(!('opacity' in item()));
+});
+
+test('an icon: which one, and its colour', () => {
+  edit([]);
+  chip('Icon').fire('keydown', { key: 'Enter' });
+  const item = () => custom.items[0];
+  assert.equal(item().icon, 'oil');
+  panel().querySelectorAll('.icon-tile').find((b) => b.getAttribute('aria-label') === 'Turbo').click();
+  assert.equal(item().icon, 'turbo');
+  enter(control(panel(), 'Colour'), '#ffb000');
+  assert.equal(item().color, '#FFB000');
+  assert.ok(svgEl().querySelector('.art-icon'));
+  assert.ok(!hasText(editor.el, 'button', '+ Picture'), 'none without the uploaded pictures');
 });
 
 // ---- around the items --------------------------------------------------------------------------------

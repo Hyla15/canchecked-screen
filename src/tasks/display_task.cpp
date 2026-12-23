@@ -26,6 +26,9 @@ namespace tasks {
 namespace {
 
 constexpr uint32_t kFramePeriodMs = LayoutEngine::kPeriodMs;
+// An update that was late is made up for by the next ones, but no more than this: not a whole page that had
+// to be read.
+constexpr TickType_t kMostBehind = pdMS_TO_TICKS(3 * kFramePeriodMs);
 constexpr int kBrightnessStep = 32;
 constexpr int kBrightnessMin = 8;
 
@@ -161,6 +164,8 @@ void displayTask(void*) {
         app::status.displayLoops.fetch_add(1, std::memory_order_relaxed);
         if (took > kFramePeriodMs * 1000) app::status.displayOver.fetch_add(1, std::memory_order_relaxed);
         if (took > app::status.displayMaxUs.load(std::memory_order_relaxed)) app::status.displayMaxUs.store(took);
+        const TickType_t behind = xTaskGetTickCount() - last;
+        if (behind > kMostBehind) last += behind - kMostBehind;
         vTaskDelayUntil(&last, pdMS_TO_TICKS(kFramePeriodMs));
     }
 }

@@ -12,7 +12,6 @@
 namespace dash {
 namespace {
 
-constexpr uint32_t kStale = 0x424242;
 constexpr const char* kDegree = "\xC2\xB0";  // UTF-8
 
 uint32_t readable(uint32_t color, uint32_t behind) { return behind == kNoColor ? color : readableOn(color, behind); }
@@ -23,13 +22,12 @@ bool sameLetters(const std::string& a, const std::string& b) {
            });
 }
 
-// The label with a unit behind it that has no place beside the number.
-std::string withUnit(const ValueDisplay& d) {
+}  // namespace
+
+std::string labelWithUnit(const ValueDisplay& d) {
     if (d.unit.empty() || sameLetters(d.label, d.unit)) return d.label;
     return d.label.empty() ? d.unit : d.label + " " + d.unit;
 }
-
-}  // namespace
 
 uint8_t shareOf(uint8_t percent) { return uint8_t((percent * kWholeShare + 50) / 100); }
 
@@ -47,6 +45,25 @@ void lookVeils(const GaugeLook& look, LookColors& c, uint8_t faceShare, PlateVei
     const float all = 1 - (1 - under) * (1 - share);
     track.color = under > 0 ? mixColor(face.color, color, share / all) : color;
     track.share = uint8_t(std::lround(all * float(kWholeShare)));
+}
+
+void lookOver(const GaugeLook& look, const LookColors& set, const Behind& behind, uint32_t alertFace, LookColors& shown, PlateVeil& face,
+              PlateVeil& track) {
+    shown = set;
+    const uint32_t hides = behind.covered ? behind.color : alertFace;
+    if (hides != kNoColor) {
+        for (size_t i = 0; i < kLookRoles; ++i) {
+            const LookRole r = LookRole(i);
+            if (r != LookRole::Face && r != LookRole::Track && shown.c[i] != kNoColor) shown.c[i] = readableOn(shown.c[i], hides);
+        }
+    }
+    // Nothing is seen of the plate while an alert has the whole screen.
+    GaugeLook now = look;
+    if (alertFace != kNoColor) {
+        shown.c[size_t(LookRole::Face)] = alertFace;
+        now.faceOpacity = 100;
+    }
+    lookVeils(now, shown, behind.covered ? uint8_t(0) : shareOf(now.faceOpacity), face, track);
 }
 
 PlateInks chooseInks(uint16_t nothing, const PlateVeil& face, const PlateVeil& track, uint32_t behind, std::vector<uint32_t> used) {
@@ -118,7 +135,7 @@ void PlateGauge::usedColors(std::vector<uint32_t>& out) const {
         if (c != kNoColor) out.push_back(c);
     }
     if (values_.size() > 1) out.insert(out.end(), fills_.begin(), fills_.end());
-    out.push_back(kStale);
+    out.push_back(kStaleColor);
 }
 
 bool PlateGauge::update(const std::vector<PlateReading>& now, const Behind& behind) {
@@ -164,22 +181,7 @@ bool PlateGauge::update(const std::vector<PlateReading>& now, const Behind& behi
         g.fill = behind.covered ? readableOn(fills_[i], behind.color) : fills_[i];
     }
 
-    // What an alert's colour behind the gauge would hide.
-    shownColors_ = colors_;
-    const uint32_t hides = behind.covered ? behind.color : alertFace;
-    if (hides != kNoColor) {
-        for (size_t i = 0; i < kLookRoles; ++i) {
-            const LookRole r = LookRole(i);
-            if (r != LookRole::Face && r != LookRole::Track && shownColors_.c[i] != kNoColor) shownColors_.c[i] = readableOn(shownColors_.c[i], hides);
-        }
-    }
-    // Nothing is seen of the plate while an alert has the whole screen.
-    GaugeLook look = look_;
-    if (alertFace != kNoColor) {
-        shownColors_.c[size_t(LookRole::Face)] = alertFace;
-        look.faceOpacity = 100;
-    }
-    lookVeils(look, shownColors_, behind.covered ? uint8_t(0) : shareOf(look.faceOpacity), face_, track_);
+    lookOver(look_, colors_, behind, alertFace, shownColors_, face_, track_);
     return patches || face_.color != faceBefore.color || !std::equal(std::begin(before.c), std::end(before.c), std::begin(shownColors_.c));
 }
 
@@ -194,7 +196,7 @@ void PlateGauge::dial(std::vector<GaugeShape>& out) const { dialShapes(geo_, loo
 
 void PlateGauge::moving(std::vector<GaugeShape>& out) const {
     ValueShapeColors vc;
-    vc.stale = readable(kStale, shown_[0].behind);
+    vc.stale = readable(kStaleColor, shown_[0].behind);
     valueShapes(geo_, look_, shownColors_, gauges(), vc, out);
 }
 
@@ -214,7 +216,7 @@ void PlateGauge::texts(TextPainter& painter, std::vector<PlacedText>& out) const
         const auto numberIn = [&](uint32_t color) { return valueColors(s.alert, color, behind_, s.onFace).number; };
         const uint32_t plain = readable(base, behind);
         const bool coloured = s.tint != kNoColor || (s.alert.active && s.alert[AlertStyle::Number] != kNoColor);  // the unit with it
-        const uint32_t number = s.fresh ? numberIn(s.tint != kNoColor ? s.tint : base) : readable(kStale, behind);
+        const uint32_t number = s.fresh ? numberIn(s.tint != kNoColor ? s.tint : base) : readable(kStaleColor, behind);
         // An alert's text beside its colour has that colour itself.
         const uint32_t alertColor = at.onPatch || v.gauge.patch == kNoColor ? numberIn(digitsColor()) : readable(v.gauge.patch, colors_[LookRole::Face]);
 
@@ -258,7 +260,7 @@ void PlateGauge::texts(TextPainter& painter, std::vector<PlacedText>& out) const
             case What::Label:
             case What::LabelUnit:
             case What::LabelPeak:
-                text = at.what == What::Name || (beside && at.what != What::LabelUnit) ? d.label : withUnit(d);
+                text = at.what == What::Name || (beside && at.what != What::LabelUnit) ? d.label : labelWithUnit(d);
                 if (hasAlert) {
                     text = s.alertText;
                     color = alertColor;

@@ -32,7 +32,7 @@
 class ValueWidget : public CanvasWidget {
 public:
     struct Style {
-        const lgfx::IFont* valueFont = nullptr;
+        const lgfx::GFXfont* valueFont = nullptr;
         const lgfx::IFont* labelFont = nullptr;
         uint16_t valueColor = 0xFFFF;
         uint16_t labelColor = 0x8410;
@@ -86,9 +86,6 @@ public:
 private:
     size_t addLayer(dash::Compositor& screen, const dash::PixelBlock& pixels) override;
     void spriteReady() override;
-    // Internal RAM is kept for Wi-Fi and the web server: only tiny value sprites go there. PSRAM
-    // is fast enough for drawing digits.
-    bool spriteInPsram() const override { return size_t(area_.w) * area_.h * 2 > 4 * 1024; }
     void computeFontScale();
     void computeGaugeScale();
     bool take(const dash::ValueReading& reading, const dash::ValueReading* needle, const dash::ValueReading& peak);
@@ -113,6 +110,7 @@ private:
     Rect markBox(int16_t position) const;
     float scaleFor(const char* text, int16_t room);
     void useValueFont();
+    int16_t digitsBaseline(const Rect& place);
     int16_t unitGap();
     Rect placeDigits(const Rect& box);
     Rect changedDigits(const Rect& place);
@@ -129,6 +127,7 @@ private:
     int16_t scalePosition(const dash::ValueReading& reading) const;
     Rect withBandStart(const Rect& r) const;
     Rect bandBox(int16_t from, int16_t to) const;
+    void bandParts(int16_t to, std::vector<Rect>& parts) const;
     GaugeChange gaugeChange(bool everything) const;
     float needleFraction(int16_t position) const;
     bool textChanged() const {

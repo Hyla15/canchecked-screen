@@ -514,7 +514,7 @@ Decided without the user, the most careful choice each time:
   the longest 137 ms and 139 to 140 ms; 0 frames dropped and 0 bus errors, the CAN task's longest
   pause 6 ms, each time. The touch task keeps 4 KB
   of its 6 KB stack free. The controller answers; about one reading in 600 gets no answer and is
-  left out.
+  left out (it fell asleep: solved on 2026-12-23, see [hardware.md](hardware.md#touch-controller-ft3168)).
 
 ## No password over another network (2026-12-21)
 
@@ -858,6 +858,133 @@ file formats are in [profile-schema.md](profile-schema.md), Designs on a plate.
   piece by piece while the values moved is the same to the pixel as drawn at once. The needles swing in 1.1 s in 34
   steps, with values and without any; the numbers stay what they are, or `--`. Settings of 130 KB, which is how the 55 KB
   above are stored, are read with 77 KB of internal RAM free. Sending them to the board over the network was not tried.
+
+## G-meter, graph, texts, icons and pictures (asked 2026-12-22)
+
+The G-meter and the graph are designs 1 and 3 of [gauge-designs.svg](gauge-designs.svg).
+
+### Values of the dashboard's own
+
+- **They are values like any other.** A difference ("AFR minus its target") and the G-forces are sources in the
+  value catalog, so numbers, gauges, alerts, peaks and gradients needed no change for them.
+- **The CAN task stays the only one that writes the value table.** The task that reads the sensor leaves its newest
+  reading in a box with three copies (`latest.h`): neither task ever waits for the other. The CAN task takes it from
+  there in each round, at most 5 ms later, also while it looks for the bitrate and while CAN does not work.
+- **After the table is cleared** (demo, another profile, a CAN start) the next reading is there within 10 ms, so nothing
+  has to be kept for that.
+- **Eleven places on top of the 64**, not some of those: a full value list never pushes the G-forces out.
+- **A difference is worked out in the CAN task** too, from what is in the table. It is written again while A and B are
+  there and taken out when one is not, so it is never older than they are.
+- **Label, unit and decimals of a difference are those of the value list**, not a second set in `differences`: one place
+  for each setting.
+- **Only values from the CAN bus can be A or B.** A difference of differences would need an order to work them out in,
+  and one G-force minus another means nothing.
+- **Removing one takes it off every page and out of every alert**, after a question: the next one gets its number.
+- **"No CAN data" does not look at them:** otherwise the sensor would hide that the bus is silent.
+
+### G-meter
+
+- **It shows where you are pushed:** up when braking, left in a right-hand bend, as a ball in a bowl would. One switch
+  turns it around. The value `g_lat` itself is positive to the right and `g_long` forwards, whatever the switch says.
+- **Levelling takes one measurement**, not a drive: down comes from gravity, forwards from the screen looking at the driver,
+  with a correction in degrees. Something that finds forwards by itself while driving would be wrong now and then without
+  saying so.
+- **Levelling is refused** when the car drives (1 km/h or more, from the CAN bus; not in the demo), when the last two seconds
+  moved more than 0.03 g, and when it measures no gravity (0.8 to 1.2 g). An idling engine is no problem.
+- **Not levelled is `--`**, not a guess: without it a screen that leans back shows 0.3 g all the time.
+- **Two filters after each other**, 2 Hz (calm) or 6 Hz (quick), after the sensor's own of 13 Hz: an engine shakes at 14 Hz
+  and more, a car turns and brakes below 2 Hz.
+- **Colours and drawing are those of the gauges on a plate.** Their widget is split: `SceneWidget` draws anything with
+  a plate, what is on it is a `PlateContent`. The trail has 24 pieces whatever its length: each step draws two.
+- **Its number is the value `g_total`**, so an alert on that value works on the G-meter too.
+- **The most in each direction** counts on every page and starts again with the highest and lowest values.
+
+### Graph
+
+- **The lowest and highest per column** are kept, not every reading: a peak of one update still shows, and a graph of a
+  minute takes 1.6 KB. A column is never shorter than two updates of the screen, so nothing moves more often than that.
+- **Nothing is shifted.** When a column is full, the edges of the line are worked out again for each column of pixels and
+  only the areas where they differ are drawn. A line that is level costs nothing. Shifting the pixels would read and write
+  all of them in PSRAM, thirty times a second at worst.
+- **The line is drawn with a round pen** around the lowest and highest, so it has the same thickness when it is steep, and a
+  peak is as high as it was.
+- **The memory is for all pages**, in PSRAM, whatever page is up. Two graphs with the same value, time and size share one.
+- **The automatic scale goes around the dashed line too**, keeps round ends, and does not go below 0 for a value that does not.
+  It shrinks only when half of it would do: otherwise it would breathe.
+- **The dashed line is level**, also with a second value: it is where that value is now. Its past would be a second graph.
+- **Two plates**: round as in the drawing, and a rectangle for a wide place. It is a choice, not something that follows from
+  the shape of the item.
+- **At most four on a page**, besides the twelve other items.
+
+### Texts, icons and pictures
+
+- **One layer for all three** (`InkBlock` in `pixels.h`): a byte per pixel, the number of a colour with how much of it is
+  seen. A sprite has two bytes per pixel and two see-through colours at most. It takes no reading where there is nothing
+  to see, and is drawn once.
+- **Soft edges:** the board's fonts have hard ones, so a text is drawn twice as large first; an icon comes from a mask of
+  128 pixels.
+- **What the fonts do not have is left out**, never a box, and the web page says which characters while they are
+  typed. It turns the curly quotes and long dashes that phones type into plain ones. `°` works: it is a ring.
+- **DBA1 got flags in a field that was always 0**, with the table before the first frame, where older firmware does not
+  look. A new format would have needed other uploads, checks and backups. A file without see-through parts is the same as before,
+  byte for byte.
+- **A picture is made for the size of its item** on the phone, so the screen shows it pixel for pixel. When the item gets
+  another size, its panel says that choosing it again makes it sharp.
+- **Pictures are read after the page is up**, a piece after each update, before a large background: the numbers go on. They
+  stay in memory for the pixel shift, and go with the page.
+- **The 32 places are shared** with the backgrounds. A picture on any page is in use: an upload does not take its place, a
+  backup has it, and removing it says which pages lose it.
+- **Limits: 8 texts, 8 icons, 4 pictures**, besides the twelve other items. Memory (PSRAM), for each a byte per
+  pixel of its place: 24 KB for a picture of 155 × 155, 217 KB for one over the whole screen, so 0.9 MB for four of those. A page with everything at
+  its limit has 49 items.
+- **display.json may be 96 KB, was 64.** The 55 KB of eight busy pages with gauges, and 32 KB for a G-meter and all graphs,
+  texts, icons and pictures on each of them.
+
+## Thirty updates a second, with both cores (asked 2026-12-23)
+
+The Rolling scale and half see-through plates over a GIF, and the colours of a gradient, were late more often than not.
+
+- **The other core helps with the drawing** (`SharedWork`, `src/display/second_core.h`). It has the network and little else to
+  do. Work is cut in pieces that both take from; what the helper has not begun, the display task does itself, so a busy
+  network makes it slower and never stops it. The display task does wait for a piece that the helper has begun, so the
+  helper goes before the web server, and after touch and the motion sensor.
+- **What is shared:** a GIF's next frame is unpacked while the values are drawn; plates are painted, layers are looked at and
+  strips are put together in bands of rows; numbers and the older gauges are drawn at the same time, each in its own pixels.
+- **Plates are drawn while the screen is on its way** (`LateDrawing`): the panel takes 20 ms for a full screen, and the strips
+  without the plate can go already.
+- **The loops per pixel run from internal RAM** (`DASH_IN_RAM`, 8 KB). Code in flash and pixels in PSRAM go through the same
+  bus: with both cores at work the code waited for the pixels. It took a tenth off a full screen.
+- **Nothing is written that was there already.** The compositor knows where a layer has nothing, or only its plate. Painting skips
+  what stays that way, and a number is cleared only where it had digits.
+- **A gradient draws the band again, not the square around it**, and each piece of an arc looks only at the rows it has.
+- **After a long pause no more than three updates are made up for.** It used to be all of them, as fast as it could.
+- **Internal RAM** paid for the loops and the helper's stack, and gets more back: the two log queues and the buffers of the update
+  check went to PSRAM, and so did the clock and the status line, when larger than 4 KB. The least that was free, with pages with a
+  GIF loaded during the update check: 28 to 31 KB before, 35 to 37 KB now.
+- **Not done:** the panel's bus at 80 MHz is outside its specification.
+- **Measured on the board**, A/B against main (ab0d7a4) with the port closed, 6 s each, the simulator's `sweep`, over a GIF of 20
+  frames a second as large as the screen where it says so. An update of over 33 ms is late. After: two runs, where they differ.
+
+  | Page | Late: before | Late: after | Longest: before | Longest: after |
+  | --- | --- | --- | --- | --- |
+  | Rolling scale over the GIF | 70 % | 4 to 7 % | 73 ms | 44 ms |
+  | Zones, half see-through, over the GIF | 17 % | 1 % | 73 ms | 35 ms |
+  | Level over the GIF | 10 % | 0 to 1 % | 54 ms | 34 ms |
+  | Rays over the GIF | 1 % | 1 % | 51 ms | 35 ms |
+  | Ring over the GIF | 11 % | 4 to 8 % | 41 ms | 36 ms |
+  | Four numbers over a GIF of 10 frames a second | 28 % | 2 to 4 % | 61 ms | 41 ms |
+  | Ring with a gradient | 9 % | 1 to 6 % | 72 ms | 54 ms |
+  | Segments with a gradient | 6 % | 0 to 1 % | 255 ms | 34 ms |
+  | Rolling scale | 2 % | 0 % | 47 ms | 31 ms |
+  | Classic, Ring | 0 % | 0 % | 28 ms | 28 ms |
+  | G-meter over the GIF | | 0 % | | 28 ms |
+  | Graph of 10 s over the GIF | | 2 % | | 36 ms |
+  | A picture, five icons, two texts and three numbers over the GIF | | 2 % | | 37 ms |
+
+  Every page makes 30 updates a second on average. No CAN frames were lost and there were no bus errors.
+- **Checked on the board** by copying what was sent to the panel: 16 pages, five of them the user's own with a picture behind them,
+  are the same to the pixel as on main, and 19 the same drawn in pieces as at once. So are the clock and the status line, after
+  a minute went by and the bus had been quiet.
 
 ## Later
 

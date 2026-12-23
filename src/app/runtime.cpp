@@ -71,6 +71,7 @@ void reloadLocked() {
             rt->notice = "Profile error: no values";
         }
     }
+    dash::addOwnValues(rt->profile.catalog, rt->screen.differences, rt->profile.warnings);
     if (!storage::ready()) rt->notice = "Storage error: no values";
     rt->profileGeneration = ++profileGeneration;
 
@@ -83,7 +84,7 @@ void reloadLocked() {
     if (rt->profileFromSeed) logf("[profile] %s Using its built-in copy.", rt->profileProblem.c_str());
     for (const std::string& w : rt->profile.warnings) logf("[profile] %s", w.c_str());
     logf("[profile] %s: %u values, %u signals in %u messages, CAN %lu kbit/s %s",
-         rt->profile.meta.name.c_str(), unsigned(rt->profile.catalog.size()),
+         rt->profile.meta.name.c_str(), unsigned(rt->profile.catalog.fromCan()),
          unsigned(rt->profile.table.entryCount()), unsigned(rt->profile.table.messageCount()),
          (unsigned long)(rt->profile.meta.bitrate / 1000),
          rt->profile.meta.autoBitrate ? "(auto)" : "(fixed)");
@@ -133,7 +134,7 @@ bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std
         const bool wasSafe = safeMode();
         leaveSafeMode();
         const std::shared_ptr<const Runtime> cur = runtime();
-        if (!wasSafe && cur && cur->screen.sources() == cfg.sources()) {
+        if (!wasSafe && cur && cur->screen.sameSources(cfg)) {
             // Same values to decode: keep the profile and the value slots.
             auto rt = std::make_shared<Runtime>(*cur);
             rt->screen = cfg;

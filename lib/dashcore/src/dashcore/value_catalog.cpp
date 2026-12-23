@@ -1,13 +1,17 @@
 #include "value_catalog.h"
 
+#include <algorithm>
 #include <cstdlib>
 
+#include "gauge.h"
 #include "units.h"
 
 namespace dash {
 
 std::string ValueSource::key() const {
     if (kind == Kind::Channel) return channelInfo(channel).id;
+    if (kind == Kind::Motion) return motionInfo(motion).id;
+    if (kind == Kind::Difference) return differenceKey(difference);
     std::string k = ref.ext ? "x" : "";
     k += std::to_string(ref.msg);
     k += ':';
@@ -19,8 +23,12 @@ bool ValueSource::fromKey(const std::string& key, ValueSource& out) {
     size_t colon = key.find(':');
     if (colon == std::string::npos) {
         Channel ch;
-        if (!channelFromId(key.c_str(), ch)) return false;
-        out = ofChannel(ch);
+        Motion m;
+        uint8_t id;
+        if (channelFromId(key.c_str(), ch)) out = ofChannel(ch);
+        else if (motionFromId(key.c_str(), m)) out = ofMotion(m);
+        else if (differenceFromKey(key, id)) out = ofDifference(id);
+        else return false;
         return true;
     }
     SignalRef r;
@@ -49,6 +57,12 @@ void describeChannel(CatalogEntry& e, Channel ch) {
     e.hasRange = true;
     e.rangeMin = info.plausibleMin;
     e.rangeMax = info.plausibleMax;
+}
+
+size_t ValueCatalog::fromCan() const {
+    size_t n = entries_.size();
+    while (n > 0 && !entries_[n - 1].source.fromCan()) --n;
+    return n;
 }
 
 int ValueCatalog::find(const ValueSource& src) const {
@@ -173,6 +187,75 @@ bool buildRuntime(const ProfileMapping& mapping, ByteSource& signalsJson,
     }
     out.table.finalize();
     return true;
+}
+
+bool sameKind(const CatalogEntry& a, const CatalogEntry& b) {
+    if (a.source == b.source) return false;
+    const auto isChannel = [](const CatalogEntry& e) { return e.source.kind == ValueSource::Kind::Channel; };
+    const auto quantity = [](const CatalogEntry& e) { return channelInfo(e.source.channel).quantity; };
+    if (isChannel(a) && isChannel(b)) return quantity(a) == quantity(b) && quantity(a) != Quantity::Bitmask;
+    // What a signal measures is only known from its unit. Two without one: a person knows.
+    return a.unit == b.unit && (!a.unit.empty() || (!isChannel(a) && !isChannel(b)));
+}
+
+namespace {
+
+void describeMotion(CatalogEntry& e, Motion m) {
+    const MotionInfo& info = motionInfo(m);
+    e.source = ValueSource::ofMotion(m);
+    e.available = true;  // whether there is a sensor is seen from what comes in
+    e.label = info.label;
+    e.unit = "g";
+    e.decimals = kMotionDecimals;
+    e.hasRange = e.hasScale = true;
+    e.rangeMin = info.twoWays ? -info.most : 0;
+    e.rangeMax = info.most;
+    e.scaleMin = info.twoWays ? -info.scale : 0;
+    e.scaleMax = info.scale;
+}
+
+// As its A, around 0: what both can differ is half of what a gauge of A shows.
+void describeDifference(CatalogEntry& e, const CatalogEntry& a, const CatalogEntry& b) {
+    e.label = a.label + " - " + b.label;
+    e.unit = a.unit;
+    e.decimals = std::max(a.decimals, b.decimals);
+    e.hasRange = a.hasRange;
+    e.rangeMax = a.rangeMax - a.rangeMin;
+    e.rangeMin = -e.rangeMax;
+    const GaugeScale scale = defaultGaugeScale(a);
+    e.hasScale = true;
+    e.scaleMax = (scale.max - scale.min) / 2;
+    e.scaleMin = -e.scaleMax;
+}
+
+}  // namespace
+
+void addOwnValues(ValueCatalog& catalog, const std::vector<Difference>& differences, std::vector<std::string>& warnings) {
+    std::vector<CatalogEntry>& entries = catalog.mutableEntries();
+    for (size_t i = 0; i < kMotionCount; ++i) {
+        CatalogEntry e;
+        describeMotion(e, Motion(i));
+        entries.push_back(e);
+    }
+    for (const Difference& d : differences) {
+        CatalogEntry e;
+        e.source = ValueSource::ofDifference(d.id);
+        if (catalog.find(e.source) >= 0) continue;
+        e.partA = catalog.findKey(d.a);
+        e.partB = catalog.findKey(d.b);
+        e.label = d.a + " - " + d.b;
+        if (e.partA >= 0 && e.partB >= 0) {
+            const CatalogEntry &a = catalog[size_t(e.partA)], &b = catalog[size_t(e.partB)];
+            describeDifference(e, a, b);
+            e.available = a.available && b.available;
+            if (e.available && !sameKind(a, b)) {
+                e.available = false;
+                warnings.push_back("Value " + e.source.key() + ": " + d.a + " and " + d.b +
+                                   " are not the same kind of value, so there is no difference to show.");
+            }
+        }
+        entries.push_back(e);
+    }
 }
 
 }  // namespace dash

@@ -11,6 +11,7 @@
 #include "app/app_state.h"
 #include "app/crash_report.h"
 #include "app/firmware_info.h"
+#include "app/i2c_bus.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "app/short_starts.h"
@@ -87,7 +88,7 @@ void loadProfile() {
     const dash::ProfileRuntime& p = rt->profile;
     if (loaded) {
         Serial.printf("Profile:  %s%s, %u values, CAN %lu kbit/s %s\n", p.meta.name.c_str(),
-                      rt->profileFromSeed ? " (built-in copy)" : "", unsigned(p.catalog.size()),
+                      rt->profileFromSeed ? " (built-in copy)" : "", unsigned(p.catalog.fromCan()),
                       (unsigned long)(p.meta.bitrate / 1000), p.meta.autoBitrate ? "auto" : "fixed");
     } else {
         Serial.printf("Profile:  NONE, no values: %s\n", err.c_str());
@@ -121,6 +122,7 @@ void setup() {
     app::beginSafeMode();
     app::beginCrashReport();
     app::beginShortStarts();
+    if (!i2cbus::begin()) Serial.println("I2C:     the bus did not start; no touch, no RTC and no G-forces");
     wallclock::begin(cfg);
     loadProfile();
     ota::begin();
@@ -130,6 +132,7 @@ void setup() {
     tasks::startSerialLog();
     tasks::startCan();
     tasks::startDisplay();
+    tasks::startMotion();
     tasks::startConsole();
     tasks::startNet();
     tasks::startTouch();

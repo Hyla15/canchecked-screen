@@ -48,6 +48,10 @@ private:
     size_t got_ = 0;
 };
 
+// How much a PieceReader of the display task reads next: what fits in the time until `untilUs` (micros()),
+// a little at least, so that it goes on also when drawing takes all the time.
+size_t pieceUntil(uint32_t untilUs);
+
 // The whole file at once. Empty when it cannot be read, with `why` as above.
 psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& size, std::string& why);
 

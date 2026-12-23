@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "text_util.h"
+
 namespace dash {
 
 namespace {
@@ -29,6 +31,35 @@ Rect arrangeLine(const Rect& r, bool vertical, int thickness, const Viewport& vp
 }
 
 }  // namespace
+
+const char* customItemTypeName(CustomItemType t) {
+    switch (t) {
+        case CustomItemType::Status: return "status";
+        case CustomItemType::Clock: return "clock";
+        case CustomItemType::Line: return "line";
+        case CustomItemType::GMeter: return "gmeter";
+        case CustomItemType::Graph: return "graph";
+        case CustomItemType::Text: return "text";
+        case CustomItemType::Icon: return "icon";
+        case CustomItemType::Picture: return "picture";
+        case CustomItemType::Value: break;
+    }
+    return "value";
+}
+
+bool customItemTypeFromName(const char* name, CustomItemType& out) { return enumFromName(name, customItemTypeName, 0, kCustomItemTypes, out); }
+
+size_t customItemLimit(CustomItemType t) {
+    switch (t) {
+        case CustomItemType::Line: return kMaxCustomLines;
+        case CustomItemType::GMeter: return 1;
+        case CustomItemType::Graph: return kMaxCustomGraphs;
+        case CustomItemType::Text: return kMaxCustomTexts;
+        case CustomItemType::Icon: return kMaxCustomIcons;
+        case CustomItemType::Picture: return kMaxCustomPictures;
+        default: return kMaxCustomItems;
+    }
+}
 
 Rect lineRect(Rect r) {
     const bool vertical = lineIsVertical(r);

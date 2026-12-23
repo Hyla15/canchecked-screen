@@ -109,6 +109,39 @@ ShownUnit readShownUnit(JsonVariantConst v, Quantity q, const std::string& where
     return ShownUnit::Own;
 }
 
+// The "differences": A minus B, of values from the CAN bus.
+void readDifferences(JsonArrayConst a, std::vector<Difference>& out, std::vector<std::string>& warnings) {
+    for (JsonObjectConst o : a) {
+        Difference d;
+        const int id = o["id"] | 0;
+        d.a = o["a"] | "";
+        d.b = o["b"] | "";
+        const auto fromCan = [](const std::string& key) {
+            ValueSource s;
+            return ValueSource::fromKey(key, s) && s.fromCan();
+        };
+        const bool known = std::any_of(out.begin(), out.end(), [&](const Difference& had) { return had.id == id; });
+        if (id < 1 || id > kMaxDifferences || known || !fromCan(d.a) || !fromCan(d.b)) {
+            warnings.push_back("display.json: a difference needs an \"id\" of its own from 1 to " + std::to_string(kMaxDifferences) +
+                               ", and an \"a\" and \"b\" from the CAN bus; ignored");
+            continue;
+        }
+        d.id = uint8_t(id);
+        out.push_back(d);
+    }
+}
+
+// What a value measures, as far as its key says; Count for what has no choice of units.
+Quantity quantityOf(const std::string& key, const std::vector<Difference>& differences) {
+    ValueSource s;
+    if (!ValueSource::fromKey(key, s)) return Quantity::Count;
+    if (s.kind == ValueSource::Kind::Channel) return channelInfo(s.channel).quantity;
+    for (const Difference& d : differences) {
+        if (s == ValueSource::ofDifference(d.id)) return quantityOf(d.a, {});
+    }
+    return Quantity::Count;
+}
+
 // A time in milliseconds, cut to `most`; 0 for what is not one.
 uint32_t readMs(JsonVariantConst v, uint32_t most) {
     const double ms = jsonNumber(v, 0);
@@ -157,10 +190,15 @@ void writeGradient(JsonObject o, const ValueGradient& g) {
 }
 
 // A gauge's look ("look" of an item, "gaugeLook" of the root). Unknown names fall back to the
-// defaults, as the web page reads them.
+// defaults, as the web page reads them. `design`: for an item that is no gauge, which has no choice.
+void readLook(JsonObjectConst o, GaugeDesign design, GaugeLook& out);
 void readLook(JsonObjectConst o, GaugeLook& out) {
     GaugeDesign design = GaugeDesign::Classic;
     gaugeDesignFromName(o["design"] | "classic", design);
+    readLook(o, design, out);
+}
+
+void readLook(JsonObjectConst o, GaugeDesign design, GaugeLook& out) {
     out = defaultLook(design);
     JsonVariantConst arc = o["arc"];
     if (arc.is<int>()) {
@@ -192,9 +230,9 @@ void readLook(JsonObjectConst o, GaugeLook& out) {
     }
 }
 
-// Only what differs from the design's defaults (the design always).
+// Only what differs from the design's defaults (the design of a gauge always).
 void writeLook(JsonObject o, const GaugeLook& l) {
-    o["design"] = gaugeDesignName(l.design);
+    if (size_t(l.design) < kGaugeDesigns) o["design"] = gaugeDesignName(l.design);
     if (l.arc != GaugeArc::Auto) o["arc"] = gaugeArcName(l.arc);
     if (!l.scaleNumbers) o["scaleNumbers"] = false;
     if (l.minorTicks != designMinorTicks(l.design)) o["minorTicks"] = l.minorTicks;
@@ -246,6 +284,12 @@ void writeParts(JsonArray a, const std::vector<GaugePart>& parts) {
     }
 }
 
+// The place of an uploaded picture ("12"); 0 when it is none.
+uint8_t readFileId(JsonVariantConst file) {
+    const int id = file.is<const char*>() ? std::atoi(file.as<const char*>()) : (file | 0);
+    return id >= 1 && id <= kBackgroundFiles ? uint8_t(id) : 0;
+}
+
 // A page's "background"; what this firmware does not know is left at the default.
 void readBackground(JsonObjectConst o, PageBackground& out, const std::string& where,
                     std::vector<std::string>& warnings) {
@@ -255,9 +299,7 @@ void readBackground(JsonObjectConst o, PageBackground& out, const std::string& w
     if (!backgroundTypeFromName(type, out.type)) {
         warnings.push_back("display.json: " + where + ": unknown background \"" + type + "\"");
     }
-    JsonVariantConst file = o["file"];
-    const int id = file.is<const char*>() ? std::atoi(file.as<const char*>()) : (file | 0);
-    if (id >= 1 && id <= kBackgroundFiles) out.file = uint8_t(id);
+    out.file = readFileId(o["file"]);
     const double darken = jsonNumber(o["darken"], 0);
     out.darken = uint8_t(clampRound(darken, 0, kMaxDarken));
     const char* animal = o["animal"] | "";
@@ -276,6 +318,55 @@ void writeBackground(JsonObject o, const PageBackground& b) {
     if (b.animal != Animal::None && b.animalSize != kCritterDefaultSize) o["animalSize"] = b.animalSize;
 }
 
+void readGMeter(JsonObjectConst o, GMeterOptions& out) {
+    const GMeterOptions d;
+    const double range = jsonNumber(o["range"], d.range), trail = jsonNumber(o["trail"], d.trail);
+    out.range = float(std::fmax(d.kMinRange, std::fmin(d.kMaxRange, range)));
+    out.trail = uint8_t(clampRound(trail, 0, d.kMaxTrail));
+    out.flip = jsonFlag(o["flip"], d.flip);
+    out.peaks = jsonFlag(o["peaks"], d.peaks);
+}
+
+void readGraph(JsonObjectConst o, GraphOptions& out) {
+    const GraphOptions d;
+    out.seconds = uint8_t(clampRound(jsonNumber(o["seconds"], d.seconds), d.kMinSeconds, d.kMaxSeconds));
+    out.wide = jsonFlag(o["wide"], d.wide);
+    out.min = float(jsonNumber(o["min"], NAN));
+    out.max = float(jsonNumber(o["max"], NAN));
+    if (out.min >= out.max) out.min = out.max = NAN;  // no scale
+    out.helpAt = float(jsonNumber(o["helpAt"], NAN));
+    out.helpKey = o["helpKey"] | "";
+}
+
+// A text, an icon or a picture.
+void readArt(JsonObjectConst o, CustomItem& item) {
+    item.opacity = uint8_t(clampRound(jsonNumber(o["opacity"], 100), 0, 100));
+    item.color = item.type == CustomItemType::Picture ? kNoColor : kArtDefaultColor;
+    parseHexColor(o["color"].as<const char*>(), item.color);
+    if (item.type == CustomItemType::Text) {
+        item.text = o["text"] | "";
+        cutUtf8(item.text, kMaxTextBytes);
+        labelAlignFromName(o["align"] | "center", item.labelAlign);
+    } else if (item.type == CustomItemType::Icon) {
+        itemIconFromName(o["icon"] | "", item.icon);  // unknown: the warning sign
+    } else {
+        item.file = readFileId(o["file"]);
+    }
+}
+
+void writeArt(JsonObject o, const CustomItem& item) {
+    if (item.type == CustomItemType::Text) {
+        o["text"] = item.text;
+        if (item.labelAlign != LabelAlign::Center) o["align"] = labelAlignName(item.labelAlign);
+    } else if (item.type == CustomItemType::Icon) {
+        o["icon"] = itemIconName(item.icon);
+    } else {
+        o["file"] = std::to_string(item.file);
+    }
+    if (item.color != kNoColor) o["color"] = colorText(item.color);
+    if (item.opacity != 100) o["opacity"] = item.opacity;
+}
+
 // "custom" of a page. Items that make no sense are dropped with a warning; positions are
 // not limited to the canvas (the firmware clips them to the screen).
 void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& where,
@@ -289,21 +380,19 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         out.width = int16_t(w);
         out.height = int16_t(h);
     }
-    bool status = false;
-    bool clock = false;
-    size_t lines = 0;
+    size_t count[kCustomItemTypes] = {};
     bool full = false;  // said once
     size_t dropped = 0;
     for (JsonObjectConst it : o["items"].as<JsonArrayConst>()) {
         CustomItem item;
-        const char* type = it["type"] | "value";
-        if (std::strcmp(type, "status") == 0) {
-            item.type = CustomItemType::Status;
-        } else if (std::strcmp(type, "clock") == 0) {
-            item.type = CustomItemType::Clock;
+        if (!customItemTypeFromName(it["type"] | "value", item.type)) {
+            ++dropped;  // a kind of a newer firmware
+            continue;
+        }
+        if (item.type == CustomItemType::Clock) {
             item.seconds = jsonFlag(it["seconds"], false);
             item.hour12 = jsonFlag(it["hour12"], false);
-        } else if (std::strcmp(type, "value") == 0) {
+        } else if (item.type == CustomItemType::Value) {
             item.key = it["key"] | "";
             widgetStyleFromName(it["style"] | "number", item.style);  // unknown: a number
             labelAlignFromName(it["labelAlign"] | "center", item.labelAlign);
@@ -315,13 +404,17 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
             item.zoneHigh = float(jsonNumber(it["zoneHigh"], NAN));
             item.middle = float(jsonNumber(it["middle"], NAN));
             readParts(it["parts"].as<JsonArrayConst>(), item);
-        } else if (std::strcmp(type, "line") == 0) {
-            item.type = CustomItemType::Line;
+        } else if (item.type == CustomItemType::Line) {
             parseHexColor(it["color"].as<const char*>(), item.color);
-        } else {
-            ++dropped;  // a kind of a newer firmware
-            continue;
+        } else if (item.type == CustomItemType::GMeter) {
+            readGMeter(it, item.meter);
+        } else if (item.type == CustomItemType::Graph) {
+            item.key = it["key"] | "";
+            readGraph(it, item.graph);
+        } else if (isArt(item.type)) {
+            readArt(it, item);
         }
+        if (lookOfItem(item.type) != GaugeDesign::Classic) readLook(it["look"].as<JsonObjectConst>(), lookOfItem(item.type), item.look);
         const auto coord = [&](const char* k) {
             const double v = jsonNumber(it[k], 0);
             return int16_t(clampRound(v, -kCustomMaxCanvas, kCustomMaxCanvas));
@@ -335,40 +428,33 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         if (line) item.rect = lineRect(item.rect);
         const bool tooSmall = line ? std::max(item.rect.w, item.rect.h) < kCustomMinSide
                                    : item.rect.w < kCustomMinSide || item.rect.h < kCustomMinSide;
-        const bool noValue = item.type == CustomItemType::Value && item.key.empty();
-        const bool second = (item.type == CustomItemType::Status && status) ||
-                            (item.type == CustomItemType::Clock && clock);
+        const bool noValue = (hasValue(item.type) && item.key.empty()) || (item.type == CustomItemType::Text && item.text.empty()) ||
+                             (item.type == CustomItemType::Picture && item.file == 0);
+        const bool second = (item.type == CustomItemType::Status || item.type == CustomItemType::Clock || item.type == CustomItemType::GMeter) &&
+                            count[size_t(item.type)] > 0;
         if (tooSmall || noValue || second) {
             ++dropped;
             continue;
         }
-        if (line ? lines >= kMaxCustomLines : out.items.size() - lines >= kMaxCustomItems) {
+        size_t sofar = 0;
+        for (size_t t = 0; t < kCustomItemTypes; ++t) {
+            if (t == size_t(item.type) || (sharesItemLimit(CustomItemType(t)) && sharesItemLimit(item.type))) sofar += count[t];
+        }
+        if (sofar >= customItemLimit(item.type)) {
             if (!full) {
-                warnings.push_back("display.json: " + where + " has more than " + std::to_string(kMaxCustomItems) +
-                                   " items or " + std::to_string(kMaxCustomLines) + " lines, the rest is ignored");
+                warnings.push_back("display.json: " + where + " has more than " + std::to_string(customItemLimit(item.type)) + " " +
+                                   (sharesItemLimit(item.type) ? "item" : customItemTypeName(item.type)) + "s, the rest is ignored");
             }
             full = true;
             continue;
         }
-        lines += line;
-        status = status || item.type == CustomItemType::Status;
-        clock = clock || item.type == CustomItemType::Clock;
+        ++count[size_t(item.type)];
         out.items.push_back(item);
     }
     if (dropped > 0) {
         warnings.push_back("display.json: " + where + ": " + std::to_string(dropped) +
-                           " item(s) ignored (unknown, without a value, too small, or a second status line or clock)");
+                           " item(s) ignored (unknown, empty, too small, or a second status line, clock or G-meter)");
     }
-}
-
-const char* itemTypeName(CustomItemType t) {
-    switch (t) {
-        case CustomItemType::Status: return "status";
-        case CustomItemType::Clock: return "clock";
-        case CustomItemType::Line: return "line";
-        case CustomItemType::Value: break;
-    }
-    return "value";
 }
 
 void writeCustomLayout(JsonObject o, const CustomLayout& c) {
@@ -378,8 +464,8 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
     JsonArray items = o["items"].to<JsonArray>();
     for (const CustomItem& item : c.items) {
         JsonObject it = items.add<JsonObject>();
-        it["type"] = itemTypeName(item.type);
-        if (item.type == CustomItemType::Value) it["key"] = item.key;
+        it["type"] = customItemTypeName(item.type);
+        if (hasValue(item.type)) it["key"] = item.key;
         it["x"] = item.rect.x;
         it["y"] = item.rect.y;
         it["w"] = item.rect.w;
@@ -401,7 +487,27 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
             it["hour12"] = item.hour12;
         } else if (item.type == CustomItemType::Line) {
             it["color"] = colorText(item.color);
+        } else if (item.type == CustomItemType::GMeter) {
+            it["range"] = item.meter.range;
+            it["trail"] = item.meter.trail;
+            it["flip"] = item.meter.flip;
+            it["peaks"] = item.meter.peaks;
+        } else if (item.type == CustomItemType::Graph) {
+            const GraphOptions& g = item.graph;
+            it["seconds"] = g.seconds;
+            it["wide"] = g.wide;
+            const auto optional = [&](const char* name, float v) {
+                if (std::isfinite(v)) it[name] = v;
+            };
+            optional("min", g.min);
+            optional("max", g.max);
+            optional("helpAt", g.helpAt);
+            if (!g.helpKey.empty()) it["helpKey"] = g.helpKey;
+        } else if (isArt(item.type)) {
+            writeArt(it, item);
         }
+        const GaugeDesign design = lookOfItem(item.type);
+        if (design != GaugeDesign::Classic && item.look != defaultLook(design)) writeLook(it["look"].to<JsonObject>(), item.look);
     }
 }
 
@@ -422,6 +528,12 @@ void writeLayoutState(JsonObject o, const LayoutState& state) {
 
 uint32_t refreshIntervalMs(uint8_t level) {
     return kRefreshMs[level > kRefreshMax ? kRefreshMax : level];
+}
+
+bool PageConfig::usesFiles() const {
+    if (background.usesFile()) return true;
+    if (!isCustom()) return false;
+    return std::any_of(custom.items.begin(), custom.items.end(), [](const CustomItem& it) { return it.type == CustomItemType::Picture; });
 }
 
 void PageConfig::switchLayout(const std::string& id) {
@@ -501,7 +613,7 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     std::vector<ValueSource> out;
     auto addKey = [&](const std::string& key) {
         ValueSource src;
-        if (!ValueSource::fromKey(key, src)) return;
+        if (!ValueSource::fromKey(key, src) || !src.fromCan()) return;
         for (const ValueSource& s : out) {
             if (s == src) return;
         }
@@ -511,8 +623,9 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     for (const PageConfig& p : pages) {
         if (p.isCustom()) {
             for (const CustomItem& item : p.custom.items) {
-                if (item.type != CustomItemType::Value) continue;
+                if (!hasValue(item.type)) continue;
                 addKey(item.key);
+                addKey(item.graph.helpKey);
                 for (const GaugePart& part : item.parts) addKey(part.key);
             }
         } else {
@@ -521,6 +634,10 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     }
     for (const ScreenValue& v : values) {
         for (const AlertRule& r : v.alerts) addKey(r.onlyIf.key);
+    }
+    for (const Difference& d : differences) {
+        addKey(d.a);
+        addKey(d.b);
     }
     return out;
 }
@@ -544,6 +661,7 @@ ScreenConfig safeScreenConfig(const ScreenConfig& yours) {
     ScreenConfig cfg = defaultScreenConfig();
     const bool any = std::any_of(yours.values.begin(), yours.values.end(), [](const ScreenValue& v) { return v.enabled; });
     if (any) cfg.values = yours.values;
+    cfg.differences = yours.differences;
     cfg.units = yours.units;
     cfg.signalLostAlert = yours.signalLostAlert;
     return cfg;
@@ -556,6 +674,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     JsonObjectConst root = doc.as<JsonObjectConst>();
 
     ScreenConfig cfg = defaultScreenConfig();
+    readDifferences(root["differences"].as<JsonArrayConst>(), cfg.differences, warnings);
     if (root["values"].is<JsonArrayConst>()) {
         cfg.values.clear();
         for (JsonObjectConst o : root["values"].as<JsonArrayConst>()) {
@@ -570,9 +689,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             v.label = o["label"] | "";
             v.unit = o["unit"] | "";
             if (!o["showIn"].isNull()) {
-                const Quantity q = probe.kind == ValueSource::Kind::Channel ? channelInfo(probe.channel).quantity
-                                                                            : Quantity::Count;
-                v.showIn = readShownUnit(o["showIn"], q, "the unit of " + v.key, warnings);
+                v.showIn = readShownUnit(o["showIn"], quantityOf(v.key, cfg.differences), "the unit of " + v.key, warnings);
             }
             int d = o["decimals"] | -1;
             v.decimals = int8_t(d < -1 ? -1 : (d > 6 ? 6 : d));
@@ -863,6 +980,15 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         still["rpm"] = cfg.stillWhileDriving.rpm;
     }
     if (!cfg.signalLostAlert) doc["signalLostAlert"] = false;
+    if (!cfg.differences.empty()) {
+        JsonArray differences = doc["differences"].to<JsonArray>();
+        for (const Difference& d : cfg.differences) {
+            JsonObject o = differences.add<JsonObject>();
+            o["id"] = d.id;
+            o["a"] = d.a;
+            o["b"] = d.b;
+        }
+    }
     std::string out;
     serializeJsonPretty(doc, out);
     out.push_back('\n');

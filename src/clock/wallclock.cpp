@@ -1,7 +1,6 @@
 #include "wallclock.h"
 
 #include <Arduino.h>
-#include <Wire.h>
 #include <esp_sntp.h>
 #include <freertos/FreeRTOS.h>
 #include <sys/time.h>
@@ -10,6 +9,7 @@
 #include <cstdlib>
 
 #include "app/app_state.h"
+#include "app/i2c_bus.h"
 #include "app/lock.h"
 #include "dashcore/clock_util.h"
 #include "dashcore/ms_time.h"
@@ -17,10 +17,7 @@
 namespace wallclock {
 namespace {
 
-// The board's I2C bus (touch, IMU and RTC; see docs/hardware.md) and the PCF85063.
-constexpr int kSdaPin = 47;
-constexpr int kSclPin = 48;
-constexpr uint32_t kI2cHz = 400000;
+// The PCF85063.
 constexpr uint8_t kRtcAddress = 0x51;
 constexpr uint8_t kRegControl1 = 0x00;
 constexpr uint8_t kRegSeconds = 0x04;
@@ -65,21 +62,8 @@ void markSet(Source s) {
     timeValid.store(true);
 }
 
-bool rtcRead(uint8_t reg, uint8_t* out, size_t n) {
-    Wire.beginTransmission(kRtcAddress);
-    Wire.write(reg);
-    if (Wire.endTransmission(false) != 0) return false;
-    if (Wire.requestFrom(kRtcAddress, uint8_t(n)) != n) return false;
-    for (size_t i = 0; i < n; ++i) out[i] = uint8_t(Wire.read());
-    return true;
-}
-
-bool rtcWrite(uint8_t reg, const uint8_t* data, size_t n) {
-    Wire.beginTransmission(kRtcAddress);
-    Wire.write(reg);
-    Wire.write(data, n);
-    return Wire.endTransmission() == 0;
-}
+bool rtcRead(uint8_t reg, uint8_t* out, size_t n) { return i2cbus::read(kRtcAddress, reg, out, n); }
+bool rtcWrite(uint8_t reg, const uint8_t* data, size_t n) { return i2cbus::write(kRtcAddress, reg, data, n); }
 
 // Net task: the system time into the RTC, in UTC.
 void writeRtc() {
@@ -132,10 +116,6 @@ void begin(const DeviceConfig& cfg) {
     tzWanted = dash::validTimeZone(cfg.clock.tz) ? cfg.clock.tz : "";
     zoneName = cfg.clock.zone;
 
-    if (!Wire.begin(kSdaPin, kSclPin, kI2cHz)) {
-        Serial.println("Clock:   I2C did not start; no RTC");
-        return;
-    }
     uint8_t regs[dash::kRtcRegCount];
     if (!rtcRead(kRegSeconds, regs, sizeof regs)) {
         Serial.println("Clock:   no RTC found; the time comes from the phone or the internet");

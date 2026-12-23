@@ -35,8 +35,9 @@ struct Result {
 };
 
 // Probes each candidate for up to `windowMs`. A candidate wins with at least `minFrames`
-// frames and zero bus errors. Leaves the driver stopped.
-Result detect(CanDriver& driver, int txPin, int rxPin, uint32_t windowMs = 300,
+// frames and zero bus errors. Leaves the driver stopped. Calls `meanwhile` about every 10 ms: this
+// can take more than a second.
+Result detect(CanDriver& driver, int txPin, int rxPin, void (*meanwhile)(), uint32_t windowMs = 300,
               uint32_t minFrames = 5);
 
 // One probe as a line of text ("500 kbit/s: 12 frames, 0 errors (bit 0, ...)").

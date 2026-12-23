@@ -13,17 +13,21 @@
 #include "dashcore/can_frame.h"
 #include "dashcore/frame_stats.h"
 #include "dashcore/heartbeat.h"
+#include "dashcore/latest.h"
+#include "dashcore/own_value_feed.h"
 #include "dashcore/value_table.h"
 
 // State shared between the FreeRTOS tasks. Ownership rules:
 //  - values:      written only by the CAN task, read by display (and later web) tasks.
+//  - motion:      put by the motion task, taken by the CAN task, which writes it to values.
 //  - frameStats:  guarded by statsMutex.
 //  - config:      guarded by configMutex; use getConfig()/updateConfig().
 //  - status:      atomics, written by the CAN task.
 namespace app {
 
-// Number of value-table slots. Which value lives in which slot is decided by the active
-// profile (see app/runtime.h and dash::ValueCatalog).
+// Number of value-table slots for what comes from the CAN bus. Which value lives in which slot is
+// decided by the active profile (see app/runtime.h and dash::ValueCatalog). The values that do not
+// come from there have their own slots after these (dash::kMaxOwnValues).
 constexpr size_t kSlotCount = 64;
 
 // How long a value stays valid without a new frame before the screen shows "--" (a slow
@@ -79,6 +83,7 @@ struct Requests {
 };
 
 extern dash::ValueTable values;
+extern dash::Latest<dash::MotionReading> motion;
 extern dash::FrameStats frameStats;
 extern SemaphoreHandle_t statsMutex;
 extern QueueHandle_t rawLogQueue;  // dash::CanFrame items, filled only in LogMode::Raw

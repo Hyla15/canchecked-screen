@@ -56,6 +56,16 @@ uint8_t shareOf(uint8_t percent);
 // only another colour, which `c` gets.
 void lookVeils(const GaugeLook& look, LookColors& c, uint8_t faceShare, PlateVeil& face, PlateVeil& track);
 
+// The same while an alert has the whole screen (`behind`) or the plate (`alertFace`, or kNoColor): the
+// colours of the look as `set`, but for what cannot be seen on the alert's.
+void lookOver(const GaugeLook& look, const LookColors& set, const Behind& behind, uint32_t alertFace, LookColors& shown, PlateVeil& face,
+              PlateVeil& track);
+
+constexpr uint32_t kStaleColor = 0x424242;  // "--"
+
+// The label with a unit behind it that has no place beside the number.
+std::string labelWithUnit(const ValueDisplay& d);
+
 // Colours for them to be drawn in, over `behind` on average: close to what they look like, as the
 // soft edges of what lies on them fade into it, but none of `used`. `nothing`: the see-through one.
 PlateInks chooseInks(uint16_t nothing, const PlateVeil& face, const PlateVeil& track, uint32_t behind, std::vector<uint32_t> used);
@@ -70,7 +80,23 @@ GaugeValue placeOnScale(const ValueDisplay& d, const std::vector<GaugeZone>& zon
 // Whether a unit goes behind the number ("92 °C"); a longer one goes behind the label.
 bool unitBesideNumber(const std::string& unit);
 
-class PlateGauge {
+// Something on a plate, as the widget draws it (src/display/widgets/scene_widget.h).
+class PlateContent {
+public:
+    virtual ~PlateContent() = default;
+    // What is under it, and what moves over that, as gauge_paint.h draws them.
+    virtual void dial(std::vector<GaugeShape>& out) const = 0;
+    virtual void moving(std::vector<GaugeShape>& out) const = 0;
+    virtual void texts(TextPainter& painter, std::vector<PlacedText>& out) const = 0;
+    // The plate and the empty part of the meters, over what is behind it. The track is only one while
+    // the plate lets something through, or there is none.
+    virtual PlateVeil face() const = 0;
+    virtual PlateVeil track() const = 0;
+    // Every colour it can be drawn in, without its alerts: no ink may be one of them.
+    virtual void usedColors(std::vector<uint32_t>& out) const = 0;
+};
+
+class PlateGauge : public PlateContent {
 public:
     // Places the gauge in w x h pixels. False without room for it. `values`: one for every place of
     // the design (designValues()), or fewer: the others stay empty.
@@ -80,16 +106,12 @@ public:
     // Takes what the values are now, over `behind`. True when the dial looks different (dial()).
     bool update(const std::vector<PlateReading>& now, const Behind& behind);
 
-    void dial(std::vector<GaugeShape>& out) const;
-    void moving(std::vector<GaugeShape>& out) const;
-    void texts(TextPainter& painter, std::vector<PlacedText>& out) const;
-
-    // The plate and the empty part of the meters, over what is behind the gauge. The track is only
-    // one while the plate lets something through, or there is none.
-    PlateVeil face() const { return face_; }
-    PlateVeil track() const { return track_; }
-    // Every colour it can be drawn in, without its alerts: no ink may be one of them.
-    void usedColors(std::vector<uint32_t>& out) const;
+    void dial(std::vector<GaugeShape>& out) const override;
+    void moving(std::vector<GaugeShape>& out) const override;
+    void texts(TextPainter& painter, std::vector<PlacedText>& out) const override;
+    PlateVeil face() const override { return face_; }
+    PlateVeil track() const override { return track_; }
+    void usedColors(std::vector<uint32_t>& out) const override;
 
 private:
     struct Shown {

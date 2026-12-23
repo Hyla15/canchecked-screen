@@ -18,11 +18,15 @@ import { filledParts, fitParts, keysOf, normalizeParts } from '../model/gauge_va
 import { LABEL_ALIGNS, normalizeAlign } from '../model/label_align.js';
 import { unofferedLabel } from '../model/screen.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
+import { ICONS } from '../model/item_icons.js';
 import { gaugeSvg } from './gauge_svg.js';
+import { NEW_ICON, NEW_TEXT, artParts, artSvg, choosePicture } from './item_art.js';
+import { gMeterParts, gMeterSvg, newGMeter } from './item_gmeter.js';
+import { graphParts, graphSvg, newGraph } from './item_graph.js';
 import { lampsSvg, numberSvg, screenShape } from './screen_svg.js';
 import {
-  LINE_THICKNESS, MAX_ITEMS, MAX_LINES, clampFree, cell, defaultRect, endedAt, fitsEasy, freeSpot, gridLines, handlesOf, hasClock,
-  hasProblems, hasStatus, isFull, isLine, isVertical, lower, minSize, moved, nearestFit, newLine, normalizeItem, problems,
+  LINE_THICKNESS, MAX_ITEMS, MAX_OF, clampFree, cell, defaultRect, endedAt, fitsEasy, freeSpot, gridLines, handlesOf, hasClock,
+  hasGMeter, hasProblems, hasStatus, isArt, isFull, isLine, isVertical, lower, minSize, moved, nearestFit, newLine, normalizeItem, problems,
   raise, resized, thicknessOf, tidyForEasy, withThickness,
 } from '../model/custom_layout.js';
 
@@ -53,6 +57,10 @@ const UNDO_MAX = 30;
 // `gaugeValues(item)`: the values of a gauge with more than one, for its picture; `scaleOf(key, part)`:
 // the scale of one of them. `shiftLights()`: the lights on the screen (shiftLamps). `backdrop(occupied)`: the page's background
 // (an element to put behind the items; occupied: where the items are, in screen pixels).
+// `theme()`: the theme colours. `motionNote()`: what the motion sensor needs before a G-meter works, or ''.
+// `helpValues(key)`: the values that the dashed line of a graph of `key` can follow, { key, label }.
+// `pictures`: the uploaded pictures, { screen(), list(), version(id), freePlace(), uploaded(id) } (display_look.js); without
+// it none can be placed.
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
 // every gauge without a look of its own, on every page. `wantPeak(key)`: a design is chosen that
 // shows the value's peak.
@@ -60,7 +68,7 @@ export function createLayoutEditor({
   screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
   gaugeValues = () => [], scaleOf = () => ({ min: 0, max: 100 }),
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
-  wantPeak = () => {},
+  wantPeak = () => {}, theme = () => ({}), motionNote = () => '', helpValues = () => [], pictures = null,
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
   // scales them to the screen it has.
@@ -106,6 +114,13 @@ export function createLayoutEditor({
     if (!picking) remember();
     fn();
     commit();
+  }
+
+  // An edit with a slider that the keys move: it is drawn again, and keeps them.
+  function editFrom(fn) {
+    const at = document.activeElement?.dataset?.look;
+    edit(fn);
+    if (at) focusOn(panel.querySelector(`[data-look="${at}"]`));
   }
 
   function live(fn) {
@@ -164,8 +179,9 @@ export function createLayoutEditor({
     commit();
   }
 
-  const fullText = (item) => (isLine(item)
-    ? `A page holds at most ${MAX_LINES} lines.` : `A page holds at most ${MAX_ITEMS} items.`);
+  const NAMES = { line: 'lines', graph: 'graphs', text: 'texts', icon: 'icons', picture: 'pictures' };
+  const fullText = (item) => (item.type in NAMES
+    ? `A page holds at most ${MAX_OF[item.type]} ${NAMES[item.type]}.` : `A page holds at most ${MAX_ITEMS} items.`);
 
   // Where a new item goes when tapped, or dropped where it does not fit.
   function placeFor(item, near) {
@@ -189,7 +205,10 @@ export function createLayoutEditor({
   function itemName(it, start = true) {
     if (it.type === 'status') return start ? 'The CAN status' : 'the CAN status';
     if (it.type === 'clock') return start ? 'The clock' : 'the clock';
+    if (it.type === 'gmeter') return start ? 'The G-meter' : 'the G-meter';
+    if (it.type === 'graph') return `${start ? 'The' : 'the'} graph of ${describe(it.key).label}`;
     if (isLine(it)) return start ? 'The line' : 'a line';
+    if (isArt(it)) return it.type === 'text' ? `${start ? 'The' : 'the'} text "${it.text}"` : `${start ? 'The' : 'the'} ${it.type}`;
     return describe(it.key).label;
   }
 
@@ -197,7 +216,12 @@ export function createLayoutEditor({
   function titleOf(it) {
     if (it.type === 'status') return 'CAN status line';
     if (it.type === 'clock') return 'Clock';
+    if (it.type === 'gmeter') return 'G-meter';
+    if (it.type === 'graph') return `Graph of ${describe(it.key).label}`;
     if (isLine(it)) return isVertical(it) ? 'Vertical line' : 'Horizontal line';
+    if (it.type === 'text') return 'Text';
+    if (it.type === 'icon') return `Icon: ${ICONS[it.icon].label}`;
+    if (it.type === 'picture') return `Picture ${it.file}`;
     return describe(it.key).label;
   }
 
@@ -348,6 +372,16 @@ export function createLayoutEditor({
         rect = null;  // a gauge gets a square place
       }
     }
+    if (item.type === 'picture') {
+      const spot = rect || placeFor(item, near);
+      if (!spot) {
+        toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
+        return;
+      }
+      const file = await choosePicture({ w: (spot.w * screen.w) / W, h: (spot.h * screen.h) / H }, pictures);
+      if (!file) return;
+      it = { ...item, file };
+    }
     const at = rect || placeFor(it, near);
     if (at) addItem(it, at);
     else toast('No free room on the screen. Make items smaller, or use Advanced.', 'info', 5000);
@@ -446,6 +480,18 @@ export function createLayoutEditor({
       const widest = it.hour12 ? (it.seconds ? 11 : 8) : (it.seconds ? 8 : 5);
       const size = Math.max(10, Math.min(r.h * 0.75, (r.w * 0.92) / (widest * 0.62)));
       kids.push(svg('text', { class: 'clock-text', 'data-clock': i, x: r.x + r.w / 2, y: r.y + r.h / 2, style: `font-size:${size}px` }, text));
+    } else if (it.type === 'gmeter') {
+      kids.push(svg('rect', { class: `slot dial ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      kids.push(gMeterSvg(r, it, theme(), describe('g_total')) || svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2, style: 'font-size:14px' }, 'Too small'));
+    } else if (it.type === 'graph') {
+      const d = describe(it.key);
+      const unit = unitOf(it.key);
+      kids.push(svg('rect', { class: `slot dial${d.available && !d.off ? '' : ' missing'} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      kids.push(graphSvg(r, it, theme(), d, gauge(it.key)?.scale || { min: 0, max: 100 }, (v) => shownNumber(unit, v))
+        || svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2, style: 'font-size:14px' }, 'Too small'));
+    } else if (isArt(it)) {
+      kids.push(svg('rect', { class: `slot art ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      if (it.type !== 'picture' || (pictures && it.file !== '0')) kids.push(artSvg(r, it, pictures, pictureCame));
     } else if (isLine(it)) {
       const around = (n) => ({ x: r.x - n, y: r.y - n, width: r.w + 2 * n, height: r.h + 2 * n });
       kids.push(svg('rect', { class: 'line-grip', ...around(Math.max(0, (LINE_GRIP - thicknessOf(r)) / 2)) }));
@@ -464,6 +510,12 @@ export function createLayoutEditor({
       if (barH) kids.push(svg('rect', { class: 'bar', x: r.x + r.w * 0.06, y: r.y + r.h - barH - 2, width: r.w * 0.88, height: barH }));
     }
     return svg('g', { 'data-item': i, class: 'item' }, kids);
+  }
+
+  // A picture that is shown has come from the dashboard.
+  function pictureCame() {
+    renderSoon();
+    if (selected >= 0 && custom.items[selected]?.type === 'picture' && !picking) renderPanel();
   }
 
   function handlesSvg(i, r) {
@@ -557,13 +609,19 @@ export function createLayoutEditor({
   }
 
   function renderPalette() {
-    const on = new Set(custom.items.flatMap(keysOf));
+    const on = new Set(custom.items.filter((it) => it.type === 'value').flatMap(keysOf));
     const left = values().filter((v) => !on.has(v.key));
     const chips = left.map((v) => [v.label, { type: 'value', key: v.key, big: false, bar: false }]);
     if (!hasStatus(custom)) chips.push(['CAN status', { type: 'status' }]);
     if (!hasClock(custom)) chips.push(['Clock', { type: 'clock', seconds: false, hour12: false }]);
+    if (!hasGMeter(custom)) chips.push(['G-meter', newGMeter()]);
+    const graphed = new Set(custom.items.filter((it) => it.type === 'graph').map((it) => it.key));
+    const next = values().find((v) => !graphed.has(v.key) && v.key !== 'g_total') || values()[0];
+    if (next) chips.push(['Graph', newGraph(next.key)]);
+    chips.push(['Text', NEW_TEXT], ['Icon', NEW_ICON]);
+    if (pictures) chips.push(['Picture', { type: 'picture' }]);
     chips.push(['Horizontal line', newLine(custom, false)], ['Vertical line', newLine(custom, true)]);
-    const full = [{ type: 'value' }, { type: 'line' }].filter((item) => isFull(custom, item)).map(fullText);
+    const full = ['value', ...Object.keys(NAMES)].map((type) => ({ type })).filter((item) => isFull(custom, item)).map(fullText);
     const how = left.length
       ? 'Drag a value onto the screen, or tap it to put it where there is room. Values come from the value list below.'
       : 'Every value of the value list is on this page. Add more values to the list below.';
@@ -625,6 +683,14 @@ export function createLayoutEditor({
     return out;
   }
 
+  // The colours and options of an item, which stay open while it is drawn again.
+  function lookDetails(content, title = 'Colours and options') {
+    const details = h('details', { class: 'look-details' }, h('summary', null, title), content);
+    details.open = lookOpen;
+    details.addEventListener('toggle', () => { lookOpen = details.open; });
+    return details;
+  }
+
   // The design and look of gauge `it`: its own look, or the default look.
   function lookParts(it) {
     const own = !!it.look;
@@ -632,21 +698,13 @@ export function createLayoutEditor({
     const sample = sampleOf(it.key, it);
     const design = normalizeLook(look).design;
     const many = designValues(design) > 1;
-    const setLook = (next) => {
-      const at = document.activeElement?.dataset?.look;  // a slider moved with the keys keeps them
-      edit(() => { it.look = next; });
-      if (at) focusOn(panel.querySelector(`[data-look="${at}"]`));
-    };
+    const setLook = (next) => editFrom(() => { it.look = next; });
     const tiles = designTiles(design, sample, (v) => {
       if (v === design) return;
       if (v === 'peak') wantPeak(it.key);
       edit(() => giveDesign(it, v));
     }, { style: it.style });
-    const details = h('details', { class: 'look-details' },
-      h('summary', null, 'Colours and options'),
-      lookPanel(look, sample.theme || {}, { onInput: (next) => live(() => { it.look = next; }), onChange: setLook }));
-    details.open = lookOpen;
-    details.addEventListener('toggle', () => { lookOpen = details.open; });
+    const details = lookDetails(lookPanel(look, sample.theme || {}, { onInput: (next) => live(() => { it.look = next; }), onChange: setLook }));
     const usesDefault = !own || sameLook(it.look, defaultLook());
     // A look for more values says nothing about a gauge with one, and the other way round.
     const gauges = custom.items.filter((x) => x.type === 'value' && hasDial(x.style || 'number') && designValues(designOf(x.look)) === 1);
@@ -780,6 +838,30 @@ export function createLayoutEditor({
     return out;
   }
 
+  // To choose the value of an item with; `more()`: what else changes with it.
+  function valueSelect(it, more = () => {}) {
+    const opts = values();
+    const sel = h('select', {
+      'aria-label': 'Value',
+      onchange: () => edit(() => { it.key = sel.value; more(); }),
+    }, opts.map((o) => h('option', { value: o.key, selected: o.key === it.key }, o.label)),
+    opts.some((o) => o.key === it.key) ? null : h('option', { value: it.key, selected: true }, unofferedLabel(describe(it.key))));
+    return sel;
+  }
+
+  // Another plate for graph `it`: in easy mode a rectangle has corners that a round one has not.
+  function setWide(it, wide) {
+    edit(() => {
+      it.wide = wide;
+      const { x, y, w, h: height } = it;
+      const i = custom.items.indexOf(it);
+      if (custom.mode === 'free' || fitsEasy(custom, i, { x, y, w, h: height }, round)) return;
+      const rest = { ...custom, items: custom.items.filter((other) => other !== it) };
+      const spot = freeSpot(rest, defaultRect(custom, it), round, it, { x: x + w / 2, y: y + height / 2 });
+      if (spot) Object.assign(it, spot);
+    });
+  }
+
   // The colour and the thickness of a line.
   function lineParts(it) {
     const color = h('input', {
@@ -816,18 +898,32 @@ export function createLayoutEditor({
     const it = custom.items[selected];
     const parts = [h('h3', null, titleOf(it))];
     if (isLine(it)) parts.push(...lineParts(it));
+    if (it.type === 'gmeter') {
+      parts.push(...gMeterParts(it, { edit, editFrom, live, theme: theme(), details: (content) => lookDetails(content, 'Colours'), note: motionNote() }));
+    }
     if (it.type === 'clock') {
       parts.push(switchRow('Seconds', it.seconds, (on) => edit(() => { it.seconds = on; }), 'Shows 14:05:09 instead of 14:05.'));
       parts.push(switchRow('12-hour clock', it.hour12, (on) => edit(() => { it.hour12 = on; }), 'Shows 2:05 PM instead of 14:05.'));
       parts.push(clockInfo());
     }
+    if (isArt(it)) parts.push(...artParts(it, { edit, editFrom, live, pictures, again: pictureCame }));
+    if (it.type === 'graph') {
+      const unit = unitOf(it.key);
+      const scale = gauge(it.key)?.scale || { min: 0, max: 100 };
+      parts.push(...graphParts(it, {
+        edit, editFrom, live, theme: theme(), details: (content) => lookDetails(content, 'Colours and thickness'),
+        value: field('Value', valueSelect(it, () => {
+          for (const k of ['min', 'max', 'helpAt', 'helpKey']) delete it[k];  // those of another value
+        })),
+        unit: {
+          text: unit?.text || describe(it.key).unit, shown: (v) => shownNumber(unit, v), own: (v) => ownNumber(unit, v),
+          middle: ownNumber(unit, Number(((scale.min + scale.max) / 2).toPrecision(3))),
+        },
+        others: helpValues(it.key), setWide: (on) => setWide(it, on),
+      }));
+    }
     if (it.type === 'value') {
-      const opts = values();
-      const sel = h('select', {
-        'aria-label': 'Value',
-        onchange: () => edit(() => { it.key = sel.value; }),
-      }, opts.map((o) => h('option', { value: o.key, selected: o.key === it.key }, o.label)),
-      opts.some((o) => o.key === it.key) ? null : h('option', { value: it.key, selected: true }, unofferedLabel(describe(it.key))));
+      const sel = valueSelect(it);
       const style = it.style || 'number';
       const many = hasDial(style) && designValues(designOf(it.look)) > 1;  // it has a list of its own
       if (!many) parts.push(field('Value', sel));

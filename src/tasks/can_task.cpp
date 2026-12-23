@@ -1,6 +1,7 @@
 // CAN task: owns the TWAI driver, decodes frames into the value table with the decode
 // table of the active profile, keeps per-ID statistics and guards the bus against a wrong
-// bitrate and a bad contact (dash::BusGuard).
+// bitrate and a bad contact (dash::BusGuard). As the only writer of the value table it also puts the
+// values there that do not come from the CAN bus (dash::OwnValueFeed), whether CAN works or not.
 
 #include <Arduino.h>
 #include <esp_attr.h>
@@ -51,6 +52,16 @@ std::atomic<uint32_t> failStarts{0};
 void storeFailStarts(uint32_t n) {
     failStarts.store(n);
     rtcFailStarts.set(n);
+}
+
+bool demo = false;  // made-up values instead of real ones
+dash::OwnValueFeed ownValues;
+
+// The G-forces and the differences. Also called while the bitrate is looked for.
+void updateOwnValues() {
+    dash::MotionReading motion;
+    if (app::motion.take(motion) && !demo) ownValues.put(app::values, motion);
+    ownValues.update(app::values, millis(), app::kStaleAfterMs);
 }
 
 struct BusControl {
@@ -138,7 +149,7 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
 
     if (bc.autoBitrate && allowAuto) {
         setState(app::CanState::Detecting);
-        bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin);
+        bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin, updateOwnValues);
         for (size_t i = 0; i < r.probeCount; ++i) app::logf("[can] probe %s", bitrate::describe(r.probes[i]).c_str());
         if (r.found) {
             // Clean frames: this is the bitrate, so normal mode is safe (unless the guard has
@@ -173,7 +184,7 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     return true;
 }
 
-void processFrame(const dash::CanFrame& f, const app::Runtime& rt, bool demo) {
+void processFrame(const dash::CanFrame& f, const app::Runtime& rt) {
     if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(5)}) app::frameStats.record(f);
 
     if (!demo) rt.profile.table.decode(f, app::values, f.timestampMs);
@@ -221,7 +232,7 @@ void updateDemo(const app::Runtime& rt, uint32_t now) {
     // RPM sweeps idle..7000 in 8 s.
     const float rpm = 900.0f + 6100.0f * (0.5f - 0.5f * cosf(t * 2.0f * float(M_PI) / 8.0f));
     const auto& entries = rt.profile.catalog.entries();
-    for (size_t slot = 0; slot < entries.size(); ++slot) {
+    for (size_t slot = 0; slot < rt.profile.catalog.fromCan(); ++slot) {
         const dash::CatalogEntry& e = entries[slot];
         float v;
         if (e.source.kind == dash::ValueSource::Kind::Channel) {
@@ -231,6 +242,13 @@ void updateDemo(const app::Runtime& rt, uint32_t now) {
         }
         app::values.set(slot, v, now);
     }
+    // Bends to both sides while the car speeds up and brakes; the differences follow from the rest.
+    dash::MotionReading g;
+    g.atMs = now;
+    g.g[size_t(dash::Motion::Lateral)] = 0.9f * sinf(t * 2.0f * float(M_PI) / 7.0f);
+    g.g[size_t(dash::Motion::Longitudinal)] = 0.6f * sinf(t * 2.0f * float(M_PI) / 5.0f);
+    g.g[size_t(dash::Motion::Total)] = hypotf(g.g[size_t(dash::Motion::Lateral)], g.g[size_t(dash::Motion::Longitudinal)]);
+    ownValues.put(app::values, g);
 }
 
 // What the guard decided, for the log.
@@ -318,12 +336,12 @@ void canTask(void*) {
 
     RuntimePtr rt = app::runtime();
     uint32_t gen = app::runtimeGeneration();
+    ownValues.configure(rt->profile.catalog);
     BusControl bc(rt->profile.meta);
     startBus(d, bc, /*allowAuto=*/true);
 
     uint32_t lastTick = 0;
     uint32_t lastDemo = 0;
-    bool wasDemo = false;
     dash::CanFrame f;
 
     watchdog::watchThisTask("CAN");
@@ -339,6 +357,7 @@ void canTask(void*) {
             RuntimePtr next = app::runtime();
             if (next->profileGeneration != rt->profileGeneration) {
                 app::values.clearAll();
+                ownValues.configure(next->profile.catalog);
                 const dash::ProfileMeta& m = next->profile.meta;
                 if (m.bitrate != bc.bitrate || m.autoBitrate != bc.autoBitrate) restart = true;
             }
@@ -350,13 +369,14 @@ void canTask(void*) {
             startBus(d, bc, /*allowAuto=*/true);
         }
 
-        const bool demo = app::requests.demo.load();
-        if (demo != wasDemo) app::values.clearAll();  // made-up and real values do not mix
-        wasDemo = demo;
+        if (demo != app::requests.demo.load()) {
+            demo = !demo;
+            app::values.clearAll();  // made-up and real values do not mix
+        }
         if (d.running() && d.receive(f, pdMS_TO_TICKS(5))) {
-            processFrame(f, *rt, demo);
+            processFrame(f, *rt);
             // Drain whatever else is queued before doing housekeeping.
-            for (int i = 0; i < 64 && d.receive(f, 0); ++i) processFrame(f, *rt, demo);
+            for (int i = 0; i < 64 && d.receive(f, 0); ++i) processFrame(f, *rt);
         } else if (!d.running()) {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
@@ -367,6 +387,7 @@ void canTask(void*) {
             lastDemo = now;
             updateDemo(*rt, now);
         }
+        updateOwnValues();
         if (dash::msElapsed(now, lastTick, 100)) {
             lastTick = now;
             if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(5)}) app::frameStats.tick(now);

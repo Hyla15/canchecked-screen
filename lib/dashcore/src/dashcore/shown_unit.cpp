@@ -38,6 +38,12 @@ bool shownUnitFromName(const char* name, ShownUnit& out) {
     return enumFromName(name, shownUnitName, 1, kUnitCount + 1, out);
 }
 
+ShownUnitInfo forDifference(const ShownUnitInfo& u) {
+    ShownUnitInfo out = u;
+    out.shown.offset = 0;
+    return out;
+}
+
 uint8_t shownDecimals(Channel ch, const ShownUnitInfo& u) {
     return uint8_t(u.decimals + (ch == Channel::Map && u.unit == ShownUnit::Bar ? 1 : 0));
 }

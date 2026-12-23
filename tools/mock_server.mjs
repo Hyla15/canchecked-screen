@@ -16,7 +16,8 @@
 // dashboard only listens. --storage=error: the storage cannot be opened, so nothing is saved until it
 // is erased; --storage=new: it was empty and has been prepared. --elsewhere answers as to a device on another network than the
 // dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device, and
-// POST /__restarted makes it forget what a restart does (both mock only). No dependencies.
+// POST /__restarted makes it forget what a restart does; POST /__motion says how the motion sensor is (all mock
+// only). No dependencies.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
@@ -24,8 +25,11 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { frameKey } from '../web/js/dbc/can_id.js';
 import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
-import { CUSTOM_ID, isLine, normalizeCustom } from '../web/js/model/custom_layout.js';
-import { GAUGE_DEFAULTS, normalizeStyle } from '../web/js/model/gauge.js';
+import { CUSTOM_ID, MAX_OF, normalizeCustom } from '../web/js/model/custom_layout.js';
+import { normalizeStyle } from '../web/js/model/gauge.js';
+import { GAUGE_DEFAULTS } from '../web/js/model/gauge_defaults.js';
+import { MOTION, differenceOf, differencesOf, ownEntry, usedKeys } from '../web/js/model/own_values.js';
+import { FILTERS, MAX_TURN } from '../web/js/model/motion.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
 import { valueDisplay } from '../web/js/model/screen.js';
 import { storedShiftLight } from '../web/js/model/shift_light.js';
@@ -204,7 +208,8 @@ const state = {
   crash: safeMode ? MOCK_CRASH : null,
   // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
-  device: { brightness: 200, rotation: 0, touch: true, width: 466, height: 466, round: true, panel: 'co5300' },
+  device: { brightness: 200, rotation: 0, touch: true, width: 466, height: 466, round: true, panel: 'co5300', motion: { sensor: true, levelled: true, filter: 'calm', turn: 0 } },
+  levelProblem: '',  // why the motion sensor cannot be levelled now (POST /__motion)
   startupCustom: null,  // your own startup animation, once uploaded
   backgrounds: new Map(),  // page background files: id -> bytes
   screen: {
@@ -246,17 +251,20 @@ function catalog() {
       min: c.min, max: c.max, gaugeMin, gaugeMax, msg: m.msg, ext: !!m.ext, signal: m.signal,
     });
   }
-  for (const v of state.screen.values) {
-    const k = /^(x?)(\d+):(.+)$/.exec(v.key);
-    if (!k || values.some((x) => x.key === v.key)) continue;
+  const differences = differencesOf(state.screen);
+  for (const key of usedKeys(state.screen)) {
+    const k = /^(x?)(\d+):(.+)$/.exec(key);
+    if (!k || values.some((x) => x.key === key)) continue;
     const ref = { msg: Number(k[2]), ext: k[1] === 'x', signal: k[3] };
     const e = effectiveSignal(p.signals, p.mapping, ref);
     values.push({
-      key: v.key, label: ref.signal, unit: e ? e.sig.unit || '' : '', decimals: e && Math.abs(e.sig.factor) < 1 ? 1 : 0,
+      key, label: ref.signal, unit: e ? e.sig.unit || '' : '', decimals: e && Math.abs(e.sig.factor) < 1 ? 1 : 0,
       available: !!e, channel: false, gaugeMin: 0, gaugeMax: 100, msg: ref.msg, ext: ref.ext, signal: ref.signal,
     });
   }
-  return values;
+  // The values that do not come from the bus are last, as on the dashboard.
+  const own = [...MOTION.map((m) => m.key), ...differences.map((d) => `diff${d.id}`)];
+  return [...values, ...own.map((key) => ownEntry(key, state.screen, { values }))];
 }
 
 // A value that is off is never shown, also on a page that names it (as dashcore's namedValue()).
@@ -283,7 +291,7 @@ function assign(layout, page) {
   return keys;
 }
 
-// A custom page as the firmware previews it: the items, clipped to the screen, without the lines.
+// A custom page as the firmware previews it: values, status and clock, clipped to the screen.
 function customPreview(cfg, page) {
   const sc = screenInfo();
   const c = normalizeCustom(page.custom, sc);
@@ -295,7 +303,7 @@ function customPreview(cfg, page) {
   };
   const out = { screen: sc, fallback: false, layout: CUSTOM_ID, slots: [] };
   c.items.forEach((it, i) => {
-    if (isLine(it)) return;
+    if (it.type in MAX_OF) return;
     const r = clip(it);
     if (it.type === 'status' || it.type === 'clock') {
       if (r) out[it.type] = r;
@@ -352,27 +360,48 @@ function fakeValues(t) {
   };
 }
 
-// What the dashboard shows: demo values, or the bus decoded with the active profile.
-function liveValues(t) {
+// The motion sensor: bends to both sides while the car speeds up and brakes. Nothing before it is
+// levelled, but the demo has them.
+function motionValues(t) {
+  const { sensor, levelled } = state.device.motion;
+  if (!state.demo && !(sensor && levelled)) return {};
   const s = t / 1000;
+  const lat = 0.9 * Math.sin(s * 2 * Math.PI / 7);
+  const long = 0.6 * Math.sin(s * 2 * Math.PI / 5);
+  return { g_lat: lat, g_long: long, g_total: Math.hypot(lat, long) };
+}
+
+// What the dashboard shows: demo values or the bus decoded with the active profile, the motion
+// sensor, and the differences.
+function liveValues(t) {
   const cat = catalog();
-  const round = (v, c) => (v === null ? null : Number(v.toFixed(Math.min(4, c.decimals + 1))));
-  if (state.demo) {
-    const fake = fakeValues(t);
-    return cat.map((c) => round(fake[c.key] ?? (Math.sin(s) * 100), c));
+  const values = { ...(state.demo ? demoValues(t, cat) : busValues(t, cat)), ...motionValues(t) };
+  for (const { key } of cat) {
+    const d = differenceOf(key, state.screen);
+    if (!d) continue;
+    const [a, b] = [values[d.a] ?? null, values[d.b] ?? null];
+    values[key] = a === null || b === null || !ownEntry(key, state.screen, { values: cat }).available ? null : a - b;
   }
+  const round = (v, c) => (v === null || v === undefined ? null : Number(v.toFixed(Math.min(4, c.decimals + 1))));
+  return cat.map((c) => round(values[c.key], c));
+}
+
+function demoValues(t, cat) {
+  const fake = fakeValues(t);
+  return Object.fromEntries(cat.map((c) => [c.key, fake[c.key] ?? (Math.sin(t / 1000) * 100)]));
+}
+
+function busValues(t, cat) {
   const p = active();
   const bus = new Map(carFrames(t).map(({ m, bytes }) => [frameKey(m.id, m.ext), { bytes, dlc: bytes.length }]));
-  return cat.map((c) => {
+  return Object.fromEntries(cat.filter((c) => c.signal).map((c) => {
     const ref = c.channel ? p.mapping.channels[c.key] : { msg: c.msg, ext: c.ext, signal: c.signal };
     const e = ref && effectiveSignal(p.signals, p.mapping, ref);
     const frame = e && bus.get(frameKey(e.msg, e.ext));
-    if (!frame) return null;
-    let v = decodeFromFrame(e.message || { signals: [e.sig] }, e.sig, frame);
-    if (v === null) return null;
-    if (c.channel && ref.convert) v = v * ref.convert.scale + ref.convert.offset;
-    return round(v, c);
-  });
+    if (!frame) return [c.key, null];
+    const v = decodeFromFrame(e.message || { signals: [e.sig] }, e.sig, frame);
+    return [c.key, v !== null && c.channel && ref.convert ? v * ref.convert.scale + ref.convert.offset : v];
+  }));
 }
 
 // ---- the bus: the car's messages with the demo values ----------------------------------
@@ -690,7 +719,7 @@ async function json(req) {
 
 // A display.json, or the answer to one that is larger than the dashboard takes (api_screen.cpp
 // kMaxScreenJson).
-const MAX_SCREEN_JSON = 64 * 1024;
+const MAX_SCREEN_JSON = 96 * 1024;
 async function screenJson(req) {
   const bytes = await body(req);
   if (bytes.length > MAX_SCREEN_JSON) return { refused: [413, { ok: false, error: 'The request is too large.' }] };
@@ -899,10 +928,11 @@ const routes = {
     const { cfg, refused } = await screenJson(req);
     if (refused) return refused;
     if (!Array.isArray(cfg.pages) || !cfg.pages.length) return [400, { ok: false, error: 'display.json needs at least one page' }];
-    const before = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
+    const sources = () => JSON.stringify([usedKeys(state.screen).filter((k) => k.includes(':')).sort(), differencesOf(state.screen)]);
+    const before = sources();
     if (safeMode) profileChanged();
     // As the firmware: without one of these the default applies, not what was there before.
-    const { units, gaugeLook, stillWhileDriving, signalLostAlert, ...kept } = state.screen;
+    const { units, gaugeLook, stillWhileDriving, signalLostAlert, differences, ...kept } = state.screen;
     state.screen = { ...kept, ...cfg, schema: 1 };
     state.screen.shiftLight = storedShiftLight(state.screen.shiftLight);
     state.screen.startup = normalizeStartup(state.screen.startup);
@@ -911,8 +941,7 @@ const routes = {
       if (page.custom) page.custom = normalizeCustom(page.custom, screenInfo());
     }
     state.screen.activePage = Math.min(state.screen.activePage || 0, state.screen.pages.length - 1);
-    const after = JSON.stringify(state.screen.values.map((v) => v.key).filter((k) => k.includes(':')).sort());
-    if (before !== after) state.pg++;
+    if (before !== sources()) state.pg++;
     state.gen++;
     return { ok: true, gen: state.gen, warnings: [] };
   },
@@ -954,7 +983,26 @@ const routes = {
       if (typeof b.touch !== 'boolean') return [400, { ok: false, error: 'Touch is true or false.' }];
       state.device.touch = b.touch;
     }
+    if (b.motion) {
+      const { filter = state.device.motion.filter, turn = state.device.motion.turn } = b.motion;
+      if (!FILTERS.some((f) => f.value === filter)) return [400, { ok: false, error: 'The filter is calm or quick.' }];
+      if (!Number.isInteger(turn) || Math.abs(turn) > MAX_TURN) return [400, { ok: false, error: 'The screen is turned -180 to 180 degrees.' }];
+      Object.assign(state.device.motion, { filter, turn });
+    }
     return { ok: true, ...state.device };
+  },
+  'POST /api/device/level': () => {
+    const problem = state.device.motion.sensor ? state.levelProblem : 'The motion sensor of the dashboard does not answer.';
+    if (problem) return [409, { ok: false, error: problem }];
+    state.device.motion.levelled = true;
+    return { ok: true, ...state.device };
+  },
+  // Mock only: how the motion sensor is: { sensor, levelled, problem: why it cannot be levelled now }.
+  'POST /__motion': async (req) => {
+    const { problem, ...motion } = await json(req);
+    if (problem !== undefined) state.levelProblem = problem;
+    Object.assign(state.device.motion, motion);
+    return { ok: true };
   },
   'GET /api/info': () => ({
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },

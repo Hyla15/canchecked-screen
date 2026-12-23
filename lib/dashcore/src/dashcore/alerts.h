@@ -76,7 +76,8 @@ ValueColors stripColors(uint32_t alert, const Behind& behind);
 // style, the last rule in the list.
 //
 // That would leave a driver without the alert when its signal is gone. So each value with rules has
-// one more for every signal that they look at (its own, those of their conditions): on while a
+// one more for every signal that they look at (its own, those of their conditions; of a difference
+// both its values, and none for a G-force, which is no signal): on while a
 // SignalWatch says that it is lost, in the style and colour of the most severe rule that needs it,
 // on every page. And when nothing comes in any more there is one alarm for all of it (noData()),
 // also without any rules.

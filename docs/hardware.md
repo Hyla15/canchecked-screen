@@ -38,7 +38,7 @@ alone.
 
 ## Clock (RTC)
 
-The clock on a custom page uses the PCF85063 RTC at I2C address 0x51 (GPIO47/48, 400 kHz).
+The clock on a custom page uses the PCF85063 RTC at I2C address 0x51 (GPIO47/48, 300 kHz).
 The firmware keeps it in UTC (registers 0x04–0x0A, BCD, 24-hour mode) and reads it at
 start-up. The time zone comes from the phone and is stored in `/config/device.json`
 (`"clock": {"tz": "CET-1CEST,M3.5.0,M10.5.0/3", "zone": "Europe/Amsterdam"}`).
@@ -78,6 +78,52 @@ feeding the rest of the 3V3 rail. Waveshare's product page: "SH1.0 RTC battery h
 - The cell is rated up to 60 °C; behind a windscreen in the sun it gets hotter, which
   shortens its life. A worn cell shows as `--:--` (or `rtcKept: false`) after the car stood
   still for a short while: unplug it and plug in a new one.
+
+## Touch controller (FT3168)
+
+At address 0x38 on the same bus. No data sheet says any of this; it was measured on the board on 2026-12-23:
+
+- **300 kHz, not 400.** At 400 kHz an answer of 32 bytes had a byte that was sent twice in 234 of 300 readings. At
+  300 kHz in none of 300. All of the bus goes at 300 kHz (`src/app/i2c_bus.cpp`).
+- **It falls asleep** without a finger on it, after 13.75 s, and does not answer the first time that it is asked again.
+  With nothing else on the bus that costs one reading in 14 s. With the motion sensor at work beside it, it is often
+  deaf then: for 4 s as a rule, up to 30 s was seen; with that sensor quiet, never. Register 0x87 is the time that it waits, in steps of
+  1.25 s, one more than its value: at most 320 s. Nothing starts that time again but a finger, or having slept: not reading
+  it, not its test mode, and not writing 0x86, 0x87, 0x88 or 0xA5 = 0.
+- **So it takes a nap** every minute that there is no finger on the screen: 1 in register 0xA5 puts it to sleep, the next
+  question wakes it, and no other device uses the bus meanwhile (50 ms, of which the motion sensor misses five readings).
+  Measured with the motion sensor at work: 120 readings without an answer in a minute without naps (0x87 = 4), 1 in ten
+  minutes with 199 naps, of which one did not wake it for 3 s, and none in 15 minutes with a nap every minute.
+- **It can forget its settings**, and does so in the first seconds after every start of the dashboard: then it falls asleep
+  after 13.75 s again. So they are written every 5 s. It can also be deaf at the start: `src/tasks/touch_task.cpp` goes on
+  trying every 2 s.
+
+## Motion sensor (QMI8658)
+
+The accelerometer for the G-forces is on the same I2C bus (GPIO47/48, 300 kHz), at address 0x6B, or 0x6A on a
+board with its SA0 pin the other way. Register 0x00 reads 0x05. The registers are those of QST's data sheet of the QMI8658A;
+`src/input/motion_sensor.cpp` is the only place that knows them.
+
+| Register | Written | For |
+|---|---|---|
+| 0x60 RESET | 0xB0 | a known start; 15 ms at most |
+| 0x02 CTRL1 | 0x40 | addresses count up by themselves, low byte first |
+| 0x03 CTRL2 | 0x14 | 4 g, 500 readings a second |
+| 0x06 CTRL5 | 0x01 | its own low-pass filter, about 13 Hz |
+| 0x08 CTRL7 | 0x01 | accelerometer on; the gyroscope stays off |
+| 0x35–0x3A | read | x, y and z, 8192 to the g |
+
+- **Its own task on core 0** (`src/tasks/motion_task.cpp`) reads six bytes a hundred times a second: 0.4 ms of the bus
+  each time. Every transfer has the bus for itself, so touch and clock wait for that at most.
+- **No sensor, or one that stops:** the G-forces show `--` and everything else goes on. One that stops answering, or gives
+  the same bytes for half a second, is set up again every two seconds.
+- **Any angle will do.** Levelling (Display tab, "Motion sensor") measures gravity while the car stands still on level
+  ground: that says which way is down. Which way is forwards it cannot say: that is taken from the screen, which looks
+  at the driver, and set right with "Screen turned" when it does not. The same measurement takes off what the sensor
+  itself is beside the truth (up to 0.1 g).
+- **How the sensor's axes lie on the board** is in `kOut` and `kPanelTop` of `src/input/motion_sensor.h`. Waveshare does not
+  document it. The console command `motion` shows what it measures: lying on its back the board has z at about -1 g, and
+  standing upright y at about -1 g. Measured on 2026-12-22 leaning back with the picture upright: y -0.86, z -0.53 g.
 
 ## CAN transceiver: SN65HVD230
 

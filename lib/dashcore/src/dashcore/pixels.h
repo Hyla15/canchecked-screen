@@ -66,16 +66,26 @@ public:
     SparseBlock(const PixelBlock& block, uint16_t seeThrough);
     const Rect& area() const { return block_.area; }
     const Veil& veil(size_t i) const { return veils_[i]; }
+    uint16_t seeThrough() const { return seeThrough_; }
     // An ink that is the see-through colour is no veil. With another ink nothing is known of the
     // pixels until look().
     void setVeil(size_t i, const Veil& veil);
     // Looks what there is in `area`, after something was drawn there.
     void look(const Rect& area);
+    // Makes all of `area` see-through: writes only where there was something.
+    void clear(const Rect& area);
+    // Puts pixels in the block, from x0 to x1 of row y (row[x] is the pixel at (x, y)), and looks what there is
+    // without reading it back. Where there was nothing, or only the first veil, and still is, nothing is
+    // written, unless it is `fresh`: what is in the block was never put there. Two tasks may do this for
+    // different rows.
+    void putRow(int y, int x0, int x1, const uint16_t* row, bool fresh);
     // Lays it over `dst`, as layPixels() does.
     void layOver(const PixelBlock& dst) const;
 
 private:
     void layVeiled(const PixelBlock& dst) const;
+    bool lookAtCell(int y, int i, const uint16_t* px);
+    int cellAt(int x) const { return (x - block_.area.x) / cell_; }
 
     PixelBlock block_;
     uint16_t seeThrough_;
@@ -97,6 +107,40 @@ struct EnlargedPicture {
     Rect area() const { return Rect{x, y, int16_t(w * scale), int16_t(h * scale)}; }
 };
 void enlargePixels(const PixelBlock& dst, const EnlargedPicture& picture);
+
+// A colour of which a share (0..kWholeShare) goes over what lies below.
+struct Ink {
+    uint16_t color = 0;
+    uint8_t share = 0;
+};
+
+// A picture of w x h pixels, each the number of an ink, stretched over `area`.
+struct InkPicture {
+    const uint8_t* px = nullptr;  // nullptr: nothing to see
+    const Ink* inks = nullptr;
+    int16_t w = 0, h = 0;
+    Rect area;
+};
+
+// Lays such a picture over other pixels. It notes for each of its rows where there is something to see,
+// and reads no more than that.
+class InkBlock {
+public:
+    InkBlock() = default;
+    explicit InkBlock(const InkPicture& picture);
+    const Rect& area() const { return picture_.area; }
+    // The pixels or the inks are different now.
+    void look();
+    void layOver(const PixelBlock& dst) const;
+
+private:
+    struct Span {
+        int16_t from = 0, to = 0;  // pixels of a row of the area
+    };
+    InkPicture picture_;
+    std::vector<uint16_t> columns_;  // which pixel of the picture each pixel of a row shows
+    std::vector<Span> seen_;         // per row of the picture
+};
 
 // A filled circle: every pixel with its middle within `r` of (cx, cy).
 void discPixels(const PixelBlock& dst, float cx, float cy, float r, uint16_t color);

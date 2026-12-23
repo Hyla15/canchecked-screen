@@ -1,12 +1,16 @@
 // The Display tab's "Values" card: the values in the order the pages that choose automatically
 // take them, each with its label, unit, decimals, gauge range and alerts, and adding a value
-// (from the catalog, or any signal of the profile).
+// (from the catalog, or any signal of the profile, or one minus another).
 
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
+import {
+  MAX_DIFFERENCES, addDifference, differenceChoices, differenceOf, differencesOf, firstDifference, fromCan, isUsed, ownEntry,
+  removeDifference, setDifference,
+} from '../model/own_values.js';
 import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.js';
 import { shownNumber } from '../profile/units.js';
-import { field, focusOn, h, replace, switchRow } from '../ui.js';
+import { ask, field, focusOn, h, replace, switchRow } from '../ui.js';
 import { gradientEditor } from './gradient_editor.js';
 import {
   ALERT_SHOW_S, ALERT_STYLES, PEAKS, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT,
@@ -39,7 +43,7 @@ export function createValuesCard({ st, changed }) {
         h('button', {
           class: 'ghost grow', style: { textAlign: 'left', padding: '0' }, 'aria-expanded': String(st.openValue === v.key),
           onclick: () => { st.openValue = st.openValue === v.key ? null : v.key; render(); },
-        }, title, h('div', { class: 'sub' }, `${v.key}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`),
+        }, title, h('div', { class: 'sub' }, `${sourceText(v.key)}${disp.unit ? ` · ${disp.unit}` : ''} · ${disp.decimals} decimals`),
         v.alerts && v.alerts.length ? h('div', { class: 'sub', style: { color: 'var(--warn)' } }, `Alerts: ${alertSummary(v.alerts,
           (key) => valueDisplay(key, d, st.cat).label, (limit, key = v.key) => shownNumber(shownUnit(key, d), limit))}`) : null),
         h('label', { class: 'switch' }, toggle));
@@ -47,7 +51,7 @@ export function createValuesCard({ st, changed }) {
       if (st.openValue === v.key) {
         const shownIn = shownUnit(v.key, d);
         // Without what the fields below change: the defaults in the unit it is shown in.
-        const plain = { units: d.units, values: [{ key: v.key, unit: v.unit, showIn: v.showIn }] };
+        const plain = { units: d.units, differences: d.differences, values: [{ key: v.key, unit: v.unit, showIn: v.showIn }] };
         const base = valueDisplay(v.key, plain, st.cat);
         const label = h('input', { type: 'text', value: v.label || '', placeholder: base.label, maxLength: 24,
           oninput: () => { setValueOverride(d, i, 'label', label.value); title.firstChild.textContent = label.value || base.label; changed({ pages: false, editor: false }); } });
@@ -56,7 +60,7 @@ export function createValuesCard({ st, changed }) {
         const peak = h('select', { onchange: () => { setValueOverride(d, i, 'peak', peak.value); changed(); } },
           PEAKS.map((p) => h('option', { value: p.value, selected: p.value === (v.peak || '') }, p.label)));
         const scale = gaugeScale(v.key, plain, st.cat);
-        const own = gaugeScale(v.key, { values: [] }, st.cat);
+        const own = gaugeScale(v.key, { differences: d.differences, values: [] }, st.cat);
         const scaleNote = h('div', { class: 'small muted', style: { marginTop: '4px' } });
         const showScaleNote = () => {
           const ok = endsOk();
@@ -73,8 +77,10 @@ export function createValuesCard({ st, changed }) {
           oninput: (e) => { setValueOverride(d, i, fieldName, e.target.value); showScaleNote(); changed({ pages: false, editor: true }); },
         });
         showScaleNote();
+        const isOwn = !fromCan(v.key);
         item.append(h('div', { class: 'edit stack' },
-          field('Label', label, 'Empty: the name from the profile.'),
+          differenceFields(v.key),
+          field('Label', label, isOwn ? '' : 'Empty: the name from the profile.'),
           unitField(i),
           field('Decimals', dec),
           field('Also show', peak, 'A number has it behind its label, a gauge as a mark on its scale. A click on the knob, a double tap on the screen or the middle button on the Live tab starts it again.'),
@@ -89,7 +95,7 @@ export function createValuesCard({ st, changed }) {
             h('button', { class: 'small', disabled: i === 0, onclick: () => { moveItem(d.values, i, -1); changed({ values: true }); } }, '↑ Earlier'),
             h('button', { class: 'small', disabled: i === d.values.length - 1, onclick: () => { moveItem(d.values, i, 1); changed({ values: true }); } }, '↓ Later'),
             h('span', { class: 'grow' }),
-            h('button', { class: 'small danger', onclick: () => { removeValue(d, i); st.openValue = null; changed({ values: true }); } }, 'Remove'))));
+            h('button', { class: 'small danger', onclick: () => remove(i) }, 'Remove'))));
       }
       return item;
     });
@@ -128,7 +134,73 @@ export function createValuesCard({ st, changed }) {
       h('p', { class: 'small muted' }, 'The order counts: pages that choose automatically take values from the top. A value that is off is never shown. A value from the DBC starts to show after saving.'),
       h('div', { class: 'list' }, rows),
       h('div', { style: { marginTop: '12px' } }, addSel),
+      h('div', { class: 'row', style: { marginTop: '8px' } }, minusButton()),
       h('div', { style: { marginTop: '12px' }, 'data-keep': 'signal-lost' }, signalLost()));
+  }
+
+  // Where a value comes from, for the list: its key, or what a difference is of.
+  function sourceText(key) {
+    const d = differenceOf(key, st.draft);
+    if (!d) return key;
+    const label = (of) => valueDisplay(of, { values: [] }, st.cat).label;
+    return `${label(d.a)} minus ${label(d.b)}`;
+  }
+
+  // Adds a value that is one minus another, with two that this profile has.
+  function minusButton() {
+    const d = st.draft;
+    const first = firstDifference(d, st.cat);
+    const full = differencesOf(d).length >= MAX_DIFFERENCES;
+    return [
+      h('button', {
+        class: 'small', disabled: !first,
+        onclick: () => {
+          const key = addDifference(d, first);
+          addValue(d, key);
+          st.openValue = key;
+          changed({ values: true });
+        },
+      }, '+ One value minus another'),
+      full ? h('span', { class: 'small muted' }, `There are ${MAX_DIFFERENCES}, the most there can be.`) : null,
+    ];
+  }
+
+  // Which two values a difference is of; nothing for any other value.
+  function differenceFields(key) {
+    const d = st.draft;
+    const pair = differenceOf(key, d);
+    if (!pair) return null;
+    const select = (side, choices, label) => {
+      const known = choices.some((e) => e.key === pair[side]);
+      const sel = h('select', {
+        'aria-label': label,
+        onchange: () => { setDifference(d, st.cat, key, side, sel.value); changed({ values: true }); },
+      }, known ? null : h('option', { value: pair[side], selected: true }, `${valueDisplay(pair[side], { values: [] }, st.cat).label} (not in this profile)`),
+      choices.map((e) => h('option', { value: e.key, selected: e.key === pair[side] }, e.available ? e.label : `${e.label} (not in this profile)`)));
+      return sel;
+    };
+    const entry = ownEntry(key, d, st.cat);
+    return h('div', { 'data-keep': `minus-${key}` },
+      h('div', { class: 'grid2' },
+        field('Value', select('a', differenceChoices(d, st.cat), 'The value')),
+        field('Minus', select('b', differenceChoices(d, st.cat, pair.a), 'The value that is taken off'))),
+      h('p', { class: 'small muted' }, 'Only two values of the same kind. A signal from the DBC is in these lists once it is in the value list and saved. While one of the two does not come in, the screen shows "--".'),
+      entry.available ? null : h('p', { class: 'small warn-text' }, 'This profile does not have both values, so there is no difference to show.'));
+  }
+
+  // A difference goes everywhere at once: its number is free for the next one.
+  async function remove(i) {
+    const d = st.draft;
+    const { key } = d.values[i];
+    if (differenceOf(key, d)) {
+      const { label } = valueDisplay(key, d, st.cat);
+      if (isUsed(d, key) && !(await ask({ title: `Remove "${label}"?`, body: 'It also goes from the pages and the alerts that use it.', ok: 'Remove', danger: true }))) return;
+      removeDifference(d, key);
+    } else {
+      removeValue(d, i);
+    }
+    st.openValue = null;
+    changed({ values: true });
   }
 
   // The alarm for a signal that is gone: one switch for the whole screen.
@@ -149,11 +221,11 @@ export function createValuesCard({ st, changed }) {
   function unitField(i) {
     const d = st.draft;
     const v = d.values[i];
-    const kind = unitKind(v.key);
+    const kind = unitKind(v.key, d);
     if (!kind) {
       const text = h('input', {
         type: 'text', value: v.unit || '', maxLength: 12,
-        placeholder: valueDisplay(v.key, { values: [] }, st.cat).unit || '(none)',
+        placeholder: valueDisplay(v.key, { differences: d.differences, values: [] }, st.cat).unit || '(none)',
         oninput: () => { setValueOverride(d, i, 'unit', text.value); changed({ pages: false, editor: false }); },
       });
       return field('Unit', text);

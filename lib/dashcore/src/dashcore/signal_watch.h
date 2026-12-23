@@ -21,8 +21,8 @@ namespace dash {
 // the same, so an alarm without an RPM has to end by itself (engineSure()).
 class SignalWatch {
 public:
-    // The value table has `slots` values, with the RPM in `rpmSlot` (-1: none). Another `source`
-    // (profile) starts again.
+    // The first `slots` values of the table come from the CAN bus, with the RPM in `rpmSlot` (-1:
+    // none); the others say nothing about it. Another `source` (profile) starts again.
     void configure(size_t slots, int rpmSlot, uint32_t source);
     // Forgets what came in (the demo starts or ends). A value table that was cleared does the same.
     void reset();

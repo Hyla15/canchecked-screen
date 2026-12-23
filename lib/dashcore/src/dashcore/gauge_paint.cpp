@@ -15,6 +15,7 @@ namespace {
 
 constexpr float kPi = 3.14159265f;
 constexpr float kFar = 1e6f;
+constexpr float kNoHole = -1000;  // the inner radius of a disc: far from every pixel, and it fits in toFixed()
 
 // How much of a pixel something covers, in fixed point: 1 is kOne. A pixel gets exactly the same then
 // whatever part it is painted in.
@@ -181,7 +182,7 @@ void ShapePainter::addDisc(const PlateCanvas& c, const GaugeShape& s, uint16_t c
     p.hard = hard;
     placeOnPanel(c, s.x, s.y, p.x, p.y);
     p.outer = s.r;
-    p.inner = p.innerEnd = -kFar;
+    p.inner = p.innerEnd = kNoHole;
     float left = p.x - s.r, top = p.y - s.r, right = p.x + s.r, bottom = p.y + s.r;
     if (s.cut) {
         if (s.y1 <= s.y0) return;
@@ -240,7 +241,7 @@ ShapePainter::Edge::Edge(float r) : most(int(r * 512)), per(int(float(1 << 19) /
 DASH_ALWAYS_INLINE int ShapePainter::Edge::operator()(int squares) const { return std::max(-most, std::min(most, squares)) * per / (1 << 12); }
 
 // The inner radius in the direction of (dx, dy).
-float ShapePainter::innerAt(const Piece& p, float dx, float dy) {
+DASH_IN_RAM float ShapePainter::innerAt(const Piece& p, float dx, float dy) {
     float a = fastAngle(p.startX * dy - p.startY * dx, p.startX * dx + p.startY * dy);
     if (a < (p.sweep - 2 * kPi) / 2) a += 2 * kPi;  // more than half the gap before the start
     return p.inner + p.grow * std::max(0.0f, std::min(p.sweep, a));
@@ -248,7 +249,7 @@ float ShapePainter::innerAt(const Piece& p, float dx, float dy) {
 
 // A row of a ring: on both sides of the hole what is only partly in it, and in between at once what
 // is all in it.
-void ShapePainter::paintRing(const Piece& p, int y, int x0, int x1, uint16_t* row) {
+DASH_IN_RAM void ShapePainter::paintRing(const Piece& p, int y, int x0, int x1, uint16_t* row) {
     const float dy = float(y) + 0.5f - p.y;
     const float dy2 = dy * dy;
     const float shift = 0.5f - p.x;  // the middle of pixel x is at x + shift
@@ -309,12 +310,12 @@ void ShapePainter::paintRing(const Piece& p, int y, int x0, int x1, uint16_t* ro
     };
     // The pixels whose middle lies in a span.
     const int middle = clampUp(-shift, x0, x1);
-    const auto side = [&](const Span& span, const Span& within, int lo, int hi) {
+    const auto side = [&](const Span& span, const Span& within, int lo, int hi) DASH_IN_RAM {
         const Span s = some.with(span), f = all.with(within);
         const int from = clampDown(s.from - shift, lo, hi), to = clampUp(s.to - shift + 1, lo, hi);
         int solidFrom = clampUp(f.from - shift + 0.01f, from, to), solidTo = clampDown(f.to - shift + 0.99f, from, to);
         if (f.to <= f.from || solidTo <= solidFrom) solidFrom = solidTo = to;
-        const auto soft = [&](int a, int b) {
+        const auto soft = [&](int a, int b) DASH_IN_RAM {
             // Mostly far from the cuts: they take nothing off there.
             const int farFrom = clampUp(all.from - shift + 0.01f, a, b), farTo = clampDown(all.to - shift + 0.99f, farFrom, b);
             for (int x = a; x < farFrom; ++x) put(row[x], p.color, cover(x), p.hard);
@@ -333,7 +334,7 @@ void ShapePainter::paintRing(const Piece& p, int y, int x0, int x1, uint16_t* ro
     }
 }
 
-void ShapePainter::paintWedge(const Piece& p, int y, int x0, int x1, uint16_t* row) {
+DASH_IN_RAM void ShapePainter::paintWedge(const Piece& p, int y, int x0, int x1, uint16_t* row) {
     const float dy = float(y) + 0.5f - p.y, shift = 0.5f - p.x;
     const float half = std::max(p.half0, p.half1) + 0.5f;
     const Span s = where(p.slopeX, p.dirY * dy, -0.5f)
@@ -343,7 +344,7 @@ void ShapePainter::paintWedge(const Piece& p, int y, int x0, int x1, uint16_t* r
     const int from = clampDown(s.from - shift, x0, x1), to = clampUp(s.to - shift + 1, x0, x1);
     const Along alongAt(p.dirX * p.offset + p.dirY * dy, p.dirX), acrossAt(p.dirX * dy - p.dirY * p.offset, -p.dirY);
     const int length = toFixed(p.length), half0 = toFixed(p.half0), grow = toFixed(p.grow);
-    const auto soft = [&](int a, int b) {
+    const auto soft = [&](int a, int b) DASH_IN_RAM {
         for (int x = a; x < b; ++x) {
             const int along = alongAt(x - p.column), across = acrossAt(x - p.column);
             int h = half0;
@@ -368,16 +369,16 @@ void ShapePainter::paintWedge(const Piece& p, int y, int x0, int x1, uint16_t* r
     soft(solidTo, to);
 }
 
-void ShapePainter::begin(const Rect& part) {
-    near_.clear();
+void ShapePainter::begin(const Rect& part, Part& in) const {
+    in.clear();
     for (const Piece& p : pieces_) {
         const Rect box = intersection(p.box, part);
-        if (!box.empty()) near_.push_back({&p, box});
+        if (!box.empty()) in.push_back({&p, box});
     }
 }
 
-void ShapePainter::paintRow(int y, uint16_t* row) const {
-    for (const Near& n : near_) {
+DASH_IN_RAM void ShapePainter::paintRow(const Part& in, int y, uint16_t* row) {
+    for (const Near& n : in) {
         if (y < n.box.y || y >= n.box.bottom()) continue;
         if (n.piece->wedge) paintWedge(*n.piece, y, n.box.x, n.box.right(), row);
         else paintRing(*n.piece, y, n.box.x, n.box.right(), row);
@@ -493,6 +494,7 @@ void addShapeChange(AreaGrid& grid, const GaugeShape& from, const GaugeShape& to
                 return;
             }
         }
+        if (to.kind == GaugeShape::Kind::Disc && from.r == to.r && !from.cut && !to.cut) return;
         if (to.kind == GaugeShape::Kind::Disc && from.r == to.r && from.cut && to.cut) {
             if (from.y0 != to.y0) addSlice(grid, to, std::min(from.y0, to.y0), std::max(from.y0, to.y0));
             if (from.y1 != to.y1) addSlice(grid, to, std::min(from.y1, to.y1), std::max(from.y1, to.y1));
@@ -540,11 +542,15 @@ PlacedText placeText(TextPainter& painter, const GaugeText& at, const std::strin
 
 // ---- the gauge ---------------------------------------------------------------------------
 
-void PlateScene::begin(const PlateCanvas& canvas, const PlateInks& inks) {
+void PlateScene::begin(const PlateCanvas& canvas, const PlateInks& inks, PlateLayer* layer, SharedWork* help) {
     canvas_ = canvas;
     inks_ = inks;
+    help_ = help;
+    layer_ = layer;
+    if (layer_ != nullptr) layer_->begin(canvas);
     grid_.begin(canvas.area.w, canvas.area.h);
     drawn_ = false;
+    begun_ = false;
 }
 
 void PlateScene::setDial(const std::vector<GaugeShape>& dial) {
@@ -553,6 +559,7 @@ void PlateScene::setDial(const std::vector<GaugeShape>& dial) {
 }
 
 void PlateScene::findChanges(const std::vector<GaugeShape>& moving, const std::vector<PlacedText>& texts, TextPainter& painter) {
+    if (layer_ != nullptr) layer_->takeChanges(grid_);
     if (!drawn_) {
         grid_.add(Rect{0, 0, canvas_.area.w, canvas_.area.h});
         return;
@@ -581,21 +588,65 @@ void PlateScene::findChanges(const std::vector<GaugeShape>& moving, const std::v
     for (size_t i = known; i < texts_.size(); ++i) grid_.add(texts_[i].box());
 }
 
+Rect PlateScene::onPanel(const Rect& part) const {
+    return intersection(rotateToPanel(offsetRect(part, canvas_.area.x, canvas_.area.y), canvas_.rotation, canvas_.panelW, canvas_.panelH),
+                        canvas_.pixels.area);
+}
+
 // The dial and what moves over it, in a part of the panel.
-void PlateScene::paint(const Rect& part) {
-    dial_.begin(part);
-    front_.begin(part);
-    row_.resize(size_t(part.w));
-    uint16_t* const row = row_.data() - part.x;
+void PlateScene::paint(const Rect& part, Brush& brush, SparseBlock* seen) const {
+    if (part.empty()) return;
+    dial_.begin(part, brush.dial);
+    front_.begin(part, brush.front);
+    brush.row.resize(size_t(part.w));
+    uint16_t* const row = brush.row.data() - part.x;
     for (int y = part.y; y < part.bottom(); ++y) {
-        fillRow(row_.data(), part.w, panelColor(inks_.nothing));
-        dial_.paintRow(y, row);
-        front_.paintRow(y, row);
-        std::memcpy(canvas_.pixels.at(part.x, y), row_.data(), row_.size() * sizeof(uint16_t));
+        fillRow(brush.row.data(), part.w, panelColor(inks_.nothing));
+        ShapePainter::paintRow(brush.dial, y, row);
+        ShapePainter::paintRow(brush.front, y, row);
+        if (layer_ != nullptr) layer_->paintRow(y, part.x, part.right(), row);
+        if (seen != nullptr) seen->putRow(y, part.x, part.right(), row, fresh_);
+        else std::memcpy(canvas_.pixels.at(part.x, y), brush.row.data(), brush.row.size() * sizeof(uint16_t));
     }
 }
 
-const std::vector<Rect>& PlateScene::draw(std::vector<GaugeShape>& moving, std::vector<PlacedText>& texts, TextPainter& painter) {
+// All that changed, in bands that both cores take from. A band has all there is in its rows, as `seen` is kept
+// by row.
+void PlateScene::cutInBands() {
+    parts_.clear();
+    Rect all;
+    int pixels = 0;
+    for (const Rect& r : changed_) {
+        const Rect part = onPanel(r);
+        if (part.empty()) continue;
+        parts_.push_back(part);
+        all = unite(all, part);
+        pixels += int(part.w) * part.h;
+    }
+    bands_.assign(1, all.y);
+    for (int y = all.y, count = 0; y + 1 < all.bottom() && pixels > kBandPixels; ++y) {
+        for (const Rect& r : parts_) count += y >= r.y && y < r.bottom() ? r.w : 0;
+        if (count < kBandPixels) continue;
+        bands_.push_back(int16_t(y + 1));
+        count = 0;
+    }
+    bands_.push_back(all.bottom());
+}
+
+void PlateScene::paintBand(size_t i, int by, SparseBlock* seen) {
+    for (const Rect& r : parts_) {
+        const int top = std::max(r.y, bands_[i]), bottom = std::min<int>(r.bottom(), bands_[i + 1]);
+        if (bottom > top) paint(Rect{r.x, int16_t(top), r.w, int16_t(bottom - top)}, brushes_[by], seen);
+    }
+}
+
+void PlateScene::drawText(size_t i, TextPainter& painter, SparseBlock* seen) {
+    const Rect& clip = newTexts_[i].clip;
+    painter.draw(texts_[newTexts_[i].i], clip);
+    if (seen != nullptr) eachBand(help_, onPanel(clip), [seen](const Rect& band) { seen->look(band); });
+}
+
+const std::vector<Rect>& PlateScene::prepare(std::vector<GaugeShape>& moving, std::vector<PlacedText>& texts, TextPainter& painter) {
     for (const GaugeShape& s : moving) {
         if (s.kind != GaugeShape::Kind::Text) continue;
         PlacedText t;
@@ -609,22 +660,29 @@ const std::vector<Rect>& PlateScene::draw(std::vector<GaugeShape>& moving, std::
     }
     findChanges(moving, texts, painter);
     grid_.take(changed_);
+    cutInBands();
+    newTexts_.clear();
     if (!changed_.empty()) {
         front_.prepare(canvas_, inks_, moving);
-        for (const Rect& r : changed_) {
-            paint(intersection(rotateToPanel(offsetRect(r, canvas_.area.x, canvas_.area.y), canvas_.rotation, canvas_.panelW, canvas_.panelH),
-                               canvas_.pixels.area));
-        }
         // Once for all parts: over what it was already it gives the same pixels again.
-        for (const PlacedText& t : texts) {
+        for (size_t i = 0; i < texts.size(); ++i) {
             Rect clip;
-            for (const Rect& r : changed_) clip = unite(clip, intersection(r, t.box()));
-            if (!clip.empty()) painter.draw(t, clip);
+            for (const Rect& r : changed_) clip = unite(clip, intersection(r, texts[i].box()));
+            if (!clip.empty()) newTexts_.push_back({i, clip});
         }
     }
     std::swap(moving_, moving);
     std::swap(texts_, texts);
     drawn_ = true;
+    fresh_ = !std::exchange(begun_, true);
+    return changed_;
+}
+
+const std::vector<Rect>& PlateScene::draw(std::vector<GaugeShape>& moving, std::vector<PlacedText>& texts, TextPainter& painter,
+                                          SparseBlock* seen) {
+    prepare(moving, texts, painter);
+    eachPiece(help_, bands(), [this, seen](size_t i, int by) { paintBand(i, by, seen); });
+    for (size_t i = 0; i < newTexts(); ++i) drawText(i, painter, seen);
     return changed_;
 }
 

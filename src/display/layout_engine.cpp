@@ -27,6 +27,7 @@ constexpr uint16_t kBlue = 0x3D9F;
 constexpr uint32_t kShiftIntervalMs = 3 * 60 * 1000;
 constexpr int8_t kShifts[][2] = {{0, 0},  {2, 0},   {2, 2},   {0, 2}, {-2, 2},
                                  {-2, 0}, {-2, -2}, {0, -2}, {2, -2}};
+constexpr int16_t kShiftRoom = 2;  // on each side of a custom page
 
 // A large background is read on after an update until this long after its start: what is left of
 // the period, but for the rest of the display task's loop and the CAN task, which can come first.
@@ -74,6 +75,8 @@ uint16_t readable(uint16_t color, const dash::Behind& behind) {
 
 bool LayoutEngine::begin(DisplayDriver& display) {
     display_ = &display;
+    help_.begin();
+    compositor_.shareWith(&help_);
     update(millis());
     return built_;
 }
@@ -148,12 +151,83 @@ bool LayoutEngine::addPlate(const dash::AssignedValue& a, const Rect& r, const d
     return true;
 }
 
+// The G-meter. Its number is that of the value "G total", with what is set for that in the value list.
+void LayoutEngine::addGMeter(const Rect& r, const dash::CustomItem& how) {
+    const dash::ValueSource source = dash::ValueSource::ofMotion(dash::Motion::Total);
+    dash::AssignedValue a = dash::namedValue(source.key(), rt_->screen, rt_->profile.catalog);
+    a.slot = rt_->profile.catalog.findKey(source.key());  // also when it is off in that list
+    if (a.slot < 0) return;
+    auto meter = std::make_unique<Meter>();
+    meter->total = sourceFor(a, false);
+    if (!meter->widget.setup(display_, r, how.look, rt_->screen.theme, how.meter, meter->total.display)) return;
+    widgets_.push_back(&meter->widget);
+    meters_.push_back(std::move(meter));
+}
+
+void LayoutEngine::addGraph(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how) {
+    const dash::GraphPlace at = dash::graphPlace(r.w, r.h, how.graph, how.look);
+    auto graph = std::make_unique<GraphItem>();
+    const auto memory = findGraph(graphMemory_, how, at.columns);
+    if (memory == graphMemory_.end()) return;  // no room for it
+    graph->memory = memory->get();
+    graph->value = sourceFor(a, false);
+    if (!how.graph.helpKey.empty()) graph->helpSlot = dash::namedValue(how.graph.helpKey, rt_->screen, rt_->profile.catalog).slot;
+    if (!graph->widget.setup(display_, r, at, how.look, rt_->screen.theme, how.graph, graph->value.display, graph->value.gradient)) return;
+    widgets_.push_back(&graph->widget);
+    graphs_.push_back(std::move(graph));
+}
+
+LayoutEngine::GraphMemories::iterator LayoutEngine::findGraph(GraphMemories& in, const dash::CustomItem& item, size_t columns) {
+    return std::find_if(in.begin(), in.end(), [&](const std::unique_ptr<GraphMemory>& m) {
+        return m->key == item.key && m->seconds == item.graph.seconds && m->log.columns() == columns;
+    });
+}
+
+// Memory for the graphs of all pages. One that was there already goes on, unless its numbers are those of
+// another profile.
+void LayoutEngine::configureGraphs() {
+    GraphMemories before = std::move(graphMemory_);
+    graphMemory_.clear();
+    if (graphSource_ != rt_->profileGeneration) before.clear();
+    graphSource_ = rt_->profileGeneration;
+    for (const dash::PageConfig& page : rt_->screen.pages) {
+        if (!page.isCustom()) continue;
+        const std::vector<Rect> placed = dash::arrangeCustom(page.custom, display_->viewport(), kShiftRoom);
+        for (size_t i = 0; i < placed.size(); ++i) {
+            const dash::CustomItem& it = page.custom.items[i];
+            if (it.type != dash::CustomItemType::Graph || placed[i].empty()) continue;
+            const size_t columns = dash::graphPlace(placed[i].w, placed[i].h, it.graph, it.look).columns;
+            if (columns == 0 || findGraph(graphMemory_, it, columns) != graphMemory_.end()) continue;
+            const auto known = findGraph(before, it, columns);
+            std::unique_ptr<GraphMemory> m = known != before.end() ? std::move(*known) : std::make_unique<GraphMemory>();
+            if (known != before.end()) {
+                before.erase(known);
+            } else {
+                m->key = it.key;
+                m->seconds = it.graph.seconds;
+                m->columns = psram::alloc<dash::GraphColumn>(columns);
+                if (!m->columns) {
+                    app::logf("[display] not enough memory for a graph");
+                    continue;
+                }
+                m->log.begin(m->columns.get(), columns, uint32_t(m->seconds) * 1000);
+            }
+            m->slot = rt_->profile.catalog.findKey(m->key);
+            graphMemory_.push_back(std::move(m));
+        }
+    }
+}
+
 // The widgets of a custom page, at their places shifted by (dx, dy).
 void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy) {
     const dash::CustomLayout& custom = page.custom;
-    // Two pixels of room on each side for the pixel shift.
-    const std::vector<Rect> placed = dash::arrangeCustom(custom, display_->viewport(), 2);
+    const std::vector<Rect> placed = dash::arrangeCustom(custom, display_->viewport(), kShiftRoom);
     const std::vector<dash::AssignedValue> assigned = dash::assignCustom(custom, rt_->screen, rt_->profile.catalog);
+    std::vector<uint8_t> files;
+    for (const dash::CustomItem& it : custom.items) {
+        if (it.type == dash::CustomItemType::Picture) files.push_back(it.file);
+    }
+    pictures_.show(files, backgrounds_, display_->rotation());
 
     // A value that is off, or that the profile does not know, is left out.
     for (size_t i = 0; i < placed.size(); ++i) {
@@ -175,9 +249,16 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
             clockHour12_ = it.hour12;
             clock_.setup(display_, r, dash::clockSample(it.seconds, it.hour12));
             widgets_.push_back(&clock_);
+        } else if (it.type == dash::CustomItemType::GMeter) {
+            addGMeter(r, it);
+        } else if (dash::isArt(it.type)) {
+            art_.push_back(std::make_unique<ArtWidget>());
+            art_.back()->setup(display_, r, it, it.type == dash::CustomItemType::Picture ? pictures_.find(it.file) : nullptr);
+            widgets_.push_back(art_.back().get());
         } else {
             if (assigned[i].slot < 0) continue;
-            addItem(assigned[i], r, it);
+            if (it.type == dash::CustomItemType::Graph) addGraph(assigned[i], r, it);
+            else addItem(assigned[i], r, it);
         }
     }
 }
@@ -247,7 +328,10 @@ void LayoutEngine::rebuild() {
     widgets_.clear();
     items_.clear();
     plates_.clear();
+    meters_.clear();
+    graphs_.clear();
     lines_.clear();
+    art_.clear();
     occupied_.clear();
     status_.setup(display_, Rect{}, &fonts::DejaVu24);  // a page that has them sets them up
     clock_.setup(display_, Rect{}, "00:00");
@@ -260,13 +344,17 @@ void LayoutEngine::rebuild() {
     // Alerts cover every value with rules, also those on other pages: a flash shows on
     // whatever page is up.
     const dash::ValueCatalog& catalog = rt_->profile.catalog;
-    signals_.configure(catalog.size(), catalog.findChannel(dash::Channel::Rpm), rt_->profileGeneration);
+    signals_.configure(catalog.fromCan(), catalog.findChannel(dash::Channel::Rpm), rt_->profileGeneration);
     alerts_.configure(screen.values, catalog);
     peaks_.configure(screen.values, catalog, rt_->profileGeneration);
+    for (size_t i = 0; i < dash::kMotionCount; ++i) motionSlots_[i] = catalog.findKey(dash::ValueSource::ofMotion(dash::Motion(i)).key());
+
+    configureGraphs();
 
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
     std::string name = "custom layout";
+    if (!page.isCustom()) pictures_.show({}, backgrounds_, display_->rotation());
     if (page.isCustom()) {
         buildCustom(page, dx, dy);
     } else if (const dash::Layout* layout = buildLayout(page, dx, dy)) {
@@ -282,6 +370,8 @@ void LayoutEngine::rebuild() {
     };
     for (const auto& item : items_) isOnPage(*item);
     for (const auto& plate : plates_) std::for_each(plate->sources.begin(), plate->sources.end(), isOnPage);
+    for (const auto& meter : meters_) isOnPage(meter->total);
+    for (const auto& graph : graphs_) isOnPage(graph->value);
     alerts_.setPage(onPage);
     strip_.setup(display_);  // over the values
     stripValue_ = -1;
@@ -300,6 +390,8 @@ void LayoutEngine::rebuild() {
     const std::vector<uint32_t> used = usedColors(screen);
     for (const auto& item : items_) item->widget.setBehind(page_.color, used);
     for (const auto& plate : plates_) plate->widget.setBehind(page_.color, used);
+    for (const auto& meter : meters_) meter->widget.setBehind(page_.color, used);
+    for (const auto& graph : graphs_) graph->widget.setBehind(page_.color, used);
     for (CanvasWidget* w : widgets_) {
         memoryOk = w->addTo(compositor_) && memoryOk;
     }
@@ -323,7 +415,7 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
     const uint32_t files = app::requests.backgrounds.load();
     if (files != backgrounds_) {
         backgrounds_ = files;
-        if (rt_->screen.page().background.usesFile()) return true;
+        if (rt_->screen.page().usesFiles()) return true;
     }
     if (!rt_->screen.pixelShift || !dash::msElapsed(nowMs, lastShiftMs_, kShiftIntervalMs)) return false;
     lastShiftMs_ = nowMs;
@@ -342,14 +434,22 @@ void LayoutEngine::update(uint32_t nowMs) {
     sweepShare_ = sweep_.share(nowMs);
     bool animationWaits = false;
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
+    updateShiftLights(nowMs);
+    updateBackground(nowMs, animationWaits);
     updateValues(nowMs, behind);
     updateStatus(nowMs, behind);
     updateClock(behind);
     updateAlertStrip(nowMs, behind);
-    updateShiftLights(nowMs);
-    updateBackground(nowMs, animationWaits);
+    changed_.clear();
+    backdrop_.takeChanges(changed_);
+    for (const Rect& r : changed_) compositor_.changed(r);
     compositor_.flush();
-    backdropIn_ = backdrop_.loadMore(fromUs + kReadUntilUs);
+    // The small pictures of the items first, then what is behind them.
+    if (pictures_.loadMore(fromUs + kReadUntilUs)) {
+        for (const auto& art : art_) art->show();
+    } else {
+        backdropIn_ = backdrop_.loadMore(fromUs + kReadUntilUs);
+    }
 }
 
 // Puts the colour of an alert over the whole screen in the place of the page's background: one
@@ -379,11 +479,23 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     demo_ = demo;
     if (switched) {
         signals_.reset();
-        peaks_.clear();
+        clearPeaks();
+        for (const auto& m : graphMemory_) m->log.clear();
     }
     signals_.update(app::values, nowMs, app::kStaleAfterMs);
     alerts_.update(app::values, nowMs, app::kStaleAfterMs, rt_->screen.signalLostAlert ? &signals_ : nullptr);
-    if (!switched) peaks_.update(app::values, nowMs, app::kStaleAfterMs);
+    if (switched) return;
+    peaks_.update(app::values, nowMs, app::kStaleAfterMs);
+    for (const auto& m : graphMemory_) {
+        m->log.add(m->slot < 0 ? dash::ValueReading{} : app::values.read(size_t(m->slot), nowMs, app::kStaleAfterMs), nowMs);
+    }
+    motionPeaks_.update(motionNow(dash::Motion::Lateral, nowMs), motionNow(dash::Motion::Longitudinal, nowMs));
+}
+
+// A G-force as it is now.
+dash::ValueReading LayoutEngine::motionNow(dash::Motion m, uint32_t nowMs) const {
+    const int slot = motionSlots_[size_t(m)];
+    return slot < 0 ? dash::ValueReading{} : app::values.read(size_t(slot), nowMs, app::kStaleAfterMs);
 }
 
 void LayoutEngine::sweepNeedles() {
@@ -409,7 +521,7 @@ dash::PlateReading LayoutEngine::readingOf(Source& s, uint32_t nowMs) {
 // The values, over `behind`. A gauge's needle follows the raw reading.
 void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
     for (auto& item : items_) {
-        const dash::PlateReading now = readingOf(*item, nowMs);
+        const dash::PlateReading& now = item->now = readingOf(*item, nowMs);
         const dash::AlertState& a = now.alert;
         item->widget.setColors(dash::valueColors(a, dash::toRgb888(item->baseValue), behind, item->widget.onFace()),
                                seeThrough_);
@@ -419,11 +531,29 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
             return meter ? item->gradient.forMeter(r.value) : item->gradient.forNumber(r.value);
         };
         item->widget.setTints(tint(now.number, false), tint(item->widget.gauge() ? now.meter : now.number, true));
-        item->widget.update(now.number, item->widget.gauge() ? &now.meter : nullptr, now.peak);
     }
+    // Each draws in pixels of its own, so both cores can.
+    dash::eachPiece(&help_, items_.size(), [this](size_t i, int) {
+        Item& item = *items_[i];
+        item.widget.update(item.now.number, item.widget.gauge() ? &item.now.meter : nullptr, item.now.peak);
+    });
     for (auto& plate : plates_) {
         for (PlateSource& s : plate->sources) plate->now[s.place] = readingOf(s, nowMs);
         plate->widget.update(plate->now, behind);
+    }
+    for (auto& meter : meters_) {
+        dash::GMeter::Reading now;
+        now.lateral = motionNow(dash::Motion::Lateral, nowMs);
+        now.longitudinal = motionNow(dash::Motion::Longitudinal, nowMs);
+        now.total = readingOf(meter->total, nowMs);
+        now.peaks = &motionPeaks_;
+        meter->widget.update(now, behind, nowMs);
+    }
+    for (auto& graph : graphs_) {
+        dash::Graph::Reading now;
+        now.value = readingOf(graph->value, nowMs);
+        if (graph->helpSlot >= 0) now.help = app::values.read(size_t(graph->helpSlot), nowMs, app::kStaleAfterMs);
+        graph->widget.update(now, graph->memory->log, behind);
     }
 }
 
@@ -433,7 +563,8 @@ void LayoutEngine::updateShiftLights(uint32_t nowMs) {
     for (size_t i = 0; i < lampLights_.size(); ++i) compositor_.setLight(i, shiftLight_.lit(lampLights_[i]));
 }
 
-// The background's animation: the GIF's next frame, the animal's next step.
+// The background's animation: the GIF's next frame, which the other core unpacks while the values are drawn, and
+// the animal's next step.
 void LayoutEngine::updateBackground(uint32_t nowMs, bool waits) {
     if (!backdrop_.animated()) return;
     float rpm = 0, speed = 0;
@@ -442,9 +573,7 @@ void LayoutEngine::updateBackground(uint32_t nowMs, bool waits) {
     const bool still = waits || dash::backgroundStill(rt_->screen.stillWhileDriving, haveSpeed, speed, haveRpm, rpm);
     const dash::CarMood mood = dash::carMood(haveRpm, rpm, haveSpeed, speed, rpmSlot_ >= 0 && shiftLight_.flashing());
     const bool car = moodRpmSlot_ >= 0 || speedSlot_ >= 0;
-    changed_.clear();
-    backdrop_.step(nowMs, kPeriodMs, car ? &mood : nullptr, still, changed_);
-    for (const Rect& r : changed_) compositor_.changed(r);
+    backdrop_.step(nowMs, kPeriodMs, car ? &mood : nullptr, still, help_);
 }
 
 void LayoutEngine::updateClock(const dash::Behind& behind) {

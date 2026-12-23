@@ -40,6 +40,11 @@ export function pen(g, out) {
       atX = toX;
       atY = toY;
     },
+    // The plate with its rim, as far as it has them.
+    plate(c) {
+      if (c.face) disc(c.rim ? 78 : PLATE_EDGE, c.face, { veil: 'face' });
+      if (c.rim) arc(PLATE_EDGE, 77, 77, 0, 360, c.rim);
+    },
     // What of a disc lies between two heights.
     slice: (r, top, bottom, color) => disc(r, color, { cut: true, y0: y(top), y1: y(bottom) }),
     // A line along the radius at angle `a`.

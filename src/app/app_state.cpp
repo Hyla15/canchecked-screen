@@ -6,7 +6,8 @@
 
 namespace app {
 
-dash::ValueTable values(kSlotCount);
+dash::ValueTable values(kSlotCount + dash::kMaxOwnValues);
+dash::Latest<dash::MotionReading> motion;
 dash::FrameStats frameStats(128, 1000);
 SemaphoreHandle_t statsMutex = nullptr;
 QueueHandle_t rawLogQueue = nullptr;
@@ -43,8 +44,9 @@ void init(const DeviceConfig& initial) {
     sharedConfig = initial;
     configMutex = xSemaphoreCreateMutex();
     statsMutex = xSemaphoreCreateMutex();
-    rawLogQueue = xQueueCreate(kRawLogQueueLength, sizeof(dash::CanFrame));
-    logLineQueue = xQueueCreate(kLogLineQueueLength, sizeof(LogLine));
+    // Of 5 KB each, and only for tasks: in PSRAM. Internal RAM is what Wi-Fi and the stacks need.
+    rawLogQueue = xQueueCreateWithCaps(kRawLogQueueLength, sizeof(dash::CanFrame), MALLOC_CAP_SPIRAM);
+    logLineQueue = xQueueCreateWithCaps(kLogLineQueueLength, sizeof(LogLine), MALLOC_CAP_SPIRAM);
     configASSERT(configMutex && statsMutex && rawLogQueue && logLineQueue);
 }
 

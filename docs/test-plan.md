@@ -182,6 +182,31 @@ Driving (a passenger looks at the dashboard, not the driver):
       shows the errors of the last minute.
 - [ ] The strip and the flashing are readable in sunlight, and at night not too bright.
 
+The G-meter (motion sensor):
+
+- [ ] Before the drive, at home: lay the dashboard on its back, then stand it upright. Console, `motion`: z about -1 g, then y
+      about -1 g. Otherwise `kOut` and `kPanelTop` are wrong (see [hardware.md](hardware.md)).
+- [ ] Built in, on level ground, engine idling: "Level now…" on the Display tab. All three G-forces stay within 0.03 g.
+- [ ] While driving, "Level again…" says why it does not.
+- [ ] Brake gently in a straight line: the ball goes straight up. Not straight: set "Screen turned" until it does.
+- [ ] A right-hand bend: the ball goes to the left. Accelerating: down.
+- [ ] A bad road, and the engine at 3000 RPM standing still: the ball stays calm. Choose Calm or Quick.
+- [ ] A click on the knob starts the most in each direction again.
+- [ ] Meanwhile: touch works, the clock runs, and the Live tab shows no missed frames.
+- [ ] Leave the screen alone for ten minutes, then swipe: the first swipe counts. Console, `touch`: no readings without an
+      answer, or hardly any.
+
+The graph:
+
+- [ ] A graph of the AFR with the target as its dashed line: a short lift of the throttle shows as a peak.
+- [ ] Turn to another page for ten seconds and back: the line has gone on.
+- [ ] Ignition off and on with the dashboard still powered: a gap in the line, no line down to 0.
+
+Texts, icons and pictures:
+
+- [ ] A logo (PNG) with see-through parts over a picture as the background: the background shows through it.
+- [ ] Turn to that page and back a few times: the logo is there within a moment, and the numbers go on.
+
 ## Afterwards
 
 The results go into "Bench results" of [simulator.md](simulator.md), the two times into

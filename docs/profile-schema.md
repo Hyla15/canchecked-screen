@@ -13,7 +13,7 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 ## Files on the device
 
 ```
-/config/device.json            hardware: pins, panel, CAN mode (src/config/device_config.h)
+/config/device.json            hardware: pins, panel, CAN mode, motion sensor (src/config/device_config.h)
 /config/display.json           screen configuration (this document, below)
 /config/wifi.json              Wi-Fi: the dashboard's access point, optional home networks
 /config/update.json            an installed update waiting to prove itself (firmware only)
@@ -28,6 +28,12 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 /profiles/<id>/<file>.new      an upload that is not committed yet
 /profiles/<id>/commit.json     journal of a commit in progress
 ```
+
+In `device.json`, `"motion": {"filter": "quick", "turn": -25, "rest": [0.02, -0.71, 0.69]}` belongs to where the
+dashboard is built in, so it is there and not in `display.json`: `rest` is what the motion sensor measured on level
+ground, standing still, in g along its own axes (without it the sensor is not levelled, and the G-forces show `--`);
+`turn` (-180 to 180) how many degrees the screen is turned to the right-hand side of the car, seen from the driver;
+`filter` is `calm` (default) or `quick`. Only what is not the default is written.
 
 The dashboard formats this partition by itself only on a new board: LittleFS does not open, has no
 superblock, and there is no note that it ever did. That note is `storageOpened` in NVS (namespace
@@ -247,6 +253,8 @@ puts it back:
   backup stay.
 - **`device.touch`** (the touch screen on or off) is newer than the format: a backup without it leaves
   the setting as it is.
+- **`device.motion`** (`filter` and `turn` of the motion sensor) is newer too. That the sensor is levelled is not in
+  it: that is measured in the car.
 - **Not in it:** the Wi-Fi settings, as the dashboard never gives a password away, and pictures and
   GIFs. The pins and the panel in `device.json` belong to the board and are not in it either.
 - **Checked first:** the page reads the whole file, compares each DBC with the `sha256` in its
@@ -263,6 +271,8 @@ The screen configuration and the value catalog use one text key per value:
 | `rpm`, `clt`, … | logical channel (list below) |
 | `768:RPM` | signal `RPM` in the standard frame 768 (decimal) |
 | `x419360254:Name` | signal `Name` in the extended frame 419360254 |
+| `diff1` … `diff8` | one value minus another, see [Values that do not come from the CAN bus](#values-that-do-not-come-from-the-can-bus) |
+| `g_lat`, `g_long`, `g_total` | a G-force from the dashboard's own sensor, idem |
 
 ## Logical channels
 
@@ -338,7 +348,8 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "startup": { "animation": "raccoon", "seconds": 3 },
   "gaugeLook": { "design": "sport", "colors": { "rim": "#1E6BFF" } },
   "stillWhileDriving": { "enabled": true, "speed": 10, "rpm": 2500 },
-  "signalLostAlert": false
+  "signalLostAlert": false,
+  "differences": [ { "id": 1, "a": "afr", "b": "afr_target" } ]
 }
 ```
 
@@ -379,12 +390,14 @@ dragging; see [Layouts](#your-own-layout).
 - **`w`, `h`:** the size of the screen the items were placed on (1–2048). On a screen of
   another size the items are scaled to fit. Missing or out of range: the items are in the
   screen's own pixels.
-- **`items`** (at most 12, and 12 lines besides), in drawing order: a later item is drawn on top
-  of an earlier one.
+- **`items`**, in drawing order: a later item is drawn on top of an earlier one. At most 12 values, status line and
+  clock together; besides those 12 lines, one G-meter, four graphs, eight texts, eight icons and four pictures.
   - `x`, `y`, `w`, `h`: the item's rectangle. Parts outside the screen (with a 2-pixel
     margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
-  - `type`: `value` (default), `status` (the CAN status line), `clock` (the time of day) or
-    `line` (a dividing line). At most one status line and one clock.
+  - `type`: `value` (default), `status` (the CAN status line), `clock` (the time of day),
+    `line` (a dividing line), `gmeter` (see [G-meter](#g-meter)), `graph` (see [Graph](#graph)), or
+    `text`, `icon` or `picture` (see [Texts, icons and pictures](#texts-icons-and-pictures)). At most one status
+    line, one clock and one G-meter.
   - `key`: the value key. A value that is off in `values` is left out: its alerts are off
     too. One that the profile cannot decode shows `--`.
   - `big`: larger digits, never averaged (see `refresh`). `true`/`false`, or 1/0.
@@ -408,11 +421,85 @@ dragging; see [Layouts](#your-own-layout).
     thick on a screen of another size. A line less than 16 pixels long is ignored. `color`
     (line): `#RRGGBB`, default `#808080`.
 - Unknown item types, values without a key, items that are too small and a second status
-  line or clock are ignored with one warning.
+  line, clock or G-meter are ignored with one warning.
 - `custom` stays when the page switches to another layout, so switching back brings it back.
 - **Compatibility:** firmware before 0.5 does not know the layout `custom` and shows the
   page with the first layout that fits instead. It keeps `custom` in the file only until it
   saves the configuration itself.
+
+#### G-meter
+
+```json
+{ "type": "gmeter", "x": 78, "y": 78, "w": 310, "h": 310, "range": 1, "trail": 3, "flip": false, "peaks": true,
+  "look": { "colors": { "needle": "#00FF00" }, "opacity": { "face": 40 } } }
+```
+
+A ball on a round plate that goes to where the car pushes you, with the way it came, circles, the G-forces together
+as a number and the most there was in each direction (number 1 of [gauge-designs.svg](gauge-designs.svg)). It needs 76 × 76
+pixels.
+
+- `range`: the G-force at the outer circle, 0.2 to 4 (default 1); the inner one is half of it. Past the outer circle
+  the ball stops just outside of it; the number goes on.
+- `trail`: how many seconds of its way the ball shows, 0 (none) to 10 (default 3).
+- `flip`: `false` (default): the ball goes to where you are pushed: up when braking, left in a right-hand bend. `true`:
+  to where the car is pushed.
+- `peaks` (default `true`): the most in each direction, around the circle where the ball was then. It counts and starts again
+  as the [highest and lowest value](#highest-and-lowest-value), also while another page is up.
+- `look` (optional): only `colors` and `opacity`, as in a [gauge's look](#gauge-designs), and only what is different.
+  Roles: `face` (the plate, `#000000`, with `opacity`, or `none`), `rim` (`#5E5E5E` or `none`), `major` (the outer circle,
+  `#5E5E5E`), `minor` (the inner circle and the cross, `#444444`), `fill` (the trail, `#993C1D`), `needle` (the ball, `#F0997B`),
+  `digits` (the number, `#FFFFFF`) and `label` (the most in each direction, `#B3B3B3`).
+- The number is the value `g_total`: its unit, decimals and alerts come from `values`, also when it is off in there.
+  An alert colours the number, the plate or the screen.
+
+#### Graph
+
+```json
+{ "type": "graph", "key": "afr", "x": 2, "y": 2, "w": 462, "h": 462, "seconds": 30, "wide": false,
+  "min": 10, "max": 20, "helpKey": "afr_tgt", "look": { "band": "thick", "colors": { "fill": "#00FF00" } } }
+```
+
+The value `key` over the last seconds, with its number, and a dashed line to compare with (number 3 of
+[gauge-designs.svg](gauge-designs.svg)). It needs 76 × 76 pixels, or 90 × 60 with `wide`.
+
+- `seconds`: 10 to 60 (default 30).
+- `wide`: `false` (default) a round plate, `true` a rectangle that fills the item.
+- `min`, `max` (optional, in the value's own unit): the ends of the scale. One that is missing goes around what the line and
+  the dashed line do, between round numbers; it gets larger at once, and smaller when the line fills less than half of
+  it. It is never less than a tenth of the value's gauge scale. With `min` not below `max` neither counts. What is off the
+  scale runs along its edge.
+- `helpAt` (optional, in the value's own unit): the dashed line is at this number. `helpKey` (optional): it is at what that
+  value is now, one of the same kind; `helpAt` goes first. A dashed line that is off the scale is not drawn.
+- `look` (optional): only `colors`, `opacity` and `band`, as in a [gauge's look](#gauge-designs), and only what is different.
+  Roles: `face`, `rim`, `digits` and `label` as on the G-meter, `fill` (the line, `#F0997B`) and `major` (the dashed line,
+  `#878787`). `band` is the thickness of the line: `thin`, `normal` or `thick`.
+- **What it remembers:** the graph is made of columns, two or three pixels wide, and never shorter than 66 ms. Each has the lowest and
+  the highest that the value was in that time, as the screen saw it (30 times a second). Without a fresh value there is a gap.
+- **It goes on while another page is up**, and after saving the settings as long as its value, time and size stay. It starts
+  again with another profile, when the demo starts or ends, and after a restart.
+- The number, its alerts and its gradient are those of the value in `values`. A value that is off there is left out.
+
+#### Texts, icons and pictures
+
+```json
+{ "type": "text", "text": "OIL 90°C", "x": 160, "y": 20, "w": 150, "h": 32, "align": "left", "color": "#FF8000", "opacity": 60 }
+{ "type": "icon", "icon": "oil", "x": 40, "y": 200, "w": 60, "h": 60, "color": "#FFB000" }
+{ "type": "picture", "file": "5", "x": 150, "y": 150, "w": 160, "h": 120, "opacity": 50 }
+```
+
+- `opacity` (optional): 0 to 100 percent (default 100). What lies below shows through the rest.
+- `text`: at most 48 bytes of UTF-8. The screen has the printable ASCII characters and draws `°` itself; it leaves out what it does
+  not have, and the web page says so. The text is as large as fits in the height and the width of the item.
+  `align`: `left`, `center` (default) or `right`. `color`: default `#FFFFFF`.
+- `icon`: `oil`, `water`, `battery`, `fuel`, `turbo`, `temperature` or `warning` (also for a name that is not known). As large as fits, in
+  the middle. `color`: default `#FFFFFF`. The drawings are in `web/js/model/item_icons.js`; the firmware has them as
+  `assets/icons/icons.anim`, made by `tools/make_icons.mjs`.
+- `file`: one of the 32 places for uploaded pictures and GIFs, which it shares with the [page backgrounds](#page-background); of a GIF the
+  first frame. As large as fits, in its own shape, in the middle. `color` (optional): all of the picture in this
+  colour; without it, its own. An empty place, or a file that is not there, shows nothing.
+- The web page makes a picture as large as its item when it is uploaded, at most 256 colours, and keeps what is
+  see-through. Another size later stretches it.
+- Without a text, or without a file, an item is left out.
 
 ### Analog gauges
 
@@ -639,6 +726,11 @@ tried.
   2, 4 or 8 frames, each shown that much longer. On the screen it is enlarged by whole pixels
   and centred. A GIF file is packed tighter than this format (the dashboard has to unpack it
   quickly), so a GIF of a few hundred KB can reach the limit.
+- **See-through files:** the last field of the DBA1 header, 0 in every file until now, holds flags. With flag 1 a
+  table follows the frame table: per colour of the palette how much of it is seen (0 to 255). Only pictures made for an
+  item of [your own layout](#texts-icons-and-pictures) have it. Behind a page such a picture shows the page's colour where it
+  is see-through. Older firmware looks at neither the flags nor what lies before the first frame: it accepts such
+  a file, and shows black where it is see-through.
 - **Drawing:** the background lies under everything else; how the screen is put together is
   under [Your own layout](#your-own-layout). It moves with the pixel shift.
   - The frame of a GIF is kept in its own size (a byte per pixel), and enlarged and coloured
@@ -802,6 +894,29 @@ If the file is missing, the defaults apply.
   runs. `false` turns it off; `true` is not written. See below.
 - **Pages:** at most 8; more are ignored with a warning.
 
+### Values that do not come from the CAN bus
+
+They are used as any other value: in `values` with a label, unit, decimals, alerts, a gradient and a
+peak, in the slots of a page and in an item of your own layout. In the value table they have eleven places of
+their own after the 64 of the CAN bus, so they are never cut off.
+
+- **`differences`** (root, optional): at most eight values that are one minus another, `a` minus `b`. The
+  `id` (1 to 8) gives the key: `diff1` to `diff8`.
+  - `a` and `b` are keys of values from the CAN bus, and **of the same kind**: two channels that measure the same
+    (AFR and AFR tgt, two temperatures), or else the same unit; for two signals without a unit that is up to you.
+    With two kinds it never has a number, and the profile gets a warning. In a profile without one of the two it
+    shows `--`.
+  - It is worked out a hundred times a second, and shows `--` as soon as `a` or `b` does.
+  - Without a `label`, `unit` and `decimals` in `values` it is called "AFR - AFR tgt", with the unit of `a` and the
+    decimals of the one that has the most. Its gauges go as far from 0 on both sides as half of the usual scale of `a`.
+  - **Units:** it follows `units`, or has a `showIn`, as its `a` would. A temperature goes to °F with × 1.8 only: 10 °C
+    more is 18 °F more, not 50. Its limits and gauge ends in this file are in °C, kPa or km/h, as always.
+- **`g_lat`, `g_long`, `g_total`:** the G-force to the sides (to the right, in a right-hand bend, is positive), forwards
+  (while the car accelerates is positive) and in any direction, in g. They are there in any profile and without
+  CAN, and show `--` when the sensor does not answer.
+- **`signalLostAlert`** looks at the `a` and `b` of a difference, and not at the G-forces: that is no signal.
+- An incomplete difference, or one with an `id` that is taken, is ignored with a warning.
+
 ### A signal that is lost
 
 - **What is watched:** the signal of every value in `values` that is on and has `alerts`, the value in
@@ -882,6 +997,10 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 
 ### Older firmware
 
+- The item types `gmeter`, `graph`, `text`, `icon` and `picture` are optional. Firmware before them (up to 0.9) leaves them out, with a warning, and
+  drops them when it saves the file itself.
+- `differences` and the keys `diff1` … `diff8`, `g_lat`, `g_long` and `g_total` are optional. Firmware before them
+  (up to 0.9) leaves those values out, with a warning, and drops them when it saves the file itself.
 - `signalLostAlert` is optional. Firmware before it (up to 0.9.1) has no such alarm, and drops the
   field when it saves the file itself; the alarm is on again after the next update.
 - `peak` is optional. Firmware before it shows the value alone, and drops it when it saves the file
@@ -994,14 +1113,16 @@ shift) and free of overlap.
 The layout `custom` (format above) has no slots: each item has its own rectangle.
 
 - **Easy mode** (web editor): a grid of 24 × 24 cells. Items snap to the grid lines, keep
-  a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24), cannot overlap and stay inside
+  a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24, G-meter and graph 96 × 96, a
+  rectangular graph 96 × 64, text 36 × 18, icon and picture 24 × 24), cannot overlap and stay inside
   the visible area, on a round screen inside the circle. An item dropped where it does
   not fit goes to the nearest place where it does.
   A line lies with its middle on a grid line, or halfway between two items less than a cell apart.
   It may cross other lines and stick out of a round screen, which cuts it off, but not run
   through an item: where something is in its way it gets shorter.
 - **Advanced mode:** placement to the pixel (even numbers), minimum 32 × 24 pixels (status
-  line and clock 32 × 16, a line 24 long), overlap allowed. The editor marks items that overlap or stick out.
+  line and clock 32 × 16, a line 24 long, G-meter and graph 76 × 76, a rectangular graph
+  90 × 60, text, icon and picture 16 × 16), overlap allowed. The editor marks items that overlap or stick out.
 - Switching from Advanced to Easy moves only the items that do not fit, to the nearest
   free place (smaller if needed), after asking.
 - **Drawing:** every item draws in a sprite of its own, only what is different. The screen is

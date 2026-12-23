@@ -58,7 +58,9 @@ bool parseBootAnim(const uint8_t* data, size_t size, BootAnim& out, std::string&
         return false;
     }
     const size_t table = tableAt(a);
-    const size_t dataAt = table + (size_t(a.frameCount) + 1) * 4;
+    const size_t seenAt = table + (size_t(a.frameCount) + 1) * 4;
+    const bool seeThrough = (u16(data + 14) & kBootAnimSeeThrough) != 0;
+    const size_t dataAt = seenAt + (seeThrough ? a.paletteCount : 0);
     if (size < dataAt) {
         err = "file too short";
         return false;
@@ -73,6 +75,7 @@ bool parseBootAnim(const uint8_t* data, size_t size, BootAnim& out, std::string&
         }
         prev = at;
     }
+    if (seeThrough) a.seen = data + seenAt;
     out = a;
     return true;
 }
@@ -91,6 +94,7 @@ std::vector<uint8_t> bootAnimFirstFrameHead(const BootAnim& anim, size_t& from, 
     std::vector<uint8_t> head(anim.data, anim.data + table + 2 * 4);  // header, palette, and room for the table
     head[8] = 1;  // frames
     head[9] = 0;
+    if (anim.seen) head.insert(head.end(), anim.seen, anim.seen + anim.paletteCount);
     const uint32_t at = uint32_t(head.size()), end = uint32_t(at + (to - from));
     for (int i = 0; i < 4; ++i) {
         head[table + i] = uint8_t(at >> (8 * i));
