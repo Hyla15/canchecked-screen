@@ -230,6 +230,28 @@ void showRounds() {
                   (unsigned long)t.over(16500), a.share(0.01f), a.share(0.5f), a.share(0.95f), a.share(0.99f), a.longestUs / 1000.0);
 }
 
+// What is in use of the internal memory, by the size of the blocks.
+void showHeap() {
+    static constexpr size_t kEnds[] = {32, 64, 128, 256, 512, 1024, 2048, 3072, 4096, 6144, 9000, 20000, SIZE_MAX};
+    static constexpr size_t kBins = sizeof kEnds / sizeof kEnds[0];
+    struct Bins {
+        uint32_t n[kBins] = {}, bytes[kBins] = {};
+    } used;
+    heap_caps_walk(MALLOC_CAP_INTERNAL, [](walker_heap_into_t, walker_block_info_t block, void* to) {
+        if (!block.used) return true;
+        size_t i = 0;
+        while (block.size > kEnds[i]) ++i;
+        ++static_cast<Bins*>(to)->n[i];
+        static_cast<Bins*>(to)->bytes[i] += block.size;
+        return true;
+    }, &used);
+    Serial.printf("[heap] free %u, largest %u;", unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)), unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+    for (size_t i = 0; i < kBins; ++i) {
+        if (used.n[i]) Serial.printf(" to %u: %lu x, %lu;", unsigned(std::min<size_t>(kEnds[i], 99999)), (unsigned long)used.n[i], (unsigned long)used.bytes[i]);
+    }
+    Serial.println();
+}
+
 void showPanel() {
     wanted.store(true);
     for (int i = 0; i < 100 && wanted.load(); ++i) delay(10);
@@ -365,6 +387,8 @@ bool command(const char* name, char* a1, char* a2) {
     } else if (is("bload")) {
         if (a1 && !strcmp(a1, "last")) Serial.println(lastLoad.c_str());
         else showLoad(uint32_t(a1 ? std::max(1, atoi(a1)) : 5));
+    } else if (is("bheap")) {
+        showHeap();
     } else if (is("brounds")) {
         showRounds();
     } else if (is("bboot")) {
