@@ -44,12 +44,13 @@ function plateParts(g, n, c, style, values, theme, rect) {
     const value = Number.isFinite(v.value) ? v.value : min + (max - min) * (v.sample ?? SAMPLES[i % SAMPLES.length]);
     const fraction = gaugeFraction(value, v.scale);
     const fresh = v.fresh !== false;
+    const mark = v.cold ? gaugeFraction(v.cold.rpm, v.scale) : -1;
     const peak = !v.peak || !fresh ? -1 : Math.max(0, Math.min(1, fraction + (v.peak === 'max' ? 0.18 : -0.3)));
     const patch = v.alert?.style === 'background' ? v.alert.color : null;
     const own = v.alert?.style === 'number' ? v.alert.color : null;
     const tint = fresh && !own && v.tints ? v.tints(value) : {};  // of its gradient
     const seen = (color) => visibleTint(color, patch, c, n);
-    return { ...v, value, fraction, fresh, patch, own, numberTint: seen(tint.number), meterTint: seen(tint.meter), peakAt: peak, peakValue: min + (max - min) * peak };
+    return { ...v, value, fraction, fresh, patch, own, numberTint: seen(tint.number), meterTint: seen(tint.meter), peakAt: peak, peakValue: min + (max - min) * peak, mark };
   });
   // An alert's colour behind the value takes the plate; what lies on it can still be read. Behind one
   // of more values it is only its own part.
@@ -60,7 +61,7 @@ function plateParts(g, n, c, style, values, theme, rect) {
     colors.face = face;
   }
   const gauges = shown.map((v) => (v.used === false ? v : {
-    scale: v.scale, zones: v.zones || [], ...placesOnScale(v.zones || [], v), fresh: v.fresh, fraction: v.fraction, peak: v.peakAt,
+    scale: v.scale, zones: v.zones || [], ...placesOnScale(v.zones || [], v), fresh: v.fresh, fraction: v.fraction, peak: v.peakAt, mark: v.mark,
     color: v.own || v.meterTint || null, ...(many ? { fill: v.fill, patch: v.patch } : {}),
   }));
   const opacity = face ? { ...n.opacity, face: 100 } : n.opacity;
@@ -79,7 +80,7 @@ function plateParts(g, n, c, style, values, theme, rect) {
     const size = Math.min(t.size, t.room / (letters * 0.56));
     out.push(svg('text', {
       class: 'plate-text', x: f1(rect.x + t.x), y: f1(rect.y + t.baseline),
-      style: `font-size:${f1(size)}px;font-weight:${/label|name|line|numberUnit|peak/i.test(t.what) ? 400 : 600};text-anchor:middle;dominant-baseline:alphabetic`,
+      style: `font-size:${f1(size)}px;font-weight:${/label|name|line|numberUnit|peak|cold/i.test(t.what) ? 400 : 600};text-anchor:middle;dominant-baseline:alphabetic`,
     }, parts.map(([text, color]) => svg('tspan', { style: `fill:${color}` }, text))));
   }
   return out;
@@ -108,6 +109,8 @@ function plateText(t, v, c, patch) {
     case 'line': return [[`${alertText || label} `, name[1]], [`${number}${unit && ` ${unit}`}`, numberColor]];
     case 'labelPeak': return [name, [alertText || !peak ? '' : ` ${peak}`, base]];
     case 'peak': return [[peak, base]];
+    case 'coldValue': return [[v.cold ? v.cold.line : '', base]];
+    case 'coldMax': return [v.cold && !alertText ? [`Cold, max ${v.cold.rpm}`, readable(c.low)] : name];
     default: return [name];
   }
 }
@@ -117,7 +120,8 @@ function plateText(t, v, c, patch) {
 // `zones` from gaugeZones(); `value` where it points (default: a bit past the middle);
 // `decimals` of the digits; `peak` "max" or "min": with its mark. For a design on a plate also `low`,
 // `high` and `middle` (fractions of the scale), `fresh` (false: no value) and `alert` ({ style:
-// "number" or "background", color, text }). `tints(value)`: the colours of its gradient there, { number,
+// "number" or "background", color, text }), and `cold` for Limit: { rpm, line } while the engine is cold.
+// `tints(value)`: the colours of its gradient there, { number,
 // meter }. A design with more than one value takes `values`: all of
 // this for each of them, with its colour `fill`, or { used: false }. Returns null when the rect is too small for the dial:
 // the screen then shows the number.

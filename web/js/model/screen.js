@@ -10,8 +10,10 @@
 import { frameKey } from '../dbc/can_id.js';
 import { ownNumber, shownDecimals } from '../profile/units.js';
 import { normalizeStyle } from './gauge.js';
+import { DEFAULT_LOOK } from './gauge_design.js';
 import { normalizeAlign } from './label_align.js';
 import { MOTION, ownEntry, unitChannel } from './own_values.js';
+import { rulesWithPagesSwapped, rulesWithoutPage } from './page_rules.js';
 import { shownUnit } from './shown_unit.js';
 
 export const REFRESH_MS = [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0];
@@ -23,10 +25,13 @@ export const DEFAULT_THEME = {
   background: '#000000', value: '#FFFFFF', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C', needle: '#FF4A1C',
 };
 
-// A config's theme colours, the defaults filled in.
-export function themeOf(cfg) {
-  return { ...DEFAULT_THEME, ...((cfg && cfg.theme) || {}) };
+// A config's theme colours, the defaults filled in. A page that was opened from a file can have its own (`page`).
+export function themeOf(cfg, page) {
+  return { ...DEFAULT_THEME, ...((page && page.theme) || (cfg && cfg.theme) || {}) };
 }
+
+// The look of the gauges without one of their own, on every page or on `page`.
+export const lookOf = (cfg, page) => (page && page.gaugeLook) || (cfg && cfg.gaugeLook) || DEFAULT_LOOK;
 
 // The alarm for a signal that is gone while the engine runs ("signalLostAlert"): on unless it was
 // turned off, and only that is stored.
@@ -148,6 +153,7 @@ export function addPage(cfg, layoutId) {
 export function removePage(cfg, index) {
   if (cfg.pages.length <= 1 || index < 0 || index >= cfg.pages.length) return false;
   cfg.pages.splice(index, 1);
+  rulesWithoutPage(cfg, index);
   const active = cfg.activePage ?? 0;
   if (active > index) cfg.activePage = active - 1;
   else if (active === index) cfg.activePage = Math.min(index, cfg.pages.length - 1);
@@ -158,6 +164,7 @@ export function removePage(cfg, index) {
 export function movePage(cfg, index, dir) {
   const to = index + dir;
   if (!moveItem(cfg.pages, index, dir)) return false;
+  rulesWithPagesSwapped(cfg, index, to);
   const active = cfg.activePage ?? 0;
   if (active === index) cfg.activePage = to;
   else if (active === to) cfg.activePage = index;

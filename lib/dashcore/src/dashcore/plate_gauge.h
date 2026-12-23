@@ -32,12 +32,19 @@ struct PlateValue {
     ValueGradient gradient;     // in the unit it is shown in
 };
 
+// What the design Limit shows of an engine that is cold now (cold_engine.h).
+struct ColdNow {
+    int rpm = 0;       // to stay under
+    std::string line;  // how warm it is: "Oil T 48 °C"
+};
+
 // And as it is now, in the unit it is shown in.
 struct PlateReading {
     ValueReading meter;   // the raw one, which the meter follows
     ValueReading number;  // the averaged one
     ValueReading peak;
     AlertState alert;
+    const ColdNow* cold = nullptr;  // only for the RPM, and only while the engine is cold; valid during update()
 };
 
 // A part of the gauge that can let through what lies behind it.
@@ -65,6 +72,8 @@ constexpr uint32_t kStaleColor = 0x424242;  // "--"
 
 // The label with a unit behind it that has no place beside the number.
 std::string labelWithUnit(const ValueDisplay& d);
+// A value in one line: "Oil T 48 °C".
+std::string valueLine(const ValueDisplay& d, const ValueReading& now);
 
 // Colours for them to be drawn in, over `behind` on average: close to what they look like, as the
 // soft edges of what lies on them fade into it, but none of `used`. `nothing`: the see-through one.
@@ -117,6 +126,7 @@ private:
     struct Shown {
         std::string number, peak;
         std::string alertText;
+        std::string coldMax, coldValue;  // of an engine that is cold
         AlertState alert;
         uint32_t tint = kNoColor;    // the number's colour in its gradient
         bool onFace = false;         // its texts lie on the plate itself

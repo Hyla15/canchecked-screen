@@ -53,14 +53,14 @@ ValueWidget::Style styleFor(const dash::CustomItem& how, const Rect& r, const da
 }
 
 // The colours (0xRRGGBB) that texts, lines, alerts and the strip are drawn in.
-std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen) {
-    const dash::Theme& t = screen.theme;
+std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen, const dash::PageConfig& page) {
+    const dash::Theme& t = screen.themeOf(page);
     std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
     for (const dash::ScreenValue& v : screen.values) {
         for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
         v.gradient.colors(out);
     }
-    for (const dash::CustomItem& item : screen.page().custom.items) {
+    for (const dash::CustomItem& item : page.custom.items) {
         if (item.type == dash::CustomItemType::Line) out.push_back(item.color);
     }
     return out;
@@ -102,19 +102,18 @@ const char* LayoutEngine::peakWordOf(const Source& s) const {
 }
 
 void LayoutEngine::addItem(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how) {
-    const dash::ScreenConfig& screen = rt_->screen;
-    // Its own look, or the default look of display.json.
-    const dash::GaugeLook& look = how.hasLook ? how.look : screen.gaugeLook;
+    // Its own look, or the default look of the page or of display.json.
+    const dash::GaugeLook& look = how.hasLook ? how.look : rt_->screen.lookOf(pageNow());
     if (dash::hasDial(how.style) && dash::designHasPlate(look.design) && addPlate(a, r, how, look)) return;
     auto item = std::make_unique<Item>();
     static_cast<Source&>(*item) = sourceFor(a, how.big);
     const dash::ValueDisplay& d = item->display;  // the widget keeps its texts
-    const ValueWidget::Style style = styleFor(how, r, screen.theme);
+    const ValueWidget::Style style = styleFor(how, r, theme());
     item->baseValue = style.valueColor;
     item->widget.setup(display_, r, d.label.c_str(), d.unit.c_str(), d.decimals, d.sample.c_str(), style);
     item->widget.setBar(how.bar, d.number(how.barMin), d.number(how.barMax));
     item->widget.setPeak(peakWordOf(*item));
-    if (dash::hasDial(how.style)) item->widget.setGauge(how.style, d.scale, zonesOf(*item), look, dash::lookColors(look, screen.theme));
+    if (dash::hasDial(how.style)) item->widget.setGauge(how.style, d.scale, zonesOf(*item), look, dash::lookColors(look, theme()));
     widgets_.push_back(&item->widget);
     items_.push_back(std::move(item));
 }
@@ -144,7 +143,7 @@ bool LayoutEngine::addPlate(const dash::AssignedValue& a, const Rect& r, const d
         plate->sources.push_back(std::move(s));
     }
     const dash::WidgetStyle style = places > 1 ? dash::WidgetStyle::Both : how.style;
-    if (!plate->widget.setup(display_, r, style, look, rt_->screen.theme, std::move(values))) return false;
+    if (!plate->widget.setup(display_, r, style, look, theme(), std::move(values))) return false;
     plate->now.resize(places);
     widgets_.push_back(&plate->widget);
     plates_.push_back(std::move(plate));
@@ -159,7 +158,7 @@ void LayoutEngine::addGMeter(const Rect& r, const dash::CustomItem& how) {
     if (a.slot < 0) return;
     auto meter = std::make_unique<Meter>();
     meter->total = sourceFor(a, false);
-    if (!meter->widget.setup(display_, r, how.look, rt_->screen.theme, how.meter, meter->total.display)) return;
+    if (!meter->widget.setup(display_, r, how.look, theme(), how.meter, meter->total.display)) return;
     widgets_.push_back(&meter->widget);
     meters_.push_back(std::move(meter));
 }
@@ -172,7 +171,7 @@ void LayoutEngine::addGraph(const dash::AssignedValue& a, const Rect& r, const d
     graph->memory = memory->get();
     graph->value = sourceFor(a, false);
     if (!how.graph.helpKey.empty()) graph->helpSlot = dash::namedValue(how.graph.helpKey, rt_->screen, rt_->profile.catalog).slot;
-    if (!graph->widget.setup(display_, r, at, how.look, rt_->screen.theme, how.graph, graph->value.display, graph->value.gradient)) return;
+    if (!graph->widget.setup(display_, r, at, how.look, theme(), how.graph, graph->value.display, graph->value.gradient)) return;
     widgets_.push_back(&graph->widget);
     graphs_.push_back(std::move(graph));
 }
@@ -303,10 +302,9 @@ const dash::Layout* LayoutEngine::buildLayout(const dash::PageConfig& page, int1
 // a solid band stays against the edge of the screen.
 void LayoutEngine::addShiftLights(int16_t dx, int16_t dy) {
     const dash::ScreenConfig& screen = rt_->screen;
-    shiftLight_.configure(screen.shiftLight);
     rpmSlot_ = -1;
     lampLights_.clear();
-    if (!screen.shiftLight.enabled) return;
+    if (!screen.shiftLight.enabled && !screen.coldEngine.on()) return;
     rpmSlot_ = rt_->profile.catalog.findChannel(dash::Channel::Rpm);
     if (rpmSlot_ < 0) {
         app::logf("[display] shift lights: the profile has no RPM");
@@ -317,14 +315,24 @@ void LayoutEngine::addShiftLights(int16_t dx, int16_t dy) {
     for (dash::ShiftLamp& lamp : dash::shiftLamps(screen.shiftLight, display_->viewport())) {
         if (dots) lamp.shape.box = dash::offsetRect(lamp.shape.box, dx, dy);
         const int step = dash::shiftLightStep(lamp.light, count);
-        compositor_.addLight(lamp.shape, dash::toRgb565(dash::shiftStepColor(step, shiftLight_.steps())));
+        compositor_.addLight(lamp.shape, dash::toRgb565(dash::shiftStepColor(step, dash::shiftSteps(screen.shiftLight.shape))));
         lampLights_.push_back(lamp.light);
     }
 }
 
+// What says how warm the engine is. Also a value that is off in the value list: that is about the pages.
+void LayoutEngine::configureCold() {
+    const dash::ScreenConfig& screen = rt_->screen;
+    coldEngine_.configure(screen.coldEngine, rt_->profileGeneration);
+    dash::AssignedValue a = dash::namedValue(screen.coldEngine.key, screen, rt_->profile.catalog);
+    a.slot = coldSlot_ = screen.coldEngine.on() ? rt_->profile.catalog.findKey(screen.coldEngine.key) : -1;
+    coldValue_ = Source{};
+    if (coldSlot_ >= 0) coldValue_ = sourceFor(a, false);
+}
+
 void LayoutEngine::rebuild() {
     const dash::ScreenConfig& screen = rt_->screen;
-    const dash::PageConfig& page = screen.page();
+    const dash::PageConfig& page = pageNow();
     widgets_.clear();
     items_.clear();
     plates_.clear();
@@ -338,8 +346,8 @@ void LayoutEngine::rebuild() {
     moodRpmSlot_ = rt_->profile.catalog.findChannel(dash::Channel::Rpm);
     speedSlot_ = rt_->profile.catalog.findChannel(dash::Channel::Speed);
     backgrounds_ = app::requests.backgrounds.load();
-    statusText_ = dash::toRgb565(screen.theme.unit);
-    clockColor_ = dash::toRgb565(screen.theme.value);
+    statusText_ = dash::toRgb565(theme().unit);
+    clockColor_ = dash::toRgb565(theme().value);
 
     // Alerts cover every value with rules, also those on other pages: a flash shows on
     // whatever page is up.
@@ -350,6 +358,7 @@ void LayoutEngine::rebuild() {
     for (size_t i = 0; i < dash::kMotionCount; ++i) motionSlots_[i] = catalog.findKey(dash::ValueSource::ofMotion(dash::Motion(i)).key());
 
     configureGraphs();
+    configureCold();
 
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
@@ -379,15 +388,15 @@ void LayoutEngine::rebuild() {
 
     // From the bottom up. The text's soft edges fade into the see-through colour: close to the
     // background's, but not a colour that something is drawn in, which would not show then.
-    backdrop_.build(*display_, page.background, dash::toRgb565(screen.theme.background), dx, dy, occupied_, backgrounds_);
+    backdrop_.build(*display_, page.background, dash::toRgb565(theme().background), dx, dy, occupied_, backgrounds_);
     app::status.bgBytes.store(uint32_t(backdrop_.memoryBytes()));
     page_ = dash::Behind{};
     page_.color = dash::toRgb888(backdrop_.averageColor());
-    seeThrough_ = dash::unusedNear(backdrop_.averageColor(), usedColors(screen));
+    seeThrough_ = dash::unusedNear(backdrop_.averageColor(), usedColors(screen, page));
     compositor_.begin(*display_, display_->panelShape(), display_->rotation(), backdrop_, seeThrough_);
     bool memoryOk = true;
     for (CanvasWidget* w : widgets_) w->setBackground(seeThrough_);
-    const std::vector<uint32_t> used = usedColors(screen);
+    const std::vector<uint32_t> used = usedColors(screen, page);
     for (const auto& item : items_) item->widget.setBehind(page_.color, used);
     for (const auto& plate : plates_) plate->widget.setBehind(page_.color, used);
     for (const auto& meter : meters_) meter->widget.setBehind(page_.color, used);
@@ -399,23 +408,56 @@ void LayoutEngine::rebuild() {
     addShiftLights(dx, dy);
 
     built_ = true;
-    app::logf("[display] page %u: %s, %u values%s", unsigned(screen.activePage + 1), name.c_str(),
+    const int rule = switcher_.showing();
+    const std::string why = rule < 0 ? "" : " (rule " + std::to_string(rule + 1) + ")";
+    app::logf("[display] page %u%s: %s, %u values%s", unsigned(shownPage_ + 1), why.c_str(), name.c_str(),
               unsigned(values), rpmSlot_ >= 0 ? ", shift lights" : "");
 }
 
-// Takes over new settings. True when the page has to be built (again): for those, for another
+// The rules for the pages that come by themselves, and whether someone chose a page since.
+void LayoutEngine::configureRules(uint32_t nowMs) {
+    const std::vector<dash::PageRule>& rules = rt_->screen.pageRules;
+    std::vector<float> margins;
+    ruleSlots_.clear();
+    for (const dash::PageRule& r : rules) {
+        const int slot = rt_->profile.catalog.findKey(r.key);
+        ruleSlots_.push_back(slot);
+        margins.push_back(slot < 0 ? 0.0f : dash::pageRuleMargin(r, dash::defaultGaugeScale(rt_->profile.catalog[size_t(slot)])));
+    }
+    ruleReadings_.assign(rules.size(), dash::ValueReading{});
+    switcher_.configure(rules, margins, nowMs);
+    if (std::exchange(pageChoice_, rt_->pageChoice) != rt_->pageChoice) switcher_.chosen(nowMs);
+}
+
+// Which page is on the screen now: the chosen one, or that of a rule. True when it is another one. It is
+// not saved, and the values, the alerts and the graphs go on as they were.
+bool LayoutEngine::followRules(uint32_t nowMs) {
+    for (size_t i = 0; i < ruleSlots_.size(); ++i) {
+        ruleReadings_[i] = ruleSlots_[i] < 0 ? dash::ValueReading{} : app::values.read(size_t(ruleSlots_[i]), nowMs, app::kStaleAfterMs);
+    }
+    const int rule = switcher_.update(ruleReadings_, nowMs);
+    app::ruleShows(rule);
+    const uint8_t page = rule < 0 ? rt_->screen.activePage : rt_->screen.pageRules[size_t(rule)].page;
+    return std::exchange(shownPage_, page) != page;
+}
+
+// Takes over new settings. True when the page has to be built (again): for those, for another page or
 // file behind it, and for the next pixel shift.
 bool LayoutEngine::needsRebuild(uint32_t nowMs) {
     const uint32_t gen = app::runtimeGeneration();
     if (!built_ || gen != generation_) {
         generation_ = gen;
         rt_ = app::runtime();
-        return rt_ != nullptr;
+        if (rt_ == nullptr) return false;
+        configureRules(nowMs);
+        followRules(nowMs);
+        return true;
     }
+    if (followRules(nowMs)) return true;
     const uint32_t files = app::requests.backgrounds.load();
     if (files != backgrounds_) {
         backgrounds_ = files;
-        if (rt_->screen.page().usesFiles()) return true;
+        if (pageNow().usesFiles()) return true;
     }
     if (!rt_->screen.pixelShift || !dash::msElapsed(nowMs, lastShiftMs_, kShiftIntervalMs)) return false;
     lastShiftMs_ = nowMs;
@@ -430,10 +472,11 @@ void LayoutEngine::update(uint32_t nowMs) {
     if (!rt_) return;  // nothing loaded yet
 
     updateAlerts(nowMs);
-    if (alerts_.any() || rt_->screen.activePage != sweepPage_) sweep_.stop();
+    if (alerts_.any() || shownPage_ != sweepPage_) sweep_.stop();
     sweepShare_ = sweep_.share(nowMs);
     bool animationWaits = false;
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
+    updateCold(nowMs);
     updateShiftLights(nowMs);
     updateBackground(nowMs, animationWaits);
     updateValues(nowMs, behind);
@@ -479,6 +522,7 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     demo_ = demo;
     if (switched) {
         signals_.reset();
+        coldEngine_.reset();
         clearPeaks();
         for (const auto& m : graphMemory_) m->log.clear();
     }
@@ -500,7 +544,7 @@ dash::ValueReading LayoutEngine::motionNow(dash::Motion m, uint32_t nowMs) const
 
 void LayoutEngine::sweepNeedles() {
     if (!rt_) return;
-    sweepPage_ = rt_->screen.activePage;
+    sweepPage_ = shownPage_;
     sweep_.arm();
 }
 
@@ -538,7 +582,10 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
         item.widget.update(item.now.number, item.widget.gauge() ? &item.now.meter : nullptr, item.now.peak);
     });
     for (auto& plate : plates_) {
-        for (PlateSource& s : plate->sources) plate->now[s.place] = readingOf(s, nowMs);
+        for (PlateSource& s : plate->sources) {
+            dash::PlateReading& now = plate->now[s.place] = readingOf(s, nowMs);
+            if (coldEngine_.cold() && int(s.slot) == moodRpmSlot_) now.cold = &coldNow_;
+        }
         plate->widget.update(plate->now, behind);
     }
     for (auto& meter : meters_) {
@@ -557,10 +604,27 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
     }
 }
 
+void LayoutEngine::updateCold(uint32_t nowMs) {
+    if (coldSlot_ < 0) return;
+    coldEngine_.update(app::values.read(size_t(coldSlot_), nowMs, app::kStaleAfterMs), nowMs);
+    const dash::PlateReading now = readingOf(coldValue_, nowMs);
+    if (!coldEngine_.cold()) return;
+    coldNow_.rpm = dash::coldShiftLight(rt_->screen.shiftLight, rt_->screen.coldEngine).rpm;
+    coldNow_.line = dash::valueLine(coldValue_.display, now.number);
+}
+
 void LayoutEngine::updateShiftLights(uint32_t nowMs) {
     if (rpmSlot_ < 0) return;
+    const dash::ScreenConfig& screen = rt_->screen;
+    const bool cold = coldEngine_.cold();
+    shiftLight_.configure(cold ? dash::coldShiftLight(screen.shiftLight, screen.coldEngine) : screen.shiftLight);
     shiftLight_.update(app::values.read(size_t(rpmSlot_), nowMs, app::kStaleAfterMs), nowMs);
-    for (size_t i = 0; i < lampLights_.size(); ++i) compositor_.setLight(i, shiftLight_.lit(lampLights_[i]));
+    const int count = dash::shiftLightCount(screen.shiftLight.shape);
+    for (size_t i = 0; i < lampLights_.size(); ++i) {
+        const int step = dash::shiftLightStep(lampLights_[i], count);
+        compositor_.setLightColor(i, dash::toRgb565(cold ? screen.coldEngine.color : dash::shiftStepColor(step, dash::shiftSteps(screen.shiftLight.shape))));
+        compositor_.setLight(i, shiftLight_.lit(lampLights_[i]));
+    }
 }
 
 // The background's animation: the GIF's next frame, which the other core unpacks while the values are drawn, and

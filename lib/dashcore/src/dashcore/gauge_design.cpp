@@ -148,6 +148,16 @@ const DefaultColor kDefaults[] = {
     {GaugeDesign::Rolling, LookRole::Label, "#B3B3B3"},
     {GaugeDesign::Rolling, LookRole::Unit, "#FFFFFF"},
 
+    {GaugeDesign::Limit, LookRole::Face, "#000000"},
+    {GaugeDesign::Limit, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Limit, LookRole::Track, "#2C2C2C"},
+    {GaugeDesign::Limit, LookRole::Low, "#85B7EB"},
+    {GaugeDesign::Limit, LookRole::Fill, "#378ADD"},
+    {GaugeDesign::Limit, LookRole::Tip, "#E24B4A"},
+    {GaugeDesign::Limit, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Limit, LookRole::Label, "#B3B3B3"},
+    {GaugeDesign::Limit, LookRole::Unit, "#FFFFFF"},
+
     {GaugeDesign::Rings, LookRole::Face, "#000000"},
     {GaugeDesign::Rings, LookRole::Rim, "#5E5E5E"},
     {GaugeDesign::Rings, LookRole::Track, "#2C2C2C"},
@@ -207,9 +217,10 @@ const struct {
     {GaugeDesign::Segments, false}, {GaugeDesign::Vintage, true},  {GaugeDesign::Zones, false},
     {GaugeDesign::Peak, false},     {GaugeDesign::Middle, false},  {GaugeDesign::Picture, false},
     {GaugeDesign::Swell, false},    {GaugeDesign::Rays, false},    {GaugeDesign::Level, false},
-    {GaugeDesign::Rolling, true},   {GaugeDesign::Rings, false},   {GaugeDesign::Halves, false},
-    {GaugeDesign::Gear, false},     {GaugeDesign::Trio, false},    {GaugeDesign::Bars, false},
-    {GaugeDesign::Quarters, false}, {GaugeDesign::GMeter, false},  {GaugeDesign::Graph, false},
+    {GaugeDesign::Rolling, true},   {GaugeDesign::Limit, false},   {GaugeDesign::Rings, false},
+    {GaugeDesign::Halves, false},   {GaugeDesign::Gear, false},    {GaugeDesign::Trio, false},
+    {GaugeDesign::Bars, false},     {GaugeDesign::Quarters, false}, {GaugeDesign::GMeter, false},
+    {GaugeDesign::Graph, false},
 };
 
 // The colours of the values of a design with more than one (the web's DESIGN_PARTS).
@@ -390,6 +401,7 @@ const char* gaugeDesignName(GaugeDesign d) {
         case GaugeDesign::Rays: return "rays";
         case GaugeDesign::Level: return "level";
         case GaugeDesign::Rolling: return "rolling";
+        case GaugeDesign::Limit: return "limit";
         case GaugeDesign::Rings: return "rings";
         case GaugeDesign::Halves: return "halves";
         case GaugeDesign::Gear: return "gear";
@@ -485,7 +497,8 @@ bool designHasBand(GaugeDesign d) {
         case GaugeDesign::Middle:
         case GaugeDesign::Picture:
         case GaugeDesign::Swell:
-        case GaugeDesign::Rays: return true;
+        case GaugeDesign::Rays:
+        case GaugeDesign::Limit: return true;
         default: return designValues(d) > 1;
     }
 }

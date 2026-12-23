@@ -44,6 +44,7 @@ export const DESIGNS = [
   { value: 'rays', label: 'Rays' },
   { value: 'level', label: 'Level' },
   { value: 'rolling', label: 'Rolling scale' },
+  { value: 'limit', label: 'Limit mark' },
   { value: 'rings', label: 'Two rings' },
   { value: 'halves', label: 'Half rings' },
   { value: 'gear', label: 'Gear and blocks' },
@@ -87,6 +88,7 @@ const ROLE_LABELS = {
   gear: { track: 'Empty blocks' }, trio: { track: 'Empty arcs' }, halves: { track: 'Empty arcs' }, quarters: { track: 'Empty arcs' },
   rings: { track: 'Empty arcs' }, bars: { track: 'Empty bars' },
   level: { track: 'Edge of the glass', fill: 'Liquid', tip: 'Surface' }, rolling: { track: 'Line', needle: 'Pointer' },
+  limit: { low: 'Line while cold', tip: 'Limit while cold' },
   gmeter: { major: 'Outer circle', minor: 'Inner circle and cross', fill: 'Trail', needle: 'Ball', digits: 'G-forces together', label: 'Most in each direction' },
   graph: { major: 'Dashed line', fill: 'Line', digits: 'Number' },
 };
@@ -138,6 +140,7 @@ export const DESIGN_DEFAULTS = {
   rays: plate({ track: '#444444', fill: '#85B7EB', needle: '#FFFFFF' }),
   level: plate({ track: '#2C2C2C', fill: '#0C447C', tip: '#85B7EB' }),
   rolling: plate({ track: '#2C2C2C', major: '#FFFFFF', minor: '#878787', numbers: '#B3B3B3', needle: '#F0997B' }, true),
+  limit: plate({ track: '#2C2C2C', low: '#85B7EB', fill: '#378ADD', tip: '#E24B4A' }),
   // The colours of their values are the item's own (DESIGN_PARTS).
   rings: parts({ digits: '#FFFFFF' }),
   halves: parts(),
@@ -177,7 +180,7 @@ export function designRoles(design) {
 // A needle or a pointer whose thickness can be chosen.
 export const hasNeedle = (design) => ['classic', 'sport', 'vintage', 'zones', 'rays', 'rolling'].includes(design);
 // An arc or blocks whose thickness can be chosen.
-export const hasBand = (design) => designValues(design) > 1 || ['ring', 'segments', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'graph'].includes(design);
+export const hasBand = (design) => designValues(design) > 1 || ['ring', 'segments', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'limit', 'graph'].includes(design);
 // Ticks with numbers, and an arc to choose.
 export const hasTicks = (design) => !hasPlate(design) || design === 'rolling';
 export const hasArc = (design) => !['gmeter', 'graph', 'level', 'rolling', 'halves', 'trio', 'bars', 'quarters'].includes(design);

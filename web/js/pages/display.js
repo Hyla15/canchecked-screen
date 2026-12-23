@@ -1,6 +1,6 @@
 // Display: pages and their layouts, which value goes where, with a preview of the selected page.
 // The other parts of the screen settings each have a card of their own: the value list
-// (display_values.js), the units (display_units.js), the shift lights (display_shift.js), the
+// (display_values.js), the pages that switch by themselves (display_rules.js), the units (display_units.js), the shift lights (display_shift.js), the
 // startup screen (display_startup.js), the colours and page backgrounds (display_look.js), the
 // screen (display_screen.js) and the motion sensor (display_motion.js). Edits stay in a draft until Save; the brightness and rotation apply at
 // once. A page with the layout "Your own" is edited by dragging (pages/layout_editor.js), its
@@ -13,23 +13,27 @@ import { createLayoutEditor } from './layout_editor.js';
 import { gaugeSvg } from './gauge_svg.js';
 import { pickFromGallery } from './gauge_gallery.js';
 import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
-import { DEFAULT_LOOK, DESIGNS, storedLook } from '../model/gauge_design.js';
+import { DESIGNS, storedLook } from '../model/gauge_design.js';
 import { STYLES, designOf, designValues, gaugeFraction, gaugeMiddle, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
 import { filledParts, keysOf } from '../model/gauge_values.js';
 import { gradientTints } from '../model/gradient.js';
+import { coldSample, normalizeColdEngine } from '../model/cold_engine.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
 import { motionOf, motionState } from '../model/motion.js';
 import { differenceChoices } from '../model/own_values.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
+import { pageRulesOf, rulesOfPage } from '../model/page_rules.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
 import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import {
   MAX_PAGES, addPage, canonical, clone, commonAlign, commonStyle, movePage, removePage, sameConfig, setAllAligns, setAllStyles,
-  setAuto, setSlot, setSlotAlign, setSlotStyle, slotAlign, slotLabel, slotStyle, switchLayout, themeOf, unofferedLabel, valueDisplay,
+  setAuto, setSlot, setSlotAlign, setSlotStyle, slotAlign, slotLabel, slotStyle, switchLayout, lookOf, themeOf, unofferedLabel, valueDisplay,
 } from '../model/screen.js';
 import { createLookCard } from './display_look.js';
 import { createMotionCard } from './display_motion.js';
+import { createRulesCard } from './display_rules.js';
+import { openPageFile, removePictures, savePage } from './display_share.js';
 import { createScreenCard } from './display_screen.js';
 import { createShiftCard } from './display_shift.js';
 import { createStartupCard } from './display_startup.js';
@@ -63,6 +67,7 @@ export async function mount(view, ctx) {
     conflict: null,   // display.json changed elsewhere while there are edits
     openValue: null,  // key of the value whose editor is open
     bgPage: 0,        // the page whose background "Background and colours" shows
+    opened: [],       // pictures on the dashboard that came with a page opened in this draft
     saving: false,
   };
 
@@ -72,6 +77,8 @@ export async function mount(view, ctx) {
   // The editor of a custom page; kept while it is shown, so selection and undo survive.
   let editor = null;
   let editorFor = null;  // the "custom" object it edits
+  let ruleNow = null;    // the rule that has its page on the screen, from the live messages
+  const showHost = h('span');
 
   // Page structure: the pages and the editor of the selected one, then a card for each of the
   // rest. The cards draw from `st` and report edits with changed().
@@ -80,6 +87,7 @@ export async function mount(view, ctx) {
   const editorHost = h('section', { class: 'card' });
   const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, saveBase, schedulePreview: () => schedulePreview() };
   const valuesCard = createValuesCard(shared);
+  const rulesCard = createRulesCard(shared);
   const unitsCard = createUnitsCard(shared);
   const shiftCard = createShiftCard(shared);
   const startupCard = createStartupCard(shared);
@@ -87,7 +95,7 @@ export async function mount(view, ctx) {
   const screenCard = createScreenCard(shared);
   const motionCard = createMotionCard(shared);
   replace(view, conflictHost, pagesHost, editorHost,
-    valuesCard.el, unitsCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el, motionCard.el);
+    rulesCard.el, valuesCard.el, unitsCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el, motionCard.el);
   const saveBar = createSaveBar();
 
   // ---- loading -----------------------------------------------------------------------
@@ -111,6 +119,7 @@ export async function mount(view, ctx) {
     if (stored && stored.draft && !sameConfig(stored.draft, stored.base)) {
       st.draft = stored.draft;
       st.selected = stored.selected || 0;
+      st.opened = stored.opened || [];
       if (!sameIgnoringPage(stored.base, screen.config)) st.conflict = 'changed';
       else if (stored.draft.activePage === stored.base.activePage) st.draft.activePage = screen.config.activePage;
     } else if (!st.draft || !dirtyAgainst(prevBase)) {
@@ -141,15 +150,16 @@ export async function mount(view, ctx) {
   // After every edit: keep the draft, update the save bar and redraw what changed, with the
   // control that was used where it was on the screen.
   function changed({
-    pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false,
+    pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false, rules = false,
   } = {}) {
-    saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected });
+    saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected, opened: st.opened });
     keepPlace(() => {
       if (pages) renderPages();
       if (editor) renderEditor();
+      if (rules || pages || values || units) rulesCard.render();  // they name pages, values and units
       if (values) valuesCard.render();
       if (units) unitsCard.render();
-      if (shift) shiftCard.render();
+      if (shift || values || units) shiftCard.render();  // it names a value and its unit
       if (startup) startupCard.render();
       // Pages added, moved or removed: the page backgrounds follow.
       if (look || lookCard.stale()) lookCard.render();
@@ -205,6 +215,8 @@ export async function mount(view, ctx) {
     try {
       const res = await api('PUT', '/api/screen', JSON.stringify(body));
       try {
+        // A page that is asked for wins from the rules; one that is only saved does not.
+        if (activePage !== undefined) await api('POST', '/api/page', { index: activePage });
         await takeSaved(true);
       } catch (e) {
         // It is saved. How the dashboard wrote it comes with the next look (followServer).
@@ -213,6 +225,7 @@ export async function mount(view, ctx) {
         st.conflict = null;
         clearDraft(DRAFT_KEY);
       }
+      st.opened = [];
       const notes = (res.warnings || []).filter(Boolean);
       toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The screen shows it now.', 'ok', notes.length ? 7000 : 3000);
     } catch (e) {
@@ -270,6 +283,31 @@ export async function mount(view, ctx) {
     st.selected = Math.min(st.selected, st.draft.pages.length - 1);
     renderAll();
     schedulePreview();
+    await dropOpened();
+  }
+
+  // The pictures that came with an opened page go again when it is not kept, unless a page that is saved
+  // shows one of them by now.
+  async function dropOpened() {
+    const kept = lookCard.pictures.taken();
+    const gone = st.opened.filter((id) => !kept.has(id));
+    st.opened = [];
+    if (!gone.length) return;
+    await removePictures(gone);
+    for (const id of gone) await lookCard.pictures.uploaded(id);
+  }
+
+  // Adds a page from a file to the draft (display_share.js).
+  async function openFile() {
+    const opened = await openPageFile({ st, toast, screenInfo, taken: lookCard.pictures.taken });
+    if (!opened) return;
+    st.selected = opened.index;
+    st.bgPage = opened.index;
+    st.preview = null;
+    st.opened = [...st.opened, ...opened.files];
+    for (const id of opened.files) await lookCard.pictures.uploaded(id);
+    changed({ values: true, look: true });
+    toast(`Page ${opened.index + 1} is the page from the file. Save to keep it.`, 'ok', 5000);
   }
 
   async function showOnScreen(index) {
@@ -311,6 +349,9 @@ export async function mount(view, ctx) {
 
   // ---- rendering ---------------------------------------------------------------------
 
+  // The page that is edited: it can have colours and a default look of its own.
+  const pageNow = () => st.draft.pages[st.selected];
+
   // What a value's dial looks like: its scale, the zones of its alerts and the needle colour.
   // `own`: an item's own look; otherwise the default look of the Display tab. `item`: where it puts
   // the zones and the middle of its design.
@@ -320,13 +361,30 @@ export async function mount(view, ctx) {
     const unit = shownUnit(key, st.draft);
     const place = (n) => (Number.isFinite(n) ? gaugeFraction(shownNumber(unit, n), scale) : undefined);
     const autoMiddle = place(gaugeMiddle(key));
+    const ifCold = key === 'rpm' ? coldNow() : undefined;
     return {
+      cold: normalizeColdEngine(st.draft.coldEngine).enabled ? ifCold : undefined, coldSample: ifCold,
       tints: tintsOf(key),
-      scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft),
-      look: own || st.draft.gaugeLook || DEFAULT_LOOK,
+      scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft, pageNow()),
+      look: own || lookOf(st.draft, pageNow()),
       values: item && designValues(designOf(item.look)) > 1 ? gaugeValues(item) : undefined,
       low: place(item?.zoneLow), high: place(item?.zoneHigh), middle: place(item?.middle) ?? autoMiddle, autoMiddle,
     };
+  }
+
+  // What the design Limit shows while the engine is cold.
+  function coldNow() {
+    const key = normalizeColdEngine(st.draft.coldEngine).key || 'oil_temp';
+    const unit = shownUnit(key, st.draft);
+    const { label, unit: text } = valueDisplay(key, st.draft, st.cat);
+    return coldSample(st.draft, { label, unit: text, shown: (n) => shownNumber(unit, n) });
+  }
+
+  // What to say with a gauge in the design Limit of value `key` when it has no limit to mark.
+  function limitNote(key) {
+    if (key !== 'rpm') return 'This design marks the lower RPM of a cold engine, so it only does something for the RPM.';
+    return normalizeColdEngine(st.draft.coldEngine).enabled ? ''
+      : 'The mark and the lines under the number only show while the engine is cold. That is off now: turn on "Lower RPM while the engine is cold" under Shift lights.';
   }
 
   // The colours that the gradient of a value gives it at a number as it is shown.
@@ -401,11 +459,13 @@ export async function mount(view, ctx) {
         gaugeValues,
         scaleOf: (key, part) => gaugeScale(key, st.draft, st.cat, part),
         wantPeak,
+        limitNote,
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         pictures: lookCard.pictures,
-        defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,
+        defaultLook: () => lookOf(st.draft, pageNow()),
         setDefaultLook: (look) => {
           const stored = storedLook(look);
+          delete pageNow().gaugeLook;  // it is for every page, so for this one too
           if (stored) st.draft.gaugeLook = stored;
           else delete st.draft.gaugeLook;
         },
@@ -413,7 +473,7 @@ export async function mount(view, ctx) {
           .map((v) => ({ key: v.key, label: valueDisplay(v.key, st.draft, st.cat).label })),
         clockStatus: () => api('GET', '/api/time'),
         shiftLights: shownLamps,
-        theme: () => themeOf(st.draft),
+        theme: () => themeOf(st.draft, pageNow()),
         helpValues: (key) => differenceChoices(st.draft, st.cat, key).map((e) => ({ key: e.key, label: valueDisplay(e.key, st.draft, st.cat).label })),
         motionNote: () => {
           const m = motionOf(st.device);
@@ -450,8 +510,9 @@ export async function mount(view, ctx) {
     const [item] = custom.items;
     const names = keysOf(item).map((key) => valueDisplay(key, st.draft, st.cat).label);
     if (design === 'peak') wantPeak(item.key);
+    const note = design === 'limit' ? limitNote(item.key) : '';
     changed({ values: true });
-    toast(`Page ${st.selected + 1}: ${DESIGNS.find((x) => x.value === design).label} with ${names.join(', ')}. Tap the gauge below to change it.`, 'ok', 5000);
+    toast(`Page ${st.selected + 1}: ${DESIGNS.find((x) => x.value === design).label} with ${names.join(', ')}. Tap the gauge below to change it.${note ? ` ${note}` : ''}`, 'ok', note ? 9000 : 5000);
   }
 
   // Switches a page to its own layout. The first time, it starts as a copy of the layout
@@ -489,6 +550,7 @@ export async function mount(view, ctx) {
     renderConflict();
     renderPages();
     renderEditor();
+    rulesCard.render();
     valuesCard.render();
     unitsCard.render();
     shiftCard.render();
@@ -540,7 +602,7 @@ export async function mount(view, ctx) {
             onclick: () => { st.selected = i; st.bgPage = i; st.preview = null; changed({ pages: true, editor: true, look: true }); },
           },
           h('div', { class: 'title', style: { color: 'var(--text)' } }, `Page ${i + 1}`,
-            i === d.activePage ? h('span', { class: 'badge on' }, dirty() ? 'On screen after saving' : 'On screen') : null,
+            i === onScreen() ? h('span', { class: 'badge on' }, dirty() ? 'On screen after saving' : byRule() ? `On screen by rule ${byRule().rule}` : 'On screen') : null,
             fits ? null : h('span', { class: 'badge warn' }, 'Does not fit')),
           h('div', { class: 'sub' }, layoutName(p.layout),
             p.layout === CUSTOM_ID ? ` · ${itemSummary(p.custom || { items: [] })}`
@@ -551,7 +613,8 @@ export async function mount(view, ctx) {
     replace(pagesHost,
       h('div', { class: 'row between' }, h('h2', null, 'Pages'),
         h('span', { class: 'small muted' }, `${d.pages.length} of ${MAX_PAGES}`)),
-      h('p', { class: 'small muted' }, 'The screen shows one page at a time: the one marked On screen. Tap a page to edit it; Show on screen puts it on the screen. The Live tab and the knob change the page too.'),
+      h('p', { class: 'small muted' }, 'The screen shows one page at a time: the one marked On screen. Tap a page to edit it; Show on screen puts it on the screen. The Live tab and the knob change the page too.',
+        pageRulesOf(d).length ? ` A rule can show another one for a while; after it page ${d.activePage + 1} comes back.` : null),
       h('div', { class: 'list' }, items),
       h('div', { class: 'row', style: { marginTop: '12px' } },
         h('button', {
@@ -564,7 +627,8 @@ export async function mount(view, ctx) {
             changed();
           },
         }, '+ Add page'),
-        h('button', { disabled: d.pages.length >= MAX_PAGES || !offeredKeys().length, onclick: addGaugePage }, '+ Full-screen gauge…')));
+        h('button', { disabled: d.pages.length >= MAX_PAGES || !offeredKeys().length, onclick: addGaugePage }, '+ Full-screen gauge…'),
+        h('button', { onclick: openFile }, 'Open a page from a file…')));
   }
 
   function renderEditor() {
@@ -591,6 +655,7 @@ export async function mount(view, ctx) {
 
     const parts = [
       pageHeader(page, i),
+      ownColours(page),
       h('div', { class: 'page-preview screen-stack' }, lookCard.backdrop(i, occupiedOf(pv)), previewSvg(pv, lay)),
     ];
     if (pv && pv.error) parts.push(h('p', { class: 'small muted' }, `Preview not available: ${pv.error}`));
@@ -675,18 +740,34 @@ export async function mount(view, ctx) {
     replace(editorHost, h('div', { class: 'stack' }, parts));
   }
 
+  // The page that a rule put on the screen: { rule, page }, or null. In a draft the pages may have
+  // moved, and what counts there is the page that was chosen.
+  const byRule = () => (dirty() ? null : ruleNow);
+  const onScreen = () => (byRule() ? byRule().page : st.draft.activePage);
+
+  // The button that puts the page on the screen. By itself, so that a page that switches does not
+  // draw the editor again under someone's finger.
+  function renderShow() {
+    const i = st.selected;
+    replace(showHost, i === onScreen() && !dirty()
+      ? h('button', { class: 'small', disabled: true, title: 'The screen shows this page now' }, 'On screen now')
+      : h('button', { class: 'small', onclick: () => showOnScreen(i) }, 'Show on screen'));
+  }
+
   function pageHeader(page, i) {
     const d = st.draft;
+    renderShow();
     return h('div', { class: 'row between' },
       h('h2', null, `Page ${i + 1}`),
       h('div', { class: 'row' },
-        i === d.activePage && !dirty()
-          ? h('button', { class: 'small', disabled: true, title: 'The screen shows this page now' }, 'On screen now')
-          : h('button', { class: 'small', onclick: () => showOnScreen(i) }, 'Show on screen'),
+        showHost,
+        h('button', { class: 'small', onclick: () => savePage({ st, toast, screenInfo }, i) }, 'Save as a file'),
         h('button', {
           class: 'small danger', disabled: d.pages.length <= 1,
           onclick: async () => {
-            if (!(await ask({ title: `Delete page ${i + 1}?`, body: 'Its layout and value choices are removed when you save.', ok: 'Delete', danger: true }))) return;
+            const rules = rulesOfPage(d, i);
+            const gone = rules.length ? ` So ${rules.length > 1 ? `are rules ${rules.join(', ')}, which show` : `is rule ${rules[0]}, which shows`} it by itself.` : '';
+            if (!(await ask({ title: `Delete page ${i + 1}?`, body: `Its layout and value choices are removed when you save.${gone}`, ok: 'Delete', danger: true }))) return;
             removePage(d, i);
             st.selected = Math.min(i, d.pages.length - 1);
             st.preview = null;
@@ -713,9 +794,25 @@ export async function mount(view, ctx) {
     ];
   }
 
+  // A page from a file can have the colours and the gauges of the dashboard that it was made on.
+  function ownColours(page) {
+    if (!page.theme && !page.gaugeLook) return null;
+    return h('div', { class: 'banner banner-info', style: { margin: '12px 0 0' } },
+      `This page came from a file and keeps ${[page.theme ? 'its own colours' : '', page.gaugeLook ? 'its own default look for gauges' : ''].filter(Boolean).join(' and ')}. "Background and colours" does not change them.`,
+      h('div', { class: 'row' }, h('button', {
+        class: 'small',
+        onclick: () => {
+          delete page.theme;
+          delete page.gaugeLook;
+          changed({ look: true });
+        },
+      }, 'Use mine instead')));
+  }
+
   function renderCustomEditor(page, i) {
     replace(editorHost, h('div', { class: 'stack' },
       pageHeader(page, i),
+      ownColours(page),
       customEditor(page),
       ...layoutChoice(page, i)));
   }
@@ -776,7 +873,13 @@ export async function mount(view, ctx) {
 
   // Someone else changed the screen (knob, another phone, console): follow it.
   const off = live.on((msg) => {
-    if (msg.t === 'live' && msg.gen !== st.gen) followServer(msg.pg);
+    if (msg.t !== 'live') return;
+    if ((msg.rule || 0) !== (ruleNow?.rule || 0) || (msg.rule && msg.page !== ruleNow.page)) {
+      ruleNow = msg.rule ? { rule: msg.rule, page: msg.page } : null;
+      renderPages();
+      renderShow();
+    }
+    if (msg.gen !== st.gen) followServer(msg.pg);
   });
   const onVisible = () => { if (document.visibilityState === 'visible') followServer(); };
   document.addEventListener('visibilitychange', onVisible);

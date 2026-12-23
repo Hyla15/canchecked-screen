@@ -35,6 +35,7 @@ uint32_t profileGeneration = 0;  // under reloadMutex
 
 std::atomic<bool> pagePending{false};
 std::atomic<uint32_t> pageChangedMs{0};
+std::atomic<int> ruleShowing{-1};
 
 void publish(std::shared_ptr<const Runtime> rt) {
     {
@@ -74,6 +75,7 @@ void reloadLocked() {
     dash::addOwnValues(rt->profile.catalog, rt->screen.differences, rt->profile.warnings);
     if (!storage::ready()) rt->notice = "Storage error: no values";
     rt->profileGeneration = ++profileGeneration;
+    if (const std::shared_ptr<const Runtime> cur = runtime()) rt->pageChoice = cur->pageChoice;
 
     for (const std::string& w : rt->screenWarnings) logf("[screen] %s", w.c_str());
     if (!rt->hasProfile()) {
@@ -161,15 +163,32 @@ bool showPage(uint8_t index) {
     const std::shared_ptr<const Runtime> cur = runtime();
     if (cur && index < cur->screen.pages.size()) {
         ok = true;
-        if (cur->screen.activePage != index) {
+        const bool other = cur->screen.activePage != index;
+        if (other || !cur->screen.pageRules.empty()) {
             auto rt = std::make_shared<Runtime>(*cur);
             rt->screen.activePage = index;
+            ++rt->pageChoice;
+            ruleShowing.store(-1);
             publish(std::move(rt));
+        }
+        if (other) {
             pageChangedMs.store(millis());
             pagePending.store(true);
         }
     }
     return ok;
+}
+
+void ruleShows(int rule) { ruleShowing.store(rule); }
+
+int showingRule(const Runtime& rt) {
+    const int rule = ruleShowing.load();
+    return rule >= 0 && size_t(rule) < rt.screen.pageRules.size() ? rule : -1;
+}
+
+uint8_t shownPage(const Runtime& rt) {
+    const int rule = showingRule(rt);
+    return rule < 0 ? rt.screen.activePage : rt.screen.pageRules[size_t(rule)].page;
 }
 
 void flushPendingSaves(uint32_t nowMs) {

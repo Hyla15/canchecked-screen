@@ -74,10 +74,18 @@ test('back up, change everything, put it back: as it was', async () => {
   const screen = (await call('GET', '/api/screen')).config;
   screen.values[1].alerts = [{ when: 'above', limit: 110, style: 'flash' }];
   screen.pages[1].styles = ['gauge'];
+  // The cold engine, the page rules, a difference, and a page that came from a file.
+  screen.coldEngine = { enabled: true, key: 'clt', below: 60, rpm: 3500, color: '#378ADD' };
+  screen.differences = [{ id: 1, a: 'oil_temp', b: 'clt' }];
+  screen.pageRules = [{ key: 'diff1', when: 'above', limit: 20, forMs: 2000, page: 1 }];
+  screen.values.push({ key: 'diff1', auto: false });
+  screen.pages[1].theme = { background: '#101010', value: '#FFEE00', label: '#808080', unit: '#BDBDBD', bar: '#9C9C9C', needle: '#FF4A1C' };
+  screen.pages[1].gaugeLook = { design: 'limit' };
   await call('PUT', '/api/screen', screen);
   await call('PUT', '/api/device', { brightness: 77, rotation: 3 });
   await call('POST', '/api/profiles/active', { id: 'haltech' });
   const before = await everything();
+  for (const field of ['coldEngine', 'differences', 'pageRules', 'pages', 'values']) assert.deepEqual(before.screen[field], screen[field]);
 
   await bench.open(update);
   const file = await saveBackup();

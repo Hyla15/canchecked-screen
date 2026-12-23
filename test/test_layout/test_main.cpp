@@ -222,6 +222,60 @@ void test_auto_assign_prefers_channels() {
     for (size_t i = 0; i < want.size(); ++i) TEST_ASSERT_EQUAL_STRING(want[i].c_str(), keys[i].c_str());
 }
 
+// A value that came with a page from a file ("auto": false) is not on the pages that choose their values
+// themselves, so those stay as they were; where someone puts it, it is shown.
+void test_auto_assign_leaves_out_what_a_file_brought() {
+    ValueCatalog catalog = catalogWith(kMe442Channels);
+    ScreenConfig screen;
+    std::vector<std::string> warnings;
+    std::string err;
+    const std::string json = R"({"schema":1,"values":[{"key":"clt"},{"key":"iat"},{"key":"rpm","auto":false},{"key":"afr","auto":false}],"pages":[{"layout":"big1small4"},)"
+                             R"({"layout":"big1small4","assign":["rpm","afr"]}]})";
+    TEST_ASSERT_TRUE(parseScreenConfig(json.data(), json.size(), screen, warnings, err));
+    TEST_ASSERT_TRUE(warnings.empty());
+    const Layout* big = LayoutRegistry::find("big1small4");
+    std::vector<std::string> keys = assignedKeys(assignValues(big->meta(), screen.pages[0], screen, catalog), catalog);
+    std::sort(keys.begin(), keys.end());
+    const std::vector<std::string> want = {"", "", "", "clt", "iat"};
+    for (size_t i = 0; i < want.size(); ++i) TEST_ASSERT_EQUAL_STRING(want[i].c_str(), keys[i].c_str());
+    keys = assignedKeys(assignValues(big->meta(), screen.pages[1], screen, catalog), catalog);
+    TEST_ASSERT_EQUAL_STRING("rpm", keys[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("afr", keys[1].c_str());
+    const std::string text = serializeScreenConfig(screen);
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"auto\": false"));
+    TEST_ASSERT_EQUAL(0, countOf(serializeScreenConfig(defaultScreenConfig()), "\"auto\": false"));
+}
+
+// A page from a file can have its own colours and default look; the others have those of the screen.
+void test_a_page_with_its_own_colours() {
+    ScreenConfig screen;
+    std::vector<std::string> warnings;
+    std::string err;
+    const std::string json =
+        R"({"schema":1,"theme":{"value":"#00FF00"},"gaugeLook":{"design":"sport"},"pages":[{"layout":"grid6"},)"
+        R"({"layout":"grid6","theme":{"background":"#101010","value":"#FFEE00","label":"nothing"},"gaugeLook":{"design":"ring","colors":{"fill":"#00FF00"}}},)"
+        R"({"layout":"grid6","theme":5,"gaugeLook":{"design":"halves"}}]})";
+    TEST_ASSERT_TRUE(parseScreenConfig(json.data(), json.size(), screen, warnings, err));
+    TEST_ASSERT_EQUAL(1, warnings.size());
+    TEST_ASSERT_EQUAL_STRING("page 2: theme.label is not #RRGGBB", warnings[0].c_str());
+    const PageConfig &plain = screen.pages[0], &own = screen.pages[1], &odd = screen.pages[2];
+    TEST_ASSERT_TRUE(!plain.theme && !plain.gaugeLook);
+    TEST_ASSERT_EQUAL_HEX32(0x00FF00, screen.themeOf(plain).value);
+    TEST_ASSERT_TRUE(screen.lookOf(plain).design == GaugeDesign::Sport);
+    TEST_ASSERT_EQUAL_HEX32(0xFFEE00, screen.themeOf(own).value);
+    TEST_ASSERT_EQUAL_HEX32(0x101010, screen.themeOf(own).background);
+    TEST_ASSERT_EQUAL_HEX32(Theme{}.label, screen.themeOf(own).label);
+    TEST_ASSERT_TRUE(screen.lookOf(own).design == GaugeDesign::Ring);
+    TEST_ASSERT_TRUE(!odd.theme && screen.lookOf(odd).design == GaugeDesign::Classic);  // not a design for more values
+    // It is written as it was, and the others get nothing new.
+    const std::string text = serializeScreenConfig(screen);
+    TEST_ASSERT_EQUAL(2, countOf(text, "\"theme\""));
+    ScreenConfig back;
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_EQUAL_STRING(text.c_str(), serializeScreenConfig(back).c_str());
+    TEST_ASSERT_TRUE(back.pages[2].gaugeLook.has_value());  // Classic here, whatever the screen has
+}
+
 void test_auto_assign_without_preferred_and_disabled() {
     // No AFR, no lambda; battery disabled: slots fall back to the next values in the list.
     ValueCatalog catalog = catalogWith({Channel::Rpm, Channel::Clt, Channel::Batt, Channel::OilTemp,
@@ -2065,6 +2119,8 @@ int main(int, char**) {
     RUN_TEST(test_settings_are_clamped);
     RUN_TEST(test_auto_assign_prefers_channels);
     RUN_TEST(test_auto_assign_without_preferred_and_disabled);
+    RUN_TEST(test_auto_assign_leaves_out_what_a_file_brought);
+    RUN_TEST(test_a_page_with_its_own_colours);
     RUN_TEST(test_explicit_assign);
     RUN_TEST(test_explicit_assign_leaves_out_a_value_that_is_off);
     RUN_TEST(test_display_samples);

@@ -88,6 +88,8 @@ const char* whatName(GaugeText::What w) {
         case GaugeText::What::NumberUnit: return "numberUnit";
         case GaugeText::What::Line: return "line";
         case GaugeText::What::LabelPeak: return "labelPeak";
+        case GaugeText::What::ColdMax: return "coldMax";
+        case GaugeText::What::ColdValue: return "coldValue";
     }
     return "";
 }
@@ -322,7 +324,7 @@ void test_zones_from_alerts() {
 
 void test_design_names_and_defaults() {
     const char* names[] = {"classic", "sport", "ring",  "segments", "vintage", "zones", "peak",
-                           "middle",  "picture", "swell", "rays",   "level",   "rolling",
+                           "middle",  "picture", "swell", "rays",   "level",   "rolling", "limit",
                            "rings",   "halves",  "gear",  "trio",   "bars",    "quarters"};
     TEST_ASSERT_EQUAL(kGaugeDesigns, sizeof names / sizeof names[0]);
     for (int i = 0; i < int(kGaugeDesigns); ++i) {
@@ -520,6 +522,7 @@ void test_plates_match_the_web() {
                 v.fresh = o["fresh"] | false;
                 v.fraction = o["fraction"] | 0.0f;
                 v.peak = o["peak"] | -1.0f;
+                v.mark = o["mark"] | -1.0f;
                 v.color = hexOf(o["color"] | static_cast<const char*>(nullptr));
                 v.used = o["used"] | true;
                 v.fill = hexOf(o["fill"] | "#FFFFFF");
@@ -537,7 +540,7 @@ void test_plates_match_the_web() {
             ++n;
         }
     }
-    TEST_ASSERT_EQUAL((kGaugeDesigns - 5) * 4 * 4, n);
+    TEST_ASSERT_EQUAL((kGaugeDesigns - 5) * 4 * 4 + 4 * 3, n);  // Limit has three more
 
     // The colours of the values of a design with more than one.
     size_t designs = 0;

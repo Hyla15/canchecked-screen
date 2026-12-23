@@ -164,7 +164,11 @@ std::string buildLive(uint32_t now) {
     s += ",\"pg\":";
     appendNumber(s, rt ? rt->profileGeneration : 0);
     s += ",\"page\":";
-    appendNumber(s, rt ? rt->screen.activePage : 0);
+    appendNumber(s, rt ? app::shownPage(*rt) : 0);
+    if (const int rule = rt ? app::showingRule(*rt) : -1; rule >= 0) {
+        s += ",\"rule\":";
+        appendNumber(s, uint32_t(rule + 1));
+    }
     s += ",\"pages\":";
     appendNumber(s, rt ? uint32_t(rt->screen.pages.size()) : 0);
     s += ",\"up\":";

@@ -20,13 +20,14 @@ function tilePic(theme, ...kids) {
 }
 
 // A sample dial for the previews: `sample` { scale, zones, theme, label, unit, decimals }, and
-// `values(design)`: those of a design with more than one (gaugeSvg()). Or a function that gives this for
+// `values(design)`: those of a design with more than one, and `coldSample` for Limit (gaugeSvg()). Or a function that gives this for
 // a design.
 function dialPic(look, sampleOf, style) {
   const sample = typeof sampleOf === 'function' ? sampleOf(look.design) : sampleOf;
   const rect = { x: 0, y: 0, w: TILE, h: TILE };
   const values = designValues(look.design) > 1 && sample.values ? sample.values(look.design) : undefined;
-  return tilePic(sample.theme || {}, gaugeSvg(rect, { ...sample, style, look, values }));
+  // Limit as it is while the engine is cold: without that it is a plain ring.
+  return tilePic(sample.theme || {}, gaugeSvg(rect, { ...sample, style, look, values, cold: sample.coldSample }));
 }
 
 function numberPic(sample) {

@@ -29,6 +29,13 @@ std::string labelWithUnit(const ValueDisplay& d) {
     return d.label.empty() ? d.unit : d.label + " " + d.unit;
 }
 
+std::string valueLine(const ValueDisplay& d, const ValueReading& now) {
+    std::string out = d.label;
+    if (!out.empty()) out += " ";
+    out += valueText(now, d.decimals);
+    return d.unit.empty() ? out : out + " " + d.unit;
+}
+
 uint8_t shareOf(uint8_t percent) { return uint8_t((percent * kWholeShare + 50) / 100); }
 
 void lookVeils(const GaugeLook& look, LookColors& c, uint8_t faceShare, PlateVeil& face, PlateVeil& track) {
@@ -175,6 +182,9 @@ bool PlateGauge::update(const std::vector<PlateReading>& now, const Behind& behi
         g.fresh = r.meter.state == ValueState::Fresh && std::isfinite(r.meter.value);
         g.fraction = g.fresh ? place(r.meter) : 0;
         g.peak = s.peak.empty() ? -1.0f : place(r.peak);
+        g.mark = r.cold != nullptr ? gaugeFraction(float(r.cold->rpm), g.scale) : -1.0f;
+        s.coldMax = r.cold != nullptr ? "Cold, max " + std::to_string(r.cold->rpm) : "";
+        s.coldValue = r.cold != nullptr ? r.cold->line : "";
         // An alert's colour, or the one in its gradient.
         g.color = r.alert.active ? r.alert[AlertStyle::Number] : kNoColor;
         if (g.color == kNoColor && g.fresh) g.color = seen(values_[i].gradient.forMeter(r.meter.value));
@@ -256,6 +266,14 @@ void PlateGauge::texts(TextPainter& painter, std::vector<PlacedText>& out) const
                 unitColor = number;
                 break;
             }
+            case What::ColdValue: text = s.coldValue; break;
+            case What::ColdMax:
+                if (!hasAlert && !s.coldMax.empty()) {
+                    text = s.coldMax;
+                    color = readable(colors_[LookRole::Low], behind);
+                    break;
+                }
+                [[fallthrough]];
             case What::Name:
             case What::Label:
             case What::LabelUnit:

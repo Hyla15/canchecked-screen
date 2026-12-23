@@ -68,7 +68,7 @@ const PAD = 2;
 // value (model/gauge_parts.js).
 export const DESIGN_IDS = [
   'classic', 'sport', 'ring', 'segments', 'vintage',
-  'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling',
+  'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling', 'limit',
   'rings', 'halves', 'gear', 'trio', 'bars', 'quarters',
 ];
 // How many values a design shows; the ones with more than one are only for an item of "Your own".

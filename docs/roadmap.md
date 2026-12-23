@@ -985,6 +985,73 @@ The Rolling scale and half see-through plates over a GIF, and the colours of a g
 - **Checked on the board** by copying what was sent to the panel: 16 pages, five of them the user's own with a picture behind them,
   are the same to the pixel as on main, and 19 the same drawn in pieces as at once. So are the clock and the status line, after
   a minute went by and the bus had been quiet.
+- **The helper's stack** (`draw_help`) had 844 bytes left of 3072, with every design, a gradient, an alert and a GIF. It has 4096
+  now and keeps 1876. `stats` shows it with the others.
+- **After the cold engine, the page rules and the shared pages**, measured the same way against main (b1795de): every page still makes 30
+  updates a second, with as many late ones as before (at most 3 %, the Rolling scale over a GIF). Limit mark over a GIF: 1 %. Eight
+  rules make no difference. The least internal RAM that was free went from 32 to 30 KB, of which 1 KB is the helper's stack.
+
+## A cold engine (asked 2026-12-23)
+
+While the oil is cold the shift lights ask for a lower RPM, in blue. The format is in
+[profile-schema.md](profile-schema.md), `coldEngine`; the rules in `cold_engine.h` and `model/cold_engine.js`.
+
+- **Only a picture.** The dashboard sends nothing to the ECU and never changes its limiter. The web page says so next to the
+  switch, also while it is off.
+- **A switch of its own, off by default.** With it off nothing is different, and display.json has no new field.
+- **It works with the usual lights off too**, for who only wants them until the engine is warm. Shape and style are the same
+  for both: they are the same lights.
+- **Never later than when warm.** With a lower usual RPM, that one counts, and the page says so.
+- **To and fro:** warm at the limit, cold again only 5 degrees under it, and either only after a second. The first temperature
+  after a start counts at once, or the lights would be wrong for a second.
+- **Without a temperature the lights are the usual ones.** A sensor that is missing must not keep them blue for ever. What the
+  engine was is remembered for when it comes back.
+- **Only temperatures can be chosen**, also one from the DBC or a difference of two. The margin of 5 is of the value's own unit.
+- **The design Limit mark** (number 4 of [gauge-designs.svg](gauge-designs.svg)) is a plain ring when warm. The mark and its
+  lines come from `coldEngine`, so there is no second place to set an RPM. The text of an alert comes before "Cold, max 4000".
+- **A difference that is removed takes the cold engine off**, without a value (`key` is empty), and the page asks for another
+  one. Going on with the oil temperature by itself would be a choice that nobody made.
+
+## Pages that switch by themselves (asked 2026-12-23)
+
+At most eight rules: a value, above or below a limit, for how long, and which page. The format is in
+[profile-schema.md](profile-schema.md), `pageRules`; the decision in `page_rules.h`, which the mock server has in
+`tools/page_switcher.mjs`.
+
+- **The chosen page and the page on the screen are two things.** `activePage` stays the chosen one, in memory and in the file;
+  which rule has its page on the screen is only known to the display task and in `app::shownPage`. So no save can write it, whatever it
+  is that saves, and a restart begins on the chosen page.
+- **"The page before" is the chosen one**, not that of another rule. With two rules after each other nobody ends up on a page
+  that neither they nor a rule asked for.
+- **A choice by hand holds off every rule that applies then**, not only the one that has its page on the screen. Otherwise the next one
+  in the list would take the page away at once. A rule that is still counting its seconds waits too.
+- **Choosing the page that is under a rule's page counts as well:** "back to my page" is a choice, though the chosen page stays the same.
+- **To and fro:** a margin around the limit, and 3 seconds on a page. The margin is a fortieth of the value's default scale, so nobody has to
+  think of one; near the end of a scale it is smaller, or "above 5 km/h" would never be over.
+- **A missing value is not "over".** The page of the rule goes, but a rule that waits for its end keeps waiting: a sensor with a
+  bad contact would otherwise undo the choice.
+- **Alerts go on.** They look at values and not at pages, and the switch leaves them as they are.
+- **Rules follow their page** when it is moved, and go with it when it is deleted; the question says which. A difference that is
+  removed takes its rules with it.
+- **"Save and show this page" is a choice, "Save" is not.** The web page asks for the page after saving.
+
+## Sharing a page (asked 2026-12-23)
+
+A page as a file, for someone else's dashboard. The format and the rules for reading one are in [profile-schema.md](profile-schema.md#page-file).
+
+- **The web page does all of it.** A page file is a few settings and pictures that the dashboard already knows how to store, so the firmware
+  got no new request for it, only three optional fields.
+- **Colours and the default look go on the page itself** (`theme`, `gaugeLook` of a page). Putting them in the settings of the screen would change every page that is
+  there; leaving them out would make the page look different. The page says so, with a button to use the dashboard's own.
+- **Values that come with a page are not placed automatically** (`"auto": false`). A page that chooses its values itself fills its places from the value list, so
+  a longer list would have changed pages that nobody touched. The value list has a switch for it.
+- **A value that someone has keeps its settings**, also when the page was made with another scale or label. The dialog names them.
+- **Alerts are never on by themselves.** They are listed with their limits, and one that is chosen is added to what the value has.
+- **A value the profile does not have** shows "--", or another value is chosen. Someone who gets the right profile later has the page as it was meant.
+- **Differences go by what they are of**, not by their number. Without a free number the dialog says so, and the place stays empty or gets another value.
+- **Pictures go to the dashboard when the page is opened, before Save**, as a picture that is chosen by hand does. Only empty places are used, so no picture
+  is replaced, also not one that no page shows. Discard takes them off again. If one cannot be stored, those before it go too and nothing changes.
+- **A page that has to go when all eight are in use** is chosen by the person, and the rules that show it are named.
 
 ## Later
 

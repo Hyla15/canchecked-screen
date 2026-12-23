@@ -68,7 +68,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     const b = normalizeBackground(page && page.background);
     return {
       screen: screenInfo(), background: page && page.background, occupied,
-      theme: themeOf(st.draft), version: bgVersions.get(b.file) || 0,
+      theme: themeOf(st.draft, page), version: bgVersions.get(b.file) || 0,
     };
   }
 
@@ -154,7 +154,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
   function setBgView() {
     const other = backdrops.get(st.bgPage);
     bgView.set(backgroundSpec(st.bgPage, (other && other.occupied) || []));
-    colorThumb.style.background = themeOf(st.draft).background;
+    colorThumb.style.background = themeOf(st.draft, st.draft.pages[st.bgPage]).background;
   }
 
   // The tab of "Background" that is open for a page with background `b`: the one looked at, else
@@ -452,6 +452,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     },
     version: (id) => bgVersions.get(id) || 0,
     freePlace: () => uploadTarget(-1),
+    taken: () => filesInUse(-1),
     uploaded,
   };
 

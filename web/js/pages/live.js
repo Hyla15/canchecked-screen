@@ -147,7 +147,7 @@ export async function mount(view, ctx) {
   function render(msg) {
     lastMsg = msg;
     const n = msg.pages || 1;
-    pageInfo.textContent = `Screen shows page ${msg.page + 1} of ${n}`;
+    pageInfo.textContent = `Screen shows page ${msg.page + 1} of ${n}${msg.rule ? `, by rule ${msg.rule}` : ''}`;
     prevBtn.disabled = nextBtn.disabled = n < 2;
     if (pageDots.childElementCount !== n || pageDots.dataset.page !== String(msg.page)) {
       pageDots.dataset.page = String(msg.page);

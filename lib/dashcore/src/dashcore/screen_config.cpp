@@ -165,6 +165,85 @@ bool readCondition(JsonVariantConst v, AlertCondition& out) {
     return true;
 }
 
+// The colours of a theme, of the screen or of one page.
+void readTheme(JsonObjectConst o, Theme& out, const std::string& where, std::vector<std::string>& warnings) {
+    struct {
+        const char* key;
+        uint32_t* dst;
+    } colors[] = {{"background", &out.background}, {"value", &out.value}, {"label", &out.label},
+                  {"unit", &out.unit},             {"bar", &out.bar},     {"needle", &out.needle}};
+    for (const auto& c : colors) {
+        JsonVariantConst v = o[c.key];
+        if (!v.isNull() && !parseHexColor(v.as<const char*>(), *c.dst)) warnings.push_back(where + "." + c.key + " is not #RRGGBB");
+    }
+}
+
+void writeTheme(JsonObject o, const Theme& t) {
+    o["background"] = colorText(t.background);
+    o["value"] = colorText(t.value);
+    o["label"] = colorText(t.label);
+    o["unit"] = colorText(t.unit);
+    o["bar"] = colorText(t.bar);
+    o["needle"] = colorText(t.needle);
+}
+
+// The pages that switch by themselves ("pageRules"). One that is not complete, or shows a page that is not
+// there, is left out: showing another page would be a rule that nobody made.
+void readPageRules(JsonArrayConst list, size_t pages, std::vector<PageRule>& out, std::vector<std::string>& warnings) {
+    size_t n = 0;
+    for (JsonObjectConst o : list) {
+        const std::string where = "display.json: pageRules[" + std::to_string(n++) + "]";
+        AlertCondition when;
+        const double page = jsonNumber(o["page"], -1);
+        if (out.size() == kMaxPageRules) {
+            warnings.push_back("display.json: more than " + std::to_string(kMaxPageRules) + " pageRules; the rest is left out");
+            return;
+        }
+        if (!readCondition(o, when)) {
+            warnings.push_back(where + " is not complete; it is left out");
+        } else if (!(page >= 0 && page < double(pages)) || page != std::floor(page)) {
+            warnings.push_back(where + " shows a page that is not there; it is left out");
+        } else {
+            PageRule r;
+            r.key = when.key;
+            r.below = when.when == AlertWhen::Below;
+            r.limit = when.limit;
+            r.forMs = readMs(o["forMs"], kMaxPageRuleForMs);
+            r.page = uint8_t(page);
+            out.push_back(r);
+        }
+    }
+}
+
+// What the shift lights do while the engine is cold ("coldEngine"). A value or a limit that cannot be
+// used turns it off: the lights then work as usual, rather than by a limit that nobody chose.
+void readColdEngine(JsonObjectConst o, ColdEngineConfig& out, std::vector<std::string>& warnings) {
+    if (o.isNull()) return;
+    out.enabled = jsonFlag(o["enabled"], false);
+    out.key = o["key"] | kColdKeyDefault;
+    ValueSource probe;
+    if (!out.key.empty() && !ValueSource::fromKey(out.key, probe)) {
+        warnings.push_back("display.json: coldEngine.key '" + out.key + "' is no value; it is off");
+        out.key.clear();
+    }
+    const double below = jsonNumber(o["below"], kColdBelowDefault);
+    if (std::fabs(below) <= kColdMostBelow) {
+        out.below = float(below);
+    } else {
+        warnings.push_back("display.json: coldEngine.below is no usable limit; it is off");
+        out.enabled = false;
+    }
+    if (out.key.empty()) out.enabled = false;
+    const double rpm = jsonNumber(o["rpm"], kColdRpmDefault);
+    out.rpm = int(clampRound(rpm, kShiftRpmMin, kShiftRpmMax));
+    if (!(rpm >= kShiftRpmMin && rpm <= kShiftRpmMax)) {
+        warnings.push_back("display.json: coldEngine.rpm must be " + std::to_string(kShiftRpmMin) + " to " + std::to_string(kShiftRpmMax));
+    }
+    if (!o["color"].isNull() && !parseHexColor(o["color"].as<const char*>(), out.color)) {
+        warnings.push_back("display.json: coldEngine.color is not #RRGGBB");
+    }
+}
+
 // A value's "gradient". What is no point is left out; with fewer than two there is none.
 void readGradient(JsonObjectConst o, const std::string& key, ValueGradient& out, std::vector<std::string>& warnings) {
     if (o.isNull()) return;
@@ -228,6 +307,12 @@ void readLook(JsonObjectConst o, GaugeDesign design, GaugeLook& out) {
             out.setOpacity(role, clampRound(kv.value().as<double>(), 1, 100));
         }
     }
+}
+
+// The look of the gauges without one of their own. A design with more values is only for a gauge that says which.
+void readDefaultLook(JsonObjectConst o, GaugeLook& out) {
+    readLook(o, out);
+    if (designValues(out.design) > 1) out = GaugeLook{};
 }
 
 // Only what differs from the design's defaults (the design of a gauge always).
@@ -635,6 +720,8 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     for (const ScreenValue& v : values) {
         for (const AlertRule& r : v.alerts) addKey(r.onlyIf.key);
     }
+    if (coldEngine.on()) addKey(coldEngine.key);
+    for (const PageRule& r : pageRules) addKey(r.key);
     for (const Difference& d : differences) {
         addKey(d.a);
         addKey(d.b);
@@ -686,6 +773,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 continue;
             }
             v.enabled = o["enabled"] | true;
+            v.autoPlace = o["auto"] | true;
             v.label = o["label"] | "";
             v.unit = o["unit"] | "";
             if (!o["showIn"].isNull()) {
@@ -773,12 +861,21 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             if (o["background"].is<JsonObjectConst>()) {
                 readBackground(o["background"].as<JsonObjectConst>(), p.background, where, warnings);
             }
+            if (o["theme"].is<JsonObjectConst>()) {
+                p.theme.emplace();
+                readTheme(o["theme"].as<JsonObjectConst>(), *p.theme, where + ": theme", warnings);
+            }
+            if (o["gaugeLook"].is<JsonObjectConst>()) {
+                p.gaugeLook.emplace();
+                readDefaultLook(o["gaugeLook"].as<JsonObjectConst>(), *p.gaugeLook);
+            }
             cfg.pages.push_back(p);
         }
     }
 
     int active = root["activePage"] | 0;
     cfg.activePage = uint8_t(active >= 0 && size_t(active) < cfg.pages.size() ? active : 0);
+    readPageRules(root["pageRules"].as<JsonArrayConst>(), cfg.pages.size(), cfg.pageRules, warnings);
     cfg.pixelShift = root["pixelShift"] | true;
     int refresh = root["refresh"] | int(kRefreshDefault);
     cfg.refresh = uint8_t(refresh < 0 ? 0 : (refresh > kRefreshMax ? kRefreshMax : refresh));
@@ -803,6 +900,8 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         }
     }
 
+    readColdEngine(root["coldEngine"].as<JsonObjectConst>(), cfg.coldEngine, warnings);
+
     JsonObjectConst startup = root["startup"];
     if (!startup.isNull()) {
         const char* name = startup["animation"] | "raccoon";
@@ -819,9 +918,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         cfg.startup.sweep = startup["sweep"] | false;
     }
 
-    if (root["gaugeLook"].is<JsonObjectConst>()) readLook(root["gaugeLook"].as<JsonObjectConst>(), cfg.gaugeLook);
-    // A design with more values is only for a gauge that says which.
-    if (designValues(cfg.gaugeLook.design) > 1) cfg.gaugeLook = GaugeLook{};
+    if (root["gaugeLook"].is<JsonObjectConst>()) readDefaultLook(root["gaugeLook"].as<JsonObjectConst>(), cfg.gaugeLook);
 
     JsonObjectConst still = root["stillWhileDriving"];
     if (!still.isNull()) {
@@ -839,20 +936,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     cfg.units.pressure = readShownUnit(units["pressure"], Quantity::Pressure, "units.pressure", warnings);
     cfg.units.speed = readShownUnit(units["speed"], Quantity::VehicleSpeed, "units.speed", warnings);
 
-    JsonObjectConst theme = root["theme"];
-    struct {
-        const char* key;
-        uint32_t* dst;
-    } colors[] = {{"background", &cfg.theme.background}, {"value", &cfg.theme.value},
-                  {"label", &cfg.theme.label},           {"unit", &cfg.theme.unit},
-                  {"bar", &cfg.theme.bar},               {"needle", &cfg.theme.needle}};
-    for (const auto& c : colors) {
-        JsonVariantConst v = theme[c.key];
-        if (v.isNull()) continue;
-        if (!parseHexColor(v.as<const char*>(), *c.dst)) {
-            warnings.push_back(std::string("display.json: theme.") + c.key + " is not #RRGGBB");
-        }
-    }
+    readTheme(root["theme"].as<JsonObjectConst>(), cfg.theme, "display.json: theme", warnings);
     out = cfg;
     return true;
 }
@@ -897,6 +981,7 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         JsonObject o = values.add<JsonObject>();
         o["key"] = v.key;
         if (!v.enabled) o["enabled"] = false;
+        if (!v.autoPlace) o["auto"] = false;
         if (!v.label.empty()) o["label"] = v.label;
         if (!v.unit.empty()) o["unit"] = v.unit;
         if (v.showIn != ShownUnit::Own) o["showIn"] = shownUnitName(v.showIn);
@@ -942,17 +1027,13 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         }
         if (p.custom.isSet() || !p.custom.items.empty()) writeCustomLayout(o["custom"].to<JsonObject>(), p.custom);
         if (!p.background.isDefault()) writeBackground(o["background"].to<JsonObject>(), p.background);
+        if (p.theme) writeTheme(o["theme"].to<JsonObject>(), *p.theme);
+        if (p.gaugeLook) writeLook(o["gaugeLook"].to<JsonObject>(), *p.gaugeLook);
     }
     doc["activePage"] = cfg.activePage;
     doc["pixelShift"] = cfg.pixelShift;
     doc["refresh"] = cfg.refresh;
-    JsonObject theme = doc["theme"].to<JsonObject>();
-    theme["background"] = colorText(cfg.theme.background);
-    theme["value"] = colorText(cfg.theme.value);
-    theme["label"] = colorText(cfg.theme.label);
-    theme["unit"] = colorText(cfg.theme.unit);
-    theme["bar"] = colorText(cfg.theme.bar);
-    theme["needle"] = colorText(cfg.theme.needle);
+    writeTheme(doc["theme"].to<JsonObject>(), cfg.theme);
     JsonObject shift = doc["shiftLight"].to<JsonObject>();
     shift["enabled"] = cfg.shiftLight.enabled;
     shift["rpm"] = cfg.shiftLight.rpm;
@@ -980,6 +1061,25 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         still["rpm"] = cfg.stillWhileDriving.rpm;
     }
     if (!cfg.signalLostAlert) doc["signalLostAlert"] = false;
+    if (cfg.coldEngine != ColdEngineConfig{}) {
+        JsonObject cold = doc["coldEngine"].to<JsonObject>();
+        cold["enabled"] = cfg.coldEngine.enabled;
+        cold["key"] = cfg.coldEngine.key;
+        cold["below"] = cfg.coldEngine.below;
+        cold["rpm"] = cfg.coldEngine.rpm;
+        cold["color"] = colorText(cfg.coldEngine.color);
+    }
+    if (!cfg.pageRules.empty()) {
+        JsonArray rules = doc["pageRules"].to<JsonArray>();
+        for (const PageRule& r : cfg.pageRules) {
+            JsonObject o = rules.add<JsonObject>();
+            o["key"] = r.key;
+            o["when"] = r.below ? "below" : "above";
+            o["limit"] = r.limit;
+            if (r.forMs > 0) o["forMs"] = r.forMs;
+            o["page"] = r.page;
+        }
+    }
     if (!cfg.differences.empty()) {
         JsonArray differences = doc["differences"].to<JsonArray>();
         for (const Difference& d : cfg.differences) {

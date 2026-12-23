@@ -28,6 +28,9 @@ import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.j
 import { CUSTOM_ID, MAX_OF, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { normalizeStyle } from '../web/js/model/gauge.js';
 import { GAUGE_DEFAULTS } from '../web/js/model/gauge_defaults.js';
+import { storedColdEngine } from '../web/js/model/cold_engine.js';
+import { normalizePageRules, pageRulesOf, ruleMargin, ruleScale, setPageRules } from '../web/js/model/page_rules.js';
+import { PageSwitcher } from './page_switcher.mjs';
 import { MOTION, differenceOf, differencesOf, ownEntry, usedKeys } from '../web/js/model/own_values.js';
 import { FILTERS, MAX_TURN } from '../web/js/model/motion.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
@@ -277,7 +280,7 @@ function assign(layout, page) {
     page.assign.slice(0, keys.length).forEach((k, i) => { keys[i] = cat.some((c) => c.key === k) && !isOff(state.screen, k) ? k : ''; });
     return keys;
   }
-  const candidates = state.screen.values.filter((v) => v.enabled !== false && cat.some((c) => c.key === v.key)).map((v) => v.key);
+  const candidates = state.screen.values.filter((v) => v.enabled !== false && v.auto !== false && cat.some((c) => c.key === v.key)).map((v) => v.key);
   const taken = new Set();
   layout.slots.forEach(([, , pref], i) => {
     const k = pref.find((p) => candidates.includes(p) && !taken.has(p));
@@ -461,11 +464,13 @@ function canStatus(now) {
 
 function live() {
   const now = Date.now();
+  const v = liveValues(now);
+  const { page, rule } = shownPage(now, v);
   return JSON.stringify({
-    t: 'live', gen: state.gen, pg: state.pg, page: state.screen.activePage, pages: state.screen.pages.length,
+    t: 'live', gen: state.gen, pg: state.pg, page, ...(rule ? { rule } : {}), pages: state.screen.pages.length,
     up: Math.floor((now - state.bootAt) / 1000),
     can: canStatus(now),
-    demo: state.demo, v: liveValues(now), ...(safeMode ? { safe: true } : {}),
+    demo: state.demo, v, ...(safeMode ? { safe: true } : {}),
     ...(state.online.state === 'available' ? { upd: MOCK_RELEASE.version } : {}),
   });
 }
@@ -932,9 +937,12 @@ const routes = {
     const before = sources();
     if (safeMode) profileChanged();
     // As the firmware: without one of these the default applies, not what was there before.
-    const { units, gaugeLook, stillWhileDriving, signalLostAlert, differences, ...kept } = state.screen;
+    const { units, gaugeLook, stillWhileDriving, signalLostAlert, differences, coldEngine, pageRules, ...kept } = state.screen;
     state.screen = { ...kept, ...cfg, schema: 1 };
     state.screen.shiftLight = storedShiftLight(state.screen.shiftLight);
+    state.screen.coldEngine = storedColdEngine(state.screen.coldEngine);
+    if (!state.screen.coldEngine) delete state.screen.coldEngine;
+    setPageRules(state.screen, normalizePageRules(state.screen.pageRules, state.screen.pages.length));
     state.screen.startup = normalizeStartup(state.screen.startup);
     // As the firmware: a custom page is stored normalized (unknown items dropped).
     for (const page of state.screen.pages) {
@@ -966,8 +974,7 @@ const routes = {
   'POST /api/page': async (req) => {
     const { index } = await json(req);
     if (!(index >= 0 && index < state.screen.pages.length)) return [400, { ok: false, error: 'That page does not exist (or the screen is busy).' }];
-    state.screen.activePage = index;
-    state.gen++;
+    choosePage(index);
     return { ok: true, page: index };
   },
   'POST /api/nav': async (req) => {
@@ -1188,11 +1195,31 @@ function timeStatus() {
 
 function nav(a) {
   const n = state.screen.pages.length;
-  if (a === 'left') state.screen.activePage = (state.screen.activePage + n - 1) % n;
-  else if (a === 'right') state.screen.activePage = (state.screen.activePage + 1) % n;
+  if (a === 'left') choosePage((shownPage().page + n - 1) % n);
+  else if (a === 'right') choosePage((shownPage().page + 1) % n);
   else if (a === 'up') state.device.brightness = Math.min(255, state.device.brightness + 32);
   else if (a === 'down') state.device.brightness = Math.max(8, state.device.brightness - 32);
-  if (a === 'left' || a === 'right') state.gen++;
+}
+
+// The pages that switch by themselves, as dash::PageSwitcher in LayoutEngine: the page that was chosen
+// stays state.screen.activePage. Safe mode has no rules.
+const switcher = new PageSwitcher();
+
+// The page on the screen now, and the number of the rule that shows it (0: none).
+function shownPage(now = Date.now(), values = liveValues(now)) {
+  const rules = safeMode ? [] : pageRulesOf(state.screen);
+  const cat = { values: catalog() };
+  switcher.configure(rules, rules.map((r) => ruleMargin(r, ruleScale(r.key, state.screen, cat))), now);
+  const i = switcher.update(rules.map((r) => values[cat.values.findIndex((v) => v.key === r.key)] ?? null), now);
+  return i < 0 ? { page: state.screen.activePage, rule: 0 } : { page: rules[i].page, rule: i + 1 };
+}
+
+// Someone chooses a page, with the knob, a swipe or the web page.
+function choosePage(index) {
+  shownPage();
+  switcher.chosen(Date.now());
+  state.screen.activePage = index;
+  state.gen++;
 }
 
 // As dash::pagePolicy (dashcore/request_guard).

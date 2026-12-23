@@ -385,7 +385,7 @@ body.has-savebar { padding-bottom: calc(var(--tabbar) + var(--room-bottom) + 90p
 
 .overlay { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.6); display: flex; align-items: flex-end; justify-content: center; padding: 16px; }
 @media (min-width: 560px) { .overlay { align-items: center; } }
-.dialog { width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; margin-bottom: var(--safe-bottom); }
+.dialog { width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; max-height: 100%; overflow-y: auto; margin-bottom: var(--safe-bottom); }
 .dialog:focus { outline: none; }  /* it only holds the focus (ui.js, modal) */
 .dialog h2 { margin-bottom: 8px; }
 .dialog .row { margin-top: 16px; }

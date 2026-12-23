@@ -120,7 +120,7 @@ std::vector<AssignedValue> assignValues(const LayoutMeta& meta, const PageConfig
     std::vector<Candidate> candidates;
     for (size_t i = 0; i < screen.values.size(); ++i) {
         const ScreenValue& v = screen.values[i];
-        if (!v.enabled) continue;
+        if (!v.enabled || !v.autoPlace) continue;
         int slot = catalog.findKey(v.key);
         if (slot < 0 || !catalog[size_t(slot)].available) continue;
         bool dup = false;

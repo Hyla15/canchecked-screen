@@ -26,6 +26,7 @@ struct Runtime {
     // A screen change that keeps the slots (page, labels, colours) keeps this number, so
     // the CAN task does not clear the values.
     uint32_t profileGeneration = 0;
+    uint32_t pageChoice = 0;  // counts the times that someone chose a page, also the same one (showPage)
 
     // Without a profile nothing is decoded: no values, and never those of another ECU.
     bool hasProfile() const { return !profile.meta.id.empty(); }
@@ -53,9 +54,17 @@ bool readStoredScreen(std::string& text);
 // reloaded when the values to decode changed. Not from the CAN or display task.
 bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std::string>* warnings = nullptr);
 
-// Shows page `index` at once (any task). The choice is written to LittleFS a moment later
-// by flushPendingSaves(), so a knob that turns through the pages does not wear the flash.
+// Shows page `index` at once, because someone chose it (any task): it wins from the rules that apply
+// now. The choice is written to LittleFS a moment later by flushPendingSaves(), so a knob that
+// turns through the pages does not wear the flash.
 bool showPage(uint8_t index);
+
+// The page on the screen: the chosen one (screen.activePage), or that of the rule that applies
+// (screen.pageRules). Only the display task says which rule that is, -1: none. That is written nowhere, so
+// after a restart the chosen page is there again.
+void ruleShows(int rule);
+int showingRule(const Runtime& rt);
+uint8_t shownPage(const Runtime& rt);
 
 // Writes changes that were kept back (page, device settings) once they have been quiet
 // for a moment. Call regularly from a background task.

@@ -14,7 +14,7 @@ export const MOTION = [
 ];
 export const MAX_DIFFERENCES = 8;
 
-const differenceKey = (id) => `diff${id}`;
+export const differenceKey = (id) => `diff${id}`;
 const motionOf = (key) => MOTION.find((m) => m.key === key);
 
 export const differencesOf = (cfg) => cfg?.differences || [];
@@ -22,6 +22,14 @@ export const differencesOf = (cfg) => cfg?.differences || [];
 export const differenceOf = (key, cfg) => differencesOf(cfg).find((d) => differenceKey(d.id) === key);
 export const isDifference = (key) => /^diff[1-8]$/.test(key || '');
 export const fromCan = (key) => !motionOf(key) && !isDifference(key);
+
+// Whether the firmware knows `key` as that of a value (ValueSource::fromKey()): a channel, a signal of the
+// DBC ("768:RPM", "x419360254:Name"), or one that does not come from the CAN bus.
+export function isKey(key) {
+  if (channelById(key) || motionOf(key) || isDifference(key)) return true;
+  const m = /^(x?)(\d{1,10}):.+$/s.exec(typeof key === 'string' ? key : '');
+  return !!m && Number(m[2]) <= (m[1] ? 0x1FFFFFFF : 0x7FF);
+}
 
 // The channel whose unit a value has: its own, or that of the A of a difference. Null: none.
 export const unitChannel = (key, cfg) => channelById(differenceOf(key, cfg)?.a ?? key);
@@ -74,8 +82,13 @@ export function differenceChoices(cfg, catalog, a) {
   return of ? matches(of) : [];
 }
 
-// The keys of the value list, and of what its differences are of.
-export const usedKeys = (cfg) => [...new Set([...cfg.values.map((v) => v.key), ...differencesOf(cfg).flatMap((d) => [d.a, d.b])])];
+const rulesOf = (cfg) => (Array.isArray(cfg.pageRules) ? cfg.pageRules : []);
+
+// The keys of the value list, of what the cold engine and the page rules look at, and of what its differences are of.
+export const usedKeys = (cfg) => [...new Set([
+  ...cfg.values.map((v) => v.key), ...(cfg.coldEngine?.enabled && cfg.coldEngine.key && fromCan(cfg.coldEngine.key) ? [cfg.coldEngine.key] : []),
+  ...rulesOf(cfg).map((r) => r.key).filter(fromCan), ...differencesOf(cfg).flatMap((d) => [d.a, d.b]),
+])];
 
 // What a new difference starts with: the mixture against what it should be, or the first that this
 // profile has two of. Null when there is nothing, or no place, for one more.
@@ -110,18 +123,30 @@ export function setDifference(cfg, catalog, key, side, value) {
   if (!others.some((e) => e.key === d.b) && others.length) d.b = others[0].key;
 }
 
+// Whether the cold engine looks at the value `key` (model/cold_engine.js).
+export const coldLooksAt = (cfg, key) => cfg.coldEngine?.key === key;
+
+// The rules for the pages (model/page_rules.js) that look at the value `key`, by their number (from 1).
+export const rulesLookingAt = (cfg, key) => rulesOf(cfg).flatMap((r, i) => (r.key === key ? [i + 1] : []));
+
 // Whether a page or an alert of another value uses `key`.
 export function isUsed(cfg, key) {
   return JSON.stringify([cfg.pages || [], cfg.values.map((v) => v.alerts || [])]).includes(JSON.stringify(key));
 }
 
 // Takes a difference away, wherever it is used: the next one gets its number, and must not show up
-// in its places.
+// in its places. The page rules that looked at it go too. A cold engine that looked at it is off, without a value: it does not go on with another
+// one that nobody chose.
 export function removeDifference(cfg, key) {
   cfg.differences = differencesOf(cfg).filter((d) => differenceKey(d.id) !== key);
   if (!cfg.differences.length) delete cfg.differences;
   cfg.values = cfg.values.filter((v) => v.key !== key);
   for (const v of cfg.values) for (const a of v.alerts || []) if (a.if?.key === key) delete a.if;
+  if (rulesLookingAt(cfg, key).length) {
+    cfg.pageRules = rulesOf(cfg).filter((r) => r.key !== key);
+    if (!cfg.pageRules.length) delete cfg.pageRules;
+  }
+  if (coldLooksAt(cfg, key)) cfg.coldEngine = { ...cfg.coldEngine, enabled: false, key: '' };
   const clear = (keys) => (Array.isArray(keys) ? keys.map((k) => (k === key ? '' : k)) : keys);
   for (const page of cfg.pages || []) {
     if (page.assign !== undefined) page.assign = clear(page.assign);

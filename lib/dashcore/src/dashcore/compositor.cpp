@@ -108,6 +108,14 @@ void Compositor::setLight(size_t index, bool on) {
     changedOnPanel(l.area);
 }
 
+void Compositor::setLightColor(size_t index, uint16_t color) {
+    Light& l = lights_[index];
+    color = panelColor(color);
+    if (l.color == color) return;
+    l.color = color;
+    if (l.on) changedOnPanel(l.area);
+}
+
 void Compositor::showColor(uint16_t color) {
     color = panelColor(color);
     if (plain_ && color_ == color) return;

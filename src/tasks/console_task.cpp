@@ -149,7 +149,7 @@ void printStats() {
     }
     // The least stack each task has had free since the start: a task near 0 needs more.
     Serial.print("Stacks:   least free bytes:");
-    for (const char* name : {"can", "display", "net", "httpd", "touch", "motion", "console", "serial_log", "update"}) {
+    for (const char* name : {"can", "display", "draw_help", "net", "httpd", "touch", "motion", "console", "serial_log", "update"}) {
         const TaskHandle_t t = xTaskGetHandle(name);
         if (t != nullptr) Serial.printf(" %s %u", name, unsigned(uxTaskGetStackHighWaterMark(t)));
     }
@@ -282,7 +282,7 @@ void scanWifi() {
 
 void printLayouts() {
     auto rt = app::runtime();
-    const std::string current = rt->screen.page().layout;
+    const std::string current = rt->screen.pages[app::shownPage(*rt)].layout;
     for (const dash::Layout* l : dash::LayoutRegistry::all()) {
         const dash::LayoutMeta& m = l->meta();
         Serial.printf("%s %-12s %s: %s (%u values)\n", current == m.id ? "*" : " ", m.id, m.name,
@@ -522,7 +522,8 @@ bool cmdLayout(char* id, char*) {
         return true;
     }
     // Keeps the old layout's setup for later.
-    changeScreen([&](dash::ScreenConfig& c) { c.page().switchLayout(l->meta().id); });
+    const uint8_t page = app::shownPage(*app::runtime());
+    changeScreen([&](dash::ScreenConfig& c) { c.pages[page < c.pages.size() ? page : 0].switchLayout(l->meta().id); });
     return true;
 }
 

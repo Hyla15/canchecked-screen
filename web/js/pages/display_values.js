@@ -5,7 +5,7 @@
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
 import {
-  MAX_DIFFERENCES, addDifference, differenceChoices, differenceOf, differencesOf, firstDifference, fromCan, isUsed, ownEntry,
+  MAX_DIFFERENCES, addDifference, differenceChoices, differenceOf, coldLooksAt, differencesOf, firstDifference, fromCan, isUsed, ownEntry, rulesLookingAt,
   removeDifference, setDifference,
 } from '../model/own_values.js';
 import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.js';
@@ -19,7 +19,7 @@ import {
   setAlertCondition, setSignalLostAlert, setValueEnabled, setValueOverride, signalLostAlert, tooWideForBits, valueDisplay,
 } from '../model/screen.js';
 
-export function createValuesCard({ st, changed }) {
+export function createValuesCard({ st, changed, toast }) {
   const el = h('details', { class: 'card' });
 
   // The profile's signals, loaded the first time they are needed.
@@ -83,6 +83,8 @@ export function createValuesCard({ st, changed }) {
           field('Label', label, isOwn ? '' : 'Empty: the name from the profile.'),
           unitField(i),
           field('Decimals', dec),
+          v.auto === false ? switchRow('Also on pages that choose their values themselves', false, () => { delete v.auto; changed({ values: true }); },
+            'It came with a page from a file, so it is only on the pages where you put it.') : null,
           field('Also show', peak, 'A number has it behind its label, a gauge as a mark on its scale. A click on the knob, a double tap on the screen or the middle button on the Live tab starts it again.'),
           h('div', null, h('div', { class: 'grid2' },
             field('Gauge from', gaugeEnd('gaugeMin', now.min, scale.min)), field('Gauge to', gaugeEnd('gaugeMax', now.max, scale.max))), scaleNote),
@@ -194,8 +196,16 @@ export function createValuesCard({ st, changed }) {
     const { key } = d.values[i];
     if (differenceOf(key, d)) {
       const { label } = valueDisplay(key, d, st.cat);
-      if (isUsed(d, key) && !(await ask({ title: `Remove "${label}"?`, body: 'It also goes from the pages and the alerts that use it.', ok: 'Remove', danger: true }))) return;
+      const cold = coldLooksAt(d, key);
+      const rules = rulesLookingAt(d, key);
+      const uses = [
+        isUsed(d, key) ? 'It also goes from the pages and the alerts that use it.' : '',
+        rules.length ? `${rules.length > 1 ? `Rules ${rules.join(', ')} under` : `Rule ${rules[0]} under`} "Pages that switch by themselves" ${rules.length > 1 ? 'look at it and go' : 'looks at it and goes'} too.` : '',
+        cold ? 'The cold engine (under Shift lights) looks at it: that is switched off.' : '',
+      ].filter(Boolean).join(' ');
+      if (uses && !(await ask({ title: `Remove "${label}"?`, body: uses, ok: 'Remove', danger: true }))) return;
       removeDifference(d, key);
+      if (cold) toast(`The cold engine is off now: it looked at "${label}". Choose another value under Shift lights to turn it on again.`, 'info', 8000);
     } else {
       removeValue(d, i);
     }

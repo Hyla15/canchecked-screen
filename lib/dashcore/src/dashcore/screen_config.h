@@ -1,15 +1,18 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "background.h"
 #include "boot_anim.h"
+#include "cold_engine.h"
 #include "custom_layout.h"
 #include "gauge_look.h"
 #include "gradient.h"
+#include "page_rules.h"
 #include "shift_light.h"
 #include "shown_unit.h"
 #include "value_catalog.h"
@@ -87,6 +90,7 @@ const char* peakName(PeakKind p);  // as in display.json, and on the screen: "ma
 struct ScreenValue {
     std::string key;    // ValueSource key: "rpm", "768:RPM", "x419360254:Name"
     bool enabled = true;
+    bool autoPlace = true;  // JSON "auto": also on the pages that choose their values themselves
     std::string label;  // empty: default label
     std::string unit;   // a text of the user's own, shown instead of the unit; empty: none
     ShownUnit showIn = ShownUnit::Own;  // Own: as the whole dashboard (ScreenConfig::units)
@@ -128,6 +132,16 @@ struct LayoutState {
     std::vector<LabelAlign> labelAligns;
 };
 
+// Screen colours as 0xRRGGBB (JSON "#RRGGBB"). The defaults are the phase-2 colours.
+struct Theme {
+    uint32_t background = 0x000000;
+    uint32_t value = 0xFFFFFF;
+    uint32_t label = 0x808080;
+    uint32_t unit = 0xBDBDBD;
+    uint32_t bar = 0x9C9C9C;
+    uint32_t needle = 0xFF4A1C;  // gauge needles
+};
+
 // A page: the layout it shows now, and what it keeps of the others.
 struct PageConfig : LayoutState {
     PageConfig() { layout = "big1small4"; }
@@ -141,6 +155,10 @@ struct PageConfig : LayoutState {
     // What is behind the values (JSON "background"): the theme colour, a colour, a picture or a
     // GIF, maybe with an animal.
     PageBackground background;
+    // Colours and a default look of its own (JSON "theme", "gaugeLook"), of a page that was opened from someone
+    // else's file; without them those of the screen (ScreenConfig::themeOf, lookOf).
+    std::optional<Theme> theme;
+    std::optional<GaugeLook> gaugeLook;
 
     bool isCustom() const { return layout == kCustomLayoutId; }
     WidgetStyle styleOf(size_t slot) const { return slot < styles.size() ? styles[slot] : WidgetStyle::Number; }
@@ -154,16 +172,6 @@ struct PageConfig : LayoutState {
     // Makes `id` the page's layout. The current assignment, settings, styles and labels go to `saved`;
     // those saved earlier for `id` come back, otherwise it starts with automatic assignment.
     void switchLayout(const std::string& id);
-};
-
-// Screen colours as 0xRRGGBB (JSON "#RRGGBB"). The defaults are the phase-2 colours.
-struct Theme {
-    uint32_t background = 0x000000;
-    uint32_t value = 0xFFFFFF;
-    uint32_t label = 0x808080;
-    uint32_t unit = 0xBDBDBD;
-    uint32_t bar = 0x9C9C9C;
-    uint32_t needle = 0xFF4A1C;  // gauge needles
 };
 
 // 0xRRGGBB to the panel's RGB565.
@@ -202,12 +210,14 @@ struct ScreenConfig {
     // in `values`, as those of any value; the key there is differenceKey(id).
     std::vector<Difference> differences;
     std::vector<PageConfig> pages;
-    uint8_t activePage = 0;
+    uint8_t activePage = 0;  // the one that was chosen; a rule can show another one for a while
+    std::vector<PageRule> pageRules;  // the pages that come by themselves, at most kMaxPageRules
     bool pixelShift = true;  // move the picture a few pixels now and then (AMOLED burn-in)
     uint8_t refresh = kRefreshDefault;  // 0..kRefreshMax, see refreshIntervalMs()
     Theme theme;
     UnitChoice units;             // what temperatures, pressures and the speed are shown in
     ShiftLightConfig shiftLight;  // on every page, driven by the RPM channel
+    ColdEngineConfig coldEngine;  // what they do while the engine is cold
     StartupConfig startup;        // the animation while the dashboard starts
     // The look of every gauge without one of its own (JSON "gaugeLook"): the gauges of the
     // fixed layouts and custom items without "look".
@@ -219,9 +229,11 @@ struct ScreenConfig {
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }
+    const Theme& themeOf(const PageConfig& p) const { return p.theme ? *p.theme : theme; }
+    const GaugeLook& lookOf(const PageConfig& p) const { return p.gaugeLook ? *p.gaugeLook : gaugeLook; }
     // Value sources from the CAN bus that are not plain mapped channels and must be decoded as well: the
     // value list, the explicit assignments of every page, the values of custom pages (not the
-    // saved layouts), what alerts look at, and the A and B of the differences.
+    // saved layouts), what alerts, the cold engine and the page rules look at, and the A and B of the differences.
     std::vector<ValueSource> sources() const;
     // Whether `o` needs the same values in the same places of the value table.
     bool sameSources(const ScreenConfig& o) const { return differences == o.differences && sources() == o.sources(); }

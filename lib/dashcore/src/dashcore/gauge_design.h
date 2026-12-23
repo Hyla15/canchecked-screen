@@ -119,6 +119,7 @@ struct GaugeValue {
     bool fresh = false;
     float fraction = 0;
     float peak = -1;               // its highest or lowest; -1: none
+    float mark = -1;               // Limit: the RPM to stay under while the engine is cold; -1: it is not
     uint32_t color = kNoColor;     // of its meter instead of its own: an alert's
     // In a design with more than one value:
     bool used = true;              // false: nothing is chosen for this place
@@ -153,6 +154,9 @@ struct GaugeText {
         NumberUnit,  // "6100 rpm", or the label when it has no unit
         Line,        // "Oil 96 °C"
         LabelPeak,   // Label, with the peak behind it: it has no meter with a mark
+        // Limit:
+        ColdMax,     // "Cold, max 4000" while the engine is cold, otherwise Label
+        ColdValue,   // "Oil T 48 °C", only then
     };
     What what = What::Number;
     uint8_t value = 0;  // which of the values

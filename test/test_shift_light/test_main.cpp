@@ -1,7 +1,7 @@
 // Native tests for the shift lights: the steps and their colours, following the RPM (with
 // hysteresis and flashing), where the lights go on different screens, and display.json.
 // test/fixtures/shift_lights.json (tools/shift_light_trace.mjs) holds what the web page's copy
-// computes; the results here must be the same.
+// computes; the results here must be the same. And what they do while the engine is cold.
 
 #include <ArduinoJson.h>
 #include <unity.h>
@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include <dashcore/cold_engine.h>
 #include <dashcore/screen_config.h>
 #include <dashcore/shift_light.h>
 
@@ -418,6 +419,150 @@ void test_display_json() {
     TEST_ASSERT_EQUAL_UINT(1, warnings.size());  // a style that is not a text is none
 }
 
+// Engines that warm up and cool down around the limit, lose their temperature and have it back, step by
+// step as the web page has them.
+void test_cold_engine_same_as_the_web_page() {
+    JsonDocument doc;
+    TEST_ASSERT_TRUE(deserializeJson(doc, readRepoFile("test/fixtures/shift_lights.json")) == DeserializationError::Ok);
+    size_t cases = 0;
+    for (JsonObjectConst c : doc["cold"].as<JsonArrayConst>()) {
+        const std::string name = c["name"];
+        // Through display.json, as the dashboard gets it.
+        JsonDocument json;
+        json["schema"] = 1;
+        json["shiftLight"] = c["usual"];
+        json["coldEngine"] = c["cold"];
+        std::string text;
+        serializeJson(json, text);
+        ScreenConfig cfg;
+        std::vector<std::string> warnings;
+        std::string err;
+        TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(text.data(), text.size(), cfg, warnings, err), name.c_str());
+        ColdEngine engine;
+        engine.configure(cfg.coldEngine, 1);
+        for (JsonArrayConst step : c["steps"].as<JsonArrayConst>()) {
+            const uint32_t ms = step[0];
+            engine.update(step[1].isNull() ? ValueReading{} : fresh(step[1]), ms);
+            const std::string at = name + " at " + std::to_string(ms) + " ms";
+            TEST_ASSERT_EQUAL_MESSAGE(step[2].as<int>() == 1, engine.cold(), at.c_str());
+            const ShiftLightConfig now = engine.cold() ? coldShiftLight(cfg.shiftLight, cfg.coldEngine) : cfg.shiftLight;
+            TEST_ASSERT_EQUAL_MESSAGE(step[3].as<int>() == 1, now.enabled, at.c_str());
+            TEST_ASSERT_EQUAL_MESSAGE(step[4].as<int>(), now.rpm, at.c_str());
+        }
+        ++cases;
+    }
+    TEST_ASSERT_EQUAL(7, cases);
+}
+
+// The lights go to the lower RPM and back at once, also in the middle of a flash.
+void test_lights_of_a_cold_engine() {
+    ColdEngineConfig cold;
+    cold.enabled = true;
+    const ShiftLightConfig usual = lights(ShiftShape::Half, ShiftStyle::Solid);
+    const ShiftLightConfig lower = coldShiftLight(usual, cold);
+    TEST_ASSERT_EQUAL(4000, lower.rpm);
+    TEST_ASSERT_TRUE(lower.shape == ShiftShape::Half && lower.style == ShiftStyle::Solid);
+    ShiftLight s;
+    s.configure(lower);
+    s.update(fresh(4100), 0);
+    TEST_ASSERT_TRUE(s.flashing());
+    s.configure(usual);  // warm
+    s.update(fresh(4100), 33);
+    TEST_ASSERT_EQUAL(0, s.level());
+    s.configure(lower);
+    s.update(fresh(4100), 66);
+    TEST_ASSERT_TRUE(s.flashing() && s.lit(0));
+    s.configure(ShiftLightConfig{});  // and with the usual lights off
+    s.update(fresh(9000), 99);
+    TEST_ASSERT_EQUAL(0, s.level());
+}
+
+// Another profile, value or limit starts again; the same settings once more do not.
+void test_a_cold_engine_starts_again() {
+    ColdEngineConfig cfg;
+    cfg.enabled = true;
+    ColdEngine e;
+    e.configure(cfg, 1);
+    e.update(fresh(80), 0);
+    TEST_ASSERT_FALSE(e.cold());
+    e.update(fresh(68), 5000);  // not 5 under it
+    e.configure(cfg, 1);
+    e.update(fresh(68), 9000);
+    TEST_ASSERT_FALSE(e.cold());
+    e.configure(cfg, 2);
+    TEST_ASSERT_FALSE(e.cold());  // nothing is known yet
+    e.update(fresh(68), 9033);
+    TEST_ASSERT_TRUE(e.cold());
+    cfg.below = 60;
+    e.configure(cfg, 2);
+    e.update(fresh(68), 9066);
+    TEST_ASSERT_FALSE(e.cold());
+    cfg.enabled = false;
+    e.configure(cfg, 2);
+    e.update(fresh(10), 9099);
+    TEST_ASSERT_FALSE(e.cold());
+    // Across the moment that millis() starts again.
+    cfg.enabled = true;
+    e.configure(cfg, 2);
+    e.update(fresh(20), 0xFFFFFF00u);
+    e.update(fresh(70), 0xFFFFFF80u);
+    TEST_ASSERT_TRUE(e.cold());
+    e.update(fresh(70), 0x00000400u);
+    TEST_ASSERT_FALSE(e.cold());
+}
+
+void test_cold_engine_display_json() {
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    const auto read = [&](const char* cold) {
+        const std::string text = std::string(R"({"schema":1,"values":[{"key":"rpm"}],"pages":[{"layout":"grid6"}],"coldEngine":)") + cold + "}";
+        warnings.clear();
+        TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), cfg, warnings, err));
+    };
+    // Without it nothing changes, and it is not written.
+    read("null");
+    TEST_ASSERT_TRUE(cfg.coldEngine == ColdEngineConfig{} && !cfg.coldEngine.on());
+    TEST_ASSERT_EQUAL(std::string::npos, serializeScreenConfig(cfg).find("coldEngine"));
+
+    read(R"({"enabled":true,"key":"768:Oil","below":65.5,"rpm":3800,"color":"#00a0ff"})");
+    TEST_ASSERT_TRUE(cfg.coldEngine.on() && warnings.empty());
+    TEST_ASSERT_EQUAL_STRING("768:Oil", cfg.coldEngine.key.c_str());
+    TEST_ASSERT_EQUAL_FLOAT(65.5f, cfg.coldEngine.below);
+    TEST_ASSERT_EQUAL_HEX32(0x00A0FF, cfg.coldEngine.color);
+    TEST_ASSERT_EQUAL(1, cfg.sources().size() - 1);  // the RPM, and the signal of the DBC that has to be decoded
+    const std::string text = serializeScreenConfig(cfg);
+    ScreenConfig back;
+    TEST_ASSERT_TRUE(parseScreenConfig(text.data(), text.size(), back, warnings, err));
+    TEST_ASSERT_TRUE(back.coldEngine == cfg.coldEngine);
+
+    // One that is off keeps its settings, but needs nothing to be decoded.
+    read(R"({"enabled":false,"key":"768:Oil","rpm":3800})");
+    TEST_ASSERT_FALSE(cfg.coldEngine.on());
+    TEST_ASSERT_EQUAL(1, cfg.sources().size());
+    TEST_ASSERT_TRUE(serializeScreenConfig(cfg).find("768:Oil") != std::string::npos);
+
+    // Without a value it is off (the difference that it looked at was removed), and stays so.
+    read(R"({"enabled":true,"key":""})");
+    TEST_ASSERT_TRUE(!cfg.coldEngine.enabled && cfg.coldEngine.key.empty() && warnings.empty());
+    TEST_ASSERT_TRUE(serializeScreenConfig(cfg).find("coldEngine") != std::string::npos);
+    // Nor with one that cannot be used; what else is odd has its default or its nearest.
+    read(R"({"enabled":true,"key":"no such value"})");
+    TEST_ASSERT_TRUE(!cfg.coldEngine.enabled && warnings.size() == 1);
+    read(R"({"enabled":true,"below":1e30})");
+    TEST_ASSERT_TRUE(!cfg.coldEngine.enabled && warnings.size() == 1);
+    read(R"({"enabled":1,"below":"cold","rpm":99999,"color":"blue"})");
+    TEST_ASSERT_TRUE(cfg.coldEngine.on() && warnings.size() == 2);
+    TEST_ASSERT_EQUAL_FLOAT(70, cfg.coldEngine.below);
+    TEST_ASSERT_EQUAL(kShiftRpmMax, cfg.coldEngine.rpm);
+    TEST_ASSERT_EQUAL_HEX32(kColdColorDefault, cfg.coldEngine.color);
+    read("[1,2]");
+    TEST_ASSERT_TRUE(cfg.coldEngine == ColdEngineConfig{});
+    // Safe mode is without it.
+    cfg.coldEngine.enabled = true;
+    TEST_ASSERT_FALSE(safeScreenConfig(cfg).coldEngine.on());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_steps_and_colours);
@@ -431,5 +576,9 @@ int main(int, char**) {
     RUN_TEST(test_solid_band_on_screens);
     RUN_TEST(test_same_as_the_web_page);
     RUN_TEST(test_display_json);
+    RUN_TEST(test_cold_engine_same_as_the_web_page);
+    RUN_TEST(test_lights_of_a_cold_engine);
+    RUN_TEST(test_a_cold_engine_starts_again);
+    RUN_TEST(test_cold_engine_display_json);
     return UNITY_END();
 }

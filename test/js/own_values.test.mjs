@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 import { gaugeMiddle, gaugeScale } from '../../web/js/model/gauge.js';
 import {
-  MAX_DIFFERENCES, MOTION, addDifference, differenceChoices, firstDifference, isUsed, ownEntry, removeDifference, sameKind,
+  MAX_DIFFERENCES, MOTION, addDifference, differenceChoices, firstDifference, isKey, isUsed, ownEntry, removeDifference, sameKind,
   setDifference, usedKeys,
 } from '../../web/js/model/own_values.js';
 import { addableValues, setAlert, setValueOverride, valueDisplay } from '../../web/js/model/screen.js';
@@ -101,6 +101,22 @@ test('another A takes a B that goes with it', () => {
   setDifference(cfg, cat, 'diff1', 'b', 'oil_temp');
   setDifference(cfg, cat, 'diff1', 'a', 'clt');
   assert.deepEqual(cfg.differences, [{ id: 1, a: 'clt', b: 'oil_temp' }]);
+});
+
+test('a cold engine that looks at one that is removed goes off, and not on with another value', () => {
+  const cfg = {
+    values: [{ key: 'diff1' }], pages: [], differences: [{ id: 1, a: 'oil_temp', b: 'iat' }, { id: 2, a: 'clt', b: 'iat' }],
+    coldEngine: { enabled: true, key: 'diff2', below: 40, rpm: 3500, color: '#0000FF' },
+  };
+  removeDifference(cfg, 'diff1');
+  assert.equal(cfg.coldEngine.enabled, true, 'it does not look at this one');
+  removeDifference(cfg, 'diff2');
+  assert.deepEqual(cfg.coldEngine, { enabled: false, key: '', below: 40, rpm: 3500, color: '#0000FF' });
+});
+
+test('the keys that the firmware knows', () => {
+  for (const key of ['rpm', 'oil_temp', 'g_lat', 'diff1', 'diff8', '768:RPM', 'x419360254:Oil temp', '0:a']) assert.ok(isKey(key), key);
+  for (const key of ['', 'diff9', 'diff0', 'nothing', '768:', ':RPM', '2048:RPM', 'x536870912:A', 'x:A', null, undefined, 5, {}, ['rpm'], 'constructor']) assert.ok(!isKey(key), String(key));
 });
 
 test('one that is removed goes everywhere', () => {

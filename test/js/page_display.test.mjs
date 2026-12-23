@@ -423,7 +423,7 @@ test('the gallery puts a gauge over the whole screen of a new page', async () =>
   await open();
   press(view, '+ Full-screen gauge…');
   let gallery = await bench.dialog();
-  assert.equal(gallery.querySelectorAll('[data-choice]').length, 19);
+  assert.equal(gallery.querySelectorAll('[data-choice]').length, 20);
   press(gallery, 'Cancel');
   await wait(5);
   assert.ok(hasText(view, 'span', '2 of 8'));
@@ -799,6 +799,117 @@ test('no bit alerts on a value of more than 24 bits', async () => {
   assert.ok(!warning());
 });
 
+// ---- pages that switch by themselves ----------------------------------------------------------------
+
+test('a rule for a page: made, changed, moved and removed', async () => {
+  await open(['Pages that switch']);
+  const c = () => card('Pages that switch');
+  assert.equal(c().querySelector('summary').textContent, 'Pages that switch by themselves');
+  press(c(), '+ Add rule');
+  assert.deepEqual(draft().pageRules, [{ key: 'rpm', when: 'above', limit: 6000, page: 1 }]);
+  assert.equal(c().querySelector('summary').textContent, 'Pages that switch by themselves (1)');
+  assert.ok(hasText(c(), 'div', '1. RPM above 6000: page 2'));
+  assert.ok(hasText(c(), 'p', /^Over again under 5800,/));
+
+  // Another value brings a limit of its own scale; it is typed in the unit that is shown.
+  const units = card('Units');
+  units.open = true;
+  enter(control(units, 'Temperature'), 'degF');
+  enter(control(c(), 'Value of rule 1'), 'clt');
+  assert.equal(draft().pageRules[0].limit, 100);
+  assert.equal(control(c(), 'Limit of rule 1').value, '212');
+  enter(control(c(), 'Limit of rule 1'), '230');
+  enter(control(c(), 'Above or below, rule 1'), 'below');
+  enter(control(c(), 'Seconds of rule 1'), '2.5');
+  enter(control(c(), 'Page of rule 1'), '0');
+  assert.deepEqual(draft().pageRules, [{ key: 'clt', when: 'below', limit: 110, page: 0, forMs: 2500 }]);
+  assert.ok(hasText(c(), 'p', /^Over again above 233.6 °F,/));
+  enter(control(c(), 'Limit of rule 1'), '');
+  assert.equal(draft().pageRules[0].limit, 110, 'nothing is no limit');
+  enter(control(c(), 'Seconds of rule 1'), '500');
+  assert.equal(draft().pageRules[0].forMs, 60000);
+  enter(control(c(), 'Seconds of rule 1'), '0');
+  assert.equal(draft().pageRules[0].forMs, undefined);
+
+  press(c(), '+ Add rule');
+  control(c(), 'Move rule 2 up').click();
+  assert.deepEqual(draft().pageRules.map((r) => r.key), ['rpm', 'clt']);
+  assert.deepEqual((await save()).pageRules.map((r) => r.key), ['rpm', 'clt']);
+  assert.deepEqual((await (await fetch('/api/screen')).json()).config.pageRules, saved().pageRules);
+  for (let i = 0; i < 6; i++) press(c(), '+ Add rule');
+  assert.equal(byText(c(), 'button', '+ Add rule').disabled, true);
+  for (let i = 0; i < 8; i++) control(c(), 'Remove rule 1').click();
+  assert.equal(draft().pageRules, undefined);
+  assert.equal((await save()).pageRules, undefined);
+  assert.equal((await (await fetch('/api/screen')).json()).config.pageRules, undefined);
+});
+
+test('a page that is moved or deleted, and what the question says about its rules', async () => {
+  await changeElsewhere({ pageRules: [{ key: 'rpm', when: 'above', limit: 6000, page: 1 }] });
+  await open(['Pages that switch']);
+  control(view, 'Move page 2 up').click();
+  assert.equal(draft().pageRules[0].page, 0);
+  control(view, 'Move page 1 down').click();
+  byText(view, 'button', /^Page 2/).click();
+  press(view, 'Delete');
+  await until(() => hasText(document.body, 'button', 'Cancel'), 'the question');
+  const overlay = document.body.querySelector('.overlay');
+  assert.ok(overlay.textContent.includes('So is rule 1, which shows it by itself.'));
+  press(overlay, 'Delete');
+  await until(() => draft().pages.length === 1);
+  assert.equal(draft().pageRules, undefined);
+  assert.equal(byText(card('Pages that switch'), 'button', '+ Add rule').disabled, true, 'nothing to switch to');
+});
+
+test('a difference that a rule looks at: the question names the rule', async () => {
+  await changeElsewhere({
+    values: [...original.values, { key: 'diff1' }], differences: [{ id: 1, a: 'oil_temp', b: 'iat' }],
+    pageRules: [{ key: 'rpm', when: 'above', limit: 6000, page: 1 }, { key: 'diff1', when: 'above', limit: 40, page: 1 }],
+  });
+  await open(['Values (']);
+  [...list().querySelectorAll('.item')].at(-1).querySelector('button').click();
+  [...list().querySelectorAll('button')].filter((b) => b.textContent === 'Remove').at(-1).click();
+  await until(() => hasText(document.body, 'button', 'Cancel'), 'the question');
+  const overlay = document.body.querySelector('.overlay');
+  assert.ok(overlay.textContent.includes('Rule 2 under "Pages that switch by themselves" looks at it and goes too.'));
+  press(overlay, 'Remove');
+  await until(() => sessionStorage.getItem('draft.display'), 'it to go');
+  assert.deepEqual(draft().pageRules.map((r) => r.key), ['rpm']);
+});
+
+test('a rule that has its page on the screen: said, without drawing the editor again', async () => {
+  await changeElsewhere({ pageRules: [{ key: 'rpm', when: 'above', limit: 6000, page: 1 }] });
+  await open();
+  const gen = (await (await fetch('/api/screen')).json()).gen;
+  const badge = () => view.querySelectorAll('.badge.on').map((b) => [b.closest('button').textContent.slice(0, 6), b.textContent]);
+  assert.deepEqual(badge(), [['Page 1', 'On screen']]);
+  assert.ok(hasText(view, 'button', 'On screen now'));
+  const preview = view.querySelector('.page-preview');
+  bench.live.say({ gen, page: 1, rule: 1 });
+  assert.deepEqual(badge(), [['Page 2', 'On screen by rule 1']]);
+  assert.ok(view.textContent.includes('A rule can show another one for a while; after it page 1 comes back.'));
+  assert.ok(hasText(view, 'button', 'Show on screen'), 'page 1 can be asked for');
+  assert.equal(view.querySelector('.page-preview'), preview);
+  bench.live.say({ gen, page: 0 });
+  assert.deepEqual(badge(), [['Page 1', 'On screen']]);
+});
+
+test('saving does not choose a page, "Save and show" does', async () => {
+  await open();
+  enter(control(card('Screen'), 'Refresh speed'), '7');
+  const asked = dash.asked('POST /api/page').length;
+  await save();
+  assert.equal(dash.asked('POST /api/page').length, asked);
+  enter(control(card('Screen'), 'Refresh speed'), '3');
+  byText(view, 'button', /^Page 2/).click();
+  press(view, 'Show on screen');
+  await until(() => hasText(document.body, 'button', 'Save and show'), 'the question');
+  press(document.body.querySelector('.overlay'), 'Save and show');
+  await until(() => dash.asked('POST /api/page').length > asked && savebar().hidden, 'the page');
+  assert.deepEqual(dash.asked('POST /api/page').at(-1).body, { index: 1 });
+  assert.ok(hasText(view, 'button', 'On screen now'));
+});
+
 // ---- shift lights and startup screen ----------------------------------------------------------------
 
 test('the label of a number: left, in the middle or right, for the page or one place', async () => {
@@ -843,6 +954,86 @@ test('shift lights: on, and the RPM to shift at', async () => {
   assert.equal(shownLights().length, 11, 'in the preview');
   assert.ok(!c().textContent.includes('has no RPM'));
   assert.equal(c().querySelector('summary').textContent, 'Shift lights: shift at 6500 rpm');
+});
+
+test('a cold engine: a lower RPM in a colour of its own, also with the usual lights off', async () => {
+  await open(['Shift lights']);
+  const c = () => card('Shift lights');
+  const on = () => control(c(), 'Lower RPM while the engine is cold');
+  assert.equal(on().checked, false);
+  assert.ok(c().textContent.includes('sends nothing to the ECU and never changes its rev limiter'), 'also before it is on');
+  on().click();
+  assert.deepEqual(draft().coldEngine, { enabled: true, key: 'oil_temp', below: 70, rpm: 4000, color: '#378ADD' });
+  assert.equal(draft().shiftLight.enabled, false);
+  assert.equal(c().querySelector('summary').textContent, 'Shift lights: cold at 4000 rpm');
+  assert.ok(c().textContent.includes('Without a temperature the lights work as usual'));
+  assert.ok(!c().textContent.includes('The active profile has no'));
+
+  enter(control(c(), 'Shift at while cold (RPM)'), '3500');
+  enter(control(c(), 'Cold below'), '65.5');
+  enter(control(c(), 'Colour while the engine is cold'), '#00a0ff');
+  enter(control(c(), 'How warm the engine is'), 'clt');
+  const want = { enabled: true, key: 'clt', below: 65.5, rpm: 3500, color: '#00A0FF' };
+  assert.deepEqual(draft().coldEngine, want);
+  enter(control(c(), 'Cold below'), '');
+  assert.equal(draft().coldEngine.below, 65.5, 'nothing is no limit');
+  assert.deepEqual((await save()).coldEngine, want);
+  assert.deepEqual((await (await fetch('/api/screen')).json()).config.coldEngine, want);
+
+  // In Fahrenheit: the same limit, and 5 degrees Celsius of room are 9.
+  const kind = card('Units');
+  kind.open = true;
+  enter(control(kind, 'Temperature'), 'degF');
+  assert.equal(control(c(), 'Cold below').value, '149.9');
+  assert.ok(c().textContent.includes('only 9 °F under the limit'));
+  enter(control(c(), 'Cold below'), '158');
+  assert.equal(draft().coldEngine.below, 70);
+
+  // The usual lights come first when they are earlier.
+  control(c(), 'Shift lights').click();
+  enter(control(c(), 'Shift at (RPM)'), '3000');
+  assert.ok(c().textContent.includes('3000 rpm counts then too'));
+  assert.equal(c().querySelector('summary').textContent, 'Shift lights: shift at 3000 rpm, cold at 3000 rpm');
+
+  // Off, with everything as it was at the start: nothing is left of it.
+  enter(control(c(), 'How warm the engine is'), 'oil_temp');
+  enter(control(c(), 'Shift at while cold (RPM)'), '4000');
+  enter(control(c(), 'Colour while the engine is cold'), '#378add');
+  on().click();
+  assert.equal(draft().coldEngine, undefined);
+  assert.equal((await save()).coldEngine, undefined);
+  assert.equal((await (await fetch('/api/screen')).json()).config.coldEngine, undefined);
+});
+
+test('a cold engine whose value the profile does not have, or whose difference is removed', async () => {
+  await changeElsewhere({
+    values: [...original.values, { key: 'diff1' }], differences: [{ id: 1, a: 'oil_temp', b: 'iat' }],
+    coldEngine: { enabled: true, key: '900:Gearbox', below: 50, rpm: 3000, color: '#378ADD' },
+  });
+  await open(['Shift lights', 'Values (']);
+  const c = () => card('Shift lights');
+  assert.ok(c().textContent.includes('so the lights work as usual'));
+  enter(control(c(), 'How warm the engine is'), 'diff1');
+  assert.ok(!c().textContent.includes('The active profile has no'));
+
+  [...list().querySelectorAll('.item')].at(-1).querySelector('button').click();
+  [...list().querySelectorAll('button')].filter((b) => b.textContent === 'Remove').at(-1).click();
+  await until(() => hasText(document.body, 'button', 'Cancel'), 'the question');
+  const overlay = document.body.querySelector('.overlay');
+  assert.ok(overlay.textContent.includes('The cold engine (under Shift lights) looks at it: that is switched off.'));
+  assert.ok(!overlay.textContent.includes('from the pages'), 'no page has it');
+  press(overlay, 'Remove');
+  await until(() => !draft().values.some((v) => v.key === 'diff1'), 'it to go');
+  assert.deepEqual(draft().coldEngine, { enabled: false, key: '', below: 50, rpm: 3000, color: '#378ADD' });
+  assert.match(bench.toasts.at(-1)[0], /^The cold engine is off now: it looked at /);
+  assert.ok(c().textContent.includes('The value it looked at was removed, so this is off.'));
+  // It stays off until another one is chosen, also after saving.
+  await save();
+  control(c(), 'Lower RPM while the engine is cold').click();
+  assert.equal(control(c(), 'Lower RPM while the engine is cold').checked, false);
+  enter(control(c(), 'How warm the engine is'), 'clt');
+  assert.equal(draft().coldEngine.enabled, true);
+  assert.equal(draft().coldEngine.below, 50);
 });
 
 const shownLights = () => view.querySelector('.page-preview').querySelectorAll('.shift-dot, .shift-band');

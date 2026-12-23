@@ -36,13 +36,14 @@ This file adds what is easy to get wrong.
   with the screen), `pixels.h` (blocks of pixels as the panel takes them, and a layer's veils), `gauge_paint.h` (paints a gauge on a plate, and only what changed; the shapes are in `gauge_plate.cpp`, with more than one value in `gauge_parts.cpp`), `anim_clock.h` (the
   pace of an animation), `needle_sweep.h` (the needles at the start), `wifi_join.h` (which network to join, and when), `retry.h` (when to try a start that failed again), `latest.h` (the newest reading of one task for another, without waiting), `motion.h` (from what the motion sensor measures to the G-forces of the car, the filter, levelling), `fast_code.h` (include it last in a file with loops per pixel; `DASH_IN_RAM` for the few that run from internal RAM), `shared_work.h` (work that two cores share; nothing in it may use what another piece writes).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
-  gauge designs, the shift lights, the animals, the values that do not come from the CAN bus (`own_value.h`,
+  gauge designs, the shift lights, what they do while the engine is cold (`cold_engine.h`, `model/cold_engine.js`; examples in `test/fixtures/shift_lights.json`), the animals, the values that do not come from the CAN bus (`own_value.h`,
   `model/own_values.js`; examples in `test/fixtures/own_values.json`), the units a person can choose (`shown_unit.h`,
   `profile/units.js`; examples in `test/fixtures/shown_units.json`) and the colour gradients (`gradient.h`, `model/gradient.js`; `test/fixtures/gradients.json`), the G-meter, the graphs, and texts, icons and pictures (`g_meter.h`, `graph.h`, `item_art.h`, `model/g_meter.js`, `model/graph.js`, `model/item_art.js`; `test/fixtures/panels.json`); also the encoder (the simulator in C++, the mock server in
   JS), and logging in with the codes of requests from another network (`page_session.h`,
   `model/page_session.js`, and a third time with Node's crypto in `tools/mock_access.mjs`; examples in
-  `test/fixtures/page_session.json`). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
-  `node tools/panel_trace.mjs`, `node tools/shift_light_trace.mjs`, `node tools/critter_trace.mjs`) and run both test suites.
+  `test/fixtures/page_session.json`), and which page a rule shows (`page_rules.h`, for the mock server
+  `tools/page_switcher.mjs`; the settings in `model/page_rules.js`; `test/fixtures/page_rules.json`). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
+  `node tools/panel_trace.mjs`, `node tools/shift_light_trace.mjs`, `node tools/page_rules_trace.mjs`, `node tools/critter_trace.mjs`) and run both test suites.
 - The bench simulator (`env:sim`, `src/sim/`, docs/simulator.md) is a second, classic ESP32.
   Its ECU tables in `src/sim/generated/` come from `node tools/make_sim_ecus.mjs` and are
   committed. Always flash it with `--upload-port`, so the dashboard never gets its firmware.
@@ -60,12 +61,16 @@ This file adds what is easy to get wrong.
   - A tab is `mount(view, ctx)` in `web/js/pages/`. A large tab is split into card modules,
     `createXCard({ st, changed, ... })` returning `{ el, render }` (see `pages/display.js`).
   - How a CAN ID is written, read and looked up: `dbc/can_id.js`.
+  - A page as a file for someone else: `profile/page_file.js` (what goes in, how it is checked, how it is opened), `pages/display_share.js`
+    (the dialog). A new field of a page, an item or a value has to be added there too: what is not named does not go along.
   - Converting and uploading a picture or GIF: `pages/picture_upload.js`. Screen settings:
     `model/screen.js`.
   - Logic that can be tested without a browser goes in `model/`, `dbc/` or `profile/`, with
     a test in `test/js/`. The pages are tested too: `test/js/fake_browser.mjs` is the browser,
     `test/js/mock_dashboard.mjs` the mock server behind it (`pageBench` opens one tab).
 - The scripts in `tools/` share `tools/cli.mjs` (`root`, `isMain`).
+- The page on the screen is `app::shownPage`; `screen.activePage` is the one that was chosen, and the only
+  one that is saved. `app::showPage` is for a choice by hand.
 - Firmware: the screen is put together by `dash::Compositor` (`compositor.h`): background,
   widgets, shift lights (each a `LightShape`). Something on a plate is a `PlateContent` in a `SceneWidget`; what a graph shows is remembered outside its widget (`GraphLog`), for every page. A text, an icon or a picture is an `ArtWidget`: no sprite but a picture in inks (`InkBlock`). Widgets derive from `CanvasWidget`
   (`src/display/widgets/canvas_widget.h`), draw in their own sprite and call `drawn()` after
