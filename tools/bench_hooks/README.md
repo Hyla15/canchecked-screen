@@ -24,6 +24,7 @@ After that the console knows, besides its own commands:
 | `bkeep <path>`, `bfill <KB>` | an answer, or so many letters, into the buffer |
 | `btake <KB>\|-1` | the storage says it has only so much free / the truth again |
 | `bpage <password>` | opens the web page on the home network with this password (saved in wifi.json) |
+| `bopen <address>`, `bopen off` | the web page is open for that PC as it is on the dashboard's own Wi-Fi, also after a restart / for nobody: always do this at the end |
 | `bshadow`, `bshot` | keeps a copy of what goes to the panel (slow) / gives it, as rows of hex |
 
 `tools/bench_speed.py` uses them to measure pages and the start.

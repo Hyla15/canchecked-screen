@@ -59,10 +59,10 @@ def main():
         ("constexpr size_t kLineMax = 96;", "constexpr size_t kLineMax = 400;"),
         ("    for (const auto& command : kCommands) {\n",
          "    if (bench::command(name, a1, a2)) return;\n    for (const auto& command : kCommands) {\n"))
-    # The board's own requests (bget and so on), and nobody else's.
+    # The board's own requests (bget and so on), and those of the PC that `bopen` names.
     sub("src/web/server.cpp",
         ("    return dash::onOwnWifi(ipv4Of(local), ipv4Of(peer));",
-         "    if (ipv4Of(peer) == 0x7F000001) return true;\n    return dash::onOwnWifi(ipv4Of(local), ipv4Of(peer));"))
+         "    if (ipv4Of(peer) == 0x7F000001 || bench::openFor(ipv4Of(peer))) return true;\n    return dash::onOwnWifi(ipv4Of(local), ipv4Of(peer));"))
     sub("src/storage/fs_util.cpp",
         ("    return total > used ? total - used : 0;",
          "    const size_t free = total > used ? total - used : 0, less = bench::taken.load();\n"

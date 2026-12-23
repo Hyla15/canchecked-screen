@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """The power goes at any moment, over and over: resets the dashboard while it writes, and looks at what is left.
 
-    set DASH_PASSWORD=<the page's password on the home network>
     C:\\pio\\penv\\Scripts\\python.exe tools/bench_power.py [--count 200] [--kinds screen,device,...] [--out power.jsonl]
 
 Each round starts to write one kind of file, resets the board (over USB) at a random moment of that, waits until its web
@@ -13,7 +12,8 @@ At the end it puts display.json and the motion sensor's setting back and removes
 (`bench_power`). An uploaded startup picture and the automatic logs are not put back: make a backup of the whole flash first. A reset is not quite the same as the power going: the flash chip still
 finishes the 256 bytes that it was writing.
 
-The simulator has to send (`scenario drive`), for the logs and the map.
+The page has to be open for this PC: firmware with tools/bench_hooks and `bopen <address of this PC>` on its console, or the page's
+password in DASH_PASSWORD. The simulator has to send (`scenario drive`), for the logs and the map.
 """
 
 import argparse
@@ -271,9 +271,8 @@ class Bench:
             sys.exit("The dashboard is not on the home network.")
         self.dash = Dash(host)
         password = os.environ.get("DASH_PASSWORD")
-        if not password:
-            sys.exit(__doc__)
-        self.dash.login(password)
+        if password:
+            self.dash.login(password)
         a = self.dash.get("/api/screen")
         self.screen, self.warnings = a["config"], a["warnings"]
         self.info = self.dash.get("/api/info")["device"]

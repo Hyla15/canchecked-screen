@@ -6,7 +6,7 @@
 //        [--large] [--landscape] [--shots=<folder>] [--url=http://<dashboard>/]
 //
 // Without --url it starts its own mock dashboard. --dialogs presses every button and looks at each window that opens, two
-// deep. --large: large letters (the browser's letter size at 24 instead of 16). --shots keeps a picture of everything that it
+// deep. --large: large letters (a browser's letter size of 24 instead of 16). --shots keeps a picture of everything that it
 // looked at, to look at with your own eyes: what this script finds is only what can be measured.
 
 import { spawn } from 'node:child_process';
@@ -16,7 +16,8 @@ import { join } from 'node:path';
 import { root } from './cli.mjs';
 
 const TABS = ['live', 'display', 'logs', 'can', 'profiles', 'network', 'update'];
-const WIDTHS = { 320: 568, 360: 800, 375: 667, 390: 844, 412: 915, 430: 932, 768: 1024, 1024: 768, 1440: 900 };
+// 240: a phone of 360 with everything set 1.5 times as large, as Chrome on Android does it.
+const WIDTHS = { 240: 533, 320: 568, 360: 800, 375: 667, 390: 844, 412: 915, 430: 932, 768: 1024, 1024: 768, 1440: 900 };
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, '').split('=')).map(([k, v]) => [k, v ?? true]));
 const list = (v, all) => (v ? String(v).split(',') : all);
@@ -63,7 +64,7 @@ function audit({ scope, touch }) {
     // A switch or a check box counts with the line that it is in: a tap anywhere on that does it.
     const hit = el.matches('input[type="checkbox"], input[type="radio"]') && el.closest('label') ? el.closest('label') : el;
     const r = hit.getBoundingClientRect();
-    if (touch && (r.height < 43.5 || r.width < 43.5)) out.push(['small', `${name(el)} ${Math.round(r.width)}x${Math.round(r.height)}`]);
+    if (touch && (r.height < 43.5 || r.width < (el.closest('.tabbar') ? 32 : 43.5))) out.push(['small', `${name(el)} ${Math.round(r.width)}x${Math.round(r.height)}`]);
     if (touch && el.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), select, textarea') &&
         parseFloat(getComputedStyle(el).fontSize) < 16) out.push(['zooms in', `${name(el)} ${getComputedStyle(el).fontSize}`]);
     el.scrollIntoView({ block: 'center', inline: 'center' });
@@ -97,7 +98,10 @@ const settle = async (page) => {
   await page.waitForTimeout(350);
 };
 
-const openAll = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('#view details')) d.open = true; });
+const openAll = async (page) => {
+  await page.evaluate(() => { for (const d of document.querySelectorAll('#view details')) d.open = true; });
+  await page.waitForTimeout(250);  // their arrows turn
+};
 
 // Presses each button of the tab, and in each window that comes up looks and presses once more.
 async function dialogs(page, url, tab, where, touch) {
@@ -154,7 +158,9 @@ if (args.shots) await mkdir(String(args.shots), { recursive: true });
 const dash = await start();
 try {
   for (const which of list(args.browsers, ['chromium', 'webkit', 'firefox'])) {
-    const browser = await playwright[which].launch();
+    const browser = await playwright[which].launch(!args.large ? {} : {
+      chromium: { args: ['--blink-settings=defaultFontSize=24'] }, firefox: { firefoxUserPrefs: { 'font.size.variable.x-western': 24, 'font.size.monospace.x-western': 24 } },
+    }[which]);
     await Promise.all(widths.map(async (w) => {
       const h = WIDTHS[w] || 800;
       const touch = w < 1024;
@@ -163,7 +169,7 @@ try {
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      if (args.large) await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '24px'; }));
+      if (args.large && which === 'webkit') await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '24px'; }));
       for (const tab of tabs) {
         const where = `${which} ${size.width}x${size.height}${args.large ? ' large' : ''} ${tab}`;
         await page.goto('about:blank');

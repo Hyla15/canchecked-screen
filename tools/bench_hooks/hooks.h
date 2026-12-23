@@ -14,6 +14,7 @@ extern std::atomic<bool> trialOn;
 extern std::string trial;
 extern std::atomic<size_t> taken;  // `btake`: as if this much more of the storage was in use
 
+bool openFor(uint32_t peer);  // `bopen`: this address gets the web page as on the own Wi-Fi
 bool simProfile();  // a trial is on, or `bboot me442` was asked for: the ECU that the simulator plays is the active profile
 
 void started();                                                   // first thing in setup()

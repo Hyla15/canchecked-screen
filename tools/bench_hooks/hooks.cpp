@@ -2,6 +2,7 @@
 #include "hooks.h"
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <esp_attr.h>
 #include <esp_heap_caps.h>
 #include <esp_rtc_time.h>
@@ -28,6 +29,7 @@ namespace bench {
 std::atomic<bool> trialOn{false};
 std::string trial;
 std::atomic<size_t> taken{0};
+std::atomic<uint32_t> openTo{0};  // the address of the PC that is let in as on the own Wi-Fi
 
 namespace {
 
@@ -248,6 +250,15 @@ void showPanel() {
 
 }  // namespace
 
+bool openFor(uint32_t peer) {
+    static const bool read = [] {
+        Preferences p;
+        if (p.begin("bench", true)) openTo.store(p.getUInt("open", 0));
+        return true;
+    }();
+    return read && peer != 0 && peer == openTo.load();
+}
+
 bool simProfile() { return simBoot || trialOn.load(); }
 
 void started() {
@@ -364,6 +375,13 @@ bool command(const char* name, char* a1, char* a2) {
         Serial.printf("[times] app %lu first strip %lu page %lu values %lu ms since the %s\n", (unsigned long)appMs.load(),
                       (unsigned long)stripMs.load(), (unsigned long)pageMs.load(), (unsigned long)valueMs.load(),
                       timed ? "restart" : "start of the program");
+    } else if (is("bopen") && a1) {
+        const uint32_t to = ntohl(inet_addr(a1));
+        openFor(0);
+        openTo.store(to == INADDR_NONE ? 0 : to);
+        Preferences p;
+        if (p.begin("bench", false)) p.putUInt("open", openTo.load());
+        Serial.printf("[open] %s\n", openTo.load() ? "for that address, also after a restart" : "for nobody");
     } else if (is("bpage") && a1) {
         // Opens the page on the home network with this password, as the Network tab does on the dashboard's own Wi-Fi.
         const std::string json = std::string("{\"page\":{\"open\":true,\"password\":\"") + a1 + "\"}}";

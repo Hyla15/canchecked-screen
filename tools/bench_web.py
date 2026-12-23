@@ -4,15 +4,14 @@
     C:\\pio\\penv\\Scripts\\python.exe tools/bench_web.py [case ...] [--seconds 10]
 
 During each case an ordinary request is made four times a second, and its answers are timed; the console says before and after
-what the screen and the CAN bus noticed. The cases with an upload or a file need the page's password in DASH_PASSWORD
-(docs/simulator.md): they write place 32 of the pictures and remove it again.
+what the screen and the CAN bus noticed. The cases with an upload or a file need the page open for this PC (firmware
+with tools/bench_hooks: `bopen`), or its password in DASH_PASSWORD: they write place 32 of the pictures and remove it again.
 """
 
 import argparse
 import hashlib
 import itertools
 import json
-import os
 import socket
 import sys
 import threading
@@ -52,7 +51,10 @@ class Load:
     def coded(self, method, path, length, content):
         """The head of a request of a browser that has logged in (docs/web-api.md, Security)."""
         d = self.b.dash
-        d.get("/api/device")  # there is a session
+        d.get("/api/device")  # there is a session, when it needs one
+        if not d.session:
+            ctype = "" if method == "GET" else "Content-Type: application/octet-stream\r\n"
+            return ("%s %s HTTP/1.1\r\nHost: %s\r\n%sContent-Length: %d\r\n\r\n" % (method, path, self.host, ctype, length)).encode()
         sid, key, numbers = d.session
         n = next(numbers)
         ctype = "" if method == "GET" else "application/octet-stream"
@@ -193,15 +195,19 @@ def main():
     args.cmd = args.key = None  # what bench.py's own commands have
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     b = bench.Bench(args)
-    password = os.environ.get("DASH_PASSWORD")
-    names = args.cases or [c for c in CASES if password or c not in WITH_LOGIN]
-    if password:
+    try:
+        b.dash.get("/api/device")
+        opened = True
+    except urllib.error.HTTPError:
+        opened = False
+    names = args.cases or [c for c in CASES if opened or c not in WITH_LOGIN]
+    if opened:
         b.dash.raw("PUT", FILE, animation(1, 200, 10), 60)
     try:
         for name in names:
             run(b, name, args)
     finally:
-        if password:
+        if opened:
             b.dash.call("DELETE", FILE)
     sys.exit(1 if bench.FAILURES else 0)
 
