@@ -234,6 +234,32 @@ test('a file that cannot be used says why', () => {
   assert.throws(() => read(' '.repeat(MAX_PAGE_FILE_BYTES + 1)), /too large/);
 });
 
+test('a field of another kind is a damaged file, never a raw error', () => {
+  const file = made();
+  const withField = (path, value) => {
+    const doc = clone(file);
+    const at = path.slice(0, -1).reduce((o, k) => o[k], doc);
+    at[path.at(-1)] = value;
+    return doc;
+  };
+  for (const [path, value] of [[['theme', 'background'], ['#FFFFFF']], [['page', 'custom', 'items', 0, 'w'], { toString: 1 }], [['values', 0, 'alerts', 0, 'color'], ['#FF0000']]]) {
+    assert.throws(() => read(withField(path, value)), { name: 'Error', message: 'This file is damaged: something in it is not what it should be. Nothing was changed.' }, path.join('.'));
+  }
+  // Every field, as everything that JSON can hold: read, or refused with a sentence.
+  const paths = (v, at = []) => (v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [[...at, k], ...paths(x, [...at, k])]) : []);
+  for (const path of paths(file)) {
+    for (const value of [null, [], ['#FFFFFF'], {}, { toString: 1 }, 'x', '', -1, 1e308, true]) {
+      try {
+        const cfg = theirs();
+        openPage(cfg, read(withField(path, value)), { alerts: ['rpm#0'] });
+        for (const it of cfg.pages[2].custom.items) assert.ok([it.x, it.y, it.w, it.h].every(Number.isFinite), path.join('.'));
+      } catch (e) {
+        assert.ok(e.constructor === Error && /^This .*\.$/.test(e.message), `${path.join('.')} = ${JSON.stringify(value)}: ${e}`);
+      }
+    }
+  }
+});
+
 test('what else is in a file does not come along', () => {
   const file = made();
   const odd = JSON.parse(JSON.stringify({ ...file, wifi: { ssid: 'x' }, extra: 1 }).replace('"schema":1', '"schema":1,"__proto__":{"polluted":1}'));

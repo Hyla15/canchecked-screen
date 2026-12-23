@@ -165,8 +165,18 @@ const damaged = (what) => new Error(`This file is damaged: ${what}. Nothing was 
  * file. Returns { page, theme, gaugeLook, values, differences, names, pictures }, cleaned; `pictures` is a Map of
  * { bytes, width, height, frames } by id. `layouts`: the ids of the fixed layouts this dashboard has.
  */
-export function readPageFile(json, { layouts, screen }) {
+export function readPageFile(json, dashboard) {
   if (json.length > MAX_PAGE_FILE_BYTES) throw new Error('This file is too large to be a page.');
+  try {
+    return readPage(json, dashboard);
+  } catch (e) {
+    // A list where a colour should be, or an object for a size: the functions that clean a page of our own do not
+    // expect those, and say so with a TypeError.
+    throw e.constructor === Error ? e : damaged('something in it is not what it should be');
+  }
+}
+
+function readPage(json, { layouts, screen }) {
   let doc;
   try {
     doc = JSON.parse(json);
