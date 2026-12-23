@@ -220,6 +220,43 @@ void test_minute_rate_starts_with_its_first_sample() {
     TEST_ASSERT_EQUAL_DOUBLE(1.0, w.percent());
 }
 
+void test_a_storm_of_errors_leaves_time_for_the_rest() {
+    dash::ErrorBudget b;
+    // Nobody makes room: no limit (the simulator).
+    for (int i = 0; i < 1000; ++i) TEST_ASSERT_TRUE(b.spend());
+
+    // From the first time on there is one, and the interrupt goes off at the last error it has room for.
+    uint32_t now = 0xFFFFFFFFu - 100;  // also across the wrap of millis()
+    TEST_ASSERT_FALSE(b.refill(now));  // it was not off
+    uint32_t counted = 0;
+    bool on = true;
+    for (int ms = 0; ms < 1000; ++ms, ++now) {
+        if (b.refill(now)) on = true;
+        for (int i = 0; i < 40 && on; ++i) {
+            ++counted;
+            on = b.spend();
+        }
+    }
+    TEST_ASSERT_UINT32_WITHIN(30, 5000, counted);
+
+    // A few errors now and then are all counted, and the interrupt never goes off.
+    dash::ErrorBudget c;
+    c.refill(0);
+    for (uint32_t ms = 0; ms < 1000; ++ms) {
+        TEST_ASSERT_FALSE(c.refill(ms));
+        TEST_ASSERT_TRUE(c.spend());
+        TEST_ASSERT_TRUE(c.spend());
+    }
+    // One that is still pending after it went off does no harm.
+    dash::ErrorBudget d;
+    d.refill(0);
+    for (int i = 0; i < 24; ++i) TEST_ASSERT_TRUE(d.spend());
+    TEST_ASSERT_FALSE(d.spend());
+    TEST_ASSERT_FALSE(d.spend());
+    TEST_ASSERT_FALSE(d.refill(4));
+    TEST_ASSERT_TRUE(d.refill(5));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_kinds_from_the_type_bits);
@@ -236,5 +273,6 @@ int main(int, char**) {
     RUN_TEST(test_bit_timing);
     RUN_TEST(test_names_of_kinds_and_segments);
     RUN_TEST(test_minute_rate_starts_with_its_first_sample);
+    RUN_TEST(test_a_storm_of_errors_leaves_time_for_the_rest);
     return UNITY_END();
 }

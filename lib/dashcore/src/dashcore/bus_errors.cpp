@@ -174,6 +174,15 @@ std::string ErrorCodeCounts::codesText(const char* indent, size_t maxLines) cons
 
 // --- MinuteRate --------------------------------------------------------------------------
 
+bool ErrorBudget::refill(uint32_t nowMs) {
+    if (limited_ && !msElapsed(nowMs, filledMs_, kForMs)) return false;
+    const bool off = limited_ && left_ == 0;
+    limited_ = true;
+    left_ = kMost;
+    filledMs_ = nowMs;
+    return off;
+}
+
 double MinuteRate::Window::percent() const {
     const double attempts = double(frames) + double(errors);
     return attempts > 0 ? 100.0 * double(errors) / attempts : 0.0;

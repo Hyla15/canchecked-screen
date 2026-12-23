@@ -9,6 +9,9 @@ namespace twai_diag {
 
 namespace {
 std::atomic<uint8_t> lastCode{dash::kNoErrorCode};
+dash::ErrorBudget budget;
+portMUX_TYPE budgetMux = portMUX_INITIALIZER_UNLOCKED;  // budget, and the bit in the register that goes with it
+constexpr uint32_t kBusErrorInterrupt = 1u << 7;        // IER.7, on both chips
 twai_node_handle_t kept = nullptr;  // a node that could not be deleted (see releaseNode)
 
 esp_err_t deleteNode(twai_node_handle_t node) {
@@ -19,6 +22,12 @@ esp_err_t deleteNode(twai_node_handle_t node) {
     return err;
 }
 }  // namespace
+
+void allowErrors() {
+    portENTER_CRITICAL(&budgetMux);
+    if (budget.refill(millis())) TWAI.interrupt_enable_reg.val = TWAI.interrupt_enable_reg.val | kBusErrorInterrupt;
+    portEXIT_CRITICAL(&budgetMux);
+}
 
 uint8_t lastErrorCode() { return lastCode.load(std::memory_order_relaxed); }
 
@@ -75,6 +84,9 @@ extern "C" TWAI_DIAG_ISR_ATTR uint32_t __wrap_twai_hal_get_events(twai_hal_conte
     const uint8_t ecc = uint8_t(TWAI.error_code_capture_reg.val & 0xFF);
     uint32_t events = __real_twai_hal_get_events(hal);
     if ((events & TWAI_HAL_EVENT_BUS_ERR) == 0) return events;
+    portENTER_CRITICAL_ISR(&twai_diag::budgetMux);
+    if (!twai_diag::budget.spend()) TWAI.interrupt_enable_reg.val = TWAI.interrupt_enable_reg.val & ~twai_diag::kBusErrorInterrupt;
+    portEXIT_CRITICAL_ISR(&twai_diag::budgetMux);
     twai_diag::lastCode.store(ecc, std::memory_order_relaxed);
     if (ecc == dash::kNoErrorCode) return events;
     const uint8_t type = ecc >> 6;

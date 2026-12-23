@@ -102,6 +102,7 @@ bool CanDriver::stop() {
 }
 
 bool CanDriver::receive(dash::CanFrame& out, TickType_t timeout) {
+    if (node_ != nullptr) twai_diag::allowErrors();
     return xQueueReceive(queue_, &out, timeout) == pdTRUE;
 }
 

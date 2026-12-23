@@ -47,7 +47,8 @@ public:
     uint32_t bitrate() const { return bitrate_; }
     bool listenOnly() const { return listenOnly_; }
 
-    // Waits up to `timeout` for a frame. Returns false on timeout.
+    // Waits up to `timeout` for a frame. Returns false on timeout. Call it all the time: it also makes room for the next
+    // bus errors (twai_diag::allowErrors).
     bool receive(dash::CanFrame& out, TickType_t timeout);
 
     Counters counters() const;

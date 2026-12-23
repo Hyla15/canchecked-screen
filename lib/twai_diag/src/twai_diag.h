@@ -21,6 +21,10 @@ namespace twai_diag {
 // `on_error` callback, which follows the interrupt that captured it.
 uint8_t lastErrorCode();
 
+// Call this often, from the task that owns a node that runs: from then on only so many bus errors interrupt the
+// program between two calls (dash::ErrorBudget).
+void allowErrors();
+
 // Sets the bit timing of a node that is not enabled yet: `timing`, or else
 // dash::standardBitTiming() for `bitrate` (the driver's own when that has none).
 esp_err_t setBitTiming(twai_node_handle_t node, uint32_t bitrate, const dash::BitTiming* timing = nullptr);

@@ -66,6 +66,30 @@ private:
     std::atomic<uint32_t> counts_[256];
 };
 
+// How many bus errors may interrupt the program. At a wrong bitrate, or with noise on the wires, the controller has up to
+// 40 of them every millisecond. Seen on the bench at 1 Mbit/s: the processor then sometimes got to nothing else for
+// 300 ms, and the interrupt watchdog restarted the dashboard. So the interrupt goes off after kMost of them, until the
+// task has had its turn: up to 5000 a second are counted, far more than any rule here needs. Until refill() is called for
+// the first time there is no limit. Not thread-safe: the owner keeps the interrupt and the task apart.
+class ErrorBudget {
+public:
+    static constexpr uint32_t kMost = 25;
+    static constexpr uint32_t kForMs = 5;
+
+    // In the interrupt, for each error. False: that was the last one for now, switch the interrupt off.
+    bool spend() {
+        if (left_ > 0) --left_;
+        return left_ > 0 || !limited_;
+    }
+    // In the task, as often as it likes. True: switch the interrupt on again.
+    bool refill(uint32_t nowMs);
+
+private:
+    bool limited_ = false;
+    uint32_t left_ = 0;
+    uint32_t filledMs_ = 0;
+};
+
 // Frames and errors in the last minute, from two running totals sampled about once a second
 // (from snapshots, so up to a second old). Not thread-safe: its owner samples and reads it.
 class MinuteRate {
