@@ -15,7 +15,7 @@ namespace dash {
 constexpr uint32_t kJoinAgainMs = 20000;
 
 // How long to wait after `failures` tries in a row that did not work (1: the first). A router that still has the
-// dashboard on its list from before a restart often refuses the first try or two, and takes the next one: so those come
+// dashboard on its list from before a restart often refuses the first try, or a few, and takes the next one: so those come
 // quickly, when the network is there (`inRange`). After that, and when it is not, every kJoinAgainMs.
 uint32_t joinAgainAfterMs(unsigned failures, bool inRange);
 

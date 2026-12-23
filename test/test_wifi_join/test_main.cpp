@@ -57,7 +57,8 @@ void test_the_first_failures_are_tried_again_quickly() {
     uint32_t all = 0;
     for (unsigned n = 1; n <= 3; ++n) all += joinAgainAfterMs(n, true);
     TEST_ASSERT_LESS_OR_EQUAL_UINT32(6000, all);
-    TEST_ASSERT_EQUAL_UINT32(kJoinAgainMs, joinAgainAfterMs(4, true));
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(8000, joinAgainAfterMs(4, true));  // 1 of 210 resets needed a fifth try, and took 44.9 s
+    TEST_ASSERT_EQUAL_UINT32(kJoinAgainMs, joinAgainAfterMs(5, true));
     TEST_ASSERT_EQUAL_UINT32(kJoinAgainMs, joinAgainAfterMs(99, true));
 }
 

@@ -5,7 +5,7 @@
 namespace dash {
 
 uint32_t joinAgainAfterMs(unsigned failures, bool inRange) {
-    constexpr uint32_t kQuickMs[] = {500, 1500, 4000};
+    constexpr uint32_t kQuickMs[] = {500, 1500, 4000, 8000};
     if (!inRange || failures == 0 || failures > sizeof kQuickMs / sizeof kQuickMs[0]) return kJoinAgainMs;
     return kQuickMs[failures - 1];
 }

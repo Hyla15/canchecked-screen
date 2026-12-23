@@ -60,7 +60,7 @@ stays at an older commit until the end: bring it along with `git merge --ff-only
 - The network tests use names and passwords made up for the bench, and the storage of the backup is written back after them, so the user's own passwords are never read or typed.
 - The baseline runs with a trial build (`tools/bench_hooks`), so the user's own settings, pages and page password stay as they are.
 
-- The first three failed tries to join the home network are repeated quickly (0.5, 1.5 and 4 s) before the 20 s that was decided earlier, which stays.
+- The first four failed tries to join the home network are repeated quickly (0.5, 1.5, 4 and 8 s) before the 20 s that was decided earlier, which stays.
 - Dimming when hot: the sensor is the one in the chip, right behind the screen. A limit of 50 to 100 °C can be chosen. It dims to 30 % of what was chosen, never
   below level 40 of 255 (or what was chosen, when that is darker), in 40 to 45 s, and comes back once it is 5 °C under the limit. The notice stands in the
   strip at the bottom of the page for 10 s and then 4 s of every minute, and only while no alert is on.
@@ -135,6 +135,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 50 | Screen | low | A page that was chosen less than 2 s before a restart from the web page is forgotten | fixed: the page is written before the restart; still to be tried on the board |
 | 51 | Storage | low | A file of a profile is not checked after it was closed, although a full storage can show only then | fixed: the size in the storage is compared with what was sent |
 | 52 | Start | low | Crashes are only counted after the storage was opened and its settings were read. When that is what crashes, safe mode never comes and the dashboard goes on restarting. Found by reading, not seen | fixed: counted first; after nine in a row the storage stays closed, as when it does not open. Unit test; still to be tried on the board (`test crash`, nine times) |
+| 53 | Network | low | After a reset without a goodbye the router refuses the first try (37 of 60, reason 202: it still has the dashboard on its list). Arduino then tries again at once by itself, and 0.5 s later a try of our own broke that one off | fixed: that one is left alone, and a fourth quick try comes before the long wait. 60 resets each, in turn on the board: joined half 4.9 → 4.5 s, 90 % 8.2 → 6.1 s, longer than 7 s 10 → 5 times |
 
 ### 1. The right bitrate is rejected for a few error frames
 
