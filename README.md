@@ -117,6 +117,7 @@ npm test                        # JS tests: DBC parser, decoder, profile, web mo
 node tools/mock_server.mjs      # the web interface at http://localhost:8466/ without hardware
 node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the bus (also: haltech; --skip=<ids>)
 node tools/mock_server.mjs 8470 --elsewhere # ... as a device on another network sees it (login)
+node tools/mock_server.mjs 8472 --replay=drive.mxlog --speed=4 # ... playing a log that you downloaded (docs/simulator.md, for the simulator)
 node tools/make_profile.mjs     # regenerate the built-in profiles in profiles/ from their DBCs
 node tools/make_sim_ecus.mjs    # regenerate the simulator's ECU tables (src/sim/generated/) from the DBCs
 node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/

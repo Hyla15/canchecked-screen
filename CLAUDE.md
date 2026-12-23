@@ -22,6 +22,7 @@ This file adds what is easy to get wrong.
   changes without `Content-Type: application/json` or `application/octet-stream` (415), and
   with `--elsewhere` (web-mock-elsewhere on 8470) it answers as to a device that is not on the
   dashboard's own Wi-Fi: closed, then a login. `POST /__restarted` on it is a restart without the wait.
+  `--replay=<file.mxlog> --speed=4` plays a downloaded log instead of the made-up drive (`tools/log_player.mjs`; on the simulator: `tools/replay_log.mjs`).
 - `tools/embed_assets.py` only runs inside PlatformIO (it calls `Import("env")`).
 
 ## Where things go

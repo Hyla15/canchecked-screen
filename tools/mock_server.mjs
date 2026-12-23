@@ -1,7 +1,7 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
 //   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe[=novalues]]
-//        [--no-profile] [--bad-contact] [--storage=error|new] [--elsewhere]
+//        [--no-profile] [--bad-contact] [--storage=error|new] [--elsewhere] [--replay=drive.mxlog [--speed=4]]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
 // the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -14,7 +14,9 @@
 // --safe=novalues after more of them, without a profile. --no-profile: it is not known which profile
 // was in use, until one is chosen. --bad-contact: many bus errors between the good frames, so the
 // dashboard only listens. --storage=error: the storage cannot be opened, so nothing is saved until it
-// is erased; --storage=new: it was empty and has been prepared. --elsewhere answers as to a device on another network than the
+// is erased; --storage=new: it was empty and has been prepared. --replay plays a log that was downloaded
+// from a dashboard instead of the made-up drive, over and over, --speed times as fast: what is not in the log is "--",
+// and the demo values are off. --elsewhere answers as to a device on another network than the
 // dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device, and
 // POST /__restarted makes it forget what a restart does; POST /__motion says how the motion sensor is (all mock
 // only). No dependencies.
@@ -48,6 +50,7 @@ import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js'
 import { bytesToHex, encodeSignal } from './can_encode.mjs';
 import { root } from './cli.mjs';
 import { Access, newDevices, pageAccess } from './mock_access.mjs';
+import { LogPlayer, openLog, speedOf } from './log_player.mjs';
 import { MockLogs } from './mock_logs.mjs';
 import { MockMaps } from './mock_maps.mjs';
 
@@ -75,6 +78,7 @@ const PORT = Number(args.find((a) => /^\d+$/.test(a)) ?? 8466);
 let safeMode = { '--safe': 'standard', '--safe=novalues': 'novalues' }[args.find((a) => a.startsWith('--safe'))] || '';  // as app::safeStage(): a save or a restart leaves it
 const option = (name, dflt) => (args.find((a) => a.startsWith(`--${name}=`)) || `=${dflt}`).split('=')[1];
 let storage = option('storage', 'ok');  // as dash::storageStartName()
+const replay = option('replay', '') ? new LogPlayer(openLog(option('replay', '')), { speed: speedOf(option('speed', '1')), begin: Date.now() }) : null;
 const NOT_OPEN = 'The storage with your settings, profiles and pictures cannot be opened.';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const FS_TOTAL = 10354688;
@@ -209,7 +213,7 @@ const rect = ([x, y, w, h]) => ({ x, y, w, h });
 const screenInfo = () => ({ w: 466, h: 466, round: true });
 
 const state = {
-  gen: 1, pg: 1, demo: true, rx: 0, started: Date.now(), bootAt: Date.now(), downUntil: 0,
+  gen: 1, pg: 1, demo: !replay, rx: 0, started: Date.now(), bootAt: Date.now(), downUntil: 0,
   crash: safeMode ? MOCK_CRASH : null,
   // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
@@ -355,6 +359,7 @@ function preview(cfg, index) {
 }
 
 function fakeValues(t) {
+  if (replay && !state.demo) return replay.values();
   const s = t / 1000;
   return {
     rpm: 900 + 3000 * (1 + Math.sin(s / 2)), tps: 50 + 45 * Math.sin(s / 2), map: 30 + 60 * (1 + Math.sin(s / 2)) / 2,
@@ -370,6 +375,10 @@ function fakeValues(t) {
 function motionValues(t) {
   const { sensor, levelled } = state.device.motion;
   if (!state.demo && !(sensor && levelled)) return {};
+  if (replay && !state.demo) {
+    const logged = replay.values();
+    return Object.fromEntries(MOTION.map(({ key }) => [key, logged[key] ?? null]));
+  }
   const s = t / 1000;
   const lat = 0.9 * Math.sin(s * 2 * Math.PI / 7);
   const long = 0.6 * Math.sin(s * 2 * Math.PI / 5);
@@ -397,6 +406,11 @@ function demoValues(t, cat) {
 }
 
 function busValues(t, cat) {
+  // As they were, not as this car's messages can carry them; what the log does not have is not there.
+  if (replay && !state.demo) {
+    const logged = replay.values();
+    return Object.fromEntries(cat.filter((c) => c.signal).map((c) => [c.key, logged[c.key] ?? null]));
+  }
   const p = active();
   const bus = new Map(carFrames(t).map(({ m, bytes }) => [frameKey(m.id, m.ext), { bytes, dlc: bytes.length }]));
   return Object.fromEntries(cat.filter((c) => c.signal).map((c) => {
@@ -1205,8 +1219,10 @@ const logs = new MockLogs({
   free: () => FS_TOTAL - fsUsed(), timeKnown: () => !!timeStatus().valid,
 });
 setInterval(() => {
+  // A log goes sample by sample, however fast it plays: the maps count what they would have counted.
+  if (replay) for (const ms of replay.advance(Date.now())) if (!state.demo) maps.step(ms);
   if (state.demo) return;
-  maps.step(Date.now());
+  if (!replay) maps.step(Date.now());
   logs.step();
 }, 50).unref();
 
@@ -1382,4 +1398,4 @@ setInterval(() => {
   for (const s of sockets) s.write(f);
 }, 100);
 
-server.listen(PORT, () => console.log(`Mock dashboard on http://localhost:${server.address().port}/ (the car on the bus: ${ECU}${SKIP.size ? `, without ${[...SKIP].join(', ')}` : ''})`));
+server.listen(PORT, () => console.log(`Mock dashboard on http://localhost:${server.address().port}/ (${replay ? `replaying log ${replay.log.info.id}, ${replay.speed} times as fast; ` : ''}the car on the bus: ${ECU}${SKIP.size ? `, without ${[...SKIP].join(', ')}` : ''})`));
