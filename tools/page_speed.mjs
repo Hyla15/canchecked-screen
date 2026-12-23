@@ -28,7 +28,7 @@ function watchPage() {
     const view = document.getElementById('view');
     const lock = document.getElementById('lock');
     if (lock && !lock.hidden && lock.firstChild) seen('usable');
-    if (!view) return;
+    if (!view || view.classList.contains('filling')) return;
     const live = /^(#\/(live)?)?$/.test(location.hash);
     if (view.querySelector(live ? '.value .num' : 'h2')) seen('usable');
     const num = view.querySelector('.value .num');

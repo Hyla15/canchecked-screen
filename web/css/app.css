@@ -49,6 +49,12 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .small { font-size: 0.875rem; }
 .hidden { display: none !important; }
 
+/* A tab that waits for its first answers: its parts would move while they fill. */
+.filling { position: relative; }
+.filling > * { visibility: hidden; }
+.filling::before { content: "Loading…"; position: absolute; top: 24px; left: 0; right: 0; text-align: center; color: var(--muted); opacity: 0; animation: appear 0s .25s forwards; }
+@keyframes appear { to { opacity: 1; } }
+
 /* Top bar and status pills */
 .topbar {
   position: sticky; top: 0; z-index: 10;

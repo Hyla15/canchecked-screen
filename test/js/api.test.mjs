@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 
 import { startDashboard } from './mock_dashboard.mjs';
-import { ApiError, api, download, repeat, requestInit, upload } from '../../web/js/api.js';
+import { ApiError, answersAreIn, api, download, repeat, requestInit, upload } from '../../web/js/api.js';
 
 let dash = null;
 afterEach(() => {
@@ -30,6 +30,36 @@ test('api gives the answer, or an error with the words and status of the dashboa
 
   dash.offline = true;
   await assert.rejects(api('GET', '/api/device'), NOT_REACHABLE);
+});
+
+test('a tab waits for its first answers, and for what those lead to, but not for ever', async () => {
+  const waiting = [];
+  globalThis.fetch = () => new Promise((resolve) => { waiting.push(() => resolve(new Response('{}'))); });
+  const turn = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+  try {
+    let there = false;
+    await answersAreIn(1000);  // nothing is asked
+    const first = api('GET', '/api/screen').then(() => api('GET', '/api/layouts'));
+    answersAreIn(1000).then(() => { there = true; });
+    await turn();
+    assert.equal(there, false);
+    waiting.shift()();
+    await turn();
+    assert.equal(there, false, 'the second request came after the first');
+    waiting.shift()();
+    await first;
+    await turn();
+    assert.equal(there, true);
+
+    const slow = api('GET', '/api/update');
+    const from = performance.now();
+    await answersAreIn(30);
+    assert.ok(performance.now() - from >= 25);
+    waiting.shift()();
+    await slow;
+  } finally {
+    delete globalThis.fetch;
+  }
 });
 
 test('api gives up after its time', async () => {

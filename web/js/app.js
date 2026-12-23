@@ -1,6 +1,6 @@
 // Web interface of the CAN dashboard: tab bar, router, live connection and shared data.
 
-import { api, onLocked } from './api.js';
+import { answersAreIn, api, onLocked } from './api.js';
 import { LiveConnection } from './live.js';
 import { phoneClock } from './model/clock.js';
 import { LaterFiles } from './model/later.js';
@@ -101,11 +101,14 @@ async function show() {
       }
       if (current !== opened) return;
     }
+    view.classList.add('filling');
+    answersAreIn(1500).then(() => { if (current === opened) view.classList.remove('filling'); });
     const cleanup = await page.mod.mount(view, ctx);
     if (current === opened) current.cleanup = cleanup;
     else if (cleanup) cleanup();
   } catch (e) {
     if (current !== opened) return;  // locked or left meanwhile
+    view.classList.remove('filling');
     replace(view, h('div', { class: 'card' }, h('h2', null, 'This page could not load'),
       h('p', { class: 'muted' }, e.message || String(e)),
       e.reload ? h('button', { class: 'primary', onclick: () => location.reload() }, 'Reload')

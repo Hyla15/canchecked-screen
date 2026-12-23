@@ -168,7 +168,31 @@ function request(path, init, timeout, read) {
     method, uri, contentType: headers['Content-Type'],
     hash: () => (body === undefined ? undefined : sha256Hex(new TextEncoder().encode(body))),
   };
-  return ask(line, (code) => sendFetch(uri, { ...init, headers: { ...headers, ...code } }, timeout, read));
+  const answer = ask(line, (code) => sendFetch(uri, { ...init, headers: { ...headers, ...code } }, timeout, read));
+  underWay += 1;
+  const done = () => {
+    underWay -= 1;
+    setTimeout(lookWhetherQuiet, 0);  // whoever asked draws it first, and may have more to ask
+  };
+  answer.then(done, done);
+  return answer;
+}
+
+let underWay = 0;
+let quiet = [];
+function lookWhetherQuiet() {
+  if (underWay > 0) return;
+  for (const resolve of quiet.splice(0)) resolve();
+}
+
+// Resolves when no request waits for its answer any more, or else after `most` ms: a tab is only shown when what it
+// starts with is there, as its parts would move under a finger while they fill.
+export function answersAreIn(most) {
+  return new Promise((resolve) => {
+    quiet.push(resolve);
+    setTimeout(lookWhetherQuiet, 0);
+    setTimeout(resolve, most);
+  });
 }
 
 // The path with its query as the browser sends it, which is what the code covers.

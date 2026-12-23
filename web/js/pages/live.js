@@ -144,18 +144,20 @@ export async function mount(view, ctx) {
     profileNote.textContent = cat ? cat.profile.name : '';
   }
 
+  function renderPages(n, page, rule) {
+    pageInfo.textContent = `Screen shows page ${page + 1} of ${n}${rule ? `, by rule ${rule}` : ''}`;
+    prevBtn.disabled = nextBtn.disabled = n < 2;
+    if (pageDots.childElementCount === n && pageDots.dataset.page === String(page)) return;
+    pageDots.dataset.page = String(page);
+    replace(pageDots, ...Array.from({ length: n }, (_, i) => h('button', {
+      class: `small ${i === page ? 'primary' : ''}`, 'aria-pressed': String(i === page),
+      onclick: () => showPage(i),
+    }, String(i + 1))));
+  }
+
   function render(msg) {
     lastMsg = msg;
-    const n = msg.pages || 1;
-    pageInfo.textContent = `Screen shows page ${msg.page + 1} of ${n}${msg.rule ? `, by rule ${msg.rule}` : ''}`;
-    prevBtn.disabled = nextBtn.disabled = n < 2;
-    if (pageDots.childElementCount !== n || pageDots.dataset.page !== String(msg.page)) {
-      pageDots.dataset.page = String(msg.page);
-      replace(pageDots, ...Array.from({ length: n }, (_, i) => h('button', {
-        class: `small ${i === msg.page ? 'primary' : ''}`, 'aria-pressed': String(i === msg.page),
-        onclick: () => showPage(i),
-      }, String(i + 1))));
-    }
+    renderPages(msg.pages || 1, msg.page, msg.rule);
     const values = msg.v || [];
     for (let i = 0; i < tiles.length; i++) {
       const t = tiles[i];
@@ -211,6 +213,7 @@ export async function mount(view, ctx) {
     }
     buildTiles();
     if (lastMsg) render(lastMsg);
+    else if (config.pages?.length) renderPages(config.pages.length, config.activePage || 0);  // so nothing moves at the first message
   }
 
   loadDemo();
