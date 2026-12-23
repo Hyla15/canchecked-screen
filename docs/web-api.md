@@ -230,6 +230,15 @@ The server handles one request at a time. A long one (a firmware or profile uplo
 download) sends the live messages itself between its chunks (`web::liveDuringRequest`), so
 the Live tab keeps running meanwhile.
 
+So nobody may keep the others waiting (`dash::ReadPace`, `request_guard.h`). Only the time in which the server waits for the client
+counts:
+
+- The head of a request, a message over the WebSocket and what is left of a request that was refused: 5 s of waiting for every 8 KB.
+- The content of a request: 30 s for every 4 KB, so a phone on a weak Wi-Fi can still upload a picture.
+
+After that the server closes the connection. An answer in the middle of an upload ("not enough room") reaches the page once the rest of
+the file has come in.
+
 ## Screen
 
 | Request | Body / answer |
@@ -289,7 +298,7 @@ are in [profile-schema.md](profile-schema.md).
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/profiles` | `active`, `profiles` (`id`, `name`, `active`, `hasDbc`, `fileName`, `version`, `size`, `createdAt`, `updatedAt`, `bitrate`, `autoBitrate`, `problem` when its `profile.json` cannot be read), `builtins` (the profiles built into the firmware: `id`, `name`, `installed` when a profile with that id is in the list), `fsUsed`, `fsTotal`, `maxFile`, and the loaded profile (below). |
+| `GET /api/profiles` | `active`, `profiles` (`id`, `name`, `active`, `hasDbc`, `fileName`, `version`, `size`, `createdAt`, `updatedAt`, `bitrate`, `autoBitrate`, `problem` when its `profile.json` cannot be read), `builtins` (the profiles built into the firmware: `id`, `name`, `installed` when a profile with that id is in the list), `fsUsed` (as counted after the last change, at most a minute ago: counting stops the screen for a moment), `fsTotal`, `maxFile`, and the loaded profile (below). |
 | `GET /api/profiles/file?id=…&name=…` | One file of a profile as stored (`profile.json`, `signals.json`, `mapping.json`, `source.dbc`). |
 | `PUT /api/profiles/file?id=…&name=…` | Body: the file. Stored as `<name>.new` next to the current one; nothing changes yet. At most 4 MB (`profile.json` and `mapping.json`: 512 KB), and 64 KB of the storage stays free. Where there is no room, logs make way for each piece that arrives; when the upload then goes wrong, the message names them. Answer `{ok, size}`. A new id makes a new directory. |
 | `POST /api/profiles/commit` | `{"id": "emu_black", "files": ["source.dbc", "signals.json", "mapping.json", "profile.json"], "activate": true}`: checks the profile as it will be and puts the uploaded files in place, all or nothing. With `activate`, or when it is the active profile, the dashboard loads it at once. Answer `{ok, created, warnings}` and the loaded profile. |
