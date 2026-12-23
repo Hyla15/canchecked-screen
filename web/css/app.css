@@ -290,10 +290,6 @@ pre.report { overflow-wrap: anywhere; }
 .preview .slot.dial { fill: #0d1520; }
 .preview .slot.art { fill: transparent; stroke-width: 2; }
 .preview .gauge { pointer-events: none; }
-.preview .gauge-zone { fill: none; }
-.preview .gauge-edge { fill: none; stroke: #808080; }
-.preview .gauge-tick { stroke: #bdbdbd; stroke-linecap: round; }
-.preview .gauge-tick.minor { stroke: #808080; }
 .preview text.gauge-num { fill: #bdbdbd; font-weight: 500; }
 .preview text.gauge-label { fill: #a0a0a0; font-weight: 500; }
 .preview text.plate-text, .design-pic .plate-text { font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -302,7 +298,6 @@ pre.report { overflow-wrap: anywhere; }
 .preview .art-icon, .preview .art-picture { pointer-events: none; }
 .preview .art-picture { image-rendering: pixelated; }
 .preview text.gauge-digits { font-weight: 700; font-variant-numeric: tabular-nums; }
-.preview .gauge-needle { stroke-linecap: round; }
 .screen-stack { position: relative; }
 .screen-stack > svg { position: relative; }
 .screen-stack > .screen-bg { position: absolute; left: 0; top: 0; width: 100%; height: auto; pointer-events: none; image-rendering: pixelated; border-radius: 12px; }

@@ -94,7 +94,7 @@ void test_counts() {
     TEST_ASSERT_EQUAL_UINT32(3, c.ofKind(BusErrorKind::Crc));
     TEST_ASSERT_EQUAL_UINT32(1, c.ofKind(BusErrorKind::Stuff));
     TEST_ASSERT_EQUAL_UINT32(1, c.ofKind(BusErrorKind::Ack));
-    TEST_ASSERT_EQUAL_STRING("bit 0, stuff 1, form 0, CRC 3, ACK 1, other 0", c.kindsText().c_str());
+    TEST_ASSERT_EQUAL_STRING("bit 0, stuff 1, form 0, CRC 3, ACK 1, other 0", busErrorKindsText(c.kinds()).c_str());
     TEST_ASSERT_EQUAL_STRING(
         "  -       3  0xF8 CRC while receiving, in the CRC delimiter\n"
         "  -       1  0xAA stuff while receiving, in the data field\n"

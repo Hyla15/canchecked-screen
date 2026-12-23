@@ -134,12 +134,6 @@ void ErrorCodeCounts::kinds(uint32_t (&out)[kBusErrorKinds]) const {
     for (size_t i = 0; i < 256; ++i) out[size_t(busErrorKind(uint8_t(i)))] += counts_[i].load(std::memory_order_relaxed);
 }
 
-std::string ErrorCodeCounts::kindsText() const {
-    uint32_t k[kBusErrorKinds];
-    kinds(k);
-    return busErrorKindsText(k);
-}
-
 std::string ErrorCodeCounts::codesText(const char* indent, size_t maxLines) const {
     struct Seen {
         uint8_t code;

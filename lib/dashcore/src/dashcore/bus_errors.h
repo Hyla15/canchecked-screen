@@ -56,7 +56,6 @@ public:
     uint32_t ofKind(BusErrorKind k) const;
 
     void kinds(uint32_t (&out)[kBusErrorKinds]) const;
-    std::string kindsText() const;  // busErrorKindsText of kinds()
 
     // The codes seen, most frequent first, one per line with `indent` before it; at most
     // `maxLines` (the rest is summed up in one last line). Empty when there were none.
