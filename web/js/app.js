@@ -261,6 +261,12 @@ function showProfileProblem(info) {
   noProfile.textContent = profileProblemText(fromSeed, problem);
 }
 
+// The settings of the screen are there, but cannot be read. In safe mode the banner of that is there already.
+const noScreen = document.getElementById('noscreen');
+document.getElementById('noscreen-restart').addEventListener('click', () => {
+  api('POST', '/api/restart').then(() => { noScreen.hidden = true; }).catch((e) => toast(e.message, 'bad'));
+});
+
 // Asked at each connect, by the live connection for its key.
 async function askInfo() {
   const info = await api('GET', '/api/info');
@@ -268,6 +274,7 @@ async function askInfo() {
   showSafeMode(info.device);
   showStorage(info.device);
   showProfileProblem(info);
+  noScreen.hidden = !info.device?.screenUnread;
   return info;
 }
 

@@ -162,6 +162,22 @@ test('without a profile that works the page says so, until there is one', async 
   delete dash.answers['GET /api/info'];
 });
 
+test('settings of the screen that cannot be read: the page says that the alerts are off, until they are there', async () => {
+  const banner = el('noscreen');
+  assert.equal(banner.hidden, true);
+  const info = { firmware: {}, device: { screenUnread: true }, profile: { loaded: true } };
+  dash.answers['GET /api/info'] = { json: info };
+  await connectAgain();
+  await until(() => !banner.hidden, 'the banner');
+  assert.match(banner.textContent, /WITHOUT your alerts\. Nothing was erased\. Restart it first/);
+  message({ pg: 1 });
+  info.device = {};
+  message({ pg: 2 });  // somebody saved
+  await until(() => banner.hidden, 'the banner to go');
+  message({ pg: 1 });
+  delete dash.answers['GET /api/info'];
+});
+
 test('safe mode shows until a save or a restart ends it', async () => {
   dash.answers['GET /api/info'] = { json: { firmware: {}, device: { safeMode: true, safeReason: '3 crashes in a row' } } };
   await connectAgain();

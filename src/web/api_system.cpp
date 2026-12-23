@@ -87,6 +87,7 @@ esp_err_t getInfo(httpd_req_t* req) {
         dev["safeReason"] = app::safeModeReason();
         dev["safeNoValues"] = app::safeStage() >= dash::SafeStage::NoValues;
     }
+    if (app::runtime()->screenUnread) dev["screenUnread"] = true;
     dev["crashReport"] = !app::crashReport().text.empty();
     dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     dev["heapMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
