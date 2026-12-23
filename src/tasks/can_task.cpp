@@ -31,8 +31,8 @@ namespace {
 
 using RuntimePtr = std::shared_ptr<const app::Runtime>;
 
-// While nothing valid comes in and the profile says so, the bitrate is looked for this often.
-constexpr uint32_t kRedetectIntervalMs = 5000;
+// While only errors come in, at every bitrate, the bitrate is looked for this often.
+constexpr uint32_t kRedetectIntervalMs = 1000;
 
 CanDriver* driver = nullptr;
 
@@ -65,14 +65,26 @@ void updateOwnValues() {
     ownValues.update(app::values, millis(), app::kStaleAfterMs);
 }
 
+// The same, and the rest of what this task has to do meanwhile.
+void whileDetecting() {
+    watchdog::feed();
+    app::status.canBeat.beat(millis());
+    updateOwnValues();
+}
+
 struct BusControl {
     explicit BusControl(const dash::ProfileMeta& profile)
-        : bitrate(profile.bitrate), autoBitrate(profile.autoBitrate), rate(profile.bitrate),
+        : bitrate(profile.bitrate), autoBitrate(profile.autoBitrate), rate(profile.bitrate), likely(profile.bitrate),
           guard(/*acknowledges=*/!app::getConfig().can.listenOnly) {}
 
     uint32_t bitrate;               // from the active profile
     bool autoBitrate;
     uint32_t rate;                  // in use: the profile's, or the one that was detected
+    // The detection (bitrate::detect): the bitrate it tries first, which place it is at, and how many times in a row
+    // it heard only errors.
+    uint32_t likely;
+    size_t tryAt = 0;
+    uint32_t failedDetections = 0;
     dash::BusGuard guard;           // when to acknowledge, when to listen only
     uint32_t windowStartMs = 0;
     uint32_t windowFrames = 0;
@@ -137,6 +149,30 @@ void restartForCan() {
     app::requestRestart(500);
 }
 
+void detectBitrate(CanDriver& d, BusControl& bc, const CanConfig& cfg) {
+    if (!bc.guard.trouble()) setState(app::CanState::Detecting);
+    const bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin, bc.likely, bc.tryAt, whileDetecting);
+    bc.lastRedetectMs = millis();
+    bc.failedDetections = r.found || r.silent ? 0 : bc.failedDetections + 1;
+    // A bus with only errors on it is looked at every second or so: not a line for each time.
+    const bool say = r.found || (bc.failedDetections > 0 && (bc.failedDetections <= 2 || bc.failedDetections % 20 == 0));
+    for (size_t i = 0; say && i < r.probeCount; ++i) {
+        if (r.probes[i].bitrate != 0) app::logf("[can] probe %s", bitrate::describe(r.probes[i]).c_str());
+    }
+    if (r.found) {
+        // Clean frames: normal mode is safe (unless the guard has another reason to wait).
+        if (!r.noisy) bc.guard.detected(millis(), r.bitrate != bc.rate);
+        bc.rate = bc.likely = r.bitrate;
+        bc.tryAt = 0;
+        app::logf("[can] detected %lu kbit/s%s", (unsigned long)(bc.rate / 1000),
+                  r.noisy ? ", with errors between the frames" : "");
+    } else if (r.silent) {
+        bc.rate = r.bitrate;  // the first error sends it on to the next one (guardBus)
+    } else if (say) {
+        app::logf("[can] no clean frames at any bitrate; listening at %lu kbit/s", (unsigned long)(bc.rate / 1000));
+    }
+}
+
 bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     const CanConfig cfg = app::getConfig().can;
 
@@ -148,20 +184,7 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
         return false;
     }
 
-    if (bc.autoBitrate && allowAuto) {
-        setState(app::CanState::Detecting);
-        bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin, updateOwnValues);
-        for (size_t i = 0; i < r.probeCount; ++i) app::logf("[can] probe %s", bitrate::describe(r.probes[i]).c_str());
-        if (r.found) {
-            // Clean frames: this is the bitrate, so normal mode is safe (unless the guard has
-            // another reason to wait).
-            bc.guard.detected(millis(), r.bitrate != bc.rate);
-            bc.rate = r.bitrate;
-            app::logf("[can] detected %lu kbit/s", (unsigned long)(bc.rate / 1000));
-        } else {
-            app::logf("[can] no clean frames; using %lu kbit/s", (unsigned long)(bc.rate / 1000));
-        }
-    }
+    if (bc.autoBitrate && allowAuto) detectBitrate(d, bc, cfg);
 
     const bool listenOnly = cfg.listenOnly || bc.guard.listening();
     dash::BitTiming timing;
@@ -296,8 +319,14 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
     }
     bc.busOff = false;
 
-    if (!dash::msElapsed(now, bc.windowStartMs, dash::BusGuard::kWindowMs)) return;
     const CanDriver::Counters c = d.counters();
+    if (bc.autoBitrate && bc.failedDetections == 0 && c.rxFrames == 0 && c.busErrors > 0) {
+        // The bus was silent until now, and what comes in is not good at this bitrate.
+        ++bc.tryAt;
+        startBus(d, bc, /*allowAuto=*/true);
+        return;
+    }
+    if (!dash::msElapsed(now, bc.windowStartMs, dash::BusGuard::kWindowMs)) return;
     const uint32_t frames = c.rxFrames - bc.windowFrames;
     const uint32_t errors = c.busErrors - bc.windowErrors;
     bc.windowFrames = c.rxFrames;
@@ -309,13 +338,11 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
     if (!byChoice || change == dash::BusGuard::Change::Trouble) {
         logGuard(bc.guard, change, now, d.bitrate(), frames, errors);
     }
-    if (change == dash::BusGuard::Change::Trouble) bc.lastRedetectMs = now;
 
     if (d.listenOnly() != (byChoice || bc.guard.listening())) {
         startBus(d, bc, /*allowAuto=*/false);  // "failed" is retried as any start that fails
     } else if (bc.guard.trouble() && frames == 0 && bc.autoBitrate &&
                dash::msElapsed(now, bc.lastRedetectMs, kRedetectIntervalMs)) {
-        bc.lastRedetectMs = now;
         startBus(d, bc, /*allowAuto=*/true);
     } else {
         publishRunning(d, bc.guard);
@@ -339,13 +366,13 @@ void canTask(void*) {
     uint32_t gen = app::runtimeGeneration();
     ownValues.configure(rt->profile.catalog);
     BusControl bc(rt->profile.meta);
+    watchdog::watchThisTask("CAN");
     startBus(d, bc, /*allowAuto=*/true);
 
     uint32_t lastTick = 0;
     uint32_t lastDemo = 0;
     dash::CanFrame f;
 
-    watchdog::watchThisTask("CAN");
     for (;;) {
         watchdog::feed();
         watchdog::hangIfAsked(watchdog::Task::Can);

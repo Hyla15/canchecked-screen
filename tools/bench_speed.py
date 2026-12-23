@@ -111,7 +111,7 @@ class Board:
 
     def trial(self, cfg):
         self.load(json.dumps(cfg, separators=(",", ":")).encode())
-        text = self.cmd("btrial on", "trial ", 8)
+        text = self.cmd("btrial on", "\ntrial ", 8)
         if "trial 1" not in text:
             sys.exit("The dashboard has no bench hooks (tools/bench_hooks/README.md)")
 
