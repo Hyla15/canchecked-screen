@@ -403,7 +403,7 @@ only. Without them it has those of the screen.
 A page can also hold `"saved"`, the setup of layouts it used before. It has the same
 `assign`, `settings`, `styles` and `labelAligns` per layout id, for example
 `"saved": { "grid6": { "assign": "auto", "settings": {} } }`. Switching back to that
-layout restores it.
+layout restores it. Up to 16 layouts.
 
 ### Your own layout: `"layout": "custom"`
 
@@ -866,13 +866,14 @@ If the file is missing, the defaults apply.
   channel that the active profile does not provide is
   allowed: it is skipped, or shows `--` when it is assigned explicitly. `"auto": false` (since 2026-12-23) keeps a value off the
   pages with `"assign": "auto"`; it is only shown where someone put it. Values that come with a [page file](#page-file) have it.
+  The first 256 count. A label or a unit is at most 96 bytes, also one that comes from a DBC.
 - **`assign`:**
   - `"auto"`: each layout slot first gets its preferred channel. The remaining slots are
     filled with the enabled values in list order, skipping values the profile cannot
     decode.
-  - A list: one key per slot, in slot order. `""` leaves a slot empty, and so does a value
+  - A list: one key per slot, in slot order, 16 at most. `""` leaves a slot empty, and so does a value
     that is off in `values`; layouts give the space of empty slots to the others.
-- **`settings`:** numbers, with booleans as 0/1. Unknown keys are kept.
+- **`settings`:** numbers, with booleans as 0/1. Unknown keys are kept, up to 32.
 - **`pixelShift`:** moves the picture in 2-pixel steps every 3 minutes, against AMOLED
   burn-in.
 - **`refresh`** (0–10, default 5): how often the small values change.
@@ -1248,7 +1249,8 @@ It begins with the 8 bytes `MXLOG`, CR, LF, 0. After that come blocks:
 A block that is damaged or not whole is skipped up to the next `LG` that begins a good one, so half a write at the end costs only that write. A type that a
 reader does not know is skipped too.
 
-In the content a number is written in 7 bits a byte, lowest first; one that can be negative as 0, -1, 1, -2, …. A text is its length in bytes and UTF-8. Every time
+In the content a number is written in 7 bits a byte, lowest first; one that can be negative as 0, -1, 1, -2, …. A text is its length in bytes and UTF-8, at most 256 bytes: a longer
+name is cut when it is written. Every time
 is in milliseconds since the dashboard started.
 
 | Type | Content |
@@ -1388,6 +1390,11 @@ ArduinoJson 7 stores numbers with few digits as `float` and rounds the last bit
 imprecisely, for example `0.05` becomes 0.049999997. The firmware reads profile numbers
 with `dash::jsonNumber`, which recovers every decimal with up to 6 significant digits
 exactly. That covers DBC factors and offsets. Values in the value table are `float`.
+
+A number of more than 10^9 in `display.json`, for a scale, a line or a setting, is no number: as if it was not there.
+
+A file in which an object has more than 300 members is refused: the time that ArduinoJson takes goes with the square of their
+number, and nothing here needs so many. Of what is wrong in a file, the first 100 warnings are kept.
 
 ## Seed profiles and tests
 

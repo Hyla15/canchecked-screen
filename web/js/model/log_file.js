@@ -238,8 +238,10 @@ class Writer {
   difference(v) { this.number(v < 0 ? -v * 2 - 1 : v * 2); }
   text(s) {
     const bytes = new TextEncoder().encode(s);
-    this.number(bytes.length);
-    this.out.push(...bytes);
+    let n = Math.min(bytes.length, MOST_TEXT);
+    while (n < bytes.length && (bytes[n] & 0xc0) === 0x80) n--;  // never half a character
+    this.number(n);
+    this.out.push(...bytes.subarray(0, n));
   }
 }
 

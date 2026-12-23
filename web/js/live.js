@@ -97,6 +97,7 @@ export class LiveConnection {
     ws.onmessage = (e) => {
       let msg;
       try { msg = JSON.parse(e.data); } catch (err) { return; }
+      if (!msg || typeof msg !== 'object') return;
       this.lastAt = Date.now();
       if (msg.t === 'live') this.last = msg;
       for (const fn of this.listeners) fn(msg);

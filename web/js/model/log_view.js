@@ -112,11 +112,12 @@ export function linePath(log, value, view, scale, box) {
   return out.join('');
 }
 
-const STEPS_S = [0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+const STEPS_S = [0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];  // above that whole hours
 
 /** The times below the graph, at most `most` of them: [{ ms, text }], counted from the start of the log. */
 export function timeTicks(view, start, most) {
-  const step = (STEPS_S.find((s) => (view.to - view.from) / 1000 / s <= most) || STEPS_S.at(-1)) * 1000;
+  const seconds = (view.to - view.from) / 1000;
+  const step = (STEPS_S.find((s) => seconds / s <= most) || Math.ceil(seconds / 3600 / most) * 3600) * 1000;
   const out = [];
   for (let t = Math.ceil((view.from - start) / step) * step; t <= view.to - start; t += step) out.push({ ms: start + t, text: clockText(t, step < 1000) });
   return out;

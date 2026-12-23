@@ -68,8 +68,9 @@ export function fitInside(area, w, h) {
 // while it has another layout: it can go back to its own.
 export function filesOf(page) {
   const b = normalizeBackground(page && page.background);
-  const items = (page && page.custom && page.custom.items) || [];
-  return [...new Set([...(usesFile(b) ? [b.file] : []), ...items.filter((it) => it.type === 'picture').map((it) => String(it.file))])];
+  const items = page?.custom?.items;  // of a backup, that can be anything
+  const pictures = Array.isArray(items) ? items.filter((it) => it?.type === 'picture' && ['string', 'number'].includes(typeof it.file)) : [];
+  return [...new Set([...(usesFile(b) ? [b.file] : []), ...pictures.map((it) => String(it.file))])];
 }
 
 // Takes the items that show file `id` off the pages of `cfg`. Returns the numbers of those pages.

@@ -12,6 +12,9 @@
 
 namespace dash {
 
+// Bytes of a value's label and of its unit, wherever they come from: far more than fits on the screen.
+constexpr size_t kMaxLabelText = 96;
+
 // What a value-table slot holds: a logical channel, a signal used directly, or a value that does
 // not come from the CAN bus (own_value.h).
 struct ValueSource {

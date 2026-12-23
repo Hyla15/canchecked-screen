@@ -83,6 +83,7 @@ const NOT_OPEN = 'The storage with your settings, profiles and pictures cannot b
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
 let FS_TOTAL = 10354688;
 const MAX_FILE = 4 * 1024 * 1024;
+const MAX_WHOLE = 512 * 1024;  // profile.json and mapping.json, which the dashboard reads in one piece
 
 // ---- profiles (in memory) ------------------------------------------------------------------
 
@@ -850,11 +851,12 @@ const routes = {
   'PUT /api/profiles/file': async (req, url) => {
     const f = fileParams(url);
     if (Array.isArray(f)) return f;
+    const whole = f.name === 'profile.json' || f.name === 'mapping.json';
     let data;
     try {
-      data = await body(req, MAX_FILE);
+      data = await body(req, whole ? MAX_WHOLE : MAX_FILE);
     } catch (e) {
-      return [413, { ok: false, error: 'The file is larger than 4 MB, too large for the dashboard.' }];
+      return [413, { ok: false, error: `The file is larger than ${whole ? '512 KB' : '4 MB'}, too large for the dashboard.` }];
     }
     if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
     if (!logs.canMakeRoom(data.length + SPARE)) return [507, { ok: false, error: noRoom() }];

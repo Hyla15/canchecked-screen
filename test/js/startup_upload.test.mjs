@@ -93,6 +93,19 @@ test('GIF: refused, cut off, without trailer, stopped early', () => {
   assert.throws(() => decodeGif(broken(7, 0xff)), /The GIF is too large/);
 });
 
+test('GIF: a frame larger than the picture shows its part, and one that is far too large is refused at once', () => {
+  const palette = [RED, GREEN];
+  const gif = makeGif({ width: 3, height: 2, palette, frames: [{ indices: Array(6).fill(0) }, { left: 1, top: 1, w: 4, h: 3, indices: Array(12).fill(1) }] });
+  const { frames: [, second] } = decodeGif(gif);
+  assert.deepEqual(Array.from({ length: 6 }, (_, i) => [...second.rgba.subarray(i * 4, i * 4 + 3)]), [RED, RED, RED, RED, GREEN, GREEN]);
+  // 65535 x 65535: 4 GB, from a file of some 50 bytes.
+  const image = gif.indexOf(0x2c);
+  gif.fill(0xff, image + 5, image + 9);
+  const since = performance.now();
+  assert.throws(() => decodeGif(gif), /^Error: The GIF is too large\.$/);
+  assert.ok(performance.now() - since < 1000);
+});
+
 test('GIF: one with too many pixels for the phone keeps one in so many frames, as long in all', () => {
   const ten = makeGif({
     width: 2, height: 1, palette: Array.from({ length: 16 }, (_, i) => [i * 8, 0, 0]),

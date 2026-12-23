@@ -95,6 +95,7 @@ export function decodeGif(bytes, { maxMs = Infinity, maxPixels = MAX_GIF_PIXELS 
     const top = u16();
     const w = u16();
     const h = u16();
+    if (w > MAX_GIF_SIDE || h > MAX_GIF_SIDE) throw new Error('The GIF is too large.');
     const f = u8();
     const colors = f & 0x80 ? table(2 << (f & 7)) : globalTable;
     if (!colors) throw new Error('The GIF has no colours.');
@@ -115,12 +116,12 @@ export function decodeGif(bytes, { maxMs = Infinity, maxPixels = MAX_GIF_PIXELS 
       };
     }
     const rows = f & 0x40 ? interlacedRows(h) : null;
+    const seen = Math.min(w, width - left);  // a frame can be larger than the picture
     for (let r = 0; r < h; r++) {
       const y = top + (rows ? rows[r] : r);
-      if (y < 0 || y >= height) continue;
-      for (let x = 0; x < w; x++) {
+      if (y >= height) continue;
+      for (let x = 0; x < seen; x++) {
         const cx = left + x;
-        if (cx < 0 || cx >= width) continue;
         const ix = indices[r * w + x];
         if (ix === control.transparent || ix * 3 + 2 >= colors.length) continue;
         const o = (y * width + cx) * 4;

@@ -114,6 +114,7 @@ pio run -e disptest -t upload   # display bring-up test (see docs/hardware.md), 
 pio run -e sim -t upload --upload-port COM7   # bench simulator (docs/simulator.md); always name its port
 pio test -e native              # unit tests of lib/dashcore on the host (needs gcc)
 npm test                        # JS tests: DBC parser, decoder, profile, web models (Node 20+, no packages)
+node tools/fuzz.mjs             # broken files and messages for every reader, for longer than the two above do (--rounds, --seeds)
 node tools/mock_server.mjs      # the web interface at http://localhost:8466/ without hardware
 node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the bus (also: haltech; --skip=<ids>)
 node tools/mock_server.mjs 8470 --elsewhere # ... as a device on another network sees it (login)

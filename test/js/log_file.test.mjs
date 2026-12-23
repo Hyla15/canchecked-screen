@@ -45,6 +45,18 @@ test('the shared examples are up to date (node tools/log_trace.mjs)', () => {
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'test/fixtures/logs.json'), 'utf8')), JSON.parse(JSON.stringify(makeLogTrace())));
 });
 
+test('a name that is too long is cut, as the dashboard does: the rest of the log can still be read', () => {
+  const longest = `${'x'.repeat(255)}é`;
+  for (const more of ['', 'y'.repeat(300), 'y'.repeat(70000)]) {
+    const values = Array.from({ length: MAX_LOG_VALUES }, (_, i) => ({ key: `k${i}`, label: longest + more, unit: longest + more, decimals: 0 }));
+    const file = fileOf(values, [[0, values.map(() => 1)]], { info: { firmware: longest + more }, marks: [{ ms: 0, kind: 'hand', text: longest + more }] });
+    const log = readLog(file);
+    assert.equal(log.damaged, false);
+    assert.equal(log.values.length, MAX_LOG_VALUES);
+    assert.deepEqual([log.values[0].label, log.marks[0].text, log.info.firmware], Array(3).fill('x'.repeat(255)));
+  }
+});
+
 test('the examples are read as they were written', () => {
   for (const f of makeLogTrace().files) {
     const log = readLog(Uint8Array.from(Buffer.from(f.start + f.blocks, 'hex')));
@@ -239,6 +251,9 @@ test('a line: every peak shows, and a pause of the ECU is no straight line', () 
 test('the times below the graph are round, from the start of the log', () => {
   assert.deepEqual(timeTicks({ from: 3000, to: 63000 }, 3000, 5).map((t) => [t.ms, t.text]), [[3000, '0:00'], [18000, '0:15'], [33000, '0:30'], [48000, '0:45'], [63000, '1:00']]);
   assert.deepEqual(timeTicks({ from: 0, to: 1000 }, 0, 3).map((t) => t.text), ['0:00.0', '0:00.5', '0:01.0']);
+  const hour = 3600000;
+  assert.deepEqual(timeTicks({ from: 0, to: 14 * hour }, 0, 5).map((t) => t.text), ['0:00', '3:00:00', '6:00:00', '9:00:00', '12:00:00'], 'also of a very long drive');
+  assert.ok(timeTicks({ from: 0, to: 1190 * hour }, 0, 5).length <= 6);
   assert.equal(clockText(3723000), '1:02:03');
   assert.equal(clockText(59960, true), '1:00.0');
 });
