@@ -14,10 +14,10 @@ After that the console knows, besides its own commands:
 | Command | Effect |
 |---|---|
 | `bclear`, `b+ <hex>` | empties the buffer / adds bytes to it (at most 190 a line) |
-| `btrial on\|off` | the buffer is the display.json now; nothing of it is saved, also not from the web page |
+| `btrial on\|off` | the buffer is the display.json now and `me442` the active profile; nothing of it is saved, also not from the web page |
 | `brounds` | the display task's updates since the last time: how many a second, how long they took, how far apart |
 | `bload <s>`, `bload last` | how busy both cores are, by task, and the chip's temperature / the last answer again |
-| `bboot`, `btimes` | restarts / the time from that restart to the first picture, page and values |
+| `bboot`, `bboot me442`, `btimes` | restarts (the second: with the profile of the ECU that the simulator plays, as in a trial) / the time from that restart to the first picture, page and values |
 | `bget`, `bhex`, `btime`, `bdel`, `bpost`, `bput <path>` | a request to the board's own web server, with the buffer as its content |
 | `bcut <path> <KB>` | a `PUT` that breaks off after so many KB of the buffer |
 | `bloop <path> <s>` | the same `GET` over and over |

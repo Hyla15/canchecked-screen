@@ -38,8 +38,8 @@ std::string buffer;  // `b+`, and the content of a request
 
 RTC_NOINIT_ATTR uint64_t rtcAskedUs;
 RTC_NOINIT_ATTR uint32_t rtcAsked;
-constexpr uint32_t kAsked = 0xBE4C4B00u;
-bool timed = false;
+constexpr uint32_t kAsked = 0xBE4C4B00u, kAskedSim = 0xBE4C4B01u;
+bool timed = false, simBoot = false;
 uint64_t askedUs = 0;
 std::atomic<uint32_t> appMs{0}, stripMs{0}, pageMs{0}, valueMs{0};
 
@@ -248,8 +248,11 @@ void showPanel() {
 
 }  // namespace
 
+bool simProfile() { return simBoot || trialOn.load(); }
+
 void started() {
-    timed = esp_reset_reason() == ESP_RST_SW && rtcAsked == kAsked;
+    timed = esp_reset_reason() == ESP_RST_SW && (rtcAsked == kAsked || rtcAsked == kAskedSim);
+    simBoot = timed && rtcAsked == kAskedSim;
     askedUs = rtcAskedUs;
     rtcAsked = 0;
     appMs.store(sinceAsked());
@@ -354,7 +357,7 @@ bool command(const char* name, char* a1, char* a2) {
     } else if (is("brounds")) {
         showRounds();
     } else if (is("bboot")) {
-        rtcAsked = kAsked;
+        rtcAsked = a1 && !strcmp(a1, "me442") ? kAskedSim : kAsked;
         rtcAskedUs = esp_rtc_get_time_us();
         ESP.restart();
     } else if (is("btimes")) {

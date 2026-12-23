@@ -45,6 +45,9 @@ def main():
          "    else if (!storage::readFile(kScreenPath, text)) return dash::defaultScreenConfig();\n"),
         ("bool writeScreen(const dash::ScreenConfig& cfg) {\n",
          "bool writeScreen(const dash::ScreenConfig& cfg) {\n    if (bench::trialOn.load()) return true;\n"))
+    sub("src/storage/profile_store.cpp",
+        ("        if (!validId(idx.active)) {\n",
+         "        if (bench::simProfile()) idx.active = \"me442\";\n        if (!validId(idx.active)) {\n"))
     sub("src/display/display_driver.cpp",
         ("void DisplayDriver::sendStrip(const Rect& area) {\n",
          "void DisplayDriver::sendStrip(const Rect& area) {\n    bench::strip(strip(), area.x, area.y, area.w, area.h);\n"))

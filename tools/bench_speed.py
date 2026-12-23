@@ -182,7 +182,7 @@ def cmd_pages(args):
 def cmd_boot(args):
     for _ in range(args.count):
         with Board(args) as b:
-            b.con.ser.write(b"bboot\n")
+            b.con.ser.write(b"bboot me442\n")
             time.sleep(0.3)
         time.sleep(args.wait)
         with Board(args) as b:
