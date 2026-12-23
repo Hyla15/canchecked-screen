@@ -960,21 +960,21 @@ The Rolling scale and half see-through plates over a GIF, and the colours of a g
 - **After a long pause no more than three updates are made up for.** It used to be all of them, as fast as it could.
 - **Internal RAM** paid for the loops and the helper's stack, and gets more back: the two log queues and the buffers of the update
   check went to PSRAM, and so did the clock and the status line, when larger than 4 KB. The least that was free, with pages with a
-  GIF loaded during the update check: 28 KB before, 37 KB now.
+  GIF loaded during the update check: 28 to 31 KB before, 35 to 37 KB now.
 - **Not done:** the panel's bus at 80 MHz is outside its specification.
 - **Measured on the board**, A/B against main (ab0d7a4) with the port closed, 6 s each, the simulator's `sweep`, over a GIF of 20
-  frames a second as large as the screen where it says so. An update of over 33 ms is late.
+  frames a second as large as the screen where it says so. An update of over 33 ms is late. After: two runs, where they differ.
 
   | Page | Late: before | Late: after | Longest: before | Longest: after |
   | --- | --- | --- | --- | --- |
-  | Rolling scale over the GIF | 70 % | 7 % | 73 ms | 44 ms |
+  | Rolling scale over the GIF | 70 % | 4 to 7 % | 73 ms | 44 ms |
   | Zones, half see-through, over the GIF | 17 % | 1 % | 73 ms | 35 ms |
-  | Level over the GIF | 10 % | 1 % | 54 ms | 34 ms |
+  | Level over the GIF | 10 % | 0 to 1 % | 54 ms | 34 ms |
   | Rays over the GIF | 1 % | 1 % | 51 ms | 35 ms |
-  | Ring over the GIF | 11 % | 8 % | 41 ms | 35 ms |
-  | Four numbers over a GIF of 10 frames a second | 28 % | 4 % | 61 ms | 40 ms |
-  | Ring with a gradient | 9 % | 6 % | 72 ms | 54 ms |
-  | Segments with a gradient | 6 % | 1 % | 255 ms | 34 ms |
+  | Ring over the GIF | 11 % | 4 to 8 % | 41 ms | 36 ms |
+  | Four numbers over a GIF of 10 frames a second | 28 % | 2 to 4 % | 61 ms | 41 ms |
+  | Ring with a gradient | 9 % | 1 to 6 % | 72 ms | 54 ms |
+  | Segments with a gradient | 6 % | 0 to 1 % | 255 ms | 34 ms |
   | Rolling scale | 2 % | 0 % | 47 ms | 31 ms |
   | Classic, Ring | 0 % | 0 % | 28 ms | 28 ms |
   | G-meter over the GIF | | 0 % | | 28 ms |
@@ -983,7 +983,8 @@ The Rolling scale and half see-through plates over a GIF, and the colours of a g
 
   Every page makes 30 updates a second on average. No CAN frames were lost and there were no bus errors.
 - **Checked on the board** by copying what was sent to the panel: 16 pages, five of them the user's own with a picture behind them,
-  are the same to the pixel as on main, and 19 the same drawn in pieces as at once.
+  are the same to the pixel as on main, and 19 the same drawn in pieces as at once. So are the clock and the status line, after
+  a minute went by and the bus had been quiet.
 
 ## Later
 
