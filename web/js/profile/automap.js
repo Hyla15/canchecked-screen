@@ -224,7 +224,7 @@ function placeDoubt(m, sig, facts) {
     return 'Its message has two signals with this name, and the dashboard can only use the first';
   }
   if (Math.max(...bitPositions(sig)) >= m.dlc * 8) return `It runs past the end of its message, which has ${m.dlc} bytes`;
-  if (sig.mux?.switch === null) return 'It is only in some of the messages, and the file does not say in which';
+  if (sig.mux?.switch === null) return 'It is only in some of the messages, and the file does not say in which, so its value may jump';
   const other = sharesBits(m, sig);
   if (other) return `It has bits that "${other.name}" has too, so one of them is wrong in the file`;
   if (sig.len === 32 && (sig.type || 'int') === 'int' && sig.factor === 1 && sig.offset === 0) {
