@@ -60,6 +60,7 @@ def animation(n, side, frames):
 class Kind:
     """One kind of file. `write(n)`: the whole change, version n. `read()`: which version is there; raises Damaged."""
     small = True
+    at_once = True  # it is stored when the answer comes
 
     def __init__(self, bench):
         self.b = bench
@@ -107,6 +108,7 @@ class Device(Kind):
 class Page(Kind):
     """The page that was chosen: saved 2 s after the choice."""
     name = "page"
+    at_once = False
 
     def write(self, n):
         self.d.call("POST", "/api/page", {"index": n % 3})
@@ -401,6 +403,7 @@ def run(b, args, seed):
             except Exception as e:  # the reset cuts it off
                 ended.append(type(e).__name__)
 
+        b.dash.most = k.takes + 6  # nobody answers a request that the reset cut off
         t = threading.Thread(target=work, daemon=True)
         t.start()
         after = random.uniform(0, k.takes * 1.1)
@@ -413,7 +416,8 @@ def run(b, args, seed):
             wait, info = b.back()
             # A request that began just before the reset arrives after it, once the board is back on the network.
             t.join(40)
-            answered = bool(ended and ended[0] == "done")
+            b.dash.most = None
+            answered = answered or bool(ended and ended[0] == "done" and k.at_once)
             longest = max(longest, wait)
             dev = info["device"]
             if dev["reset"] != "resetPin" or dev["safeMode"] or dev["crashReport"] != b.info["crashReport"] or dev["storage"] != "ok":
@@ -429,6 +433,8 @@ def run(b, args, seed):
                 allowed = {key_of(k, n)} if answered else {k.seen, key_of(k, n)}
                 if other is not k:
                     allowed = {other.seen}
+                if k.name == "screen" and other.name == "page":  # display.json has the page that was chosen as well
+                    allowed.add(b.screen.get("activePage", 0))
                 if got not in allowed:
                     problems.append("%s: version %s, not %s" % (other.name, got, sorted(allowed)))
                 if other is k:
@@ -437,6 +443,7 @@ def run(b, args, seed):
         except (Damaged, OSError) as e:
             problems.append(str(e))
         t.join(40)
+        b.dash.most = None
         done += 1
         bad += bool(problems)
         row = {"round": i, "kind": k.name, "after": round(after, 3), "answered": answered, "back": wait and round(wait, 1), "problems": problems}

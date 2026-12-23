@@ -153,6 +153,7 @@ class Dash:
         self.key = key
         self.session = None  # (id, key, the numbers of its requests)
         self.catalog = None
+        self.most = None  # seconds that any request may take, also when more is asked for
 
     def login(self, password):
         """Logs in with the page's password, as a browser does; gives the secret of this 'browser'."""
@@ -196,7 +197,7 @@ class Dash:
             content = hashlib.sha256(data or b"").hexdigest()
             code = hmac_hex(key, "\n".join([method, path, ctype, str(n), content]))
             req.add_header("X-Dash-Code", "%s.%d.%s.%s" % (sid, n, content, code))
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=min(timeout, self.most or timeout)) as r:
             return r.read()
 
     def call(self, method, path, body=None, timeout=20):
