@@ -1210,7 +1210,8 @@ It begins with the 8 bytes `MXLOG`, CR, LF, 0. After that come blocks:
 A block that is damaged or not whole is skipped up to the next `LG` that begins a good one, so half a write at the end costs only that write. A type that a
 reader does not know is skipped too.
 
-In the content a number is written in 7 bits a byte, lowest first; one that can be negative as 0, -1, 1, -2, …. A text is its length in bytes and UTF-8. Every time
+In the content a number is written in 7 bits a byte, lowest first; one that can be negative as 0, -1, 1, -2, …. A text is its length in bytes and UTF-8, at most 256 bytes: a longer
+name is cut when it is written. Every time
 is in milliseconds since the dashboard started.
 
 | Type | Content |

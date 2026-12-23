@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <dashcore/alerts.h>
+#include <dashcore/byte_code.h>
 #include <dashcore/layout.h>
 #include <dashcore/log_format.h>
 #include <dashcore/log_index.h>
@@ -221,6 +222,38 @@ void test_a_part_of_a_file_has_the_heads_that_belong_to_it() {
     TEST_ASSERT_EQUAL_STRING("", cut(5000, 9000, pieces).c_str());
     TEST_ASSERT_EQUAL(0, pieces);
     TEST_ASSERT_FALSE(logPart(file.data(), file.size(), 0, 100000, [](const uint8_t*, size_t) { return false; }));
+}
+
+// The web page reads no text of more than 256 bytes, and a block holds 64 KB: names that are too long are cut, and the log stays whole.
+void test_a_long_name_does_not_cost_the_log() {
+    const std::string longest = std::string(255, 'x') + "é";
+    for (const size_t more : {size_t(0), size_t(300), size_t(70000)}) {
+        LogEncoder e;
+        LogHead h;
+        h.profile = longest + std::string(more, 'p');
+        for (size_t i = 0; i < kMaxLogValues; ++i) h.values.push_back(LogValue{longest + std::string(more, 'k'), longest, longest + std::string(more, 'u'), 0});
+        e.head(h);
+        const std::vector<float> values(kMaxLogValues, 1.0f);
+        e.sample(1000, values.data());
+        LogMark m;
+        m.text = longest + std::string(more, 'm');
+        e.mark(m);
+        LogInfo info;
+        info.firmware = longest + std::string(more, 'f');
+        std::vector<uint8_t> out = logFileStart(info);
+        add(out, e.take());
+        LogBlocks blocks(out.data() + 8, out.size() - 8);
+        std::string kinds;
+        for (LogBlocks::View b; blocks.next(b);) {
+            kinds += std::to_string(int(b.type));
+            if (b.type != LogEncoder::Block::Head) continue;
+            ByteReader r(b.payload, b.length);
+            r.u8();
+            r.u16();
+            TEST_ASSERT_EQUAL_STRING(std::string(255, 'x').c_str(), r.text(b.length).c_str());
+        }
+        TEST_ASSERT_EQUAL_STRING("0132", kinds.c_str());
+    }
 }
 
 void test_blocks_after_a_damaged_part_are_found_again() {
@@ -667,6 +700,7 @@ void test_the_sign_lies_inside_the_screen_below_the_status_line() {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_the_file_is_what_the_web_page_writes);
+    RUN_TEST(test_a_long_name_does_not_cost_the_log);
     RUN_TEST(test_blocks_after_a_damaged_part_are_found_again);
     RUN_TEST(test_a_block_says_what_time_it_is_about);
     RUN_TEST(test_a_log_is_small);

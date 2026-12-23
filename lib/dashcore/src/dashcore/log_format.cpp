@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "byte_code.h"
+#include "text_util.h"
 
 namespace dash {
 namespace {
@@ -11,6 +12,7 @@ constexpr uint8_t kSync[2] = {'L', 'G'};
 constexpr size_t kBefore = 5, kAfter = 4;  // of a payload: the sync, the type and the length; the checksum
 constexpr size_t kMostPayload = 0xFFFF, kMostSamples = 0xF000;
 constexpr double kMost = 1e12;             // of a number as it is written
+constexpr size_t kMostText = 256;          // bytes of a text: the web page reads no longer ones, and every head fits
 constexpr char kFileStart[] = "MXLOG\r\n";  // and a 0
 
 double scaleOf(uint8_t decimals) {
@@ -24,6 +26,11 @@ int64_t codeOf(float v, uint8_t decimals) {
     const double scaled = std::max(-kMost, std::min(kMost, double(v) * scaleOf(decimals)));
     const int64_t q = std::llround(scaled);
     return q >= 0 ? q + 1 : q;
+}
+
+void writeText(ByteWriter& w, std::string text) {
+    cutUtf8(text, kMostText);
+    w.text(text);
 }
 
 }  // namespace
@@ -47,15 +54,15 @@ void LogEncoder::head(const LogHead& h) {
     ByteWriter w(payload);
     w.u8(kLogVersion);
     w.u16(h.everyMs);
-    w.text(h.profile);
+    writeText(w, h.profile);
     const size_t n = std::min(h.values.size(), kMaxLogValues);
     w.number(n);
     decimals_.clear();
     for (size_t i = 0; i < n; ++i) {
         const LogValue& v = h.values[i];
-        w.text(v.key);
-        w.text(v.label);
-        w.text(v.unit);
+        writeText(w, v.key);
+        writeText(w, v.label);
+        writeText(w, v.unit);
         w.u8(v.decimals);
         decimals_.push_back(v.decimals);
     }
@@ -103,7 +110,7 @@ void LogEncoder::mark(const LogMark& m) {
     ByteWriter w(payload);
     w.number(m.ms);
     w.u8(uint8_t(m.kind));
-    w.text(m.text);
+    writeText(w, m.text);
     block(Block::Mark, payload);
 }
 
@@ -131,7 +138,7 @@ std::vector<uint8_t> logFileStart(const LogInfo& info) {
     p.u8(info.kind);
     p.number(info.fromMs);
     p.number(info.toMs);
-    p.text(info.firmware);
+    writeText(p, info.firmware);
     ByteWriter w(out);
     const size_t from = out.size();
     w.u8(kSync[0]);

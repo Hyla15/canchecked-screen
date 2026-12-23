@@ -45,6 +45,18 @@ test('the shared examples are up to date (node tools/log_trace.mjs)', () => {
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'test/fixtures/logs.json'), 'utf8')), JSON.parse(JSON.stringify(makeLogTrace())));
 });
 
+test('a name that is too long is cut, as the dashboard does: the rest of the log can still be read', () => {
+  const longest = `${'x'.repeat(255)}é`;
+  for (const more of ['', 'y'.repeat(300), 'y'.repeat(70000)]) {
+    const values = Array.from({ length: MAX_LOG_VALUES }, (_, i) => ({ key: `k${i}`, label: longest + more, unit: longest + more, decimals: 0 }));
+    const file = fileOf(values, [[0, values.map(() => 1)]], { info: { firmware: longest + more }, marks: [{ ms: 0, kind: 'hand', text: longest + more }] });
+    const log = readLog(file);
+    assert.equal(log.damaged, false);
+    assert.equal(log.values.length, MAX_LOG_VALUES);
+    assert.deepEqual([log.values[0].label, log.marks[0].text, log.info.firmware], Array(3).fill('x'.repeat(255)));
+  }
+});
+
 test('the examples are read as they were written', () => {
   for (const f of makeLogTrace().files) {
     const log = readLog(Uint8Array.from(Buffer.from(f.start + f.blocks, 'hex')));
