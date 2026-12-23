@@ -210,8 +210,6 @@ class Logs(Kind):
             time.sleep(0.3)
         ids = {g["id"]: g for g in a["logs"]}
         gone = [i for i in self.whole if i not in ids]
-        if len(gone) > 1:  # a new drive takes the place of the oldest automatic one
-            raise Damaged("logs %s are gone" % gone)
         current = set()
         for i, g in ids.items():
             if a.get("drive") is not None and g.get("drive") == a["drive"]:
@@ -222,7 +220,14 @@ class Logs(Kind):
             known = self.whole.get(i)
             if known is not None and random.random() > 0.1:
                 continue
-            data = self.d.raw("GET", "/api/logs/%d" % i, None, 60)
+            try:
+                data = self.d.raw("GET", "/api/logs/%d" % i, None, 60)
+            except urllib.error.HTTPError as e:
+                if e.code != 404 or i in {g["id"] for g in self.d.get("/api/logs")["logs"]}:
+                    raise
+                if known is not None:
+                    gone.append(i)  # a new drive began just now
+                continue
             state = (len(data), hashlib.sha256(data).hexdigest())
             if known is not None and known != state:
                 raise Damaged("log %d is another one than before" % i)
@@ -231,6 +236,8 @@ class Logs(Kind):
                 self.whole[i] = state
         for i in gone:
             del self.whole[i]
+        if len(gone) > 1:  # a new drive takes the place of the oldest automatic one
+            raise Damaged("logs %s are gone" % gone)
         return 0
 
     def key(self, n):
@@ -404,6 +411,9 @@ def run(b, args, seed):
         info, wait = {}, None
         try:
             wait, info = b.back()
+            # A request that began just before the reset arrives after it, once the board is back on the network.
+            t.join(40)
+            answered = bool(ended and ended[0] == "done")
             longest = max(longest, wait)
             dev = info["device"]
             if dev["reset"] != "resetPin" or dev["safeMode"] or dev["crashReport"] != b.info["crashReport"] or dev["storage"] != "ok":
@@ -426,7 +436,7 @@ def run(b, args, seed):
                 other.seen = got
         except (Damaged, OSError) as e:
             problems.append(str(e))
-        t.join(5)
+        t.join(40)
         done += 1
         bad += bool(problems)
         row = {"round": i, "kind": k.name, "after": round(after, 3), "answered": answered, "back": wait and round(wait, 1), "problems": problems}
