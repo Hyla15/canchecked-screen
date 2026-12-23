@@ -47,10 +47,14 @@ void SignalWatch::reset() {
     std::fill(signals_.begin(), signals_.end(), Signal{});
     all_ = Signal{};
     engine_.reset();
+    looked_ = false;
 }
 
 void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs) {
     engine_.update(table, nowMs, staleAfterMs);
+    const uint32_t blind = looked_ ? msAge(nowMs, lookedMs_) : 0;
+    lookedMs_ = nowMs;
+    looked_ = true;
     bool any = false, fresh = false;
     uint32_t newestMs = 0;
     for (size_t i = 0; i < signals_.size(); ++i) {
@@ -73,6 +77,11 @@ void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t stale
     if (const uint32_t gap = all_.gapBefore(newestMs); gap > 0) {
         for (Signal& s : signals_) {
             if (s.readings > 0 && msAge(newestMs, s.lastMs) >= gap) s.excuse(gap, nowMs, staleAfterMs);
+        }
+    }
+    if (blind >= kBlindMs) {
+        for (Signal& s : signals_) {
+            if (s.readings > 0) s.excuse(blind, nowMs, staleAfterMs);
         }
     }
     all_.take(newestMs);

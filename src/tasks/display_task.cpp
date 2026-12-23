@@ -49,11 +49,10 @@ public:
     void choose(uint8_t level) { chosen_ = level; }
     void update(DisplayDriver& display, uint32_t nowMs) {
         if (app::requests.hotSettings.exchange(false)) hot_ = app::getConfig().display.hot;
-        const bool was = dimmer_.dimmed();
         dimmer_.update(hot_, app::ownHeat(), nowMs);
-        if (dimmer_.dimmed() != was) {
-            app::status.displayDimmed.store(!was);
-            app::logf(was ? "[display] cooled down: as bright as before" : "[display] hot (%.0f C): the screen is dimmed", double(app::ownHeat()));
+        const bool dims = dimmer_.dims(chosen_);
+        if (app::status.displayDimmed.exchange(dims) != dims) {
+            app::logf(dims ? "[display] hot (%.0f C): the screen is dimmed" : "[display] as bright as chosen again", double(app::ownHeat()));
         }
         const uint8_t level = dimmer_.brightness(chosen_);
         if (std::exchange(sent_, level) != level) display.setBrightness(level);

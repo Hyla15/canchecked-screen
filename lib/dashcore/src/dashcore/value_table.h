@@ -42,6 +42,9 @@ public:
     void set(size_t slot, float value, uint32_t nowMs);
     void clear(size_t slot);
     void clearAll();
+    // Now and then: forgets what did not come in for weeks, before its stamp comes round again and it looks like new (ms_time.h).
+    void forgetOld(uint32_t nowMs);
+    static constexpr uint32_t kForgetAfterMs = 24u * 24 * 3600 * 1000;  // 24 days
 
     // Reader side. Values older than `staleAfterMs` are reported as Stale; a value that comes
     // slowly (a temperature 5 times a second, or once) only after three and a half of its own

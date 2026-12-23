@@ -71,6 +71,23 @@ void test_a_step_does_not_go_past_its_end() {
     TEST_ASSERT_EQUAL_FLOAT(6000.0f, at[100 + ValueGlide::kMostMs / 20]);
 }
 
+void test_never_back_while_it_rises() {
+    // An update now and then comes late, by nearly a whole one.
+    for (const uint32_t every : {20u, 25u, 40u, 50u, 100u, 200u}) {
+        for (const uint32_t pace : {17u, 20u, 25u, 33u}) {
+            ValueGlide g;
+            float before = -1;
+            for (uint32_t t = 0, n = 0; t < 20000; t += pace + (++n % 31 == 0 ? pace * 4 / 5 : 0)) {
+                const uint32_t at = t / every * every;
+                ValueReading r = fresh(float(at), 5000 + at, every);
+                g.feed(r, 5000 + t);
+                TEST_ASSERT_TRUE(r.value >= before - 0.001f && r.value <= float(at) + 0.001f);
+                before = r.value;
+            }
+        }
+    }
+}
+
 void test_a_value_that_stands_still_stays() {
     for (const float v : run([](uint32_t) { return 88.0f; }, 50, 17, 2000)) TEST_ASSERT_EQUAL_FLOAT(88.0f, v);
 }
@@ -114,6 +131,7 @@ int main(int, char**) {
     RUN_TEST(test_runs_evenly_between_readings);
     RUN_TEST(test_never_further_behind_than_a_reading);
     RUN_TEST(test_a_step_does_not_go_past_its_end);
+    RUN_TEST(test_never_back_while_it_rises);
     RUN_TEST(test_a_value_that_stands_still_stays);
     RUN_TEST(test_a_reading_for_every_update_shows_at_once);
     RUN_TEST(test_gone_and_back);

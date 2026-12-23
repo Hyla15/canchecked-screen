@@ -58,14 +58,20 @@ struct Bench {
         alerts.configure(screen.cfg.values, screen.catalog);
     }
     void tick() {
+        send();
+        look();
+    }
+    void look() {
+        watch.update(values, now, kStale);
+        alerts.update(values, now, kStale, on ? &watch : nullptr);
+    }
+    void send() {
         now += kFrameMs;
         for (size_t i = 0; i < ecu.size(); ++i) {
             if (ecu[i].everyMs == 0 || !due(ecu[i])) continue;
             values.set(i, ecu[i].value, now);
             ecu[i].nextMs = now + ecu[i].everyMs;
         }
-        watch.update(values, now, kStale);
-        alerts.update(values, now, kStale, on ? &watch : nullptr);
     }
     bool due(const Message& m) const { return m.nextMs == 0 || msReached(now, m.nextMs); }
     void run(uint32_t ms) {
@@ -461,6 +467,36 @@ void test_not_back_after_a_gap() {
     TEST_ASSERT_TRUE(before.watch.lost(Bench::kOil));
 }
 
+// The screen stands still for a moment (a page that is read) just while the ECU starts again: the last readings before the gap
+// came in while nobody looked.
+void test_back_after_a_gap_that_nobody_saw() {
+    for (const uint32_t still : {200u, 400u, 700u, 1100u}) {
+        for (const uint32_t gap : {600u, 900u}) {
+            Bench b(kOilAndClt);
+            b.ecu[Bench::kOil].everyMs = 100;
+            b.ecu[Bench::kClt].everyMs = 500;
+            b.run(20000);
+            for (uint32_t ms = 0; ms < still; ms += kFrameMs) b.send();
+            b.silence();
+            for (uint32_t ms = 0; ms < gap; ms += kFrameMs) b.send();
+            b.ecu[Bench::kRpm] = {20, 3000, b.now};
+            b.ecu[Bench::kOil] = {100, 300, b.now + 100};
+            b.ecu[Bench::kClt] = {500, 90, b.now + 500};
+            for (int i = 0; i < 100; ++i) {
+                b.tick();
+                TEST_ASSERT_TRUE(b.alerts.began().empty());
+            }
+        }
+    }
+    // One that really went away in that time is still found.
+    Bench b(kOilFlashes);
+    b.run(10000);
+    b.ecu[Bench::kOil].everyMs = 0;
+    for (int i = 0; i < 30; ++i) b.send();
+    b.run(kAlertHoldMs + 1500);
+    TEST_ASSERT_TRUE(b.watch.lost(Bench::kOil));
+}
+
 // Only slow messages: they do not make all data come and go either.
 void test_a_slow_bus() {
     Bench b(kOilFlashes);
@@ -590,6 +626,7 @@ int main(int, char**) {
     RUN_TEST(test_ignition_off);
     RUN_TEST(test_back_after_a_gap);
     RUN_TEST(test_not_back_after_a_gap);
+    RUN_TEST(test_back_after_a_gap_that_nobody_saw);
     RUN_TEST(test_a_slow_bus);
     RUN_TEST(test_no_alarm_when_the_values_are_cleared);
     RUN_TEST(test_without_an_rpm);

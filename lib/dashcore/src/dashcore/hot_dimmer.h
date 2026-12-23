@@ -30,7 +30,8 @@ public:
     // What the panel gets when `chosen` is the brightness somebody set, which stays as it is. Never brighter than that,
     // and never so dark that it cannot be read.
     uint8_t brightness(uint8_t chosen) const;
-    bool dimmed() const { return share_ < 1; }
+    // Whether that is darker than `chosen`.
+    bool dims(uint8_t chosen) const { return brightness(chosen) < chosen; }
 
 private:
     enum class Way : uint8_t { Stay, Darker, Brighter };

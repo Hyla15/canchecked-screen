@@ -32,8 +32,9 @@ public:
             from_ = place(nowMs);
             to_ = r.value;
             atMs_ = r.atMs;
+            // Once for each reading: an update that comes late must not make it jump to the end, only to go back at the next.
+            ms_ = r.periodMs <= msAge(nowMs, fedMs_) ? 0 : std::min(r.periodMs, kMostMs);
         }
-        ms_ = r.periodMs <= msAge(nowMs, fedMs_) ? 0 : std::min(r.periodMs, kMostMs);
         fedMs_ = nowMs;
         r.value = place(nowMs);
     }

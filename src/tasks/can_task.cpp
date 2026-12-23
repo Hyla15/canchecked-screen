@@ -20,6 +20,7 @@
 #include "dashcore/bus_guard.h"
 #include "dashcore/can_retry.h"
 #include "dashcore/ms_time.h"
+#include "dashcore/repeat_filter.h"
 #include "dashcore/rtc_count.h"
 #include "ota/ota.h"
 #include "tasks.h"
@@ -57,6 +58,7 @@ void storeFailStarts(uint32_t n) {
 
 bool demo = false;  // made-up values instead of real ones
 dash::OwnValueFeed ownValues;
+dash::RepeatFilter repeats;
 
 // The G-forces and the differences. Also called while the bitrate is looked for.
 void updateOwnValues() {
@@ -196,6 +198,7 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     }
     startWorked();
     d.resetCounters();
+    repeats.reset();
     bc.busOff = false;
     bc.windowStartMs = millis();
     bc.guard.started(bc.windowStartMs);
@@ -209,10 +212,12 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     return true;
 }
 
-void processFrame(const dash::CanFrame& f, const app::Runtime& rt) {
+void processFrame(const dash::CanFrame& f, const app::Runtime& rt, bool listenOnly) {
     if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(5)}) app::frameStats.record(f);
 
-    if (!demo) rt.profile.table.decode(f, app::values, f.timestampMs);
+    // What nobody acknowledges is sent again and again, so it says nothing about now.
+    const bool isNew = !listenOnly || repeats.isNew(f);
+    if (isNew && !demo) rt.profile.table.decode(f, app::values, f.timestampMs);
 
     app::status.lastFrameMs.store(f.timestampMs);
     app::status.anyFrame.store(true);
@@ -409,9 +414,9 @@ void canTask(void*) {
             app::values.clearAll();  // made-up and real values do not mix
         }
         if (d.running() && d.receive(f, pdMS_TO_TICKS(5))) {
-            processFrame(f, *rt);
+            processFrame(f, *rt, d.listenOnly());
             // Drain whatever else is queued before doing housekeeping.
-            for (int i = 0; i < 64 && d.receive(f, 0); ++i) processFrame(f, *rt);
+            for (int i = 0; i < 64 && d.receive(f, 0); ++i) processFrame(f, *rt, d.listenOnly());
         } else if (d.running()) {
             bc.guard.line(d.lineLow());
         } else {
@@ -429,6 +434,8 @@ void canTask(void*) {
         if (dash::msElapsed(now, lastTick, 100)) {
             lastTick = now;
             if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(5)}) app::frameStats.tick(now);
+            app::values.forgetOld(now);
+            if (dash::msElapsed(now, app::status.lastFrameMs.load(), dash::ValueTable::kForgetAfterMs)) app::status.anyFrame.store(false);
             if (!d.running() && retry.failing()) {
                 if (retry.restartDue(now)) {
                     restartForCan();

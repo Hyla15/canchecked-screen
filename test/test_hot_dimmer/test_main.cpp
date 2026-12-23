@@ -51,21 +51,21 @@ auto at(float c) {
 void test_off_is_as_if_it_were_not_there() {
     Bench b(false);
     b.run(300000, at(120));
-    TEST_ASSERT_FALSE(b.d.dimmed());
+    TEST_ASSERT_FALSE(b.d.dims(200));
     for (int v = 0; v <= 255; ++v) TEST_ASSERT_EQUAL_UINT8(v, b.d.brightness(uint8_t(v)));
 }
 
 void test_nothing_below_the_limit() {
     Bench b;
     b.run(300000, at(79.9f));
-    TEST_ASSERT_FALSE(b.d.dimmed());
+    TEST_ASSERT_FALSE(b.d.dims(200));
     TEST_ASSERT_EQUAL_UINT8(200, b.d.brightness(200));
 }
 
 void test_dims_calmly_and_stays_readable() {
     Bench b;
     const int step = b.run(20000, at(85));
-    TEST_ASSERT_TRUE(b.d.dimmed());
+    TEST_ASSERT_TRUE(b.d.dims(200));
     TEST_ASSERT_LESS_OR_EQUAL_INT(1, step);
     b.run(300000, at(85));
     TEST_ASSERT_EQUAL_UINT8(60, b.d.brightness(200));
@@ -83,7 +83,7 @@ void test_comes_back_by_itself() {
     TEST_ASSERT_EQUAL_UINT8(60, b.d.brightness(200));
     const int step = b.run(200000, at(74));
     TEST_ASSERT_LESS_OR_EQUAL_INT(1, step);
-    TEST_ASSERT_FALSE(b.d.dimmed());
+    TEST_ASSERT_FALSE(b.d.dims(200));
     TEST_ASSERT_EQUAL_UINT8(200, b.d.brightness(200));
 }
 
@@ -108,19 +108,19 @@ void test_a_moment_of_heat_does_nothing() {
         b.run(3000, at(95));
         b.run(3000, at(60));
     }
-    TEST_ASSERT_FALSE(b.d.dimmed());
+    TEST_ASSERT_FALSE(b.d.dims(200));
 }
 
 void test_without_a_reading_nothing_is_dimmed() {
     Bench b;
     b.run(300000, at(NAN));
-    TEST_ASSERT_FALSE(b.d.dimmed());
+    TEST_ASSERT_FALSE(b.d.dims(200));
     b.run(120000, at(90));
-    TEST_ASSERT_TRUE(b.d.dimmed());
+    TEST_ASSERT_TRUE(b.d.dims(200));
     b.run(200000, at(NAN));  // the sensor stops: back to what was chosen
-    TEST_ASSERT_FALSE(b.d.dimmed());
+    TEST_ASSERT_FALSE(b.d.dims(200));
     b.run(60000, at(INFINITY));
-    TEST_ASSERT_FALSE(b.d.dimmed());
+    TEST_ASSERT_FALSE(b.d.dims(200));
 }
 
 void test_switched_off_while_dimmed() {
@@ -134,13 +134,13 @@ void test_switched_off_while_dimmed() {
 void test_across_the_wrap_of_the_clock_and_after_weeks() {
     Bench b(true, 0xFFFFFFFFu - 20000);
     b.run(60000, at(90));
-    TEST_ASSERT_TRUE(b.d.dimmed());
+    TEST_ASSERT_TRUE(b.d.dims(200));
     // Weeks of nothing special, looked at now and then.
     HotDimmer d;
     uint32_t now = 0;
     for (int i = 0; i < 2000; ++i, now += 3600000) d.update(b.cfg, 60, now);
     for (int i = 0; i < 400; ++i, now += 100) d.update(b.cfg, 90, now);
-    TEST_ASSERT_TRUE(d.dimmed());
+    TEST_ASSERT_TRUE(d.dims(200));
 }
 
 void test_the_notice_comes_now_and_then() {
@@ -156,6 +156,17 @@ void test_the_notice_comes_now_and_then() {
     TEST_ASSERT_TRUE(n.shows(true, now + 100));
 }
 
+void test_a_dark_screen_is_not_dimmed() {
+    // Someone who drives at night has it darker already than it is ever dimmed to.
+    Bench b;
+    b.run(300000, at(95), 40);
+    for (const int chosen : {8, 40}) {
+        TEST_ASSERT_EQUAL_UINT8(chosen, b.d.brightness(uint8_t(chosen)));
+        TEST_ASSERT_FALSE(b.d.dims(uint8_t(chosen)));
+    }
+    TEST_ASSERT_TRUE(b.d.dims(41));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_off_is_as_if_it_were_not_there);
@@ -168,5 +179,6 @@ int main(int, char**) {
     RUN_TEST(test_switched_off_while_dimmed);
     RUN_TEST(test_across_the_wrap_of_the_clock_and_after_weeks);
     RUN_TEST(test_the_notice_comes_now_and_then);
+    RUN_TEST(test_a_dark_screen_is_not_dimmed);
     return UNITY_END();
 }

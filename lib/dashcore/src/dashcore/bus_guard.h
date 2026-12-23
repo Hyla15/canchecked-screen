@@ -38,7 +38,8 @@ public:
     static constexpr uint32_t kSeverePermille = 100;
     static constexpr int kSevereSeconds = 3;
     static constexpr int kLookBackSeconds = 10;
-    // A quiet second has good frames and hardly an error; this many in a row before acknowledging again.
+    // A quiet second has good frames and hardly an error: one is enough at the start (with only the two on the bus the repeated
+    // frames fill it, so an error now and then is in nearly every second); this many in a row before acknowledging again.
     static constexpr uint32_t kQuietPermille = 5;
     static constexpr uint32_t kQuietSeconds = 2;
     // This long without trouble: the next wait is the first one again.
@@ -48,7 +49,7 @@ public:
     enum class Change : uint8_t {
         None,
         Trouble,  // listen only
-        Checked,  // the first clean second: acknowledge
+        Checked,  // the first quiet second: acknowledge
         Back,     // the trouble is over: acknowledge again
     };
 
@@ -68,7 +69,7 @@ public:
     // The bitrate detection found clean frames, at another bitrate than the one in use or the same.
     void detected(uint32_t nowMs, bool otherBitrate);
 
-    // Do not acknowledge: before the first clean second, and in trouble.
+    // Do not acknowledge: before the first quiet second, and in trouble.
     bool listening() const { return mode_ != Mode::Normal; }
     bool trouble() const { return mode_ == Mode::Trouble; }
     Reason reason() const { return trouble() ? reason_ : Reason::None; }

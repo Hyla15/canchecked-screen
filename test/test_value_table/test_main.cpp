@@ -346,6 +346,21 @@ void test_frame_stats_reset() {
     TEST_ASSERT_EQUAL_FLOAT(2.0f, out[0].rateHz);
 }
 
+void test_what_is_weeks_old_is_forgotten() {
+    // The ECU is off, but the dashboard stays on: 49.7 days later the stamp of the last reading comes round again.
+    dash::ValueTable t(2);
+    t.set(0, 42.0f, 5000);
+    const uint64_t hour = 3600000, last = 5000 + 60 * 24 * hour;
+    for (uint64_t now = 5000; now < last; now += hour / 4) {
+        t.forgetOld(uint32_t(now));
+        t.set(1, 1.0f, uint32_t(now));  // this one still comes in
+        TEST_ASSERT_EQUAL_INT(int(dash::ValueState::Fresh), int(t.read(1, uint32_t(now), 500).state));
+        const dash::ValueReading r = t.read(0, uint32_t(now), 500);
+        if (now > 6000) TEST_ASSERT_TRUE(r.state != dash::ValueState::Fresh);
+        if (now < 20 * 24 * hour && now > 6000) TEST_ASSERT_EQUAL_INT(int(dash::ValueState::Stale), int(r.state));
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_missing_until_written);
@@ -367,6 +382,7 @@ int main(int, char**) {
     RUN_TEST(test_smoother_shows_stale_and_return_at_once);
     RUN_TEST(test_smoother_missing_from_start_and_wraparound);
     RUN_TEST(test_clear_all);
+    RUN_TEST(test_what_is_weeks_old_is_forgotten);
     RUN_TEST(test_readers_never_see_half_a_write);
     RUN_TEST(test_frame_stats_windows);
     RUN_TEST(test_frame_stats_reset);

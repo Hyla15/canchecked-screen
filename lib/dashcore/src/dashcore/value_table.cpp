@@ -65,6 +65,13 @@ void ValueTable::clearAll() {
     for (size_t i = 0; i < capacity_; ++i) clear(i);
 }
 
+void ValueTable::forgetOld(uint32_t nowMs) {
+    for (size_t i = 0; i < capacity_; ++i) {
+        const Slot& s = slots_[i];
+        if (s.valid.load(std::memory_order_relaxed) && msElapsed(nowMs, s.timestampMs.load(std::memory_order_relaxed), kForgetAfterMs)) clear(i);
+    }
+}
+
 ValueReading ValueTable::read(size_t slot, uint32_t nowMs, uint32_t staleAfterMs) const {
     ValueReading r;
     if (slot >= capacity_) return r;

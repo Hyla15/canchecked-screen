@@ -84,7 +84,7 @@ BusGuard::Change BusGuard::window(uint32_t nowMs, uint32_t frames, uint32_t erro
     bad_ = ((bad_ << 1) | uint32_t(atLeast(errors, frames, kBadPermille))) & kLookBackMask;
     severe_ = ((severe_ << 1) | uint32_t(atLeast(errors, frames, kSeverePermille))) & kLookBackMask;
     if (seconds(bad_) >= kBadSeconds || seconds(severe_) >= kSevereSeconds) return trouble(Reason::ManyErrors, nowMs);
-    if (mode_ == Mode::Checking && frames > 0 && errors == 0) {
+    if (mode_ == Mode::Checking && quiet) {
         enter(Mode::Normal, nowMs);
         return Change::Checked;
     }
@@ -92,7 +92,8 @@ BusGuard::Change BusGuard::window(uint32_t nowMs, uint32_t frames, uint32_t erro
 }
 
 void BusGuard::detected(uint32_t nowMs, bool otherBitrate) {
-    // In trouble at the same bitrate the frames were clean before too: the wait goes on.
+    // In trouble at the same bitrate the frames were clean before too: the wait goes on. But when the bus was silent in between, the
+    // detection has gone on to another bitrate and finds this one again: the ECU was switched off and on, so it begins anew.
     if (mode_ == Mode::Checking || (mode_ == Mode::Trouble && otherBitrate)) enter(Mode::Normal, nowMs);
 }
 

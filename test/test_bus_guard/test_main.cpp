@@ -45,15 +45,22 @@ struct Bus {
 
 }  // namespace
 
-void test_it_listens_until_the_first_clean_second() {
+void test_it_listens_until_the_first_quiet_second() {
     Bus b;
     TEST_ASSERT_TRUE(b.guard.listening());
     TEST_ASSERT_EQUAL(int(Change::None), int(b.second(0, 0)));  // a silent bus
-    TEST_ASSERT_EQUAL(int(Change::None), int(b.second(1)));
+    TEST_ASSERT_EQUAL(int(Change::None), int(b.second(3)));     // 0.7 %
     TEST_ASSERT_TRUE(b.guard.listening());
     TEST_ASSERT_FALSE(b.guard.trouble());
     TEST_ASSERT_EQUAL(int(Change::Checked), int(b.second(0)));
     TEST_ASSERT_FALSE(b.guard.listening());
+
+    // Nobody acknowledges, so the same frame fills the bus: 0.1 to 0.4 % errors is one or more in every second.
+    for (const uint32_t errors : {4u, 16u}) {
+        Bus full;
+        TEST_ASSERT_EQUAL(1, full.until(Change::Checked, errors, 4000));
+        TEST_ASSERT_FALSE(full.guard.listening());
+    }
 }
 
 void test_a_wrong_bitrate_is_seen_in_a_second() {
@@ -231,7 +238,7 @@ void test_across_the_wrap_of_millis() {
 
 int main(int, char**) {
     UNITY_BEGIN();
-    RUN_TEST(test_it_listens_until_the_first_clean_second);
+    RUN_TEST(test_it_listens_until_the_first_quiet_second);
     RUN_TEST(test_a_wrong_bitrate_is_seen_in_a_second);
     RUN_TEST(test_the_second_without_a_good_frame_starts_at_the_last_one);
     RUN_TEST(test_a_line_that_moves_without_a_frame_or_an_error);

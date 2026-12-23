@@ -120,6 +120,16 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 39 | Screen | low | A needle can step back for one update after a late one | to do |
 | 40 | CAN | low | A value that last came in 49.7 days ago counts as new again for a minute | to do |
 | 41 | Screen | low | "Display hot, screen dimmed" also shows when the chosen brightness is already so low that nothing is dimmed | to do |
+| 42 | Storage | high | A display.json that is there but cannot be read (a bad block, a file that does not open) becomes the standard screen without the user's alerts, and nothing on the screen says so. The next change of page writes that standard screen over the file | to do |
+| 43 | Logs | medium | With less than 1.06 MB free besides the logs (five or six large GIFs), all logs are deleted at the start of a drive although that does not make enough room, nothing is logged, and the storage is counted every 4 s for the whole drive, each time a pause of the screen | to do |
+| 44 | Network | low | Arduino makes a try of its own to join the home network after the first failure. When that one works, the dashboard does not know it: the page says there is no network, and 20 s later the connection is dropped and made again | to do |
+| 45 | Storage | low | Saving the screen settings does not let logs make way when there is no room | to do |
+| 46 | Network | low | The own Wi-Fi and the web server are started once; when that fails there is no page until the next start | to do |
+| 47 | Logs | low | A recording that is started and stopped within the first 8 s is lost, and one that never got data leaves an empty file behind | to do |
+| 48 | Storage | low | device.json: a save that fails is not tried again, and two tasks that save at the same time can leave the older one | to do |
+| 49 | Screen | low | Removing the map of the longest ago, when a ninth is kept, holds the lock that the display needs | to do |
+| 50 | Screen | low | A page that was chosen less than 2 s before a restart from the web page is forgotten | to do |
+| 51 | Storage | low | A file of a profile is not checked after it was closed, although a full storage can show only then | to do |
 
 ### 1. The right bitrate is rejected for a few error frames
 

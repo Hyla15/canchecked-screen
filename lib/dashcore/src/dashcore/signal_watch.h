@@ -17,7 +17,8 @@ namespace dash {
 // is, so it does not come and go in between; the value table calls it stale sooner.
 //
 // Time in which nothing came in at all does not count for a signal: after a gap (a bad contact, the ECU that starts again) the
-// slow ones have not had their turn yet.
+// slow ones have not had their turn yet. The same for time in which nobody looked (a page that took long to draw): only the
+// newest reading of each signal is known, so what came in meanwhile, and when it did not, cannot be seen.
 //
 // All data can be gone too: nothing comes in any more. Then the RPM is gone as well, so what
 // counts is whether the engine ran at the last one. Switching the ignition off can look exactly
@@ -42,6 +43,8 @@ public:
     static constexpr uint8_t kKnownAfter = 4;
     // One that comes less often than this is not watched.
     static constexpr uint32_t kMaxPeriodMs = 60000;
+    // An update that comes this long after the one before it did not see what happened in between.
+    static constexpr uint32_t kBlindMs = 150;
 
 private:
     struct Signal {
@@ -62,6 +65,8 @@ private:
     Signal all_;                   // the newest reading of any of them
     EngineRun engine_;
     uint32_t source_ = 0;
+    uint32_t lookedMs_ = 0;        // the last update
+    bool looked_ = false;
 };
 
 }  // namespace dash
