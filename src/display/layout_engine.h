@@ -10,6 +10,7 @@
 #include "dashcore/compositor.h"
 #include "dashcore/layout.h"
 #include "dashcore/needle_sweep.h"
+#include "dashcore/page_rules.h"
 #include "dashcore/peaks.h"
 #include "dashcore/shift_light.h"
 #include "dashcore/signal_watch.h"
@@ -144,6 +145,8 @@ private:
     void addShiftLights(int16_t dx, int16_t dy);
     void configureCold();
     bool needsRebuild(uint32_t nowMs);
+    void configureRules(uint32_t nowMs);
+    bool followRules(uint32_t nowMs);
     dash::Behind showAlertColor(uint32_t nowMs, bool& animationWaits);
     void updateAlerts(uint32_t nowMs);
     void updateValues(uint32_t nowMs, const dash::Behind& behind);
@@ -202,6 +205,11 @@ private:
     dash::NeedleSweep sweep_;
     float sweepShare_ = 0;         // of this update
     uint8_t sweepPage_ = 0;
+    dash::PageSwitcher switcher_;  // the pages that come by themselves
+    std::vector<int> ruleSlots_;   // catalog slot of the value of each rule, -1: none
+    std::vector<dash::ValueReading> ruleReadings_;
+    uint32_t pageChoice_ = 0;      // Runtime::pageChoice that switcher_ knows
+    uint8_t shownPage_ = 0;        // the page on the screen: the chosen one, or that of a rule
     bool demo_ = false;            // what the signals and the peaks saw is made up
     std::vector<Rect> changed_;    // by the background's animation
     int speedSlot_ = -1;           // catalog slots the animal reacts to, -1: none

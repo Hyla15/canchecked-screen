@@ -12,6 +12,7 @@ import { ownNumber, shownDecimals } from '../profile/units.js';
 import { normalizeStyle } from './gauge.js';
 import { normalizeAlign } from './label_align.js';
 import { MOTION, ownEntry, unitChannel } from './own_values.js';
+import { rulesWithPagesSwapped, rulesWithoutPage } from './page_rules.js';
 import { shownUnit } from './shown_unit.js';
 
 export const REFRESH_MS = [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0];
@@ -148,6 +149,7 @@ export function addPage(cfg, layoutId) {
 export function removePage(cfg, index) {
   if (cfg.pages.length <= 1 || index < 0 || index >= cfg.pages.length) return false;
   cfg.pages.splice(index, 1);
+  rulesWithoutPage(cfg, index);
   const active = cfg.activePage ?? 0;
   if (active > index) cfg.activePage = active - 1;
   else if (active === index) cfg.activePage = Math.min(index, cfg.pages.length - 1);
@@ -158,6 +160,7 @@ export function removePage(cfg, index) {
 export function movePage(cfg, index, dir) {
   const to = index + dir;
   if (!moveItem(cfg.pages, index, dir)) return false;
+  rulesWithPagesSwapped(cfg, index, to);
   const active = cfg.activePage ?? 0;
   if (active === index) cfg.activePage = to;
   else if (active === to) cfg.activePage = index;

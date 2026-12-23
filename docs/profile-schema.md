@@ -350,6 +350,7 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "stillWhileDriving": { "enabled": true, "speed": 10, "rpm": 2500 },
   "signalLostAlert": false,
   "coldEngine": { "enabled": true, "key": "oil_temp", "below": 70, "rpm": 4000, "color": "#378ADD" },
+  "pageRules": [ { "key": "rpm", "when": "above", "limit": 5000, "forMs": 1000, "page": 1 } ],
   "differences": [ { "id": 1, "a": "afr", "b": "afr_target" } ]
 }
 ```
@@ -827,6 +828,23 @@ If the file is missing, the defaults apply.
     counts at once.
   - Without a temperature (missing, stale, or not in the profile) the lights work as `shiftLight` says.
   - Only written when something in it is not the default.
+- **`pageRules`** (optional, at most 8): pages that come on the screen by themselves. The order is the priority: of the
+  rules that apply, the page of the first one is shown.
+  - `key`: the value it looks at, any [value key](#value-keys): also a G-force or a difference.
+  - `when`: `"above"` (default) or `"below"` the `limit`, in the value's own unit; the limit itself counts, as for alerts.
+  - `forMs` (0 to 60000, default 0): only once it has been so for this long.
+  - `page`: the page it shows, from 0, as `activePage`.
+  - **Over again** when the value is back over the limit by a margin: a fortieth of the value's default gauge scale (200
+    rpm, 2 °C coolant, 0.05 g), and at most halfway to the end of that scale.
+  - **`activePage` stays the page that was chosen.** It comes back when no rule applies any more, and after a restart.
+    A page that a rule shows is never written to the file.
+  - Someone who chooses a page (a swipe, the knob, the web page, the console) wins: the rules that apply at that
+    moment do nothing until they have been over.
+  - A page stays for at least 3 seconds before a rule changes it, also one that was just chosen. After a start
+    a rule applies at once.
+  - Without a value (missing, stale, or not in the profile) a rule does nothing. That is not the same as being over: after a
+    page was chosen, it still waits.
+  - A rule that is not complete, or whose page is not there, is left out with a warning. Safe mode has no rules.
 - **`startup`:** the startup screen, shown once when the dashboard starts, before the
   first page.
   - `animation` (default `"raccoon"`): `"raccoon"`, `"cat"` or `"monkey"`, a pixel-art
@@ -1024,6 +1042,8 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
   itself.
 - `units` and `showIn` are optional. Firmware before them shows °C, kPa and km/h, with the same alerts,
   and drops both when it saves the file itself.
+- `pageRules` is optional (since 2026-12-23). Firmware before it stays on the chosen page, and drops the rules when it saves
+  the file itself.
 - `coldEngine` and the design `limit` are optional (since 2026-12-23). Firmware before them has the usual shift lights,
   shows the design as Classic, and drops `coldEngine` when it saves the file itself.
 - `shape` and `style` of `shiftLight`, `labelAligns`, `labelAlign` and the item type `line` are

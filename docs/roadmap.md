@@ -1007,6 +1007,29 @@ While the oil is cold the shift lights ask for a lower RPM, in blue. The format 
 - **A difference that is removed takes the cold engine off**, without a value (`key` is empty), and the page asks for another
   one. Going on with the oil temperature by itself would be a choice that nobody made.
 
+## Pages that switch by themselves (asked 2026-12-23)
+
+At most eight rules: a value, above or below a limit, for how long, and which page. The format is in
+[profile-schema.md](profile-schema.md), `pageRules`; the decision in `page_rules.h`, which the mock server has in
+`tools/page_switcher.mjs`.
+
+- **The chosen page and the page on the screen are two things.** `activePage` stays the chosen one, in memory and in the file;
+  which rule has its page on the screen is only known to the display task and in `app::shownPage`. So no save can write it, whatever it
+  is that saves, and a restart begins on the chosen page.
+- **"The page before" is the chosen one**, not that of another rule. With two rules after each other nobody ends up on a page
+  that neither they nor a rule asked for.
+- **A choice by hand holds off every rule that applies then**, not only the one that has its page on the screen. Otherwise the next one
+  in the list would take the page away at once. A rule that is still counting its seconds waits too.
+- **Choosing the page that is under a rule's page counts as well:** "back to my page" is a choice, though the chosen page stays the same.
+- **To and fro:** a margin around the limit, and 3 seconds on a page. The margin is a fortieth of the value's default scale, so nobody has to
+  think of one; near the end of a scale it is smaller, or "above 5 km/h" would never be over.
+- **A missing value is not "over".** The page of the rule goes, but a rule that waits for its end keeps waiting: a sensor with a
+  bad contact would otherwise undo the choice.
+- **Alerts go on.** They look at values and not at pages, and the switch leaves them as they are.
+- **Rules follow their page** when it is moved, and go with it when it is deleted; the question says which. A difference that is
+  removed takes its rules with it.
+- **"Save and show this page" is a choice, "Save" is not.** The web page asks for the page after saving.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

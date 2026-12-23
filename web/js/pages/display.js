@@ -1,6 +1,6 @@
 // Display: pages and their layouts, which value goes where, with a preview of the selected page.
 // The other parts of the screen settings each have a card of their own: the value list
-// (display_values.js), the units (display_units.js), the shift lights (display_shift.js), the
+// (display_values.js), the pages that switch by themselves (display_rules.js), the units (display_units.js), the shift lights (display_shift.js), the
 // startup screen (display_startup.js), the colours and page backgrounds (display_look.js), the
 // screen (display_screen.js) and the motion sensor (display_motion.js). Edits stay in a draft until Save; the brightness and rotation apply at
 // once. A page with the layout "Your own" is edited by dragging (pages/layout_editor.js), its
@@ -23,6 +23,7 @@ import { motionOf, motionState } from '../model/motion.js';
 import { differenceChoices } from '../model/own_values.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
+import { pageRulesOf, rulesOfPage } from '../model/page_rules.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
 import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
 import {
@@ -31,6 +32,7 @@ import {
 } from '../model/screen.js';
 import { createLookCard } from './display_look.js';
 import { createMotionCard } from './display_motion.js';
+import { createRulesCard } from './display_rules.js';
 import { createScreenCard } from './display_screen.js';
 import { createShiftCard } from './display_shift.js';
 import { createStartupCard } from './display_startup.js';
@@ -73,6 +75,8 @@ export async function mount(view, ctx) {
   // The editor of a custom page; kept while it is shown, so selection and undo survive.
   let editor = null;
   let editorFor = null;  // the "custom" object it edits
+  let ruleNow = null;    // the rule that has its page on the screen, from the live messages
+  const showHost = h('span');
 
   // Page structure: the pages and the editor of the selected one, then a card for each of the
   // rest. The cards draw from `st` and report edits with changed().
@@ -81,6 +85,7 @@ export async function mount(view, ctx) {
   const editorHost = h('section', { class: 'card' });
   const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, saveBase, schedulePreview: () => schedulePreview() };
   const valuesCard = createValuesCard(shared);
+  const rulesCard = createRulesCard(shared);
   const unitsCard = createUnitsCard(shared);
   const shiftCard = createShiftCard(shared);
   const startupCard = createStartupCard(shared);
@@ -88,7 +93,7 @@ export async function mount(view, ctx) {
   const screenCard = createScreenCard(shared);
   const motionCard = createMotionCard(shared);
   replace(view, conflictHost, pagesHost, editorHost,
-    valuesCard.el, unitsCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el, motionCard.el);
+    rulesCard.el, valuesCard.el, unitsCard.el, shiftCard.el, startupCard.el, lookCard.el, screenCard.el, motionCard.el);
   const saveBar = createSaveBar();
 
   // ---- loading -----------------------------------------------------------------------
@@ -142,12 +147,13 @@ export async function mount(view, ctx) {
   // After every edit: keep the draft, update the save bar and redraw what changed, with the
   // control that was used where it was on the screen.
   function changed({
-    pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false,
+    pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false, rules = false,
   } = {}) {
     saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected });
     keepPlace(() => {
       if (pages) renderPages();
       if (editor) renderEditor();
+      if (rules || pages || values || units) rulesCard.render();  // they name pages, values and units
       if (values) valuesCard.render();
       if (units) unitsCard.render();
       if (shift || values || units) shiftCard.render();  // it names a value and its unit
@@ -206,6 +212,8 @@ export async function mount(view, ctx) {
     try {
       const res = await api('PUT', '/api/screen', JSON.stringify(body));
       try {
+        // A page that is asked for wins from the rules; one that is only saved does not.
+        if (activePage !== undefined) await api('POST', '/api/page', { index: activePage });
         await takeSaved(true);
       } catch (e) {
         // It is saved. How the dashboard wrote it comes with the next look (followServer).
@@ -509,6 +517,7 @@ export async function mount(view, ctx) {
     renderConflict();
     renderPages();
     renderEditor();
+    rulesCard.render();
     valuesCard.render();
     unitsCard.render();
     shiftCard.render();
@@ -560,7 +569,7 @@ export async function mount(view, ctx) {
             onclick: () => { st.selected = i; st.bgPage = i; st.preview = null; changed({ pages: true, editor: true, look: true }); },
           },
           h('div', { class: 'title', style: { color: 'var(--text)' } }, `Page ${i + 1}`,
-            i === d.activePage ? h('span', { class: 'badge on' }, dirty() ? 'On screen after saving' : 'On screen') : null,
+            i === onScreen() ? h('span', { class: 'badge on' }, dirty() ? 'On screen after saving' : byRule() ? `On screen by rule ${byRule().rule}` : 'On screen') : null,
             fits ? null : h('span', { class: 'badge warn' }, 'Does not fit')),
           h('div', { class: 'sub' }, layoutName(p.layout),
             p.layout === CUSTOM_ID ? ` · ${itemSummary(p.custom || { items: [] })}`
@@ -571,7 +580,8 @@ export async function mount(view, ctx) {
     replace(pagesHost,
       h('div', { class: 'row between' }, h('h2', null, 'Pages'),
         h('span', { class: 'small muted' }, `${d.pages.length} of ${MAX_PAGES}`)),
-      h('p', { class: 'small muted' }, 'The screen shows one page at a time: the one marked On screen. Tap a page to edit it; Show on screen puts it on the screen. The Live tab and the knob change the page too.'),
+      h('p', { class: 'small muted' }, 'The screen shows one page at a time: the one marked On screen. Tap a page to edit it; Show on screen puts it on the screen. The Live tab and the knob change the page too.',
+        pageRulesOf(d).length ? ` A rule can show another one for a while; after it page ${d.activePage + 1} comes back.` : null),
       h('div', { class: 'list' }, items),
       h('div', { class: 'row', style: { marginTop: '12px' } },
         h('button', {
@@ -695,18 +705,33 @@ export async function mount(view, ctx) {
     replace(editorHost, h('div', { class: 'stack' }, parts));
   }
 
+  // The page that a rule put on the screen: { rule, page }, or null. In a draft the pages may have
+  // moved, and what counts there is the page that was chosen.
+  const byRule = () => (dirty() ? null : ruleNow);
+  const onScreen = () => (byRule() ? byRule().page : st.draft.activePage);
+
+  // The button that puts the page on the screen. By itself, so that a page that switches does not
+  // draw the editor again under someone's finger.
+  function renderShow() {
+    const i = st.selected;
+    replace(showHost, i === onScreen() && !dirty()
+      ? h('button', { class: 'small', disabled: true, title: 'The screen shows this page now' }, 'On screen now')
+      : h('button', { class: 'small', onclick: () => showOnScreen(i) }, 'Show on screen'));
+  }
+
   function pageHeader(page, i) {
     const d = st.draft;
+    renderShow();
     return h('div', { class: 'row between' },
       h('h2', null, `Page ${i + 1}`),
       h('div', { class: 'row' },
-        i === d.activePage && !dirty()
-          ? h('button', { class: 'small', disabled: true, title: 'The screen shows this page now' }, 'On screen now')
-          : h('button', { class: 'small', onclick: () => showOnScreen(i) }, 'Show on screen'),
+        showHost,
         h('button', {
           class: 'small danger', disabled: d.pages.length <= 1,
           onclick: async () => {
-            if (!(await ask({ title: `Delete page ${i + 1}?`, body: 'Its layout and value choices are removed when you save.', ok: 'Delete', danger: true }))) return;
+            const rules = rulesOfPage(d, i);
+            const gone = rules.length ? ` So ${rules.length > 1 ? `are rules ${rules.join(', ')}, which show` : `is rule ${rules[0]}, which shows`} it by itself.` : '';
+            if (!(await ask({ title: `Delete page ${i + 1}?`, body: `Its layout and value choices are removed when you save.${gone}`, ok: 'Delete', danger: true }))) return;
             removePage(d, i);
             st.selected = Math.min(i, d.pages.length - 1);
             st.preview = null;
@@ -796,7 +821,13 @@ export async function mount(view, ctx) {
 
   // Someone else changed the screen (knob, another phone, console): follow it.
   const off = live.on((msg) => {
-    if (msg.t === 'live' && msg.gen !== st.gen) followServer(msg.pg);
+    if (msg.t !== 'live') return;
+    if ((msg.rule || 0) !== (ruleNow?.rule || 0) || (msg.rule && msg.page !== ruleNow.page)) {
+      ruleNow = msg.rule ? { rule: msg.rule, page: msg.page } : null;
+      renderPages();
+      renderShow();
+    }
+    if (msg.gen !== st.gen) followServer(msg.pg);
   });
   const onVisible = () => { if (document.visibilityState === 'visible') followServer(); };
   document.addEventListener('visibilitychange', onVisible);

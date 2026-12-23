@@ -165,6 +165,34 @@ bool readCondition(JsonVariantConst v, AlertCondition& out) {
     return true;
 }
 
+// The pages that switch by themselves ("pageRules"). One that is not complete, or shows a page that is not
+// there, is left out: showing another page would be a rule that nobody made.
+void readPageRules(JsonArrayConst list, size_t pages, std::vector<PageRule>& out, std::vector<std::string>& warnings) {
+    size_t n = 0;
+    for (JsonObjectConst o : list) {
+        const std::string where = "display.json: pageRules[" + std::to_string(n++) + "]";
+        AlertCondition when;
+        const double page = jsonNumber(o["page"], -1);
+        if (out.size() == kMaxPageRules) {
+            warnings.push_back("display.json: more than " + std::to_string(kMaxPageRules) + " pageRules; the rest is left out");
+            return;
+        }
+        if (!readCondition(o, when)) {
+            warnings.push_back(where + " is not complete; it is left out");
+        } else if (!(page >= 0 && page < double(pages)) || page != std::floor(page)) {
+            warnings.push_back(where + " shows a page that is not there; it is left out");
+        } else {
+            PageRule r;
+            r.key = when.key;
+            r.below = when.when == AlertWhen::Below;
+            r.limit = when.limit;
+            r.forMs = readMs(o["forMs"], kMaxPageRuleForMs);
+            r.page = uint8_t(page);
+            out.push_back(r);
+        }
+    }
+}
+
 // What the shift lights do while the engine is cold ("coldEngine"). A value or a limit that cannot be
 // used turns it off: the lights then work as usual, rather than by a limit that nobody chose.
 void readColdEngine(JsonObjectConst o, ColdEngineConfig& out, std::vector<std::string>& warnings) {
@@ -665,6 +693,7 @@ std::vector<ValueSource> ScreenConfig::sources() const {
         for (const AlertRule& r : v.alerts) addKey(r.onlyIf.key);
     }
     if (coldEngine.on()) addKey(coldEngine.key);
+    for (const PageRule& r : pageRules) addKey(r.key);
     for (const Difference& d : differences) {
         addKey(d.a);
         addKey(d.b);
@@ -809,6 +838,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
 
     int active = root["activePage"] | 0;
     cfg.activePage = uint8_t(active >= 0 && size_t(active) < cfg.pages.size() ? active : 0);
+    readPageRules(root["pageRules"].as<JsonArrayConst>(), cfg.pages.size(), cfg.pageRules, warnings);
     cfg.pixelShift = root["pixelShift"] | true;
     int refresh = root["refresh"] | int(kRefreshDefault);
     cfg.refresh = uint8_t(refresh < 0 ? 0 : (refresh > kRefreshMax ? kRefreshMax : refresh));
@@ -1019,6 +1049,17 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         cold["below"] = cfg.coldEngine.below;
         cold["rpm"] = cfg.coldEngine.rpm;
         cold["color"] = colorText(cfg.coldEngine.color);
+    }
+    if (!cfg.pageRules.empty()) {
+        JsonArray rules = doc["pageRules"].to<JsonArray>();
+        for (const PageRule& r : cfg.pageRules) {
+            JsonObject o = rules.add<JsonObject>();
+            o["key"] = r.key;
+            o["when"] = r.below ? "below" : "above";
+            o["limit"] = r.limit;
+            if (r.forMs > 0) o["forMs"] = r.forMs;
+            o["page"] = r.page;
+        }
     }
     if (!cfg.differences.empty()) {
         JsonArray differences = doc["differences"].to<JsonArray>();

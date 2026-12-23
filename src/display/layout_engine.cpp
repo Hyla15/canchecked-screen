@@ -53,14 +53,14 @@ ValueWidget::Style styleFor(const dash::CustomItem& how, const Rect& r, const da
 }
 
 // The colours (0xRRGGBB) that texts, lines, alerts and the strip are drawn in.
-std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen) {
+std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen, const dash::PageConfig& page) {
     const dash::Theme& t = screen.theme;
     std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
     for (const dash::ScreenValue& v : screen.values) {
         for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
         v.gradient.colors(out);
     }
-    for (const dash::CustomItem& item : screen.page().custom.items) {
+    for (const dash::CustomItem& item : page.custom.items) {
         if (item.type == dash::CustomItemType::Line) out.push_back(item.color);
     }
     return out;
@@ -333,7 +333,7 @@ void LayoutEngine::configureCold() {
 
 void LayoutEngine::rebuild() {
     const dash::ScreenConfig& screen = rt_->screen;
-    const dash::PageConfig& page = screen.page();
+    const dash::PageConfig& page = screen.pages[shownPage_];
     widgets_.clear();
     items_.clear();
     plates_.clear();
@@ -393,11 +393,11 @@ void LayoutEngine::rebuild() {
     app::status.bgBytes.store(uint32_t(backdrop_.memoryBytes()));
     page_ = dash::Behind{};
     page_.color = dash::toRgb888(backdrop_.averageColor());
-    seeThrough_ = dash::unusedNear(backdrop_.averageColor(), usedColors(screen));
+    seeThrough_ = dash::unusedNear(backdrop_.averageColor(), usedColors(screen, page));
     compositor_.begin(*display_, display_->panelShape(), display_->rotation(), backdrop_, seeThrough_);
     bool memoryOk = true;
     for (CanvasWidget* w : widgets_) w->setBackground(seeThrough_);
-    const std::vector<uint32_t> used = usedColors(screen);
+    const std::vector<uint32_t> used = usedColors(screen, page);
     for (const auto& item : items_) item->widget.setBehind(page_.color, used);
     for (const auto& plate : plates_) plate->widget.setBehind(page_.color, used);
     for (const auto& meter : meters_) meter->widget.setBehind(page_.color, used);
@@ -409,23 +409,56 @@ void LayoutEngine::rebuild() {
     addShiftLights(dx, dy);
 
     built_ = true;
-    app::logf("[display] page %u: %s, %u values%s", unsigned(screen.activePage + 1), name.c_str(),
+    const int rule = switcher_.showing();
+    const std::string why = rule < 0 ? "" : " (rule " + std::to_string(rule + 1) + ")";
+    app::logf("[display] page %u%s: %s, %u values%s", unsigned(shownPage_ + 1), why.c_str(), name.c_str(),
               unsigned(values), rpmSlot_ >= 0 ? ", shift lights" : "");
 }
 
-// Takes over new settings. True when the page has to be built (again): for those, for another
+// The rules for the pages that come by themselves, and whether someone chose a page since.
+void LayoutEngine::configureRules(uint32_t nowMs) {
+    const std::vector<dash::PageRule>& rules = rt_->screen.pageRules;
+    std::vector<float> margins;
+    ruleSlots_.clear();
+    for (const dash::PageRule& r : rules) {
+        const int slot = rt_->profile.catalog.findKey(r.key);
+        ruleSlots_.push_back(slot);
+        margins.push_back(slot < 0 ? 0.0f : dash::pageRuleMargin(r, dash::defaultGaugeScale(rt_->profile.catalog[size_t(slot)])));
+    }
+    ruleReadings_.assign(rules.size(), dash::ValueReading{});
+    switcher_.configure(rules, margins, nowMs);
+    if (std::exchange(pageChoice_, rt_->pageChoice) != rt_->pageChoice) switcher_.chosen(nowMs);
+}
+
+// Which page is on the screen now: the chosen one, or that of a rule. True when it is another one. It is
+// not saved, and the values, the alerts and the graphs go on as they were.
+bool LayoutEngine::followRules(uint32_t nowMs) {
+    for (size_t i = 0; i < ruleSlots_.size(); ++i) {
+        ruleReadings_[i] = ruleSlots_[i] < 0 ? dash::ValueReading{} : app::values.read(size_t(ruleSlots_[i]), nowMs, app::kStaleAfterMs);
+    }
+    const int rule = switcher_.update(ruleReadings_, nowMs);
+    app::ruleShows(rule);
+    const uint8_t page = rule < 0 ? rt_->screen.activePage : rt_->screen.pageRules[size_t(rule)].page;
+    return std::exchange(shownPage_, page) != page;
+}
+
+// Takes over new settings. True when the page has to be built (again): for those, for another page or
 // file behind it, and for the next pixel shift.
 bool LayoutEngine::needsRebuild(uint32_t nowMs) {
     const uint32_t gen = app::runtimeGeneration();
     if (!built_ || gen != generation_) {
         generation_ = gen;
         rt_ = app::runtime();
-        return rt_ != nullptr;
+        if (rt_ == nullptr) return false;
+        configureRules(nowMs);
+        followRules(nowMs);
+        return true;
     }
+    if (followRules(nowMs)) return true;
     const uint32_t files = app::requests.backgrounds.load();
     if (files != backgrounds_) {
         backgrounds_ = files;
-        if (rt_->screen.page().usesFiles()) return true;
+        if (rt_->screen.pages[shownPage_].usesFiles()) return true;
     }
     if (!rt_->screen.pixelShift || !dash::msElapsed(nowMs, lastShiftMs_, kShiftIntervalMs)) return false;
     lastShiftMs_ = nowMs;
@@ -440,7 +473,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     if (!rt_) return;  // nothing loaded yet
 
     updateAlerts(nowMs);
-    if (alerts_.any() || rt_->screen.activePage != sweepPage_) sweep_.stop();
+    if (alerts_.any() || shownPage_ != sweepPage_) sweep_.stop();
     sweepShare_ = sweep_.share(nowMs);
     bool animationWaits = false;
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
@@ -512,7 +545,7 @@ dash::ValueReading LayoutEngine::motionNow(dash::Motion m, uint32_t nowMs) const
 
 void LayoutEngine::sweepNeedles() {
     if (!rt_) return;
-    sweepPage_ = rt_->screen.activePage;
+    sweepPage_ = shownPage_;
     sweep_.arm();
 }
 

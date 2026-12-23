@@ -152,12 +152,14 @@ being written (an upload or an online update; on a weak Wi-Fi the download needs
 airtime):
 
 ```json
-{"t": "live", "gen": 12, "pg": 3, "page": 0, "pages": 2, "up": 845,
+{"t": "live", "gen": 12, "pg": 3, "page": 1, "rule": 1, "pages": 2, "up": 845,
  "can": {"state": "running", "kbps": 500, "lo": false, "rx": 123456, "data": true,
          "err": 2, "fpm": 24300, "win": 60},
  "demo": false, "upd": "0.4.0", "v": [3150, 88, 14.72, null]}
 ```
 
+- `page`: the page on the screen, from 0. `rule`: only present while a rule of display.json `pageRules` shows it: its number,
+  from 1. `activePage` of `GET /api/screen` stays the page that was chosen, and `gen` does not change with a rule.
 - `upd`: only present when the dashboard found a newer release online (the page marks the
   Update tab).
 - `safe`: only present (true) in safe mode; the page shows a banner with a restart button
@@ -215,8 +217,8 @@ the Live tab keeps running meanwhile.
 | `DELETE /api/background/<id>` | Removes a page background, also while the screen reads it (it waits up to a second). Pages that still name it show their colour, and items nothing; the Display tab saves them without it at once. |
 | `GET /api/critters/<animal>` | The sprites of a background animal (`raccoon`, `cat`, `monkey`), built into the firmware ("DBA1", 48 × 48 frames, black is see-through). The previews draw the animals with them. |
 | `GET /api/layouts` | `screen` and every layout: `id`, `name`, `description`, `fits`, `slots` (`name`, `kind`, `preferred`), `settings` (`key`, `label`, `type`, `default`, `min`, `max`), `preview` rects with all slots used. |
-| `POST /api/page` | `{"index": 1}`: show that page. Saved after 2 s without further changes. |
-| `POST /api/nav` | `{"action": "left\|right\|up\|down\|click"}`: same as the knob and the touch screen. A click takes an alert off the whole screen, or else starts the highest and lowest values again. |
+| `POST /api/page` | `{"index": 1}`: show that page. Saved after 2 s without further changes. It is a choice by hand, also for the page that was chosen already: the page rules that apply now wait until they have been over. |
+| `POST /api/nav` | `{"action": "left\|right\|up\|down\|click"}`: same as the knob and the touch screen. Left and right count from the page on the screen, also when a rule shows it. A click takes an alert off the whole screen, or else starts the highest and lowest values again. |
 | `GET /api/device` | `brightness`, `rotation` (quarter turns), `touch` (the touch screen's gestures on), `width`, `height`, `round`, `panel`, and `motion`: `sensor` (it answers), `levelled`, `filter` (`calm` or `quick`), `turn` (degrees). |
 | `PUT /api/device` | `{"brightness": 0-255}` (applied at once, saved after 2 s quiet) and/or `{"rotation": 0-3}` and/or `{"touch": true\|false}` (from the next touch) and/or `{"motion": {"filter": "calm"\|"quick", "turn": -180-180}}` (at once; see `device.json` in [profile-schema.md](profile-schema.md)). |
 | `POST /api/device/level` | Levels the motion sensor: takes what it measured in the last two seconds as standing still on level ground, and stores that. No body. Answer `{ok}`; 409 with the reason in `error` when the sensor does not answer, the car drives or moves, or what it measures is not gravity. |

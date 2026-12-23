@@ -41,8 +41,9 @@ This file adds what is easy to get wrong.
   `profile/units.js`; examples in `test/fixtures/shown_units.json`) and the colour gradients (`gradient.h`, `model/gradient.js`; `test/fixtures/gradients.json`), the G-meter, the graphs, and texts, icons and pictures (`g_meter.h`, `graph.h`, `item_art.h`, `model/g_meter.js`, `model/graph.js`, `model/item_art.js`; `test/fixtures/panels.json`); also the encoder (the simulator in C++, the mock server in
   JS), and logging in with the codes of requests from another network (`page_session.h`,
   `model/page_session.js`, and a third time with Node's crypto in `tools/mock_access.mjs`; examples in
-  `test/fixtures/page_session.json`). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
-  `node tools/panel_trace.mjs`, `node tools/shift_light_trace.mjs`, `node tools/critter_trace.mjs`) and run both test suites.
+  `test/fixtures/page_session.json`), and which page a rule shows (`page_rules.h`, for the mock server
+  `tools/page_switcher.mjs`; the settings in `model/page_rules.js`; `test/fixtures/page_rules.json`). Change both sides, write the traces again (`node tools/gauge_trace.mjs`,
+  `node tools/panel_trace.mjs`, `node tools/shift_light_trace.mjs`, `node tools/page_rules_trace.mjs`, `node tools/critter_trace.mjs`) and run both test suites.
 - The bench simulator (`env:sim`, `src/sim/`, docs/simulator.md) is a second, classic ESP32.
   Its ECU tables in `src/sim/generated/` come from `node tools/make_sim_ecus.mjs` and are
   committed. Always flash it with `--upload-port`, so the dashboard never gets its firmware.
@@ -66,6 +67,8 @@ This file adds what is easy to get wrong.
     a test in `test/js/`. The pages are tested too: `test/js/fake_browser.mjs` is the browser,
     `test/js/mock_dashboard.mjs` the mock server behind it (`pageBench` opens one tab).
 - The scripts in `tools/` share `tools/cli.mjs` (`root`, `isMain`).
+- The page on the screen is `app::shownPage`; `screen.activePage` is the one that was chosen, and the only
+  one that is saved. `app::showPage` is for a choice by hand.
 - Firmware: the screen is put together by `dash::Compositor` (`compositor.h`): background,
   widgets, shift lights (each a `LightShape`). Something on a plate is a `PlateContent` in a `SceneWidget`; what a graph shows is remembered outside its widget (`GraphLog`), for every page. A text, an icon or a picture is an `ArtWidget`: no sprite but a picture in inks (`InkBlock`). Widgets derive from `CanvasWidget`
   (`src/display/widgets/canvas_widget.h`), draw in their own sprite and call `drawn()` after

@@ -11,6 +11,7 @@
 #include "custom_layout.h"
 #include "gauge_look.h"
 #include "gradient.h"
+#include "page_rules.h"
 #include "shift_light.h"
 #include "shown_unit.h"
 #include "value_catalog.h"
@@ -203,7 +204,8 @@ struct ScreenConfig {
     // in `values`, as those of any value; the key there is differenceKey(id).
     std::vector<Difference> differences;
     std::vector<PageConfig> pages;
-    uint8_t activePage = 0;
+    uint8_t activePage = 0;  // the one that was chosen; a rule can show another one for a while
+    std::vector<PageRule> pageRules;  // the pages that come by themselves, at most kMaxPageRules
     bool pixelShift = true;  // move the picture a few pixels now and then (AMOLED burn-in)
     uint8_t refresh = kRefreshDefault;  // 0..kRefreshMax, see refreshIntervalMs()
     Theme theme;
@@ -223,7 +225,7 @@ struct ScreenConfig {
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }
     // Value sources from the CAN bus that are not plain mapped channels and must be decoded as well: the
     // value list, the explicit assignments of every page, the values of custom pages (not the
-    // saved layouts), what alerts and the cold engine look at, and the A and B of the differences.
+    // saved layouts), what alerts, the cold engine and the page rules look at, and the A and B of the differences.
     std::vector<ValueSource> sources() const;
     // Whether `o` needs the same values in the same places of the value table.
     bool sameSources(const ScreenConfig& o) const { return differences == o.differences && sources() == o.sources(); }

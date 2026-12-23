@@ -5,7 +5,7 @@
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
 import {
-  MAX_DIFFERENCES, addDifference, differenceChoices, differenceOf, coldLooksAt, differencesOf, firstDifference, fromCan, isUsed, ownEntry,
+  MAX_DIFFERENCES, addDifference, differenceChoices, differenceOf, coldLooksAt, differencesOf, firstDifference, fromCan, isUsed, ownEntry, rulesLookingAt,
   removeDifference, setDifference,
 } from '../model/own_values.js';
 import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.js';
@@ -195,8 +195,10 @@ export function createValuesCard({ st, changed, toast }) {
     if (differenceOf(key, d)) {
       const { label } = valueDisplay(key, d, st.cat);
       const cold = coldLooksAt(d, key);
+      const rules = rulesLookingAt(d, key);
       const uses = [
         isUsed(d, key) ? 'It also goes from the pages and the alerts that use it.' : '',
+        rules.length ? `${rules.length > 1 ? `Rules ${rules.join(', ')} under` : `Rule ${rules[0]} under`} "Pages that switch by themselves" ${rules.length > 1 ? 'look at it and go' : 'looks at it and goes'} too.` : '',
         cold ? 'The cold engine (under Shift lights) looks at it: that is switched off.' : '',
       ].filter(Boolean).join(' ');
       if (uses && !(await ask({ title: `Remove "${label}"?`, body: uses, ok: 'Remove', danger: true }))) return;

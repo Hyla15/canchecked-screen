@@ -50,7 +50,7 @@ void handleNav(dash::NavAction a, DisplayDriver& display, LayoutEngine& screen) 
             const auto rt = app::runtime();
             if (!rt) return;
             const uint8_t count = uint8_t(rt->screen.pages.size());
-            const uint8_t next = dash::pageAfter(a, rt->screen.activePage, count);
+            const uint8_t next = dash::pageAfter(a, app::shownPage(*rt), count);
             if (!app::showPage(next)) app::logf("[display] page change not possible right now");
             break;
         }
