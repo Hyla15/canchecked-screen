@@ -57,6 +57,29 @@ void test_opened_again_meanwhile() {
     TEST_ASSERT_EQUAL_UINT(0, r.countedTwice(kBlock));
 }
 
+// LittleFS never says that more is in use than there is, so in a storage that is nearly full it is not clear how much it is.
+void test_nearly_full() {
+    constexpr size_t kTotal = 10000 * 1024;
+    OpenReads r;
+    size_t used = kTotal;
+    TEST_ASSERT_TRUE(r.putRight(used, kTotal, kBlock));  // nothing is counted twice: it is full
+    TEST_ASSERT_EQUAL_UINT(kTotal, used);
+    const uint32_t screen = open(r, "/bg/1.anim", 792858);
+    r.closed(open(r, "/bg/1.anim", 792858));
+    TEST_ASSERT_FALSE(r.putRight(used, kTotal, kBlock));
+    used = kTotal - 4096;
+    TEST_ASSERT_TRUE(r.putRight(used, kTotal, kBlock));
+    TEST_ASSERT_EQUAL_UINT(kTotal - 4096 - 776 * 1024, used);
+    r.closed(screen);
+
+    KnownUse k;
+    TEST_ASSERT_FALSE(k.last(used));
+    k.found(k.begin(), 7000, 5);
+    k.changed();
+    TEST_ASSERT_TRUE(k.last(used));
+    TEST_ASSERT_EQUAL_UINT(7000, used);
+}
+
 // A slow phone downloads it while the screen opens and closes it: from the closing on, until the phone is done.
 void test_the_first_one_stays_open() {
     OpenReads r;
@@ -127,6 +150,7 @@ int main(int, char**) {
     RUN_TEST(test_one_reader_is_counted_well);
     RUN_TEST(test_opened_again_meanwhile);
     RUN_TEST(test_the_first_one_stays_open);
+    RUN_TEST(test_nearly_full);
     RUN_TEST(test_a_small_file_is_not_counted_apart);
     RUN_TEST(test_a_count_that_was_disturbed);
     RUN_TEST(test_known_until_something_changes);

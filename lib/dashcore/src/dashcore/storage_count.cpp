@@ -43,6 +43,13 @@ size_t OpenReads::countedTwice(size_t block) const {
     return sum;
 }
 
+bool OpenReads::putRight(size_t& used, size_t total, size_t block) const {
+    const size_t twice = countedTwice(block);
+    if (twice > 0 && used >= total) return false;
+    used -= std::min(used, twice);
+    return true;
+}
+
 void KnownUse::found(uint32_t begun, size_t used, uint32_t nowMs) {
     if (any_ && int32_t(begun - at_) < 0) return;  // of before the one that is known
     any_ = true;
@@ -53,8 +60,12 @@ void KnownUse::found(uint32_t begun, size_t used, uint32_t nowMs) {
 
 bool KnownUse::known(uint32_t nowMs, uint32_t forMs, size_t& used) const {
     if (!any_ || at_ != changes_ || msElapsed(nowMs, ms_, forMs)) return false;
-    used = used_;
-    return true;
+    return last(used);
+}
+
+bool KnownUse::last(size_t& used) const {
+    if (any_) used = used_;
+    return any_;
 }
 
 }  // namespace dash

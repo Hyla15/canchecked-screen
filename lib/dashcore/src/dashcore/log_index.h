@@ -58,7 +58,6 @@ public:
     void sort();
     Drive& drive(uint32_t id);
     const Drive* findDrive(uint32_t id) const;
-    const std::vector<Drive>& drives() const { return drives_; }
     LogEntry* find(uint32_t id);
 
     // The number for a new drive or log.

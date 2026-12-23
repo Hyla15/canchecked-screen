@@ -28,6 +28,8 @@ public:
     uint32_t version() const { return version_; }
     // What LittleFS counts too much now.
     size_t countedTwice(size_t block) const;
+    // Puts right what it counted. False: that cannot be done, as it never says more than all there is (`total`).
+    bool putRight(size_t& used, size_t total, size_t block) const;
 
 private:
     struct One {
@@ -50,6 +52,8 @@ public:
     void found(uint32_t begun, size_t used, uint32_t nowMs);
     // False: it has to be counted (again).
     bool known(uint32_t nowMs, uint32_t forMs, size_t& used) const;
+    // The last count, also when it is not up to date any more. False: there was none.
+    bool last(size_t& used) const;
 
 private:
     uint32_t changes_ = 0, at_ = 0, ms_ = 0;

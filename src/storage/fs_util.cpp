@@ -39,12 +39,14 @@ void closed(uint32_t number) {
     openReads.closed(number);
 }
 
-// Looks at every file. Once more when another task opened or closed one meanwhile, as it is not clear then what was counted
-// twice; in the end it takes what LittleFS says, which is never too little.
+// Looks at every file. Once more when it cannot tell what was counted twice, as another task opened or closed a file meanwhile
+// or the storage is nearly full; when that goes on for long, it takes the last count that was good.
 size_t countUsed() {
-    constexpr int kTries = 3;
+    constexpr int kTries = 8;
     constexpr size_t kBlockBytes = 4096;
+    const size_t total = totalBytes();
     for (int i = 0;; ++i) {
+        if (i > 0) delay(40);
         uint32_t version = 0, since = 0;
         bool steady = false;
         {
@@ -53,13 +55,16 @@ size_t countUsed() {
             since = knownUse.begin();
             steady = openReads.steady();
         }
-        const size_t used = LittleFS.usedBytes();
+        size_t used = LittleFS.usedBytes();
         const app::Lock lock(countMutex());
         steady = steady && openReads.steady() && openReads.version() == version;
-        if (!steady && i + 1 < kTries) continue;
-        const size_t twice = steady ? openReads.countedTwice(kBlockBytes) : 0, really = used - std::min(used, twice);
-        knownUse.found(since, really, millis());
-        return really;
+        if (steady && openReads.putRight(used, total, kBlockBytes)) {
+            knownUse.found(since, used, millis());
+            return used;
+        }
+        if (i + 1 < kTries) continue;
+        knownUse.last(used);
+        return used;
     }
 }
 

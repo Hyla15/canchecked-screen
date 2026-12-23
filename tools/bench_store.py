@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -220,6 +221,10 @@ def case_full(b):
     left = {g["id"] for g in d.get("/api/logs")["logs"]}
     report(bool(said), "store: full after %d pictures of 2 MB; %d of %d logs made way; it says: %s" % (
         len(mine), len(logs - left), len(logs), said))
+    m = re.search(r"\((\d+) KB free\)", said or "")
+    time.sleep(6)  # the screen reads its picture again after each change
+    free = d.get("/api/background")["free"] // 1024
+    report(bool(m) and abs(int(m.group(1)) - free) <= 192, "store: the free room in the message is right (%s KB, and %d KB with what the logs can give)" % (m and m.group(1), free))
     intact = all(hashlib.sha256(d.raw("GET", "/api/background/" + i, None, 90)).hexdigest() == h for i, h in hashes.items())
     report(intact and all(d.raw("GET", "/api/background/" + i, None, 90) == data for i in mine), "store: every picture is whole")
     code, text = refused(d, "PUT", "/api/screen", json.dumps(b.screen).encode())
