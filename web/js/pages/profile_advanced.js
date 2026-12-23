@@ -75,7 +75,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
 
   function keep() {
     if (dirty()) saveDraft(DRAFT_KEY, { id: st.loaded.id, base: canonical(baseDraft()), draft: st.draft });
-    else clearDraft(DRAFT_KEY);
+    else if (loadDraft(DRAFT_KEY)?.id === st.loaded.id) clearDraft(DRAFT_KEY);
   }
 
   function edited() {
@@ -90,6 +90,10 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
     return st.loading;
   }
 
+  const filesAsBase = (profile, mapping) => ({
+    profile, base: normalizeMapping(mapping), baseCan: { bitrate: 500000, bitrateMode: 'auto', ...(profile.can || {}) },
+  });
+
   async function read(entry) {
     await null;  // st.loading is set
     st.error = '';
@@ -99,18 +103,13 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
         readJsonFile(entry.id, 'profile.json'), readJsonFile(entry.id, 'mapping.json'), readJsonFile(entry.id, 'signals.json'), liveFrames(),
       ]);
       if (st.entry?.id !== entry.id) return;  // the dashboard uses another profile meanwhile
-      const base = normalizeMapping(mapping);
-      const baseCan = { bitrate: 500000, bitrateMode: 'auto', ...(profile.can || {}) };
-      st.loaded = { id: entry.id, profile, signals, base, baseCan };
+      st.loaded = { id: entry.id, signals, ...filesAsBase(profile, mapping) };
       st.draft = clone(baseDraft());
       st.frames = frames;
       st.corrected = '';
-      const stored = loadDraft(DRAFT_KEY);
-      if (stored && stored.id === entry.id && stored.base === canonical(baseDraft())) {
-        st.draft = stored.draft;
-      } else if (stored) {
-        clearDraft(DRAFT_KEY);
-      }
+      const stored = loadDraft(DRAFT_KEY);  // one of another profile stays, for when that one is used again
+      st.elsewhere = stored?.id === entry.id && stored.base !== canonical(baseDraft());
+      if (stored?.id === entry.id) st.draft = stored.draft;
     } catch (e) {
       st.error = e.message || String(e);
     } finally {
@@ -602,6 +601,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
     host.inert = true;  // an edit made now would be gone once the profile is read again
     renderSaveBar();
     try {
+      if (await conflicts()) return;
       const files = { 'mapping.json': st.draft.mapping };
       if (canonical(st.draft.can) !== canonical(st.loaded.baseCan)) {
         files['profile.json'] = { ...st.loaded.profile, can: st.draft.can, updatedAt: nowIso() };
@@ -627,6 +627,23 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
     }
   }
 
+  // Whether somebody else changed the profile while it was edited here, and the user does not want to save over that.
+  async function conflicts() {
+    const { id } = st.loaded;
+    const now = filesAsBase(await readJsonFile(id, 'profile.json'), await readJsonFile(id, 'mapping.json'));
+    if (canonical({ mapping: now.base, can: now.baseCan }) !== canonical(baseDraft())) {
+      st.elsewhere = true;
+      Object.assign(st.loaded, now);  // what Discard goes back to
+      keep();
+    }
+    return !!st.elsewhere && dirty() && !(await ask({
+      title: 'Save over the other changes?',
+      body: 'This profile was changed somewhere else (another phone or tab) while you were editing it. Saving puts your version in its place. '
+        + 'To see theirs, choose Cancel and then Discard.',
+      ok: 'Save mine', danger: true,
+    }));
+  }
+
   async function discardDraft() {
     const ok = await ask({ title: 'Discard your changes?', body: 'The dashboard keeps the profile as it is.', ok: 'Discard', danger: true });
     if (!ok) return;
@@ -635,6 +652,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
 
   function discard() {
     clearDraft(DRAFT_KEY);
+    st.elsewhere = false;
     if (st.loaded) st.draft = clone(baseDraft());
     closeAll();
     render();

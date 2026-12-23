@@ -383,6 +383,24 @@ test('a page shown by the knob is followed without losing the edits', async () =
   assert.ok(!hasText(view, 'button', 'Use theirs'));
 });
 
+test('what another phone saved while this one was out of reach is not undone without asking', async () => {
+  await open();
+  control(view, 'Pixel shift').click();
+  await changeElsewhere({ refresh: 9 });
+  dash.requests.length = 0;
+  press(savebar(), 'Save');  // no live message has told about it
+  await until(() => hasText(view, 'button', 'Keep mine'), 'the question');
+  await wait(20);
+  assert.equal(dash.asked('PUT /api/screen').length, 0);
+  press(savebar(), 'Save');  // without an answer it asks again
+  await wait(20);
+  assert.equal(dash.asked('PUT /api/screen').length, 0);
+  press(view, 'Keep mine');
+  await until(() => !hasText(view, 'button', 'Keep mine'));
+  const now = await save();
+  assert.deepEqual([now.refresh, control(view, 'Pixel shift').checked], [5, false]);
+});
+
 for (const [choice, refresh, pixelShift] of [['Use theirs', '9', true], ['Keep mine', '5', false]]) {
   test(`changed here and elsewhere: "${choice}"`, async () => {
     await open();

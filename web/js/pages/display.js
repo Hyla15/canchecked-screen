@@ -214,14 +214,15 @@ export async function mount(view, ctx) {
       toast(`Not saved: the pages have ${differentMaps(st.draft).length} different correction maps, and the dashboard keeps at most ${MAX_MAPS}. Two that measure the same are one map.`, 'bad', 8000);
       return;
     }
-    const other = restartedMaps(st.base, st.draft);
-    const restarted = other.length ? await askRestart(other) : [];
-    if (!restarted || st.saving) return;
     lock(true);
     renderSaveBar();
-    const body = clone(st.draft);
-    if (activePage !== undefined) body.activePage = activePage;
     try {
+      if (await conflicts()) return;
+      const other = restartedMaps(st.base, st.draft);
+      const restarted = other.length ? await askRestart(other) : [];
+      if (!restarted) return;
+      const body = clone(st.draft);
+      if (activePage !== undefined) body.activePage = activePage;
       const res = await api('PUT', '/api/screen', JSON.stringify(body));
       try {
         // A page that is asked for wins from the rules; one that is only saved does not.
@@ -246,6 +247,16 @@ export async function mount(view, ctx) {
       renderAll();
       schedulePreview();
     }
+  }
+
+  // Whether somebody else saved something meanwhile that this save would undo. Live messages say so as well, but not to a
+  // phone that was out of reach until now.
+  async function conflicts() {
+    await (checking || askServer());
+    if (!st.conflict) return false;
+    window.scrollTo(0, 0);  // where the question is
+    toast('Not saved yet: choose at the top of this page whose changes to keep.', 'bad', 6000);
+    return true;
   }
 
   // The maps `keys` measure something else now, so they start again and what they collected goes: asks first when
@@ -354,10 +365,14 @@ export async function mount(view, ctx) {
   // Reads the screen settings again and follows them: a page shown from here, the knob,
   // another phone. Live messages say when something changed; the page also asks after its
   // own page switch and when it comes back into view, so it stays right without them.
-  let checking = false;
-  async function followServer(pg) {
-    if (st.gen === null || checking || st.saving) return;
-    checking = true;
+  let checking = null;  // a promise, while it asks
+  function followServer(pg) {
+    if (st.gen === null || st.saving) return checking;
+    checking ??= askServer(pg).finally(() => { checking = null; });
+    return checking;
+  }
+
+  async function askServer(pg) {
     try {
       if (st.cat && pg !== undefined && pg !== st.cat.pg) st.cat = await catalog.get(true);
       const screen = await api('GET', '/api/screen');
@@ -368,8 +383,6 @@ export async function mount(view, ctx) {
       if (canonical(st.draft) !== before) schedulePreview();
     } catch (e) {
       // try again next time
-    } finally {
-      checking = false;
     }
   }
 

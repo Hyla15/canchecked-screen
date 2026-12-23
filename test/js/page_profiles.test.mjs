@@ -756,13 +756,48 @@ test('Advanced: edits survive a reload, and are asked about before they go', asy
   await until(() => savebar().hidden);
   assert.ok(hasText(adv(), 'p', /^Auto: /));
 
-  // Edits of a profile that was changed elsewhere since then are dropped.
+});
+
+test('Advanced: edits of a profile that was changed elsewhere are kept, and asked about before they go over that', async () => {
+  const file = async (name) => (await fetch(`/api/profiles/file?id=${(await call('GET', '/api/profiles')).active}&name=${name}`)).json();
+  // Another phone puts the CAN speed on `kbps`.
+  const elsewhere = async (kbps) => {
+    const { active } = await call('GET', '/api/profiles');
+    const profile = await file('profile.json');
+    await fetch(`/api/profiles/file?id=${active}&name=profile.json`, {
+      method: 'PUT', headers: JSON_TYPE, body: JSON.stringify({ ...profile, can: { bitrate: kbps * 1000, bitrateMode: 'fixed' } }),
+    });
+    await call('POST', '/api/profiles/commit', { id: active, files: ['profile.json'] });
+    dash.requests.length = 0;
+  };
+  // While the page is open.
+  await openAdvanced();
+  press(adv(), '250');
+  await elsewhere(1000);
+  press(savebar(), 'Save');
+  let question = await bench.dialog();
+  assert.ok(question.textContent.includes('changed somewhere else'));
+  press(question, 'Cancel');
+  await until(() => !adv().inert);
+  assert.equal(sent('profile.json'), undefined, 'nothing was saved');
+  assert.equal(profiles.isDirty(), true);
+  press(savebar(), 'Discard');
+  press(await bench.dialog(), 'Discard');
+  await until(() => savebar().hidden);
+  assert.ok(hasText(adv(), 'p', /^Only 1000 kbit\/s\./), 'theirs');
+
+  // While it was closed.
   press(adv(), '250');
   bench.leave();
-  const kept = JSON.parse(sessionStorage.getItem('draft.profile-advanced'));
-  sessionStorage.setItem('draft.profile-advanced', JSON.stringify({ ...kept, base: 'something else' }));
+  await elsewhere(500);
   await openAdvanced();
-  assert.equal(profiles.isDirty(), false);
+  assert.equal(profiles.isDirty(), true);
+  assert.ok(hasText(adv(), 'p', /^Only 250 kbit\/s\./), 'still mine');
+  press(savebar(), 'Save');
+  question = await bench.dialog();
+  press(question, 'Save mine');
+  await until(() => savebar().hidden && !adv().inert, 'the save');
+  assert.equal(sent('profile.json').can.bitrate, 250000);
   assert.equal(draft(), undefined);
 });
 
