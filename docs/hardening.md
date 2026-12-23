@@ -12,28 +12,27 @@ and how that was tested, the choices made without the user, and where the work s
 | Part | State |
 |---|---|
 | 0. Baseline | busy |
-| 1. CAN, automatic mapping, sniffer | begun: finding 1 written, not on the board yet |
+| 1. CAN, automatic mapping, sniffer | begun: findings 1 and 4 written, not on the board yet |
 | 2. Storing, loading, updating | not started |
-| 3. Network | not started |
-| 4. Updates of the screen a second | not started |
+| 3. Network | begun: findings 2 and 3 written, not on the board yet |
+| 4. Updates of the screen a second | a pace per page and needles that glide are written; to be judged by an A/B measurement |
 | 5. The web page | not started |
 | 6. Security | not started |
-| 7. Dimming when hot | not started |
+| 7. Dimming when hot | written with its tests; the sensor still has to be measured for the standard limit (80 °C until then) |
 | 8. Memory, size, tidying up | not started |
-| 9. Long run and last round | not started |
+| 9. Long run and last round | finding 5 (stamps of weeks ago); the rest not started |
 
-**Next steps** (stopped on 2026-12-23 at the usage limit):
+**Next steps** (2026-12-23, second session):
 
-1. Baseline, part 0. Nothing of it is measured yet but the start of the version before the logs (below). The trial builds are ready:
-   `.pio/hardening/fw-old.bin` (5a47110) and `fw-main.bin` (03e5ed3); `flash.sh`, `ask.py`, `bootlog.py`, `native.py` and `quick.py` are
-   in the same folder (not in git). The page measurements failed: `bench_speed.py` took the echo of `btrial on` for the answer (changed since,
-   not tried). The active profile on the board is `my_ecu`, which has no values, so a trial needs a profile with them: let
-   `tools/bench_hooks/apply.py` make `me442` the active one while a trial is on (`src/storage/profile_store.cpp`, `idx.active`).
-2. Finding 1: build the firmware (`pio run -e dash`, not done yet), run `pio test -e native`, and try it on the board with `bootlog.py`: ten
-   restarts, a wrong bitrate, a silent bus, one message a second.
-3. Two agents were stopped halfway; what they had is not reviewed and not committed, in `.claude/worktrees/`:
-   `agent-afd02ad37c2340dda` (automatic mapping: a corpus of DBCs; it reported 125 right, 48 wrong, 106 not found before any change) and
-   `agent-a0dace938fcb5e928` (fuzzing: the beginning of a harness).
+1. Baseline, part 0: `tools/bench_speed.py pages` and `boot` with `.pio/hardening/fw-old.bin` (5a47110) and `fw-main.bin` (03e5ed3), both with the
+   hooks of `tools/bench_hooks`; the simulator on `drive`, 250 kbit/s.
+2. Findings 1 to 4 are written and pass their unit tests; build the firmware and try them on the board: `tools/bench.py recover` (needs the simulator
+   firmware of this branch: `resend`, `jam`, `crowd`), `bootlog.py` for the Wi-Fi.
+3. Two agents work in worktrees of their own: the automatic mapping (from the corpus `test/js/dbc_corpus.mjs`) and the fuzzing. Their work comes on branches
+   `worktree-agent-*` and is looked at before it is taken over.
+
+The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
+stays at an older commit until the end: bring it along with `git merge --ff-only origin/hardening`.
 
 ## The bench
 
@@ -51,6 +50,12 @@ and how that was tested, the choices made without the user, and where the work s
 
 - The baseline runs with a trial build (`tools/bench_hooks`), so the user's own settings, pages and page password stay as they are.
 
+- The first three failed tries to join the home network are repeated quickly (0.5, 1.5 and 4 s) before the 20 s that was decided earlier, which stays.
+- Dimming when hot: the sensor is the one in the chip, right behind the screen. A limit of 50 to 100 °C can be chosen. It dims to 30 % of what was chosen, never
+  below level 40 of 255 (or what was chosen, when that is darker), in 40 to 45 s, and comes back once it is 5 °C under the limit. The notice stands in the
+  strip at the bottom of the page for 10 s and then 4 s of every minute, and only while no alert is on.
+- The sniffer keeps 384 IDs apart instead of 96. The memory for it (22 KB) is PSRAM.
+
 ## Findings
 
 Severity: **high** (wrong or missing information while driving, lost settings, a restart, a way in), **medium** (works,
@@ -59,6 +64,10 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | # | Part | Severity | What | State |
 |---|---|---|---|---|
 | 1 | CAN | high | After a restart while the ECU sends, the bitrate is sometimes found only after 8.6 s (2 of 7 restarts): the right bitrate is rejected for a few error frames, and the next try waits 5 s | fix written, unit tests pass; not built for or tried on the board |
+| 2 | Network | medium | When the first try to join the home network fails, the dashboard waits 20 s although the router takes the next try: 25 to 33 s in 4 of 19 restarts (reasons 2, 4 and 200) | fix written, unit tests pass; not on the board yet |
+| 3 | Network | medium | Joined, but deaf: nothing of the router comes in and after 6 s the connection is lost (reason 200), 2 of 19 restarts | cause not proven; first suspect: the own Wi-Fi starts on channel 1 and has to move to the router's channel at that moment |
+| 4 | Sniffer | medium | Not more than 96 IDs; the messages of the others were only counted. And every row was written again three times a second | fix written, unit tests pass; not on the board yet |
+| 5 | All | low | A stamp of 25 to 49 days ago counted as one of the future, so as brand new: something that had not happened for that long was held back for weeks. Only when the dashboard stays on that long | fixed, unit tests fail without it; not on the board yet |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -71,6 +80,12 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
   than once, stays where it is on a silent bus and goes on at the first error; after only errors it tries again after 1 s instead of 5.
 - **Tested:** `test/test_bitrate_probe` (10 cases, one with the numbers above). Not on the board.
 
+### 5. Stamps of weeks ago
+
+- **Again:** `msElapsed(25 days, 0, 2 s)` was false, and `msAge` said 0; `test/test_ms_time` has it for 1 to 49 days.
+- **Cause:** `ms_time.h` counted the difference signed, to take a stamp of another task that is a little later than `now` as new.
+- **Fix:** only a stamp up to a minute later is new, as `ValueTable` did already. `msDue` is for what may not have been looked at for weeks (a log's next row).
+
 ## Measurements
 
 ### Before
@@ -78,6 +93,9 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 Only this so far, version before the logs (5a47110), three restarts with `bboot`: the program runs after 0.51 s, the first picture is there
 after 3.4 s and the page after 8.9 s (with the user's own startup animation); 74.8 KB internal memory free, 69.0 KB at the least.
 No time to the first values: the active profile has none.
+
+Joining the home network after `reboot`, firmware a13c8b7, 19 restarts (20 started, the last one not counted): 13 times within 6 s, once 7.7 s, once 11.8 s and then
+lost again, 4 times 25 to 33 s. The CAN bitrate (250 kbit/s, simulator on `drive`): found after 2.2 to 2.6 s, once 8.6 s.
 
 ## Left for the user
 

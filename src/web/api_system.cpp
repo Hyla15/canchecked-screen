@@ -7,9 +7,12 @@
 #include <esp_idf_version.h>
 #include <esp_system.h>
 
+#include <cmath>
+
 #include "app/app_state.h"
 #include "app/crash_report.h"
 #include "app/firmware_info.h"
+#include "app/own_heat.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
@@ -87,6 +90,9 @@ esp_err_t getInfo(httpd_req_t* req) {
     dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     dev["heapMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     dev["psramFree"] = ESP.getFreePsram();
+    // Of the display itself. Not among the values: it says nothing about the engine.
+    const float own = app::ownHeat();
+    if (std::isfinite(own)) dev["ownTempC"] = std::lround(own);
     dev["fsUsed"] = LittleFS.usedBytes();
     dev["fsTotal"] = LittleFS.totalBytes();
     dev["storage"] = dash::storageStartName(storage::started());

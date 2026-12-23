@@ -332,6 +332,10 @@ void putDeviceJson(JsonDocument& doc) {
     doc["brightness"] = d.brightness;
     doc["rotation"] = d.rotation;
     doc["touch"] = d.touch;
+    JsonObject hot = doc["hot"].to<JsonObject>();
+    hot["dim"] = d.hot.enabled;
+    hot["limitC"] = d.hot.limitC;
+    hot["dimmed"] = app::status.displayDimmed.load();
     doc["width"] = d.width;
     doc["height"] = d.height;
     doc["round"] = d.round;
@@ -409,6 +413,20 @@ esp_err_t putDevice(httpd_req_t* req) {
         if (!app::updateConfig([&](DeviceConfig& c) { c.display.touch = on; })) {
             return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
         }
+    }
+    if (!body["hot"].isNull()) {
+        const JsonVariantConst h = body["hot"];
+        dash::HotConfig next = app::getConfig().display.hot;
+        next.limitC = h["limitC"] | next.limitC;
+        next.enabled = h["dim"] | next.enabled;
+        if ((!h["dim"].isNull() && !h["dim"].is<bool>()) || (!h["limitC"].isNull() && !h["limitC"].is<int>()) ||
+            next.limitC < dash::HotConfig::kMinC || next.limitC > dash::HotConfig::kMaxC) {
+            return sendError(req, "400 Bad Request", "Dimming when hot: dim is true or false, limitC 50 to 100.");
+        }
+        if (!app::updateConfig([&](DeviceConfig& c) { c.display.hot = next; })) {
+            return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
+        }
+        app::requests.hotSettings.store(true);
     }
     if (!body["motion"].isNull()) {
         const JsonVariantConst m = body["motion"];

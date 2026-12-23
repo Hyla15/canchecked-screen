@@ -4,6 +4,7 @@
 
 #include <string>
 
+#include "dashcore/hot_dimmer.h"
 #include "dashcore/motion.h"
 
 // Device-level settings (hardware, CAN mode). Stored as /config/device.json on LittleFS.
@@ -55,6 +56,7 @@ struct DisplayConfig {
     // The touch screen's gestures: pages, brightness and a double tap as a knob click
     // (tasks/touch_task.cpp, dashcore/touch_gestures.h).
     bool touch = true;
+    dash::HotConfig hot;  // dims the screen when the dashboard itself gets too hot
 };
 
 // The time zone of the clock, as the phone last sent it (see clock/wallclock.h). The time

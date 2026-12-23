@@ -58,7 +58,9 @@ struct Status {
     // keeps up.
     std::atomic<uint32_t> displayStartFailures{0};  // since the board started
     std::atomic<uint32_t> displayLoops{0};
-    std::atomic<uint32_t> displayOver{0};   // updates longer than one frame (33 ms)
+    std::atomic<uint32_t> displayOver{0};   // updates that took longer than the period they had
+    std::atomic<bool> displayDimmed{false};   // it is hot (dash::HotDimmer)
+    std::atomic<uint8_t> displayPeriodMs{0};  // now (dash::FramePace)
     std::atomic<uint32_t> displayMaxUs{0};  // longest update since the last "stats"
     // The loops of the CAN and the display task: their longest pauses (`stats`), the measure
     // for the task watchdog.
@@ -76,6 +78,7 @@ struct Requests {
     std::atomic<bool> demo{false};        // fake values instead of CAN data
     std::atomic<uint8_t> logMode{uint8_t(LogMode::Summary)};
     std::atomic<int16_t> brightness{-1};  // >=0: apply to the panel, then reset to -1
+    std::atomic<bool> hotSettings{false};  // the display's DisplayConfig::hot is another one
     std::atomic<int8_t> rotation{-1};     // >=0: quarter turns to use now, then reset to -1
     std::atomic<uint32_t> restartAtMs{0}; // !=0: restart at this millis() (requestRestart)
     std::atomic<uint32_t> backgrounds{0}; // counts changes to the background files (reload them)

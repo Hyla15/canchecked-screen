@@ -31,9 +31,9 @@ constexpr int8_t kShifts[][2] = {{0, 0},  {2, 0},   {2, 2},   {0, 2}, {-2, 2},
                                  {-2, 0}, {-2, -2}, {0, -2}, {2, -2}};
 constexpr int16_t kShiftRoom = 2;  // on each side of a custom page
 
-// A large background is read on after an update until this long after its start: what is left of
+// A large background is read on after an update until so long after its start: what is left of
 // the period, but for the rest of the display task's loop and the CAN task, which can come first.
-constexpr uint32_t kReadUntilUs = (LayoutEngine::kPeriodMs - 4) * 1000;
+constexpr uint32_t readUntilUs(uint32_t periodMs) { return (periodMs - 4) * 1000; }
 
 ValueWidget::Style styleFor(const dash::CustomItem& how, const Rect& r, const dash::Theme& theme) {
     ValueWidget::Style s;
@@ -82,7 +82,7 @@ bool LayoutEngine::begin(DisplayDriver& display) {
     display_ = &display;
     help_.begin();
     compositor_.shareWith(&help_);
-    update(millis());
+    update(millis(), dash::FramePace::kPeriods[0]);
     return built_;
 }
 
@@ -483,9 +483,13 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
         maps::configure(*rt_);
         configureRules(nowMs);
         followRules(nowMs);
+        ++pagesShown_;
         return true;
     }
-    if (followRules(nowMs)) return true;
+    if (followRules(nowMs)) {
+        ++pagesShown_;
+        return true;
+    }
     const uint32_t files = app::requests.backgrounds.load();
     if (files != backgrounds_) {
         backgrounds_ = files;
@@ -497,8 +501,8 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
     return true;
 }
 
-void LayoutEngine::update(uint32_t nowMs) {
-    const uint32_t fromUs = micros();
+void LayoutEngine::update(uint32_t nowMs, uint32_t periodMs) {
+    const uint32_t untilUs = micros() + readUntilUs(periodMs);
     const bool backdropIn = std::exchange(backdropIn_, false);
     if (needsRebuild(nowMs) || backdropIn) rebuild();
     if (!rt_) return;  // nothing loaded yet
@@ -510,7 +514,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
     updateCold(nowMs);
     updateShiftLights(nowMs);
-    updateBackground(nowMs, animationWaits);
+    updateBackground(nowMs, periodMs, animationWaits);
     updateValues(nowMs, behind);
     updateStatus(nowMs, behind);
     updateClock(behind);
@@ -521,10 +525,10 @@ void LayoutEngine::update(uint32_t nowMs) {
     for (const Rect& r : changed_) compositor_.changed(r);
     compositor_.flush();
     // The small pictures of the items first, then what is behind them.
-    if (pictures_.loadMore(fromUs + kReadUntilUs)) {
+    if (pictures_.loadMore(untilUs)) {
         for (const auto& art : art_) art->show();
     } else {
-        backdropIn_ = backdrop_.loadMore(fromUs + kReadUntilUs);
+        backdropIn_ = backdrop_.loadMore(untilUs);
     }
 }
 
@@ -618,6 +622,7 @@ dash::PlateReading LayoutEngine::readingOf(Source& s, uint32_t nowMs) {
     now.meter = s.display.reading(app::values.read(s.slot, nowMs, app::kStaleAfterMs));
     s.smoother.feed(now.meter, nowMs);
     now.number = s.smoother.shown();
+    s.glide.feed(now.meter, nowMs);
     dash::sweepMeter(now.meter, s.display.scale, sweepShare_, s.rest);
     if (s.screenValue >= 0) {
         now.peak = s.display.reading(peaks_.peak(size_t(s.screenValue)));
@@ -697,7 +702,7 @@ void LayoutEngine::updateShiftLights(uint32_t nowMs) {
 
 // The background's animation: the GIF's next frame, which the other core unpacks while the values are drawn, and
 // the animal's next step.
-void LayoutEngine::updateBackground(uint32_t nowMs, bool waits) {
+void LayoutEngine::updateBackground(uint32_t nowMs, uint32_t periodMs, bool waits) {
     if (!backdrop_.animated()) return;
     float rpm = 0, speed = 0;
     const bool haveRpm = app::readFresh(moodRpmSlot_, nowMs, rpm);
@@ -705,7 +710,7 @@ void LayoutEngine::updateBackground(uint32_t nowMs, bool waits) {
     const bool still = waits || dash::backgroundStill(rt_->screen.stillWhileDriving, haveSpeed, speed, haveRpm, rpm);
     const dash::CarMood mood = dash::carMood(haveRpm, rpm, haveSpeed, speed, rpmSlot_ >= 0 && shiftLight_.flashing());
     const bool car = moodRpmSlot_ >= 0 || speedSlot_ >= 0;
-    backdrop_.step(nowMs, kPeriodMs, car ? &mood : nullptr, still, help_);
+    backdrop_.step(nowMs, periodMs, car ? &mood : nullptr, still, help_);
 }
 
 void LayoutEngine::updateClock(const dash::Behind& behind) {
@@ -746,10 +751,15 @@ void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) 
     const int index = alerts_.offPage();
     if (index < 0) {
         stripValue_ = -1;
-        if (rt_->notice.empty()) return strip_.hide();
-        c.text = rt_->notice;
-        show(dash::kNoDataColor);
-        return;
+        if (!rt_->notice.empty()) {
+            c.text = rt_->notice;
+            return show(dash::kNoDataColor);
+        }
+        // About the display itself, so after everything about the car, and in the calm colour of what somebody did. An
+        // alert on the page needs no strip, but all of the attention.
+        if (alerts_.any() || !hotNotice_.shows(app::status.displayDimmed.load(), nowMs)) return strip_.hide();
+        c.text = "Display hot, screen dimmed";
+        return show(kSaidColor);
     }
     if (index != stripValue_) {
         const dash::ScreenConfig& screen = rt_->screen;

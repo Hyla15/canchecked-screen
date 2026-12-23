@@ -221,8 +221,8 @@ the Live tab keeps running meanwhile.
 | `GET /api/layouts` | `screen` and every layout: `id`, `name`, `description`, `fits`, `slots` (`name`, `kind`, `preferred`), `settings` (`key`, `label`, `type`, `default`, `min`, `max`), `preview` rects with all slots used. |
 | `POST /api/page` | `{"index": 1}`: show that page. Saved after 2 s without further changes. It is a choice by hand, also for the page that was chosen already: the page rules that apply now wait until they have been over. |
 | `POST /api/nav` | `{"action": "left\|right\|up\|down\|click\|mark\|record"}`: same as the knob and the touch screen. `mark` and `record` (starts or stops) also say on the screen what happened. Left and right count from the page on the screen, also when a rule shows it. A click takes an alert off the whole screen, or else starts the highest and lowest values again. |
-| `GET /api/device` | `brightness`, `rotation` (quarter turns), `touch` (the touch screen's gestures on), `width`, `height`, `round`, `panel`, and `motion`: `sensor` (it answers), `levelled`, `filter` (`calm` or `quick`), `turn` (degrees). |
-| `PUT /api/device` | `{"brightness": 0-255}` (applied at once, saved after 2 s quiet) and/or `{"rotation": 0-3}` and/or `{"touch": true\|false}` (from the next touch) and/or `{"motion": {"filter": "calm"\|"quick", "turn": -180-180}}` (at once; see `device.json` in [profile-schema.md](profile-schema.md)). |
+| `GET /api/device` | `brightness`, `rotation` (quarter turns), `touch` (the touch screen's gestures on), `hot` (`dim`: the screen dims while the display itself is at `limitC` °C or more; `dimmed`: it does now), `width`, `height`, `round`, `panel`, and `motion`: `sensor` (it answers), `levelled`, `filter` (`calm` or `quick`), `turn` (degrees). |
+| `PUT /api/device` | `{"brightness": 0-255}` (applied at once, saved after 2 s quiet) and/or `{"rotation": 0-3}` and/or `{"touch": true\|false}` (from the next touch) and/or `{"hot": {"dim": true\|false, "limitC": 50-100}}` (at once) and/or `{"motion": {"filter": "calm"\|"quick", "turn": -180-180}}` (at once; see `device.json` in [profile-schema.md](profile-schema.md)). |
 | `POST /api/device/level` | Levels the motion sensor: takes what it measured in the last two seconds as standing still on level ground, and stores that. No body. Answer `{ok}`; 409 with the reason in `error` when the sensor does not answer, the car drives or moves, or what it measures is not gravity. |
 
 ## Logs
@@ -245,7 +245,7 @@ An upload that does not fit makes logs go first, the automatic ones before those
 
 | Request | Body / answer |
 |---|---|
-| `GET /api/frames` | The last frame of every CAN ID: `{now, ids, untracked, rx, frames: [{id, ext, dlc, data: "D007…", hz, n, age}]}`, sorted by ID. `age` in ms; `untracked` counts frames of IDs beyond the 128 that are tracked. The CAN tab decodes `data` itself with `/api/signals` (`web/js/dbc/decode.js`). |
+| `GET /api/frames` | The last frame of every CAN ID: `{now, ids, untracked, rx, frames: [{id, ext, dlc, data: "D007…", hz, n, age}]}`, sorted by ID. `age` in ms; `untracked` counts frames of IDs beyond the 384 that are tracked. The CAN tab decodes `data` itself with `/api/signals` (`web/js/dbc/decode.js`). |
 | `POST /api/frames/reset` | Clear the counters. |
 
 The dashboard only listens on the bus; nothing in the API sends CAN frames.

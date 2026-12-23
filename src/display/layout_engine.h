@@ -8,12 +8,15 @@
 #include "dashcore/alerts.h"
 #include "dashcore/cold_engine.h"
 #include "dashcore/compositor.h"
+#include "dashcore/frame_pace.h"
+#include "dashcore/hot_dimmer.h"
 #include "dashcore/layout.h"
 #include "dashcore/needle_sweep.h"
 #include "dashcore/page_rules.h"
 #include "dashcore/peaks.h"
 #include "dashcore/shift_light.h"
 #include "dashcore/signal_watch.h"
+#include "dashcore/value_glide.h"
 #include "dashcore/value_smoother.h"
 #include "backdrop.h"
 #include "display_driver.h"
@@ -71,10 +74,11 @@
 // when display.json "stillWhileDriving" asks for it.
 class LayoutEngine {
 public:
-    static constexpr uint32_t kPeriodMs = 33;  // update() is called this often
-
     bool begin(DisplayDriver& display);
-    void update(uint32_t nowMs);
+    // Called every `periodMs`, which may change from one time to the next (dash::FramePace).
+    void update(uint32_t nowMs, uint32_t periodMs);
+    // Goes up with every other page and all new settings: what the page before it could keep up says nothing then.
+    uint32_t pagesShown() const { return pagesShown_; }
     // Shows `text` in the strip for a moment: what a finger or a button has just done. An alert that begins goes first.
     void say(const std::string& text, uint32_t nowMs);
 
@@ -95,6 +99,7 @@ private:
     // A value on the page: where it comes from, and what is shown of it.
     struct Source {
         dash::ValueSmoother smoother;  // display.json "refresh"; the big value is never slowed
+        dash::ValueGlide glide;        // of what points
         size_t slot = 0;
         int screenValue = -1;     // index in display.json "values" (alert rules), -1: none
         dash::ValueDisplay display;  // label, unit and how a reading becomes what it shows
@@ -172,11 +177,13 @@ private:
     void updateRecordSign();
     void updateCold(uint32_t nowMs);
     void updateShiftLights(uint32_t nowMs);
-    void updateBackground(uint32_t nowMs, bool waits);
+    void updateBackground(uint32_t nowMs, uint32_t periodMs, bool waits);
 
     DisplayDriver* display_ = nullptr;
     std::shared_ptr<const app::Runtime> rt_;
     uint32_t generation_ = 0;
+    uint32_t pagesShown_ = 0;
+    dash::HotNotice hotNotice_;  // in the strip
     bool built_ = false;
     SecondCore help_;
     dash::Compositor compositor_;

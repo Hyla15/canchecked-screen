@@ -452,6 +452,7 @@ export async function mount(view, ctx) {
       ['Running for', fmtDuration(dev.uptimeS)],
       ['Started by', RESET_NAMES[dev.reset] || dev.reset || 'unknown'],
       ['Free memory', `${fmtBytes(dev.heapFree)} (lowest ${fmtBytes(dev.heapMin)}), PSRAM ${fmtBytes(dev.psramFree)}`],
+      ...(Number.isFinite(dev.ownTempC) ? [['Temperature of the display itself', `${dev.ownTempC} °C`]] : []),
       ['Storage', `${fmtBytes(dev.fsUsed)} of ${fmtBytes(dev.fsTotal)} used`],
       ['App slots', `running ${state.running}, next update to ${state.next}`],
     ];

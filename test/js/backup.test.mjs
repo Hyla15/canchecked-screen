@@ -53,6 +53,9 @@ test('touch is in a backup when the dashboard has it; a backup from before leave
   assert.deepEqual(readDoc(withTouch(true)).device, { brightness: 120, rotation: 3, touch: true });
   assert.deepEqual(readDoc(withTouch('yes')).device, { brightness: 120, rotation: 3 }, 'no touch that is none');
   assert.deepEqual(readDoc(withTouch(undefined)).device, { brightness: 120, rotation: 3 });
+  const withHot = (hot) => ({ ...withTouch(true), device: { brightness: 120, rotation: 3, hot } });
+  assert.deepEqual(readDoc(withHot({ dim: true, limitC: 85, dimmed: true })).device, { brightness: 120, rotation: 3, hot: { dim: true, limitC: 85 } });
+  assert.deepEqual(readDoc(withHot({ dim: 'yes', limitC: 500 })).device, { brightness: 120, rotation: 3, hot: { dim: false, limitC: 80 } });
 });
 
 test('of the motion sensor the settings are in a backup, but not that it is levelled', () => {

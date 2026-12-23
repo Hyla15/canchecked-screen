@@ -7,6 +7,7 @@
 #include "app/app_state.h"
 #include "app/logs.h"
 #include "app/maps.h"
+#include "app/own_heat.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "app/short_starts.h"
@@ -33,6 +34,7 @@ void netTask(void*) {
         net::loop(now);
         web::tick(now);
         app::flushPendingSaves(now);
+        app::ownHeatTick(now);
         maps::loop(now);
         app::crashGuardTick(now);
         app::shortStartsTick(now);

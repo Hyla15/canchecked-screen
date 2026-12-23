@@ -7,6 +7,7 @@
 
 #include "app/app_state.h"
 #include "app/logs.h"
+#include "app/own_heat.h"
 #include "app/crash_report.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
@@ -66,6 +67,7 @@ void printHelp() {
         "  reboot                       restart the dashboard\n"
         "  test canfail <n>             test: the next n CAN starts fail (retry, restart)\n"
         "  test displayfail <n>         test: restart, then the first n starts of the screen fail\n"
+        "  test heat <C>|off            test: as if the display itself were so warm\n"
         "  test hang <can|display>      test: that task stops; the watchdog restarts the board\n"
         "  test crash                   test: crash now (3 in a row: safe mode)\n"
         "  test readfail                test: the next piece of a page background that is read fails\n"
@@ -127,9 +129,11 @@ void printStats() {
                   unsigned(ESP.getFreePsram()), unsigned(ESP.getPsramSize()));
     // The display: its slowest update since the last "stats" and how the background keeps up.
     const uint32_t maxUs = app::status.displayMaxUs.exchange(0);
-    Serial.printf("Display:  %lu updates, %lu longer than a frame, longest %.1f ms since the last stats\n",
+    Serial.printf("Display:  %lu updates, %lu longer than their period, longest %.1f ms since the last stats; every %u ms now\n",
                   (unsigned long)app::status.displayLoops.load(), (unsigned long)app::status.displayOver.load(),
-                  maxUs / 1000.0);
+                  maxUs / 1000.0, unsigned(app::status.displayPeriodMs.load()));
+    const float own = app::ownHeat();
+    if (std::isfinite(own)) Serial.printf("          %.0f C itself%s\n", double(own), app::status.displayDimmed.load() ? ": hot, the screen is dimmed" : "");
     const uint32_t screenFailures = app::status.displayStartFailures.load();
     if (screenFailures > 0) {
         Serial.printf("          %lu failed starts of the screen since boot%s\n", (unsigned long)screenFailures,
@@ -327,6 +331,16 @@ void runTest(const char* what, const char* arg) {
         displayFailStarts(uint32_t(n));
         Serial.printf("After the restart the first %ld starts of the screen fail.\n", n);
         rebootSoon();
+    } else if (is(what, "heat")) {
+        const bool off = is(arg, "off");
+        const float c = strtof(arg, nullptr);
+        if (!off && !(c > 0 && c < 150)) {
+            Serial.println("Use: test heat <C>|off");
+            return;
+        }
+        app::testOwnHeat(off ? NAN : c);
+        if (off) Serial.println("The display's own temperature comes from its sensor again.");
+        else Serial.printf("The display does as if it were %.0f C itself. It dims when that is switched on (Display tab, Screen).\n", double(c));
     } else if (is(what, "readfail")) {
         app::requests.failPieceRead.store(true);
         Serial.println("The next piece of a page background that is read fails, as when its file is gone.");
@@ -336,7 +350,7 @@ void runTest(const char* what, const char* arg) {
                        "then; the start after that is normal again.");
         rebootSoon();
     } else {
-        Serial.println("Use: test canfail <n>, test displayfail <n>, test hang can|display, test crash, test readfail, test nostorage");
+        Serial.println("Use: test canfail <n>, test displayfail <n>, test hang can|display, test crash, test heat <C>|off, test readfail, test nostorage");
     }
 }
 

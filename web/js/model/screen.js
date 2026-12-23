@@ -65,9 +65,18 @@ export function clampRefresh(level) {
   return Number.isFinite(n) ? Math.max(0, Math.min(REFRESH_MAX, n)) : REFRESH_DEFAULT;
 }
 
+// Dimming the screen while the display itself is too hot (dashcore/hot_dimmer.h), from GET /api/device.
+export const HOT = { min: 50, max: 100, standard: 80 };
+
+export function hotOf(device) {
+  const hot = device?.hot || {};
+  const limitC = Number.isInteger(hot.limitC) && hot.limitC >= HOT.min && hot.limitC <= HOT.max ? hot.limitC : HOT.standard;
+  return { dim: hot.dim === true, limitC };
+}
+
 export function refreshText(level) {
   const ms = REFRESH_MS[clampRefresh(level)];
-  if (ms === 0) return 'Every frame (about 30 times per second), no averaging';
+  if (ms === 0) return 'Every frame (30 to 60 times per second), no averaging';
   const perSecond = 1000 / ms;
   if (perSecond >= 1) {
     const n = perSecond >= 10 ? Math.round(perSecond) : Math.round(perSecond * 10) / 10;

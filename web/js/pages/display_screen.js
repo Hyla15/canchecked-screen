@@ -3,7 +3,7 @@
 
 import { api } from '../api.js';
 import { debounce, field, h, replace, segmented, switchRow } from '../ui.js';
-import { REFRESH_MAX, clampRefresh, refreshText } from '../model/screen.js';
+import { HOT, REFRESH_MAX, clampRefresh, hotOf, refreshText } from '../model/screen.js';
 
 // What the gestures do (dashcore/touch_gestures.h).
 const TOUCH_HINT = 'Swipe left or right for the next or the previous page, up or down for brighter or darker: keep the finger on the screen to go on. Tap twice for what a click on the knob does.';
@@ -18,6 +18,34 @@ export function createScreenCard({ st, changed, toast, renderAll, schedulePrevie
       toast(e.message, 'bad');
     }
   }, 120);
+
+  // `hot`: what changes of it. The switch shows what the dashboard has, also when that was refused.
+  async function sendHot(hot) {
+    try {
+      st.device = await api('PUT', '/api/device', { hot });
+    } catch (e) {
+      toast(e.message, 'bad');
+    }
+    render();
+  }
+  const sendHotLimit = debounce((limitC) => sendHot({ limitC }), 300);
+
+  function hotSettings() {
+    const hot = hotOf(st.device);
+    const toggle = switchRow('Dim the screen when the display gets too hot', hot.dim, (dim) => sendHot({ dim }),
+      'For a hot car. It gets brighter again by itself once it has cooled down. This is about the display itself, not about your engine.');
+    if (!hot.dim) return toggle;
+    const label = h('span', null, `Too hot from ${hot.limitC} °C`);
+    const limit = h('input', {
+      type: 'range', min: HOT.min, max: HOT.max, step: 1, value: String(hot.limitC), 'aria-label': 'Too hot from',
+      oninput: () => {
+        label.textContent = `Too hot from ${limit.value} °C`;
+        sendHotLimit(Number(limit.value));
+      },
+    });
+    return [toggle, h('label', { class: 'field' }, label, limit,
+      h('div', { class: 'small muted' }, 'How warm it is now: Update tab, Device, "Temperature of the display itself".'))];
+  }
 
   function render() {
     const d = st.draft;
@@ -69,7 +97,8 @@ export function createScreenCard({ st, changed, toast, renderAll, schedulePrevie
         h('label', { class: 'field' }, label, bright),
         field('Rotation', rotation, 'Turns the picture in quarter turns, for how the screen is mounted.'),
         h('div', { 'data-keep': 'touch' }, touch),
-        h('p', { class: 'small muted' }, 'Brightness, rotation and touch change at once and are saved by themselves.'),
+        h('div', { 'data-keep': 'hot', class: 'stack' }, hotSettings()),
+        h('p', { class: 'small muted' }, 'Everything above changes at once and is saved by itself.'),
         h('label', { class: 'field' }, refreshLabel, refreshInput, refreshNote,
           h('div', { class: 'small muted' }, '0 is calm (one new number every 2 seconds), 10 shows every change. Averaging keeps values like AFR readable. The big value always runs at full speed.')),
         h('div', { 'data-keep': 'pixel-shift' }, switchRow('Pixel shift', d.pixelShift !== false, (on) => { d.pixelShift = on; changed({ pages: false, editor: false }); },

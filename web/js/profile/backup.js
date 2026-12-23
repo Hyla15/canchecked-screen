@@ -8,14 +8,16 @@ import { filesOf } from '../model/item_art.js';
 import { checkName, readExportDoc, VALID_ID } from './files.js';
 import { sha256Hex } from './sha256.js';
 import { MAX_TURN, motionOf } from '../model/motion.js';
+import { hotOf } from '../model/screen.js';
 
 export const BACKUP_FORMAT = 'canchecked-backup';
 
-// What a backup keeps of GET /api/device. Touch and the motion sensor came later: a backup without them
+// What a backup keeps of GET /api/device. Touch, the motion sensor and dimming when hot came later: a backup without them
 // leaves them as they are. That the sensor is levelled is not in it: that goes with where it is now.
 function deviceSettings(device) {
   const out = { brightness: device.brightness, rotation: device.rotation };
   if (typeof device.touch === 'boolean') out.touch = device.touch;
+  if (device.hot) out.hot = hotOf(device);
   const motion = motionOf(device);
   if (motion) out.motion = { filter: motion.filter, turn: Math.max(-MAX_TURN, Math.min(MAX_TURN, Math.round(motion.turn))) };
   return out;

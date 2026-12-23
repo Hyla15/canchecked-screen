@@ -36,7 +36,7 @@ import { PageSwitcher } from './page_switcher.mjs';
 import { MOTION, differenceOf, differencesOf, ownEntry, usedKeys } from '../web/js/model/own_values.js';
 import { FILTERS, MAX_TURN } from '../web/js/model/motion.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
-import { valueDisplay } from '../web/js/model/screen.js';
+import { HOT, valueDisplay } from '../web/js/model/screen.js';
 import { storedShiftLight } from '../web/js/model/shift_light.js';
 import { decodeAnimation, firstFrameFile } from '../web/js/model/boot_anim.js';
 import { BACKGROUND_FILES } from '../web/js/model/background.js';
@@ -218,7 +218,7 @@ const state = {
   crash: safeMode ? MOCK_CRASH : null,
   // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
-  device: { brightness: 200, rotation: 0, touch: true, width: 466, height: 466, round: true, panel: 'co5300', motion: { sensor: true, levelled: true, filter: 'calm', turn: 0 } },
+  device: { brightness: 200, rotation: 0, touch: true, hot: { dim: false, limitC: 80, dimmed: false }, width: 466, height: 466, round: true, panel: 'co5300', motion: { sensor: true, levelled: true, filter: 'calm', turn: 0 } },
   levelProblem: '',  // why the motion sensor cannot be levelled now (POST /__motion)
   startupCustom: null,  // your own startup animation, once uploaded
   backgrounds: new Map(),  // page background files: id -> bytes
@@ -1014,6 +1014,13 @@ const routes = {
       if (typeof b.touch !== 'boolean') return [400, { ok: false, error: 'Touch is true or false.' }];
       state.device.touch = b.touch;
     }
+    if (b.hot) {
+      const { dim = state.device.hot.dim, limitC = state.device.hot.limitC } = b.hot;
+      if (typeof dim !== 'boolean' || !Number.isInteger(limitC) || limitC < HOT.min || limitC > HOT.max) {
+        return [400, { ok: false, error: 'Dimming when hot: dim is true or false, limitC 50 to 100.' }];
+      }
+      Object.assign(state.device.hot, { dim, limitC });
+    }
     if (b.motion) {
       const { filter = state.device.motion.filter, turn = state.device.motion.turn } = b.motion;
       if (!FILTERS.some((f) => f.value === filter)) return [400, { ok: false, error: 'The filter is calm or quick.' }];
@@ -1038,7 +1045,7 @@ const routes = {
   'GET /api/info': () => ({
     firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
     device: {
-      chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.bootAt) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000,
+      chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.bootAt) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000, ownTempC: 47,
       psramFree: 8100000, fsUsed: storage === 'error' ? 0 : fsUsed(), fsTotal: storage === 'error' ? 0 : FS_TOTAL, storage, crashesInARow: crashes(), safeMode: !!safeMode,
       ...(safeMode ? { safeReason: `${crashes()} crashes in a row (the last: a crash)`, safeNoValues: safeMode === 'novalues' } : {}), crashReport: !!state.crash,
     },

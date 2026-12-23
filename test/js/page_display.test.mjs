@@ -1585,7 +1585,7 @@ test('brightness and rotation go to the dashboard at once, the rest is saved', a
   const refresh = control(c(), 'Refresh speed');
   refresh.value = '10';
   refresh.fire('input');
-  assert.ok(hasText(c(), 'div', 'Every frame (about 30 times per second), no averaging'));
+  assert.ok(hasText(c(), 'div', 'Every frame (30 to 60 times per second), no averaging'));
   assert.equal((await save()).refresh, 10);
 
   const busy = () => bench.toasts.filter(([t]) => t === 'Busy.').length;
@@ -1594,6 +1594,33 @@ test('brightness and rotation go to the dashboard at once, the rest is saved', a
   await until(() => busy() === 1);
   control(c(), 'Brightness').fire('input');
   await until(() => busy() === 2);
+});
+
+test('dimming a hot display is off, and only asks for a limit once it is on', async () => {
+  await open(['Screen']);
+  const c = () => card('Screen');
+  const hot = () => control(c(), 'Dim the screen when the display gets too hot');
+  assert.equal(hot().checked, false);
+  const limits = () => c().querySelectorAll('[aria-label]').filter((el) => el.getAttribute('aria-label') === 'Too hot from');
+  assert.equal(limits().length, 0);
+  hot().checked = true;
+  hot().fire('change');
+  await until(() => limits().length);
+  assert.deepEqual(dash.asked('PUT /api/device').at(-1).body, { hot: { dim: true } });
+  assert.ok(hasText(c(), 'span', 'Too hot from 80 °C'));
+  const limit = control(c(), 'Too hot from');
+  for (const v of ['85', '90']) {
+    limit.value = v;
+    limit.fire('input');
+  }
+  await until(() => dash.asked('PUT /api/device').length === 2);
+  assert.deepEqual(dash.asked('PUT /api/device').at(-1).body, { hot: { limitC: 90 } }, 'one request for the whole slide');
+  assert.equal(savebar().hidden, true);
+  dash.answers['PUT /api/device'] = { status: 500, json: { error: 'Not saved.' } };
+  hot().checked = false;
+  hot().fire('change');
+  await until(() => bench.toasts.some(([t]) => t === 'Not saved.'));
+  assert.equal(hot().checked, true, 'as it is on the dashboard');
 });
 
 test('the touch screen is turned off and on at once; a refusal shows the switch as it is', async () => {

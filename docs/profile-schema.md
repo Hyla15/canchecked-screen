@@ -31,6 +31,9 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 /profiles/<id>/commit.json     journal of a commit in progress
 ```
 
+In `device.json`, `"display": {"hot": {"dim": true, "limitC": 80}}` dims the screen while the dashboard itself is that hot (50 to 100 °C); without
+it, it does not. That temperature is in no log and is no value for a page, an alert or a rule: it is not the engine's.
+
 In `device.json`, `"motion": {"filter": "quick", "turn": -25, "rest": [0.02, -0.71, 0.69]}` belongs to where the
 dashboard is built in, so it is there and not in `display.json`: `rest` is what the motion sensor measured on level
 ground, standing still, in g along its own axes (without it the sensor is not levelled, and the G-forces show `--`);
@@ -255,6 +258,7 @@ puts it back:
   backup stay.
 - **`device.touch`** (the touch screen on or off) is newer than the format: a backup without it leaves
   the setting as it is.
+- **`device.hot`** (`dim` and `limitC`: dimming while the display itself is hot) is newer too.
 - **`device.motion`** (`filter` and `turn` of the motion sensor) is newer too. That the sensor is levelled is not in
   it: that is measured in the car.
 - **Not in it:** the Wi-Fi settings, as the dashboard never gives a password away, and pictures and

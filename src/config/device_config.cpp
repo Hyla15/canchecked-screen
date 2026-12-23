@@ -103,6 +103,9 @@ bool load(DeviceConfig& cfg) {
     readField(d, "spiFreq", cfg.display.spiFreq);
     readField(d, "brightness", cfg.display.brightness);
     readField(d, "touch", cfg.display.touch);
+    JsonVariantConst hot = d["hot"];
+    cfg.display.hot.enabled = hot["dim"] | false;
+    cfg.display.hot.limitC = constrain(hot["limitC"] | dash::HotConfig::kDefaultC, dash::HotConfig::kMinC, dash::HotConfig::kMaxC);
 
     JsonVariantConst clock = root["clock"];
     cfg.clock.tz = clock["tz"] | "";
@@ -148,6 +151,11 @@ bool save(const DeviceConfig& cfg) {
     d["spiFreq"] = cfg.display.spiFreq;
     d["brightness"] = cfg.display.brightness;
     d["touch"] = cfg.display.touch;
+    if (cfg.display.hot != dash::HotConfig{}) {
+        JsonObject hot = d["hot"].to<JsonObject>();
+        hot["dim"] = cfg.display.hot.enabled;
+        hot["limitC"] = cfg.display.hot.limitC;
+    }
 
     if (!cfg.clock.tz.empty() || !cfg.clock.zone.empty()) {
         JsonObject clock = doc["clock"].to<JsonObject>();
