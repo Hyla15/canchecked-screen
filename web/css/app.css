@@ -41,6 +41,9 @@ html, body {
 }
 
 body { padding-bottom: calc(var(--tabbar) + var(--room-bottom) + 16px); }
+/* A field that gets the keyboard comes into sight between the bars, also when the keyboard takes half of the screen. */
+html { scroll-padding: 66px 0 calc(var(--tabbar) + var(--safe-bottom) + 8px); }
+html:has(body.has-savebar) { scroll-padding-bottom: calc(var(--tabbar) + var(--safe-bottom) + 82px); }
 .safe-probe { position: fixed; left: 0; bottom: 0; width: 0; height: var(--safe-bottom); visibility: hidden; pointer-events: none; }
 
 h2 { font-size: 1.15rem; margin: 0 0 12px; }
@@ -88,7 +91,8 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .banner-info { background: rgba(77, 163, 255, 0.1); border: 1px solid rgba(77, 163, 255, 0.4); color: #bfdcff; }
 .banner .row { margin-top: 8px; }
 
-main, .locked { max-width: 720px; margin: 0 auto; padding: 12px max(16px, env(safe-area-inset-right, 0px) - (100vw - 720px) / 2) 12px max(16px, env(safe-area-inset-left, 0px) - (100vw - 720px) / 2); }
+main, .locked { max-width: 720px; margin: 0 auto; --beside: max(0px, (100vw - 720px) / 2);  /* what is free beside it already */
+  padding: 12px max(16px, env(safe-area-inset-right, 0px) - var(--beside)) 12px max(16px, env(safe-area-inset-left, 0px) - var(--beside)); }
 
 /* Cards */
 .card {
