@@ -140,9 +140,9 @@ esp_err_t getCritters(httpd_req_t* req) {
     dash::Animal animal = dash::Animal::None;
     size_t size = 0;
     const std::string name = uriTail(req, "/api/critters/");
-    const uint8_t* data = dash::animalFromName(name.c_str(), animal) ? backdrop::critterData(animal, size) : nullptr;
-    if (data == nullptr) return sendError(req, "404 Not Found", "No such animal.");
-    return sendBytes(req, data, size);
+    const psram::Ptr<uint8_t> data = dash::animalFromName(name.c_str(), animal) ? backdrop::critterData(animal, size) : nullptr;
+    if (!data) return sendError(req, "404 Not Found", "No such animal.");
+    return sendBytes(req, data.get(), size);
 }
 
 }  // namespace

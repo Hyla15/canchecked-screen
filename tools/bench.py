@@ -1247,19 +1247,25 @@ def cmd_recover(bench, args):
                 continue
             for kind in args.kinds:
                 trouble, limit = TROUBLES[kind]
-                took = []
+                took, silent = [], 0
                 for _ in range(args.count):
+                    offs = bench.sim_status()["bus_offs"]
                     rate = trouble(bench, rate)
-                    took.append(until_frames(bench, 30, rate))
+                    t = until_frames(bench, 30, rate)
+                    if t is not None and t > limit and bench.sim_status()["bus_offs"] > offs:
+                        silent += 1  # nothing was sent for a part of that time: it says nothing about the dashboard
+                    else:
+                        took.append(t)
                     time.sleep(random.uniform(0.2, 1.5))
                     if kind == "restart":
                         time.sleep(3)  # the start is over
                 late = [t for t in took if t is None or t > limit]
                 known = sorted(t for t in took if t is not None)
-                report(not late, "recover: %-8s bus '%s', %d times: half within %.2f s, slowest %s; over %.0f s: %d (%s)" % (
+                report(not late, "recover: %-8s bus '%s', %d times: half within %.2f s, slowest %s; over %.0f s: %d (%s); left out, as the "
+                       "simulator itself went off the bus: %d" % (
                     kind, bus, len(took), known[len(known) // 2] if known else 99,
                     "never" if None in took else "%.2f s" % known[-1], limit, len(late),
-                    ", ".join("never" if t is None else "%.1f" % t for t in late[:12]) or "-"))
+                    ", ".join("never" if t is None else "%.1f" % t for t in late[:12]) or "-", silent))
     finally:
         bench.sim("bitrate %d" % before["kbps"])
         for line in ("ack on", "resend off", "start"):

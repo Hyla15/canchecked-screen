@@ -27,21 +27,16 @@ namespace backdrop {
 
 std::string filePath(uint8_t id) { return std::string(kDir) + "/" + std::to_string(unsigned(id)) + ".anim"; }
 
-const uint8_t* critterData(dash::Animal a, size_t& size) {
+psram::Ptr<uint8_t> critterData(dash::Animal a, size_t& size) {
+    const app::Packed* file = nullptr;
     switch (a) {
-        case dash::Animal::Raccoon:
-            size = critters::k_raccoon_size;
-            return critters::k_raccoon;
-        case dash::Animal::Cat:
-            size = critters::k_cat_size;
-            return critters::k_cat;
-        case dash::Animal::Monkey:
-            size = critters::k_monkey_size;
-            return critters::k_monkey;
+        case dash::Animal::Raccoon: file = &critters::k_raccoon; break;
+        case dash::Animal::Cat: file = &critters::k_cat; break;
+        case dash::Animal::Monkey: file = &critters::k_monkey; break;
         case dash::Animal::None: break;
     }
-    size = 0;
-    return nullptr;
+    size = file ? file->size : 0;
+    return file ? app::unpack(*file) : nullptr;
 }
 
 }  // namespace backdrop
@@ -231,11 +226,11 @@ void Backdrop::dropAnimal() {
 // The sprites of `a` into sheet_, with the box each of them fills.
 bool Backdrop::loadSheet(dash::Animal a) {
     size_t bytes = 0;
-    const uint8_t* data = backdrop::critterData(a, bytes);
-    if (data == nullptr) return false;
+    const psram::Ptr<uint8_t> data = backdrop::critterData(a, bytes);
+    if (!data) return false;
     dash::BootAnim anim;
     std::string err;
-    if (!dash::parseBootAnim(data, bytes, anim, err) || anim.width != dash::kCritterSprite ||
+    if (!dash::parseBootAnim(data.get(), bytes, anim, err) || anim.width != dash::kCritterSprite ||
         anim.height != dash::kCritterSprite || anim.frameCount != dash::critterFrameCount(a)) {
         app::logf("[display] the %s's sprites are unusable", dash::animalName(a));
         return false;

@@ -22,7 +22,7 @@ constexpr const char* kDir = "/bg";
 std::string filePath(uint8_t id);
 
 // The built-in sprites of an animal ("DBA1", 48 x 48), for the web page's previews too.
-const uint8_t* critterData(dash::Animal a, size_t& size);
+psram::Ptr<uint8_t> critterData(dash::Animal a, size_t& size);
 
 }  // namespace backdrop
 

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 
+#include "app/psram.h"
 #include "dashcore/boot_anim.h"
 #include "display_driver.h"
 
@@ -27,8 +28,8 @@ namespace bootscreen {
 
 constexpr const char* kCustomPath = "/config/startup.anim";  // dash::kMaxUploadedAnimBytes at most
 
-// The built-in animation `a` (nullptr for Off and Custom), for the display and the web page.
-const uint8_t* animationData(dash::StartupAnimation a, size_t& size);
+// The built-in animation `a` (empty for Off and Custom), for the display and the web page.
+psram::Ptr<uint8_t> animationData(dash::StartupAnimation a, size_t& size);
 
 // Whether the last reset allows the animation (see above).
 bool resetAllowsAnimation();

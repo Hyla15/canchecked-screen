@@ -75,6 +75,23 @@ const seed::File* seedFile(const seed::Profile& p, const char* name) {
 
 bool writeIndex(const Index& idx) { return storage::writeFileAtomic(kIndexPath, dash::serializeProfileIndex(idx)); }
 
+// The text of a built-in file while it is used; empty, so that it is no JSON, without memory for it.
+class SeedText {
+public:
+    explicit SeedText(const seed::File* f) : text_(f ? app::unpack(f->file) : nullptr), size_(text_ ? f->file.size : 0) {}
+    const char* data() const { return text_ ? reinterpret_cast<const char*>(text_.get()) : ""; }
+    size_t size() const { return size_; }
+
+private:
+    psram::Ptr<uint8_t> text_;
+    size_t size_;
+};
+
+bool writeSeedFile(const std::string& path, const seed::File& f) {
+    const SeedText text(&f);
+    return text.size() == f.file.size && storage::writeFileAtomic(path.c_str(), reinterpret_cast<const uint8_t*>(text.data()), text.size());
+}
+
 bool writeSeed(const seed::Profile& p, std::string& err) {
     const std::string dir = dirOf(p.id);
     if (!storage::makeDirs(dir.c_str())) {
@@ -82,9 +99,8 @@ bool writeSeed(const seed::Profile& p, std::string& err) {
         return false;
     }
     for (size_t i = 0; i < p.fileCount; ++i) {
-        const seed::File& f = p.files[i];
-        const std::string path = filePath(p.id, f.name);
-        if (!storage::writeFileAtomic(path.c_str(), f.data, f.size)) {
+        const std::string path = filePath(p.id, p.files[i].name);
+        if (!writeSeedFile(path, p.files[i])) {
             err = "Cannot write " + path + ".";
             return false;
         }
@@ -93,10 +109,10 @@ bool writeSeed(const seed::Profile& p, std::string& err) {
 }
 
 std::string seedName(const seed::Profile& p) {
-    const seed::File* f = seedFile(p, "profile.json");
+    const SeedText text(seedFile(p, "profile.json"));
     dash::ProfileMeta meta;
     std::string err;
-    if (f && dash::parseProfileMeta(reinterpret_cast<const char*>(f->data), f->size, meta, err)) {
+    if (dash::parseProfileMeta(text.data(), text.size(), meta, err)) {
         return meta.name;
     }
     return p.id;
@@ -123,7 +139,7 @@ bool writeOffered(const std::vector<std::string>& offered) {
 
 size_t seedBytes(const seed::Profile& p) {
     size_t n = 0;
-    for (size_t i = 0; i < p.fileCount; ++i) n += p.files[i].size;
+    for (size_t i = 0; i < p.fileCount; ++i) n += p.files[i].file.size;
     return n;
 }
 
@@ -179,17 +195,12 @@ bool loadStored(const std::string& id, const std::vector<dash::ValueSource>& ext
 // A built-in profile, from the firmware itself.
 bool loadSeed(const seed::Profile& p, const std::vector<dash::ValueSource>& extra, size_t capacity,
               dash::ProfileRuntime& out, std::string& err) {
-    const seed::File* profileJson = seedFile(p, "profile.json");
-    const seed::File* mappingJson = seedFile(p, "mapping.json");
-    const seed::File* signalsJson = seedFile(p, "signals.json");
-    if (!profileJson || !mappingJson || !signalsJson) {
-        err = "The built-in profile is incomplete.";
-        return false;
-    }
-    dash::MemorySource src(reinterpret_cast<const char*>(signalsJson->data), signalsJson->size);
+    const SeedText profileJson(seedFile(p, "profile.json"));
+    const SeedText mappingJson(seedFile(p, "mapping.json"));
+    const SeedText signalsJson(seedFile(p, "signals.json"));
+    dash::MemorySource src(signalsJson.data(), signalsJson.size());
     std::string why;
-    if (build(reinterpret_cast<const char*>(profileJson->data), profileJson->size,
-              reinterpret_cast<const char*>(mappingJson->data), mappingJson->size, src, extra, capacity, out, why)) {
+    if (build(profileJson.data(), profileJson.size(), mappingJson.data(), mappingJson.size(), src, extra, capacity, out, why)) {
         return true;
     }
     err = "The built-in profile cannot be used (" + why + ").";
@@ -685,7 +696,7 @@ bool addBuiltin(const std::string& id, CommitResult& result, std::string& err) {
     std::vector<std::string> files;
     for (size_t i = 0; i < p->fileCount; ++i) {
         const seed::File& f = p->files[i];
-        if (!storage::writeFileAtomic(stagedPath(id, f.name).c_str(), f.data, f.size)) {
+        if (!writeSeedFile(stagedPath(id, f.name), f)) {
             discardStaged(id, {});
             err = dash::joined("The dashboard's storage is full.", dash::logsGoneText(gone));
             return false;

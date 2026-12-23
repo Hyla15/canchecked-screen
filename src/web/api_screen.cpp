@@ -357,9 +357,9 @@ esp_err_t getStartupAnimation(httpd_req_t* req) {
         return sendFile(req, bootscreen::kCustomPath, "application/octet-stream", "No picture has been uploaded.");
     }
     size_t size = 0;
-    const uint8_t* data = bootscreen::animationData(which, size);
-    if (data == nullptr) return sendError(req, "404 Not Found", "No such animation.");
-    return sendBytes(req, data, size);
+    const psram::Ptr<uint8_t> data = bootscreen::animationData(which, size);
+    if (!data) return sendError(req, "404 Not Found", "No such animation.");
+    return sendBytes(req, data.get(), size);
 }
 
 // PUT /api/startup/custom, body: your own startup animation, converted by the Display tab

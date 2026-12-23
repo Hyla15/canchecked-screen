@@ -57,22 +57,17 @@ psram::Ptr<uint8_t> loadCustom(size_t& size) {
 
 }  // namespace
 
-const uint8_t* animationData(dash::StartupAnimation a, size_t& size) {
+psram::Ptr<uint8_t> animationData(dash::StartupAnimation a, size_t& size) {
+    const app::Packed* file = nullptr;
     switch (a) {
-        case dash::StartupAnimation::Raccoon:
-            size = bootanims::k_raccoon_size;
-            return bootanims::k_raccoon;
-        case dash::StartupAnimation::Cat:
-            size = bootanims::k_cat_size;
-            return bootanims::k_cat;
-        case dash::StartupAnimation::Monkey:
-            size = bootanims::k_monkey_size;
-            return bootanims::k_monkey;
+        case dash::StartupAnimation::Raccoon: file = &bootanims::k_raccoon; break;
+        case dash::StartupAnimation::Cat: file = &bootanims::k_cat; break;
+        case dash::StartupAnimation::Monkey: file = &bootanims::k_monkey; break;
         case dash::StartupAnimation::Off:
         case dash::StartupAnimation::Custom: break;
     }
-    size = 0;
-    return nullptr;
+    size = file ? file->size : 0;
+    return file ? app::unpack(*file) : nullptr;
 }
 
 bool resetAllowsAnimation() {
@@ -97,18 +92,12 @@ void play(DisplayDriver& display, const dash::StartupConfig& cfg) {
         return;
     }
     size_t size = 0;
-    psram::Ptr<uint8_t> custom;
-    const uint8_t* data = nullptr;
-    if (cfg.animation == dash::StartupAnimation::Custom) {
-        custom = loadCustom(size);
-        data = custom.get();
-    } else {
-        data = animationData(cfg.animation, size);
-    }
-    if (data == nullptr) return;
+    const psram::Ptr<uint8_t> data =
+        cfg.animation == dash::StartupAnimation::Custom ? loadCustom(size) : animationData(cfg.animation, size);
+    if (!data) return;
     static dash::BootAnim anim;  // off the task stack (the palette is 512 bytes)
     std::string err;
-    if (!dash::parseBootAnim(data, size, anim, err)) {
+    if (!dash::parseBootAnim(data.get(), size, anim, err)) {
         app::logf("[display] startup animation unusable: %s", err.c_str());
         return;
     }

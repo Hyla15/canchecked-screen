@@ -111,7 +111,8 @@ bool ArtWidget::drawText() {
 bool ArtWidget::drawIcon() {
     auto anim = std::make_unique<dash::BootAnim>();  // too large for the stack
     std::string why;
-    if (!dash::parseBootAnim(icons::k_icons, icons::k_icons_size, *anim, why)) return false;
+    const psram::Ptr<uint8_t> file = app::unpack(icons::k_icons);
+    if (!file || !dash::parseBootAnim(file.get(), icons::k_icons.size, *anim, why)) return false;
     const Rect box = dash::fitInside(area_, anim->width, anim->height), on = display_->toPanel(box);
     psram::Ptr<uint8_t> whole = psram::alloc<uint8_t>(size_t(anim->width) * anim->height);
     psram::Ptr<uint8_t> px = psram::alloc<uint8_t>(size_t(on.w) * on.h);
