@@ -66,6 +66,9 @@ def main():
         if "logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);" in f.read():  # not in the firmware of before the logs
             sub("src/display/layout_engine.cpp", ("        logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);\n",
                                                   "        logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);\n        bench::alarm(name, nowMs);\n"), include=False)
+    logs = os.path.join(tree, "src/app/logs.cpp")
+    if os.path.exists(logs):
+        sub("src/app/logs.cpp", ("        at += n;\n        const app::Lock lock(stateMutex);\n", "        at += n;\n        bench::writes.fetch_add(1);\n        const app::Lock lock(stateMutex);\n"))
     sub("src/tasks/display_task.cpp",
         ("        const uint32_t took = micros() - t0;\n",
          "        const uint32_t took = micros() - t0;\n        bench::updated(t0, took);\n"))

@@ -23,6 +23,7 @@ void strip(const uint16_t* px, int x, int y, int w, int h);       // what goes t
 void flushed();                                                   // a whole update of the page did
 void updated(uint32_t startUs, uint32_t tookUs);                  // the display task's round
 void alarm(const std::string& text, uint32_t nowMs);              // one that begins, `bsay on`
+extern std::atomic<uint32_t> writes;                              // pieces of a log that were written
 bool command(const char* name, char* a1, char* a2);
 
 }  // namespace bench

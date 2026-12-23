@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/app_state.h"
@@ -36,6 +37,7 @@ namespace bench {
 std::atomic<bool> trialOn{false};
 std::string trial;
 std::atomic<size_t> taken{0};
+std::atomic<uint32_t> writes{0};
 std::atomic<bool> saying{false};  // `bsay on`: tells at once when an alarm begins, and when the RPM is gone or there again
 std::atomic<uint32_t> openTo{0};  // the address of the PC that is let in as on the own Wi-Fi
 
@@ -86,6 +88,7 @@ Rounds took, apart;  // how long a round takes; from the start of one to that of
 uint32_t lastStartUs = 0;
 std::atomic<bool> roundsAsked{false}, clearRounds{false};
 Rounds tookCopy, apartCopy;
+uint32_t lateWrites = 0, lateWritesCopy = 0;  // rounds of over 33 ms in which a piece of a log was written
 
 // The console does not take what the PC sends any more: what the USB port and the console's task are doing.
 void watchUsb(uint32_t nowMs) {
@@ -277,10 +280,11 @@ void showRounds() {
         return;
     }
     Serial.printf("[rounds] n %lu rate %.2f took p50 %.1f p95 %.1f p99 %.1f max %.1f over33 %lu over25 %lu over20 %lu over16 %lu "
-                  "apart p1 %.1f p50 %.1f p95 %.1f p99 %.1f max %.1f\n",
+                  "apart p1 %.1f p50 %.1f p95 %.1f p99 %.1f max %.1f over40 %lu over50 %lu latewrites %lu\n",
                   (unsigned long)a.n, 1e6 * a.n / double(a.sumUs), t.share(0.5f), t.share(0.95f), t.share(0.99f),
                   t.longestUs / 1000.0, (unsigned long)t.over(33000), (unsigned long)t.over(25000), (unsigned long)t.over(20000),
-                  (unsigned long)t.over(16500), a.share(0.01f), a.share(0.5f), a.share(0.95f), a.share(0.99f), a.longestUs / 1000.0);
+                  (unsigned long)t.over(16500), a.share(0.01f), a.share(0.5f), a.share(0.95f), a.share(0.99f), a.longestUs / 1000.0,
+                  (unsigned long)t.over(40000), (unsigned long)t.over(50000), (unsigned long)lateWritesCopy);
 }
 
 // What is in use of the internal memory, by the size of the blocks.
@@ -400,11 +404,16 @@ void updated(uint32_t startUs, uint32_t tookUs) {
     watchUsb(millis());
     sayValues();
     took.add(tookUs);
+    static uint32_t written = 0;
+    const uint32_t now = writes.load(std::memory_order_relaxed);
+    if (tookUs > 33000 && now != written) ++lateWrites;
+    written = now;
     if (lastStartUs != 0) apart.add(startUs - lastStartUs);
     lastStartUs = startUs;
     if (!roundsAsked.load(std::memory_order_relaxed)) return;
     tookCopy = took;
     apartCopy = apart;
+    lateWritesCopy = std::exchange(lateWrites, 0);
     took = Rounds{};
     apart = Rounds{};
     roundsAsked.store(false);
