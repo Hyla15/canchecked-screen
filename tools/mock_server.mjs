@@ -2,9 +2,11 @@
 //
 //   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe[=novalues]]
 //        [--no-profile] [--bad-contact] [--storage=error|new] [--free=<KB>] [--elsewhere] [--replay=drive.mxlog [--speed=4]]
+//        [--web=<folder>]
 //
-// (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
-// the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
+// (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ (or --web, a copy of it) as the
+// firmware does (web_page.mjs), read again when the page is opened after a file was changed, and answers the same API
+// with made-up but consistent data: moving values over the WebSocket, pages, layouts with
 // approximate positions, profiles (in memory: uploads are lost when it stops), Wi-Fi
 // settings and a firmware update that "restarts" for a few seconds. The "car" on the bus
 // sends the messages of an ECU's DBC (--ecu; --skip leaves messages out), whatever profile
@@ -18,13 +20,13 @@
 // from a dashboard instead of the made-up drive, over and over, --speed times as fast: what is not in the log is "--",
 // and the demo values are off. --elsewhere answers as to a device on another network than the
 // dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device, and
-// POST /__restarted makes it forget what a restart does; POST /__motion says how the motion sensor is (all mock
+// POST /__restarted makes it forget what a restart does, with the page as its files are now, as after an update; POST /__motion says how the motion sensor is (all mock
 // only). No dependencies.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { extname, join, normalize, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { frameKey } from '../web/js/dbc/can_id.js';
 import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.js';
 import { CUSTOM_ID, MAX_OF, normalizeCustom } from '../web/js/model/custom_layout.js';
@@ -53,34 +55,17 @@ import { Access, newDevices, pageAccess } from './mock_access.mjs';
 import { LogPlayer, openLog, speedOf } from './log_player.mjs';
 import { MockLogs } from './mock_logs.mjs';
 import { MockMaps } from './mock_maps.mjs';
+import { WebPage } from './web_page.mjs';
 
-const WEB = join(root, 'web');
-
-// A fingerprint of the page, like the firmware's (tools/embed_assets.py): restart the mock
-// after changing web/ and an open page offers to reload.
-async function webBuild() {
-  const hash = createHash('sha256');
-  const walk = async (dir) => {
-    const entries = (await readdir(dir, { withFileTypes: true })).filter((e) => !e.name.startsWith('.'));
-    entries.sort((a, b) => (a.name < b.name ? -1 : 1));
-    for (const e of entries) {
-      const full = join(dir, e.name);
-      if (e.isDirectory()) await walk(full);
-      else hash.update(`${full.slice(WEB.length)}\n`).update(await readFile(full));
-    }
-  };
-  await walk(WEB);
-  return hash.digest('hex').slice(0, 12);
-}
-const WEB_BUILD = await webBuild();
 const args = process.argv.slice(2);
 const PORT = Number(args.find((a) => /^\d+$/.test(a)) ?? 8466);
 let safeMode = { '--safe': 'standard', '--safe=novalues': 'novalues' }[args.find((a) => a.startsWith('--safe'))] || '';  // as app::safeStage(): a save or a restart leaves it
 const option = (name, dflt) => (args.find((a) => a.startsWith(`--${name}=`)) || `=${dflt}`).split('=')[1];
+const webPage = new WebPage(resolve(option('web', join(root, 'web'))));
+await webPage.refresh();
 let storage = option('storage', 'ok');  // as dash::storageStartName()
 const replay = option('replay', '') ? new LogPlayer(openLog(option('replay', '')), { speed: speedOf(option('speed', '1')), begin: Date.now() }) : null;
 const NOT_OPEN = 'The storage with your settings, profiles and pictures cannot be opened.';
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
 let FS_TOTAL = 10354688;
 const MAX_FILE = 4 * 1024 * 1024;
 const MAX_WHOLE = 512 * 1024;  // profile.json and mapping.json, which the dashboard reads in one piece
@@ -1045,7 +1030,7 @@ const routes = {
     return { ok: true };
   },
   'GET /api/info': () => ({
-    firmware: { version: state.update.version, built: state.update.built, web: WEB_BUILD, idf: 'v5.5.6', arduino: '3.3.13' },
+    firmware: { version: state.update.version, built: state.update.built, web: webPage.build, idf: 'v5.5.6', arduino: '3.3.13' },
     device: {
       chip: 'ESP32-S3', uptimeS: Math.floor((Date.now() - state.bootAt) / 1000), reset: safeMode ? 'crash' : 'powerOn', heapFree: 214000, heapMin: 188000, ownTempC: 47,
       psramFree: 8100000, fsUsed: storage === 'error' ? 0 : fsUsed(), fsTotal: storage === 'error' ? 0 : FS_TOTAL, storage, crashesInARow: crashes(), safeMode: !!safeMode,
@@ -1068,7 +1053,8 @@ const routes = {
     return { ok: true };
   },
   // Mock only: as after a restart, but without the wait.
-  'POST /__restarted': () => {
+  'POST /__restarted': async () => {
+    await webPage.refresh();
     restarted();
     return { ok: true };
   },
@@ -1312,23 +1298,13 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith('/api/')) return fail(res, 404, 'Not found.');
-  let file;
   try {
-    file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname);
+    const file = await webPage.answer(url.pathname, { ifNoneMatch: req.headers['if-none-match'] });
+    if (!file) return fail(res, 404, 'Not found.');
+    res.writeHead(file.status, { ...file.headers, 'Content-Security-Policy': pagePolicy(req.headers.host) });
+    res.end(file.body);
   } catch (e) {
-    return fail(res, 400, 'Bad request.');  // a broken %-escape; uncaught it stopped the mock
-  }
-  const path = normalize(join(WEB, file));
-  if (!path.startsWith(WEB + sep)) return fail(res, 404, 'Not found.');
-  try {
-    const data = await readFile(path);
-    res.writeHead(200, {
-      'Content-Type': TYPES[extname(path)] || 'application/octet-stream', 'Cache-Control': 'no-cache',
-      'Content-Security-Policy': pagePolicy(req.headers.host),
-    });
-    res.end(data);
-  } catch (e) {
-    fail(res, 404, 'Not found.');
+    fail(res, 500, `The page cannot be made: ${e.message}`);  // an import of a file that is not there
   }
 });
 

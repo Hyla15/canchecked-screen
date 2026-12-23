@@ -1169,6 +1169,35 @@ The rules are in [profile-schema.md](profile-schema.md#automatic-mapping). Tried
 - **One damaged line of a DBC costs that line,** and the page names it. A file that stops halfway is refused, as nobody can tell what is missing.
 - **Not found out:** a digit that is gone from an identifier or a factor, when the rest of the line is right. The value on the bus shows that, on the Live tab.
 
+## The web page opens faster (asked 2026-12-23)
+
+How the files are answered is in [web-api.md](web-api.md#the-pages-files).
+
+- **A version in every address**, instead of asking for each file at every visit. 102 times "not modified" was most of the time of a
+  second visit, as the dashboard answers one request at a time.
+- **The first visit loads the Live tab, the rest comes after it.** 32 files instead of 104. To get there, what Live needs of
+  `screen.js` has a file of its own (`value_display.js`): `screen.js` itself needs nine more, about gauges and rules.
+- **The other tabs one file at a time**, half a second after the first tab is there. An answer of the API took 59 ms at most
+  meanwhile, against 25 ms before and after.
+- **A tab in steps, not by its own import.** Seen in WebKit 27 on 2026-12-23: a file that did not come for another module is never asked for
+  again, so one lost request would keep the tab closed until a reload. That costs a tenth of a second when Display is opened in the first seconds.
+- **No file that puts them all together.** It would save requests, but then whoever works on the page needs a build step. After an
+  update every file is fetched once more, also those that did not change: an address for each file by itself would need that too.
+- **Not from the page itself:** a service worker, which could do all this, needs HTTPS.
+
+Measured with `tools/page_speed.mjs` in Chrome 159 with the mock server, at 600 KB/s, a round trip of 10 ms and a processor four times as slow
+as the PC (the median of five). Not on the dashboard or a phone yet.
+
+| Until the Live tab can be used | Before | Now |
+|---|---|---|
+| First visit, 12 ms per request | 2289 ms (109 requests, 374 KB) | 982 ms (37 requests, 103 KB) |
+| Second visit | 1677 ms (109 requests, 49 KB) | 470 ms (6 requests, 8 KB) |
+| Reload | 1443 ms | 168 ms |
+| First visit, 20 ms per request | 3122 ms | 1163 ms |
+| Second visit | 2480 ms | 393 ms |
+
+Display opened at that very moment, the first time: 1.3 s more (12 ms per request), 1.7 s (20 ms). A few seconds later every tab opens within 0.1 s.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

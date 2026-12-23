@@ -135,6 +135,10 @@ without asking.
 - [ ] **The strict page policy:** open every tab on the iPhone and, if there is one, an Android phone, at
       `http://192.168.4.1/` and at `http://mx5dash.local/`. It says "Connected", the drawings of the
       gauges look right, and saving a backup and uploading a picture work.
+- [ ] **The page opens quickly** on the iPhone, on the dashboard's own Wi-Fi: within 2 seconds the first time after an update, within 1 second
+      after that. Open Display right away, and turn the phone's Wi-Fi off after ten seconds: every tab still opens.
+- [ ] **An update with the page open:** the banner "new software" comes by itself, and Reload gives the new page, with what was changed on
+      Display and not saved.
 - [ ] **Updates:** "Check again" on the Update tab gives a normal answer. A release without a SHA-256 cannot
       be tried for real: every release on GitHub has one. The install itself is tried with the next release.
 

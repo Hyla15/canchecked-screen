@@ -377,6 +377,8 @@ class FakeDocument extends Target {
   createElement(tag) { return new (CLASSES[tag] || FakeElement)(this, tag); }
   createElementNS(ns, tag) { return new FakeElement(this, tag, ns); }
   getElementById(id) { return this.documentElement.querySelector(`#${id}`); }
+  querySelector(selector) { return this.documentElement.querySelector(selector); }
+  querySelectorAll(selector) { return this.documentElement.querySelectorAll(selector); }
 
   // Fills the body with the body of an HTML file (elements, attributes and text; no scripts).
   load(html) {

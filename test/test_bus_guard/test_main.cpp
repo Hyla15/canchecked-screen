@@ -88,7 +88,8 @@ void test_the_second_without_a_good_frame_starts_at_the_last_one() {
 
     // Errors on a silent bus now and then never add up.
     Bus d;
-    TEST_ASSERT_EQUAL(0, d.started().until(Change::Trouble, 19, 0));
+    d.started();
+    for (int i = 0; i < 1000; ++i) TEST_ASSERT_EQUAL(int(Change::None), int(d.second(i % 10 == 0 ? 19 : 0, 0)));
 }
 
 void test_a_line_that_moves_without_a_frame_or_an_error() {

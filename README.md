@@ -119,6 +119,8 @@ node tools/mock_server.mjs      # the web interface at http://localhost:8466/ wi
 node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the bus (also: haltech; --skip=<ids>)
 node tools/mock_server.mjs 8470 --elsewhere # ... as a device on another network sees it (login)
 node tools/mock_server.mjs 8472 --replay=drive.mxlog --speed=4 # ... playing a log that you downloaded (docs/simulator.md, for the simulator)
+node tools/page_speed.mjs       # how long the page takes to open, in a real Chrome at the speed of the dashboard
+node tools/page_update.mjs      # what an open page does when the dashboard gets other software, in a real Chrome
 node tools/make_profile.mjs     # regenerate the built-in profiles in profiles/ from their DBCs
 node tools/make_sim_ecus.mjs    # regenerate the simulator's ECU tables (src/sim/generated/) from the DBCs
 node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/
@@ -150,6 +152,9 @@ Tests keep each pair the same:
   (`tools/page_rules_trace.mjs`);
 - the animals, against a recorded run in `test/fixtures/critter_trace.json`
   (`tools/critter_trace.mjs`).
+
+And once in Python and in JS: how `index.html` gets its addresses and lists, for the firmware (`tools/web_page.py`) and the
+mock server (`tools/web_page.mjs`). `test/js/web_page.test.mjs` runs both.
 
 A change to one side needs the same change on the other, and the trace written again.
 

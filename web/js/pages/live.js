@@ -6,8 +6,8 @@
 
 import { api, repeat } from '../api.js';
 import { busErrorsText, busModeText, busStateText } from '../model/bus_errors.js';
-import { valueDisplay } from '../model/screen.js';
 import { shownUnit } from '../model/shown_unit.js';
+import { valueDisplay } from '../model/value_display.js';
 import { shownNumber } from '../profile/units.js';
 import { fmtValue, h, kvRows, replace, switchRow } from '../ui.js';
 
