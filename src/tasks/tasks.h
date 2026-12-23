@@ -18,6 +18,7 @@ constexpr UBaseType_t kMotionPriority = 7;
 constexpr UBaseType_t kDrawHelpPriority = 6;  // over the web server (5): the display task waits for it
 constexpr UBaseType_t kConsolePriority = 3;
 constexpr UBaseType_t kSerialLogPriority = 2;
+constexpr UBaseType_t kLogPriority = 1;  // what it writes waits in a buffer for as long as it takes
 
 // Core 1 runs CAN and display; core 0 runs Wi-Fi, the web server and the rest, and helps with the drawing
 // (display/second_core.h).
@@ -29,6 +30,7 @@ constexpr BaseType_t kTouchCore = 0;
 constexpr BaseType_t kMotionCore = 0;
 constexpr BaseType_t kConsoleCore = 0;
 constexpr BaseType_t kSerialLogCore = 0;
+constexpr BaseType_t kLogCore = 0;
 
 void startCan();
 void startDisplay();

@@ -63,6 +63,13 @@ test('of the motion sensor the settings are in a backup, but not that it is leve
   assert.deepEqual(readDoc(doc).device, { brightness: 120, rotation: 3, motion: { filter: 'quick', turn: -25 } });
 });
 
+test('what is logged is in a backup, with the rest of the screen settings; the logs are not', () => {
+  const log = { auto: false, minutes: 30, rate: 20, maxMB: 8, touch: false, values: ['rpm', 'g_lat'] };
+  const doc = makeBackup({ savedAt: '2026-12-23T10:00:00Z', firmware: '1.0.0', screen: { ...screen, log }, device: { brightness: 120, rotation: 3 }, active: 'haltech', profiles: [exported('haltech')] });
+  assert.deepEqual(readDoc(doc).screen.log, log);
+  assert.deepEqual(Object.keys(doc), ['format', 'schema', 'savedAt', 'firmware', 'screen', 'device', 'active', 'profiles']);
+});
+
 test('a profile without a DBC', () => {
   const b = readDoc(backup({ active: 'own', profiles: [own()] }));
   assert.deepEqual(Object.keys(exportedFiles(b.profiles[0])).sort(), ['mapping.json', 'profile.json', 'signals.json']);

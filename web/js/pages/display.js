@@ -19,8 +19,10 @@ import { filledParts, keysOf } from '../model/gauge_values.js';
 import { gradientTints } from '../model/gradient.js';
 import { coldSample, normalizeColdEngine } from '../model/cold_engine.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
+import { MAX_MAPS } from '../model/correction_map.js';
+import { differentMaps, firstMap, mapNotes, restartedMaps, shareRules, tooManyMaps } from '../model/map_items.js';
 import { motionOf, motionState } from '../model/motion.js';
-import { differenceChoices } from '../model/own_values.js';
+import { catalogEntry, differenceChoices } from '../model/own_values.js';
 import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
 import { pageRulesOf, rulesOfPage } from '../model/page_rules.js';
@@ -53,7 +55,7 @@ export function isDirty() {
 }
 
 export async function mount(view, ctx) {
-  const { live, catalog, toast } = ctx;
+  const { live, catalog, toast, navigate } = ctx;
   const st = {
     gen: null,        // runtime generation of `base`
     base: null,       // display.json as the dashboard has it
@@ -208,6 +210,13 @@ export async function mount(view, ctx) {
 
   async function save(activePage) {
     if (st.saving) return;
+    if (tooManyMaps(st.draft)) {
+      toast(`Not saved: the pages have ${differentMaps(st.draft).length} different correction maps, and the dashboard keeps at most ${MAX_MAPS}. Two that measure the same are one map.`, 'bad', 8000);
+      return;
+    }
+    const other = restartedMaps(st.base, st.draft);
+    const restarted = other.length ? await askRestart(other) : [];
+    if (!restarted || st.saving) return;
     lock(true);
     renderSaveBar();
     const body = clone(st.draft);
@@ -226,6 +235,8 @@ export async function mount(view, ctx) {
         clearDraft(DRAFT_KEY);
       }
       st.opened = [];
+      // What does not fit any more. When it stays, it only takes some room (Logs tab).
+      for (const id of restarted) await api('DELETE', `/api/maps/${id}`).catch(() => {});
       const notes = (res.warnings || []).filter(Boolean);
       toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The screen shows it now.', 'ok', notes.length ? 7000 : 3000);
     } catch (e) {
@@ -235,6 +246,21 @@ export async function mount(view, ctx) {
       renderAll();
       schedulePreview();
     }
+  }
+
+  // The maps `keys` measure something else now, so they start again and what they collected goes: asks first when
+  // there is something. Resolves to the ids of those maps, or null to not save.
+  async function askRestart(keys) {
+    const maps = await api('GET', '/api/maps').then((r) => r.maps).catch(() => null);
+    const gone = (maps || []).filter((m) => keys.includes(m.key) && m.cells.length);
+    if (maps && !gone.length) return [];
+    const readings = gone.flatMap((m) => m.cells).reduce((n, [, count]) => n + count, 0);
+    const ok = await ask({
+      title: 'Start the map again?',
+      body: `A correction map measures something else now: other points or other values. What it collected${maps ? ` (${readings} readings)` : ''} does not fit that and is cleared. You can copy the numbers first, on the Logs tab.`,
+      ok: 'Save and start again', danger: true,
+    });
+    return ok ? gone.map((m) => m.id) : null;
   }
 
   // No edits while saving: the page takes over what was saved, and they would be gone.
@@ -462,6 +488,14 @@ export async function mount(view, ctx) {
         limitNote,
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         pictures: lookCard.pictures,
+        maps: {
+          start: () => firstMap(st.draft, (key) => !!catalogEntry(key, st.draft, st.cat)?.available),
+          changed: (it) => shareRules(st.draft, it),
+          notes: (it) => mapNotes(it, mapEntry),
+          choices: mapChoices,
+          ownUnit: (key) => mapEntry(key).unit,
+          whole: () => navigate('logs'),
+        },
         defaultLook: () => lookOf(st.draft, pageNow()),
         setDefaultLook: (look) => {
           const stored = storedLook(look);
@@ -484,6 +518,16 @@ export async function mount(view, ctx) {
     editor.setCustom(page.custom, editorFor !== page.custom);
     editorFor = page.custom;
     return editor.el;
+  }
+
+  // A value as a correction map sees it: in its own unit, also when it is off in the value list.
+  const mapEntry = (key) => ({ unit: '', available: false, ...catalogEntry(key, st.draft, st.cat), label: valueDisplay(key, st.draft, st.cat).label });
+
+  // What a map can look at: everything in the CAN data, and what is in the value list.
+  function mapChoices(now) {
+    const keys = new Set([...st.draft.values.map((v) => v.key), ...st.cat.values.filter((v) => v.available).map((v) => v.key), ...(now ? [now] : [])]);
+    return [...keys].map((key) => ({ key, ...mapEntry(key) })).filter((e) => e.available || e.key === now)
+      .map(({ key, label, available }) => ({ key, label: available ? label : `${label} (no data)` }));
   }
 
   // The values to fill a gauge with: those that are on and that the CAN data has, or else all that are on.

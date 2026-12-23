@@ -33,7 +33,7 @@ const go = async (id, heading) => {
 
 test('opens on Live, with a tab for every page', async () => {
   await until(() => hasText(view(), 'h2', 'Values'), 'the Live page');
-  assert.deepEqual(el('tabs').children.map((a) => a.textContent), ['Live', 'Display', 'Profiles', 'CAN', 'Network', 'Update']);
+  assert.deepEqual(el('tabs').children.map((a) => a.textContent), ['Live', 'Display', 'Logs', 'Profiles', 'CAN', 'Network', 'Update']);
   assert.equal(el('tabs').querySelector('.on').getAttribute('aria-current'), 'page');
   assert.equal(document.title, 'Live - MX5 Dash');
   assert.equal(ws().url, 'ws://dash.test/ws');

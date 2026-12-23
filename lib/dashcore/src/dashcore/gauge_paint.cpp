@@ -542,12 +542,25 @@ PlacedText placeText(TextPainter& painter, const GaugeText& at, const std::strin
 
 // ---- the gauge ---------------------------------------------------------------------------
 
+PlateTurn::PlateTurn(const PlateCanvas& c) {
+    // The first pixel of the widget on the panel, and which way it goes from there.
+    int16_t x0, y0, x1, y1, x2, y2;
+    rotatePointToPanel(c.area.x, c.area.y, c.rotation, c.panelW, c.panelH, x0, y0);
+    rotatePointToPanel(int16_t(c.area.x + 1), c.area.y, c.rotation, c.panelW, c.panelH, x1, y1);
+    rotatePointToPanel(c.area.x, int16_t(c.area.y + 1), c.rotation, c.panelW, c.panelH, x2, y2);
+    turned = x1 == x0;
+    fromX = x0;
+    fromY = y0;
+    stepX = turned ? x2 - x0 : x1 - x0;
+    stepY = turned ? y1 - y0 : y2 - y0;
+}
+
 void PlateScene::begin(const PlateCanvas& canvas, const PlateInks& inks, PlateLayer* layer, SharedWork* help) {
     canvas_ = canvas;
     inks_ = inks;
     help_ = help;
     layer_ = layer;
-    if (layer_ != nullptr) layer_->begin(canvas);
+    if (layer_ != nullptr) layer_->begin(canvas, inks);
     grid_.begin(canvas.area.w, canvas.area.h);
     drawn_ = false;
     begun_ = false;

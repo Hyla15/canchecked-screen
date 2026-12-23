@@ -1,0 +1,84 @@
+// Logs: what the dashboard keeps of what it measured. The logs (logs_card.js) and one of them as a graph (log_view.js), what is
+// logged (log_settings_card.js), and the correction maps (maps_card.js).
+
+import { api } from '../api.js';
+import { asLogged } from '../model/log_use.js';
+import { shownUnit } from '../model/shown_unit.js';
+import { shownDecimals, shownNumber } from '../profile/units.js';
+import { unitChannel } from '../model/own_values.js';
+import { replace } from '../ui.js';
+import { createLogSettingsCard } from './log_settings_card.js';
+import { createLogView } from './log_view.js';
+import { createLogsCard, saveLogAs } from './logs_card.js';
+import { createMapsCard } from './maps_card.js';
+
+export async function mount(view, { live, catalog, toast, navigate }) {
+  let gen = null;
+  let screen = null;
+  let shown = null;  // the log that is looked at
+
+  // A value of a log as the page shows that value now: in the unit that was chosen for it. Its name is the one it had.
+  function showOf(v) {
+    const own = asLogged(v);
+    const unit = screen ? shownUnit(v.key, screen) : null;
+    if (!unit) return own;
+    return { ...own, unit: unit.text, decimals: Math.max(v.decimals, shownDecimals(unitChannel(v.key, screen)?.id, unit)), shown: (x) => shownNumber(unit, x) };
+  }
+
+  function open(log, about) {
+    leaveLog();
+    shown = createLogView({
+      log, about, showOf, screen, toast, back,
+      save: () => saveLogAs({ name: about.name, bytes: () => about.bytes, showOf, toast }),
+    });
+    replace(view, shown.el);
+    shown.measure();
+    window.scrollTo?.(0, 0);
+  }
+  function leaveLog() {
+    shown?.leave();
+    shown = null;
+  }
+  function back() {
+    leaveLog();
+    cards();
+    logsCard.refresh();
+  }
+  const cards = () => replace(view, logsCard.el, settingsCard.el, mapsCard.el);
+
+  const logsCard = createLogsCard({ toast, open, showOf: () => showOf });
+  const mapsCard = createMapsCard({ toast, navigate });
+  const settingsCard = createLogSettingsCard({ toast, saved: () => load().catch(() => {}) });
+  cards();
+
+  async function load(pg) {
+    const [now, cat] = await Promise.all([api('GET', '/api/screen'), catalog.get(pg !== undefined)]);
+    gen = now.gen;
+    screen = now.config;
+    logsCard.setScreen(screen);
+    settingsCard.setScreen(structuredClone(screen), cat);
+    mapsCard.setScreen(screen, cat);
+  }
+  await load();
+  await Promise.all([logsCard.refresh(), mapsCard.refresh()]);
+
+  let busy = false;
+  const off = live.on(async (msg) => {
+    if (msg.t !== 'live' || msg.gen === gen || busy) return;
+    busy = true;
+    try {
+      await load(msg.pg);  // the pages, the values or the profile changed
+      await mapsCard.refresh();
+    } catch (e) {
+      // with the next message
+    } finally {
+      busy = false;
+    }
+  });
+  return () => {
+    off();
+    leaveLog();
+    logsCard.leave();
+    mapsCard.leave();
+  };
+}

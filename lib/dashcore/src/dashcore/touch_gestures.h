@@ -12,12 +12,13 @@
 //                        a step every holdRepeatMs after the first holdDelayMs
 //   double tap           a click: takes an alert off the whole screen, or else starts the
 //                        highest and lowest values again
+//   press and hold       a mark in the log; held on for longer: starts or stops recording
 //
-// A single tap, a press without moving and anything with two fingers or more (a palm, a cloth)
+// A single tap, a short press and anything with two fingers or more (a palm, a cloth)
 // do nothing, so a touch by accident does as little as possible.
 namespace dash {
 
-enum class Gesture : uint8_t { None, SwipeLeft, SwipeRight, SwipeUp, SwipeDown, HoldUp, HoldDown, DoubleTap };
+enum class Gesture : uint8_t { None, SwipeLeft, SwipeRight, SwipeUp, SwipeDown, HoldUp, HoldDown, DoubleTap, Press, LongPress };
 
 const char* gestureName(Gesture g);
 
@@ -35,6 +36,8 @@ public:
         int16_t doubleSlopPx = 80;    // and this near to it
         uint16_t holdDelayMs = 500;   // a swipe up or down held: the first step after it
         uint16_t holdRepeatMs = 250;  // and then one every so often
+        uint16_t pressMs = 800;       // a finger that stays where it is
+        uint16_t longPressMs = 2500;  // and is still there
     };
 
     GestureReader() = default;
@@ -59,6 +62,7 @@ private:
     uint32_t downMs_ = 0;
     bool moved_ = false;       // further than a tap may
     bool second_ = false;      // this contact can be the second tap
+    uint8_t presses_ = 0;      // Press and LongPress that this contact has given
     Gesture holding_ = Gesture::None;
     uint32_t nextStepMs_ = 0;
     bool tapWaiting_ = false;  // a first tap, waiting for the second

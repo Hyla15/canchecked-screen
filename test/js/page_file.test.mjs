@@ -74,6 +74,15 @@ test('a file has the page and what is on it, and nothing else', () => {
   assert.equal(file.names['768:Oil pump'], 'the 768:Oil pump');
 });
 
+test('what is logged is of the dashboard, not of a page', () => {
+  const cfg = { ...mine(), log: { auto: true, minutes: 30, rate: 20, maxMB: 8, touch: true, values: ['rpm'] } };
+  const file = makePageFile({ cfg, index: 0, pictures: pictures(), screen: SCREEN });
+  assert.ok(!('log' in file) && !JSON.stringify(file).includes('maxMB'));
+  const mineToo = { ...mine(), log: { ...cfg.log, minutes: 5 } };
+  openPage(mineToo, read(file));
+  assert.equal(mineToo.log.minutes, 5, 'and opening one leaves it as it is');
+});
+
 test('a page with automatic values keeps those that it shows now, and a picture that is gone is left out', () => {
   const file = makePageFile({ cfg: mine(), index: 1, keys: ['rpm', '', 'clt'], screen: SCREEN });
   assert.deepEqual(file.page, { layout: 'grid6', assign: ['rpm', '', 'clt'], settings: { bigBar: true }, styles: ['gauge'], labelAligns: ['left'] });
@@ -136,6 +145,31 @@ test('differences: the same one is used, another one gets a free number, also in
   const turned = { ...theirs(), differences: [{ id: 1, a: 'afr_target', b: 'afr' }] };
   openPage(turned, file);
   assert.equal(turned.differences.length, 2);
+});
+
+test('a correction map goes along with its settings, its values and nothing that was collected', () => {
+  const cfg = mine();
+  cfg.pages[0].custom.items = [{
+    type: 'map', ...rect, up: { key: 'diff2', points: [-2, 0, 1, 5] }, measured: '768:Oil pump', target: 'afr_target', trim: 'diff3', shows: 'percent', cells: 4,
+    collected: [1, 2, 3], look: { colors: { fill: '#00AA00' } },
+  }];
+  const file = read(makePageFile({ cfg, index: 0, pictures: pictures(), screen: SCREEN }));
+  assert.deepEqual(pageKeys(file.page), ['rpm', 'diff2', '768:Oil pump', 'afr_target', 'diff3', 'clt']);
+  assert.ok(!JSON.stringify(file).includes('collected'));
+  const there = theirs();
+  const plan = planPage(file, there, (key) => key !== '768:Oil pump');
+  assert.deepEqual(plan.values.filter((v) => !v.known).map((v) => v.key), ['768:Oil pump']);
+  openPage(there, file, { choices: { '768:Oil pump': 'afr', clt: '' } });
+  const [map] = there.pages[2].custom.items;
+  assert.deepEqual([map.across.key, map.up, map.measured, map.target, map.trim, map.warmKey, map.trimForm, map.shows, map.cells],
+    ['rpm', { key: 'diff2', points: [-2, 0, 1, 5] }, 'afr', 'afr_target', 'diff3', '', 'off', 'percent', 4]);
+  assert.deepEqual(there.differences.map((d) => [d.id, d.a]), [[1, 'iat'], [2, 'afr'], [3, 'oil_temp']]);
+  assert.deepEqual(map.look, { colors: { fill: '#00AA00' } });
+  // From someone else: what is no map becomes one, what is no value is refused.
+  const broken = (change) => { const doc = makePageFile({ cfg, index: 0, pictures: pictures(), screen: SCREEN }); change(doc.page.custom.items[0]); return () => read(doc); };
+  assert.equal(broken((it) => { it.across = [1]; it.up.points = [5, 4, 3, 2]; it.cells = {}; })().page.custom.items[0].cells, 6);
+  assert.throws(broken((it) => { it.measured = '<img src=x>'; }), /damaged/);
+  assert.throws(broken((it) => { it.up.key = 'diff7'; }), /damaged/);
 });
 
 test('all eight differences in use: said, and never the number of someone else', () => {
@@ -232,6 +266,32 @@ test('a file that cannot be used says why', () => {
   const items = (list) => ({ ...file, page: { layout: 'custom', custom: { ...file.page.custom, items: list } }, pictures: {} });
   refused(items([{ type: 'value', key: 'no such value', ...rect }]), /damaged/);
   assert.throws(() => read(' '.repeat(MAX_PAGE_FILE_BYTES + 1)), /too large/);
+});
+
+test('a field of another kind is a damaged file, never a raw error', () => {
+  const file = made();
+  const withField = (path, value) => {
+    const doc = clone(file);
+    const at = path.slice(0, -1).reduce((o, k) => o[k], doc);
+    at[path.at(-1)] = value;
+    return doc;
+  };
+  for (const [path, value] of [[['theme', 'background'], ['#FFFFFF']], [['page', 'custom', 'items', 0, 'w'], { toString: 1 }], [['values', 0, 'alerts', 0, 'color'], ['#FF0000']]]) {
+    assert.throws(() => read(withField(path, value)), { name: 'Error', message: 'This file is damaged: something in it is not what it should be. Nothing was changed.' }, path.join('.'));
+  }
+  // Every field, as everything that JSON can hold: read, or refused with a sentence.
+  const paths = (v, at = []) => (v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [[...at, k], ...paths(x, [...at, k])]) : []);
+  for (const path of paths(file)) {
+    for (const value of [null, [], ['#FFFFFF'], {}, { toString: 1 }, 'x', '', -1, 1e308, true]) {
+      try {
+        const cfg = theirs();
+        openPage(cfg, read(withField(path, value)), { alerts: ['rpm#0'] });
+        for (const it of cfg.pages[2].custom.items) assert.ok([it.x, it.y, it.w, it.h].every(Number.isFinite), path.join('.'));
+      } catch (e) {
+        assert.ok(e.constructor === Error && /^This .*\.$/.test(e.message), `${path.join('.')} = ${JSON.stringify(value)}: ${e}`);
+      }
+    }
+  }
 });
 
 test('what else is in a file does not come along', () => {

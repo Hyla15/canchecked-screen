@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
 import { byText, control, enter, hasText, installBrowser, press, until, wait } from './fake_browser.mjs';
+import { NEW_MAP } from '../../web/js/model/correction_map.js';
 import { createLayoutEditor } from '../../web/js/pages/layout_editor.js';
 
 const SCREEN = { w: 466, h: 466, round: true };
@@ -27,6 +28,9 @@ let backdrops;
 let shift;
 let time;
 let peaks;
+let mapsChanged;
+let wholeMap;
+let fahrenheit;
 
 beforeEach(() => {
   browser = installBrowser({ page: true, speed: 10 });
@@ -36,12 +40,16 @@ beforeEach(() => {
   backdrops = [];
   shift = [];
   peaks = [];
+  mapsChanged = 0;
+  wholeMap = 0;
+  fahrenheit = false;
   time = async () => ({ valid: false, rtc: false });
   editor = createLayoutEditor({
     screen: SCREEN,
     toast: (text) => toasts.push(text),
     onChange: () => { changes++; },
-    describe: (key) => LABELS[key],
+    describe: (key) => LABELS[key] || { label: key, unit: '', decimals: 1, available: true },
+    unitOf: (key) => (fahrenheit && key === 'clt' ? { text: '°F', scale: 5 / 9, offset: -160 / 9 } : null),
     values: () => ['rpm', 'clt', 'afr'].map((key) => ({ key, label: LABELS[key].label })),
     gauge: (key, look) => ({ scale: { min: 0, max: 100 }, zones: [], theme: { needle: '#FF4A1C' }, look: look || defaultLook }),
     clockStatus: () => time(),
@@ -50,6 +58,10 @@ beforeEach(() => {
     defaultLook: () => defaultLook,
     setDefaultLook: (look) => { defaultLook = look; },
     wantPeak: (key) => peaks.push(key),
+    maps: {
+      start: () => ({ type: 'map', ...structuredClone(NEW_MAP) }), changed: () => { mapsChanged++; }, notes: () => [{ text: 'Nothing is collected: x.', bad: true }],
+      choices: () => ['rpm', 'tps', 'clt', 'afr', 'afr_target', '5:X'].map((key) => ({ key, label: key })), ownUnit: () => '', whole: () => { wholeMap++; },
+    },
     helpValues: (key) => (key === 'afr' ? [{ key: 'clt', label: 'CLT' }] : []),
   });
   document.getElementById('view').append(editor.el);
@@ -669,6 +681,91 @@ test('a graph: its value, time, scale and dashed line, and the other plate', () 
   assert.ok(item().w < 462, 'its corners would be off the round screen');
   enter(control(panel(), 'Value'), 'rpm');
   assert.ok(!('max' in item()), 'the scale was that of another value');
+});
+
+test('a correction map: what it shows, what it measures and when a reading counts', async () => {
+  fahrenheit = true;
+  edit([]);
+  chip('Correction map').fire('keydown', { key: 'Enter' });
+  const item = () => custom.items[0];
+  assert.equal(item().type, 'map');
+  assert.ok(hasText(panel(), 'h3', 'Correction map') && panel().querySelector('.warn-text').textContent.startsWith('Nothing is collected'));
+  assert.ok(svgEl().querySelectorAll('.map-cell').length === 36, 'a preview of 6 x 6');
+  enter(control(panel(), 'Cells on the screen'), '4');
+  assert.equal(item().cells, 4);
+  assert.equal(svgEl().querySelectorAll('.map-cell').length, 16);
+  press(panel(), '+5 %');
+  assert.equal(item().shows, 'percent');
+  const texts = svgEl().querySelectorAll('.plate-text').map((t) => t.textContent);
+  assert.ok(texts.some((t) => /^[+-]?\d+ %$/.test(t)) && texts.some((t) => /^\+\d+$/.test(t)), texts.join());
+
+  enter(control(panel(), 'From the bottom to the top'), 'clt');
+  assert.equal(item().up.key, 'clt');
+  assert.deepEqual(item().up.points.slice(0, 3), [0, 5, 10], 'the points of another value');
+  enter(control(panel(), 'Mixture above'), '19');
+  assert.ok(!('low' in item()), 'not above the other end');
+  enter(control(panel(), 'Mixture above'), '11');
+  assert.equal(item().low, 11);
+  enter(control(panel(), 'Mixture above'), '');
+  assert.ok(!('low' in item()));
+  enter(control(panel(), 'Seconds in the same cell'), '1.5');
+  assert.equal(item().stayMs, 1500);
+  enter(control(panel(), 'Seconds in the same cell'), '9');
+  assert.equal(item().stayMs, 1500, 'five at most');
+  assert.equal(control(panel(), 'Warm from').value, '158', 'in the unit that is shown');
+  enter(control(panel(), 'Warm from'), '140');
+  assert.equal(Math.round(item().warmFrom), 60);
+  press(panel(), 'A number');
+  assert.equal(item().targetAt, 14.7);
+  press(panel(), 'A value');
+  assert.ok(!('targetAt' in item()));
+  assert.ok(hasText(panel(), 'div', 'Some ECUs correct the mixture themselves while you drive. Choose the form that yours sends, or leave this off: then it does not count.'));
+  enter(control(panel(), 'Value of the lambda correction'), '5:X');
+  press(panel(), 'Factor around 1');
+  assert.deepEqual([item().trim, item().trimForm], ['5:X', 'factor']);
+  assert.ok(mapsChanged > 5);
+  press(panel(), 'Show the whole map…');
+  assert.equal(wholeMap, 1);
+
+  Object.assign(item(), { x: 2, y: 2, w: 462, h: 462 });
+  press(panel(), 'Rectangle');
+  assert.ok(item().wide && item().w < 462);
+  press(editor.el, 'Undo');
+  assert.equal(item().wide, false);
+});
+
+test('the points of a map: as many as wanted, by hand or spread evenly', async () => {
+  edit([]);
+  chip('Correction map').fire('keydown', { key: 'Enter' });
+  const item = () => custom.items[0];
+  const dialog = () => document.body.querySelector('.dialog');
+  const inputs = () => dialog().querySelectorAll('.map-points input');
+  const type = (i, text) => { inputs()[i].value = text; inputs()[i].fire('input'); };
+  const change = () => byText(panel(), 'button', 'Change…').click();
+  change();
+  assert.equal(inputs().length, 16);
+  enter(control(dialog(), 'How many'), '4');
+  type(0, '800');
+  type(3, '6800');
+  press(dialog(), 'Spread evenly from the first to the last');
+  assert.deepEqual(inputs().map((i) => i.value), ['800', '2800', '4800', '6800']);
+  type(1, '4900');
+  press(dialog(), 'Use these');
+  assert.ok(hasText(dialog(), 'p', 'Every point has to be higher than the one before it.'));
+  type(1, '1500,5');
+  press(dialog(), 'Use these');
+  await until(() => !dialog(), 'the dialog to close');
+  await until(() => item().across.points.length === 4, 'the points');
+  assert.deepEqual(item().across, { key: 'rpm', points: [800, 1500.5, 4800, 6800] });
+  change();
+  enter(control(dialog(), 'How many'), '5');
+  assert.equal(inputs()[4].value, '8800', 'it goes on as the last two did');
+  type(2, 'x');
+  press(dialog(), 'Use these');
+  assert.ok(hasText(dialog(), 'p', 'Every point needs a number.'));
+  press(dialog(), 'Cancel');
+  await wait(5);
+  assert.equal(item().across.points.length, 4);
 });
 
 test('a text: what the screen does not have is said while it is typed', () => {

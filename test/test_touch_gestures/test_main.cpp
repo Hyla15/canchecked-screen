@@ -238,7 +238,7 @@ void test_reset_forgets_the_finger_and_the_tap() {
     Finger g;
     g.move(233, 350, 233, 250);
     g.reader.reset();
-    g.stay(233, 250, 1000);  // a new contact that stays still
+    g.stay(233, 250, 700);  // a new contact that stays still, shorter than a press
     g.lift();
     TEST_ASSERT_EQUAL(1, g.seen.size());
 }
@@ -255,6 +255,42 @@ void test_millis_wrapping_around() {
     f.stay(233, 250, 1000);
     f.lift();
     TEST_ASSERT_EQUAL(3, f.count(Gesture::HoldUp));
+}
+
+void test_a_finger_that_stays_gives_a_press_and_then_a_long_one() {
+    Finger f;
+    f.stay(233, 233, 700);
+    f.lift();
+    TEST_ASSERT_EQUAL(0, f.count(Gesture::Press));
+    f.stay(233, 233, 1500);
+    TEST_ASSERT_EQUAL(1, f.count(Gesture::Press));
+    TEST_ASSERT_EQUAL(0, f.count(Gesture::LongPress));
+    f.stay(236, 230, 5000);  // a finger is never quite still
+    TEST_ASSERT_EQUAL(1, f.count(Gesture::Press));
+    TEST_ASSERT_EQUAL(1, f.count(Gesture::LongPress));
+    f.lift();
+    TEST_ASSERT_EQUAL(0, f.count(Gesture::DoubleTap));
+    NavAction a;
+    TEST_ASSERT_TRUE(navActionFor(Gesture::Press, a) && a == NavAction::Mark);
+    TEST_ASSERT_TRUE(navActionFor(Gesture::LongPress, a) && a == NavAction::Record);
+}
+
+void test_what_moves_or_has_two_fingers_is_no_press() {
+    Finger f;
+    f.move(233, 233, 290, 233);  // not far enough for a swipe
+    f.stay(290, 233, 4000);
+    f.lift();
+    f.move(233, 350, 233, 250);  // a swipe up, held
+    f.stay(233, 250, 4000);
+    f.lift();
+    TEST_ASSERT_EQUAL(0, f.count(Gesture::Press) + f.count(Gesture::LongPress));
+    TEST_ASSERT_EQUAL(1, f.count(Gesture::SwipeUp));
+    // The page still follows a finger that waited first.
+    f.stay(300, 233, 1000);
+    f.move(300, 233, 200, 233);
+    f.lift();
+    TEST_ASSERT_EQUAL(1, f.count(Gesture::Press));
+    TEST_ASSERT_EQUAL(1, f.count(Gesture::SwipeLeft));
 }
 
 void test_names() {
@@ -276,6 +312,8 @@ int main(int, char**) {
     RUN_TEST(test_taps_too_far_apart_in_time_or_place_are_no_double_tap);
     RUN_TEST(test_a_long_press_or_a_moving_finger_is_no_tap);
     RUN_TEST(test_two_fingers_do_nothing);
+    RUN_TEST(test_a_finger_that_stays_gives_a_press_and_then_a_long_one);
+    RUN_TEST(test_what_moves_or_has_two_fingers_is_no_press);
     RUN_TEST(test_reset_forgets_the_finger_and_the_tap);
     RUN_TEST(test_millis_wrapping_around);
     RUN_TEST(test_names);

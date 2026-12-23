@@ -115,6 +115,19 @@ The **BOOT button** goes to the next scenario. The **LED** blinks while frames g
 stays on while there are bus errors (no ACK, wrong bitrate, bus-off), and is off when
 stopped.
 
+### Playing a log
+
+A drive that the dashboard logged can be driven again on the bench: download the log on the Logs tab ("The log itself") and
+
+    node tools/replay_log.mjs log-12.mxlog --port=COM5 --speed=4
+
+with the simulator's port and no monitor open on it. It types `set <channel> <value>` on the console for you, 20 times a second, so any firmware of the
+simulator does. `--loop` begins again at the end; Ctrl+C stops. The marks of the log are written as they pass. While the ECU was silent in the log, the simulator sends
+nothing. Only channels can be played: no raw signals of a DBC, and no G-forces or differences, which the dashboard makes itself. A value that the
+simulator's ECU has no signal for is refused there. Without `--port` it only says what is in the log.
+
+Without hardware, the mock server plays one as well: `node tools/mock_server.mjs --replay=<file> --speed=4`.
+
 ### Faults
 
 Separate from the scenario, so they combine with every scenario: `skip`, `noise`,

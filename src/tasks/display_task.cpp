@@ -9,9 +9,11 @@
 #include <esp_system.h>
 
 #include "app/app_state.h"
+#include "app/logs.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "app/short_starts.h"
+#include "app/update_end.h"
 #include "dashcore/retry.h"
 #include "dashcore/rtc_count.h"
 #include "display/boot_screen.h"
@@ -43,6 +45,15 @@ void changeBrightness(DisplayDriver& display, int delta) {
     app::updateConfigLater([&](DeviceConfig& c) { c.display.brightness = value; });
 }
 
+// A mark by hand is kept a moment later: a finger that stays on the screen turns out to mean "record", and
+// not a mark (dash::GestureReader: 2.5 s against 0.8).
+constexpr uint32_t kMarkWaitsMs = 2200;
+struct {
+    bool waits = false;
+    uint32_t atMs = 0;
+    uint32_t count = 0;  // since the start
+} hand;
+
 void handleNav(dash::NavAction a, DisplayDriver& display, LayoutEngine& screen) {
     switch (a) {
         case dash::NavAction::Left:
@@ -64,7 +75,32 @@ void handleNav(dash::NavAction a, DisplayDriver& display, LayoutEngine& screen) 
             }
             break;
         }
+        case dash::NavAction::Mark: {
+            if (!logs::running()) {
+                screen.say(logs::recording() ? "No values yet" : "Hold on to record", millis());
+                break;
+            }
+            hand.waits = true;
+            hand.atMs = millis();
+            screen.say("Mark " + std::to_string(hand.count + 1), hand.atMs);
+            break;
+        }
+        case dash::NavAction::Record: {
+            hand.waits = false;
+            const bool on = !logs::recording();
+            logs::record(on);
+            screen.say(logs::recording() != on ? "No logs now" : (on ? "Recording" : "Recording stopped"), millis());
+            break;
+        }
     }
+}
+
+// The finger did not stay to record.
+void keepMark(uint32_t nowMs) {
+    if (!hand.waits || !dash::msElapsed(nowMs, hand.atMs, kMarkWaitsMs)) return;
+    hand.waits = false;
+    ++hand.count;
+    logs::mark(dash::LogMark::Kind::Hand, "", hand.atMs);
 }
 
 uint32_t takeTestFailures() {
@@ -151,6 +187,7 @@ void displayTask(void*) {
         for (int i = 0; i < 8 && input::poll(a); ++i) {
             if (!wifi.dismiss()) handleNav(a, display, screen);
         }
+        keepMark(millis());
 
         const uint32_t t0 = micros();
         if (wifi.update(display, millis())) {
@@ -161,6 +198,7 @@ void displayTask(void*) {
             screen.update(millis());
         }
         const uint32_t took = micros() - t0;
+        app::updateEnded();
         app::status.displayLoops.fetch_add(1, std::memory_order_relaxed);
         if (took > kFramePeriodMs * 1000) app::status.displayOver.fetch_add(1, std::memory_order_relaxed);
         if (took > app::status.displayMaxUs.load(std::memory_order_relaxed)) app::status.displayMaxUs.store(took);

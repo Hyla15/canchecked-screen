@@ -42,12 +42,35 @@ const char* customItemTypeName(CustomItemType t) {
         case CustomItemType::Text: return "text";
         case CustomItemType::Icon: return "icon";
         case CustomItemType::Picture: return "picture";
+        case CustomItemType::Map: return "map";
         case CustomItemType::Value: break;
     }
     return "value";
 }
 
 bool customItemTypeFromName(const char* name, CustomItemType& out) { return enumFromName(name, customItemTypeName, 0, kCustomItemTypes, out); }
+
+const char* mapShowsName(MapShows s) {
+    switch (s) {
+        case MapShows::Percent: return "percent";
+        case MapShows::Measured: return "measured";
+        case MapShows::Factor: break;
+    }
+    return "factor";
+}
+
+bool mapShowsFromName(const char* name, MapShows& out) { return enumFromName(name, mapShowsName, 0, 3, out); }
+
+const char* mapNumbersName(MapNumbers n) {
+    switch (n) {
+        case MapNumbers::On: return "on";
+        case MapNumbers::Off: return "off";
+        case MapNumbers::Auto: break;
+    }
+    return "auto";
+}
+
+bool mapNumbersFromName(const char* name, MapNumbers& out) { return enumFromName(name, mapNumbersName, 0, 3, out); }
 
 size_t customItemLimit(CustomItemType t) {
     switch (t) {
@@ -57,6 +80,7 @@ size_t customItemLimit(CustomItemType t) {
         case CustomItemType::Text: return kMaxCustomTexts;
         case CustomItemType::Icon: return kMaxCustomIcons;
         case CustomItemType::Picture: return kMaxCustomPictures;
+        case CustomItemType::Map: return kMaxCustomMaps;
         default: return kMaxCustomItems;
     }
 }

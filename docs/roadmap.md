@@ -1053,6 +1053,108 @@ A page as a file, for someone else's dashboard. The format and the rules for rea
   is replaced, also not one that no page shows. Discard takes them off again. If one cannot be stored, those before it go too and nothing changes.
 - **A page that has to go when all eight are in use** is chosen by the person, and the rules that show it are named.
 
+## Writing to flash while the screen runs (measured 2026-12-23)
+
+While flash is written, neither core can run code or read pictures from it, so the logs and the maps had to be measured first. On the
+board, port closed, a page with a GIF as large as the screen, four gauges with gradients, digits and the shift lights, and 410 CAN frames a second. A write
+every 1.5 s for 15 s; an update of over 33 ms is late.
+
+| Write | Updates a second | Longest update around it, average (most) | Late updates | GIF frames left out | CAN frames a second |
+| --- | --- | --- | --- | --- | --- |
+| nothing | 30.3 | 25.8 (27.6) ms | 0 | 0 | 409.9 |
+| 1 KB and sync, at any moment | 30.3 | 50.3 (79.1) ms | with 10 of 11 | 0 | 407.6 |
+| **1 KB and sync, right after an update** | 30.3 | 30.6 (50.2) ms | with 1 of 11 | 0 | 408.5 |
+| 2 KB and sync, at any moment | 30.3 | 43.1 (89.4) ms | with 11 of 11 | 1 | 407.7 |
+| 2 KB and sync, right after an update | 30.3 | 34.5 (51.4) ms | with 4 of 11 | 0 | 408.2 |
+| erasing 4 KB, nothing else | 30.3 | 37.4 (44.1) ms | with 13 | 0 | 408.5 |
+
+- **How long a write takes:** 256 bytes and sync 39 ms, 1 KB 43 ms, 4 KB 56 ms; 4 KB without sync 29 ms; a file of 400 bytes written again 15 ms.
+  Most of it is erasing a block, so fewer and not smaller writes are what helps.
+- **Every regular write starts right after an update** (`app::waitForUpdateEnd()`), at most 1 KB at a time. That leaves the most time until the next
+  one. About two CAN frames are lost per write.
+
+## A correction map (asked 2026-12-23)
+
+The format and the rules are in [profile-schema.md](profile-schema.md#correction-map).
+
+- **It only reads.** Nothing goes to the ECU: the numbers are for a person to type into the VE table.
+- **What was collected belongs to what is measured**, not to an item or a page: the values, the points and the form of the lambda correction as a text are its
+  name. So two pages can show one map in two ways, another view never clears anything, and other points cannot mix with old readings.
+- **Other points or values start again, and Save asks first**, with how many readings go. A map that is only taken off its page keeps its file, so putting it back brings
+  the cells back.
+- **Both the mixture and the correction are summed per cell**, so changing between them clears nothing. They are whole numbers: C++ and JavaScript give the
+  same cells to the last reading, which the examples in `test/fixtures/correction_map.json` check.
+- **The form of the lambda correction is never guessed.** Off, it does not count, and the page says so.
+- **A unit that is not known is said.** Only AFR against lambda is converted, and only when the profile says which is which.
+- **A missing coolant temperature does not stop it**, as was asked; the page says that a cold engine counts then.
+- **A difference that is removed leaves its place empty**, and the page says what is missing. Another value would fill the map with something else.
+- **The part that is shown moves at the last moment that keeps the dot in it with a cell to spare** (from six cells on). To move back the dot has to cross
+  the whole part, so it never goes to and fro.
+- **Four maps at most**, each 8 KB in memory and a few KB in flash. A copied number has three decimals, one more than the screen shows.
+- **Texts that become cells of a spreadsheet** never start with `=`, `+`, `-` or `@` (`model/table_text.js`): a DBC can hold any name.
+
+## Logs (asked 2026-12-23)
+
+The format is in [profile-schema.md](profile-schema.md#log-file), the addresses are in [web-api.md](web-api.md#logs).
+
+- **On by default**, as the measurement above allows: a write of at most 1 KB about every four seconds, right after an update, costs no visible frames. When the power goes, the
+  last seconds are gone.
+- **A drive is written once, and a log is only a part of it.** So recording during the automatic log writes nothing twice, and "Save" copies nothing and takes no time.
+- **The CAN task only puts numbers in a ring in PSRAM** (50 seconds at 20 a second) that it never waits for. A task with the lowest priority, on the other core, makes blocks of
+  them. A ring that is full loses samples; the gap is in the log and grey in the graph.
+- **Only while a value from the bus is fresh**, whichever that is: an ECU need not send an RPM. Not with the demo values.
+- **A drive counts after one minute.** A shorter one is dropped at the next start and never takes the place of another, so ignition on for the Wi-Fi costs nothing.
+- **When there is no room:** recorded and saved logs together stay within the MB that were chosen, the oldest goes first, and of a single one its beginning. 1 MB always stays free, for the settings and the profiles;
+  an upload that needs more makes logs go. The page names the log that goes first, and those that went.
+- **An upload that goes wrong costs no log** (asked 2026-12-23): it used to make room before the content was there. Now the dashboard first only looks whether there can be room. A picture or GIF is whole and checked
+  before a log goes. A file of a profile goes to the storage while it arrives, so there room is made for the next 64 KB each time; when it breaks off after that, the message names the logs that went.
+- **Fifty recorded and saved logs at most**, next to the limit in MB: every press on "Save" makes one, and small ones never reach the MB. The oldest goes, with the same message.
+- **A log file with more than 24 million numbers is not opened** (values × samples): that is a drive of almost 14 hours with 24 values, 20 times a second. The largest that 8 MB holds of a real drive is about 11 million.
+  Only 24 values that all stand still, 20 times a second for over 14 hours, would be more.
+  A value that stands still takes next to nothing in the file, but a place for every sample in the browser: a file of 400 KB could ask for hundreds of MB, and one of 32 MB for 6 GB.
+- **The values are in the units of their channels**, not those of the screen: another unit later does not make an old log wrong. The page and the CSV show the unit that is chosen now.
+- **No date, only a number, and "this drive" for those of now; times count from the start of the log** (asked 2026-12-23, after a first version with a date). The dashboard only knows the date after a phone or the internet gave it, and without a cell for the RTC
+  only until the ignition goes off. Everything has to work without either, so nothing of a log depends on it: not the list, the name of the file, the CSV or the format.
+- **CSV is made in the browser, in one form:** commas between the columns and a decimal point. There was a second one for Excel in Dutch, and a switch for copied numbers; both are gone, as everything is in one language.
+
+### Measured with the logs
+
+On the board, port closed, the simulator on `drive` (410 frames a second), 36 to 41 seconds each. The heavy page has a GIF as large as the screen, four gauges with gradients,
+numbers and the shift lights. "Before" is the firmware without the map and the logs.
+
+| Page | Updates a second | Longest | Late (over 33 ms) |
+| --- | --- | --- | --- |
+| heavy, before | 30.3 / 30.3 | 47 / 45 ms | 59 / 54 |
+| heavy, logs off | 30.3 | 50 ms | 66 |
+| heavy, logs on (10 values, 10 a second) | 30.3 | 54 ms | 56 |
+| heavy, logs on (20 values, 20 a second) | 30.2 | 65 ms | 76 |
+| heavy, logs on, downloading one after the other without a pause | 30.2 | 119 ms | 185 |
+| a map of 6 × 6 of which the part moves | 30.3 | 30 ms | 0 |
+| a map of 16 × 16 | 30.3 | 10 ms | 0 |
+| a map over the GIF with gauges, logs on | 30.3 | 52 ms | 106 |
+| a map, logs on, downloading without a pause | 30.3 | 40 ms | 3 |
+
+- **A download reads 8 KB after each update.** Read at once, the same download left 29.1 updates a second with 614 late ones, and the task that writes fell 15 s behind.
+- **The log file is open without Arduino's `File`**, which keeps 4 KB of internal memory for each open file.
+- **Internal memory:** about 11 KB less is free than before (70 KB instead of 81 just after the start), of which 5 KB is the stack of the task, and 4 KB less again while it writes.
+- **A block of ten values ten times a second** is about 7 KB a minute.
+
+### Marks and recording on the screen
+
+- **Hold a finger still on the screen:** 0.8 s is a mark, 2.5 s starts or stops recording. That needs no aim and no look at the screen, and a press without moving did nothing until now, so no other gesture
+  changed. The mark has the time that the finger had been there for 0.8 s; it is dropped when the finger stays for the recording.
+- **The strip says what happened** for a second and a half ("Mark 3", "Recording", "Recording stopped"), and "Hold on to record" in between. An alert goes before it.
+- **A red dot below the status line** while it records, an open one while it waits for the ECU. Not blinking: that would ask for attention that the road needs.
+- **A switch turns it off** (`log.touch`): it belongs to the logs, so it is with them on the Logs tab.
+- **Every alert that begins sets a mark**, with what it is. The same one within five seconds sets one, so a value on its limit does not fill the list.
+- **Not chosen:** a button on the screen (it takes room on every page, and has to be hit), two fingers (a cloth or a palm does that), and three taps (starts with the double tap that is there).
+
+### The graph
+
+- **One below the other, each with its own scale.** RPM and AFR in one graph need two scales, which reads wrong. "Together" is there to compare shapes, without a scale.
+- **At most eight at once**, as there are no more colours that everybody can tell apart. A value keeps its colour when another one goes.
+- **Of what falls in one pixel, the lowest and the highest are drawn**, so a short peak shows in a log of half an hour.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

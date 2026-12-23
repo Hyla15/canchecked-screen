@@ -244,6 +244,36 @@ void readColdEngine(JsonObjectConst o, ColdEngineConfig& out, std::vector<std::s
     }
 }
 
+// What is logged ("log").
+void readLog(JsonObjectConst o, LogConfig& out, std::vector<std::string>& warnings) {
+    if (o.isNull()) return;
+    const LogConfig standard;
+    out.automatic = jsonFlag(o["auto"], standard.automatic);
+    out.touch = jsonFlag(o["touch"], standard.touch);
+    const double minutes = jsonNumber(o["minutes"], standard.minutes);
+    if (minutes == 5 || minutes == 15 || minutes == 30) out.minutes = uint8_t(minutes);
+    else warnings.push_back("display.json: log.minutes must be 5, 15 or 30");
+    const auto whole = [&](const char* name, uint8_t most, uint8_t& to) {
+        const double v = jsonNumber(o[name], to);
+        if (!(v >= 1 && v <= most)) warnings.push_back(std::string("display.json: log.") + name + " must be 1 to " + std::to_string(most));
+        to = uint8_t(clampRound(v, 1, most));
+    };
+    whole("rate", LogConfig::kMostRate, out.rate);
+    whole("maxMB", LogConfig::kMostMB, out.maxMB);
+    for (JsonVariantConst v : o["values"].as<JsonArrayConst>()) {
+        const std::string key = v | "";
+        ValueSource probe;
+        if (!ValueSource::fromKey(key, probe)) {
+            warnings.push_back("display.json: log.values has '" + key + "', which is no value; it is left out");
+        } else if (out.values.size() >= kMaxLogValues) {
+            warnings.push_back("display.json: a log has at most " + std::to_string(kMaxLogValues) + " values, the rest is left out");
+            break;
+        } else if (std::find(out.values.begin(), out.values.end(), key) == out.values.end()) {
+            out.values.push_back(key);
+        }
+    }
+}
+
 // A value's "gradient". What is no point is left out; with fewer than two there is none.
 void readGradient(JsonObjectConst o, const std::string& key, ValueGradient& out, std::vector<std::string>& warnings) {
     if (o.isNull()) return;
@@ -423,6 +453,88 @@ void readGraph(JsonObjectConst o, GraphOptions& out) {
     out.helpKey = o["helpKey"] | "";
 }
 
+// One of the sides of a map. Points that make no sense are those to start with, which is said: what is
+// collected in other cells is another map.
+bool readMapAxis(JsonObjectConst o, MapAxis& out) {
+    if (o["key"].is<const char*>()) out.key = o["key"].as<const char*>();
+    std::vector<float> points;
+    for (JsonVariantConst p : o["points"].as<JsonArrayConst>()) {
+        if (points.size() > kMaxMapPoints) break;
+        points.push_back(float(jsonNumber(p, NAN)));
+    }
+    const bool valid = validMapPoints(points);
+    out.points = valid ? points : defaultMapPoints(out.key);
+    return valid || o["points"].isNull();
+}
+
+std::shared_ptr<const MapOptions> readMap(JsonObjectConst o, const std::string& where, std::vector<std::string>& warnings) {
+    auto out = std::make_shared<MapOptions>();
+    MapMeasures& m = out->measures;
+    const bool across = readMapAxis(o["across"], m.across), up = readMapAxis(o["up"], m.up);
+    if (!across || !up) warnings.push_back("display.json: " + where + ": the points of a map were not 4 to 16 rising numbers; the standard ones are used");
+    m.measured = o["measured"] | m.measured.c_str();
+    m.target = o["target"] | m.target.c_str();
+    m.targetAt = float(jsonNumber(o["targetAt"], NAN));
+    if (!(m.targetAt > 0)) m.targetAt = NAN;
+    m.trim = o["trim"] | "";
+    trimFormFromName(o["trimForm"].as<const char*>(), m.trimForm);
+
+    MapRules& r = out->rules;
+    r.stayMs = uint16_t(clampRound(jsonNumber(o["stayMs"], r.stayMs), 0, r.kMostStayMs));
+    r.low = float(jsonNumber(o["low"], NAN));
+    r.high = float(jsonNumber(o["high"], NAN));
+    if (r.low >= r.high) r.low = r.high = NAN;
+    r.warm = jsonFlag(o["warm"], r.warm);
+    r.warmKey = o["warmKey"] | r.warmKey.c_str();
+    r.warmFrom = float(jsonNumber(o["warmFrom"], r.warmFrom));
+
+    MapView& v = out->view;
+    mapShowsFromName(o["shows"].as<const char*>(), v.shows);
+    v.cells = uint8_t(clampRound(jsonNumber(o["cells"], v.cells) / 2, v.kMinCells / 2, v.kMaxCells / 2) * 2);
+    mapNumbersFromName(o["numbers"].as<const char*>(), v.numbers);
+    v.bigNumber = jsonFlag(o["bigNumber"], v.bigNumber);
+    v.span = float(std::fmax(v.kMinSpan, std::fmin(v.kMaxSpan, jsonNumber(o["span"], v.span))));
+    v.goodAt = float(jsonNumber(o["goodAt"], NAN));
+    if (!(v.goodAt > 0)) v.goodAt = NAN;
+    v.wide = jsonFlag(o["wide"], v.wide);
+    return out;
+}
+
+void writeMap(JsonObject o, const MapOptions& map) {
+    const auto axis = [&](const char* name, const MapAxis& a) {
+        JsonObject to = o[name].to<JsonObject>();
+        to["key"] = a.key;
+        JsonArray points = to["points"].to<JsonArray>();
+        for (const float p : a.points) points.add(p);
+    };
+    const auto optional = [&](const char* name, float v) {
+        if (std::isfinite(v)) o[name] = v;
+    };
+    const MapMeasures& m = map.measures;
+    axis("across", m.across);
+    axis("up", m.up);
+    o["measured"] = m.measured;
+    o["target"] = m.target;
+    optional("targetAt", m.targetAt);
+    if (!m.trim.empty()) o["trim"] = m.trim;
+    o["trimForm"] = trimFormName(m.trimForm);
+    const MapRules& r = map.rules;
+    o["stayMs"] = r.stayMs;
+    optional("low", r.low);
+    optional("high", r.high);
+    o["warm"] = r.warm;
+    o["warmKey"] = r.warmKey;
+    o["warmFrom"] = r.warmFrom;
+    const MapView& v = map.view;
+    o["shows"] = mapShowsName(v.shows);
+    o["cells"] = v.cells;
+    o["numbers"] = mapNumbersName(v.numbers);
+    o["bigNumber"] = v.bigNumber;
+    o["span"] = v.span;
+    optional("goodAt", v.goodAt);
+    o["wide"] = v.wide;
+}
+
 // A text, an icon or a picture.
 void readArt(JsonObjectConst o, CustomItem& item) {
     item.opacity = uint8_t(clampRound(jsonNumber(o["opacity"], 100), 0, 100));
@@ -496,6 +608,8 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         } else if (item.type == CustomItemType::Graph) {
             item.key = it["key"] | "";
             readGraph(it, item.graph);
+        } else if (item.type == CustomItemType::Map) {
+            item.map = readMap(it, where, warnings);
         } else if (isArt(item.type)) {
             readArt(it, item);
         }
@@ -588,6 +702,8 @@ void writeCustomLayout(JsonObject o, const CustomLayout& c) {
             optional("max", g.max);
             optional("helpAt", g.helpAt);
             if (!g.helpKey.empty()) it["helpKey"] = g.helpKey;
+        } else if (item.type == CustomItemType::Map && item.map) {
+            writeMap(it, *item.map);
         } else if (isArt(item.type)) {
             writeArt(it, item);
         }
@@ -708,6 +824,11 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     for (const PageConfig& p : pages) {
         if (p.isCustom()) {
             for (const CustomItem& item : p.custom.items) {
+                if (item.map) {
+                    const MapMeasures& m = item.map->measures;
+                    for (const std::string& key : {m.across.key, m.up.key, m.measured, m.target, m.trim}) addKey(key);
+                    if (item.map->rules.warm) addKey(item.map->rules.warmKey);
+                }
                 if (!hasValue(item.type)) continue;
                 addKey(item.key);
                 addKey(item.graph.helpKey);
@@ -725,6 +846,20 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     for (const Difference& d : differences) {
         addKey(d.a);
         addKey(d.b);
+    }
+    for (const std::string& key : log.values) addKey(key);
+    return out;
+}
+
+std::vector<std::shared_ptr<const MapOptions>> ScreenConfig::maps() const {
+    std::vector<std::shared_ptr<const MapOptions>> out;
+    for (const PageConfig& p : pages) {
+        if (!p.isCustom()) continue;
+        for (const CustomItem& item : p.custom.items) {
+            if (!item.map) continue;
+            const bool known = std::any_of(out.begin(), out.end(), [&](const auto& m) { return m->measures == item.map->measures; });
+            if (!known) out.push_back(item.map);
+        }
     }
     return out;
 }
@@ -873,6 +1008,21 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         }
     }
 
+    // Every map takes memory and a file.
+    std::vector<MapMeasures> maps;
+    for (size_t i = 0; i < cfg.pages.size(); ++i) {
+        std::vector<CustomItem>& items = cfg.pages[i].custom.items;
+        items.erase(std::remove_if(items.begin(), items.end(), [&](const CustomItem& item) {
+            if (!item.map || std::find(maps.begin(), maps.end(), item.map->measures) != maps.end()) return false;
+            if (maps.size() < kMaxMaps) {
+                maps.push_back(item.map->measures);
+                return false;
+            }
+            warnings.push_back("display.json: page " + std::to_string(i + 1) + ": a map is ignored, there are already " + std::to_string(kMaxMaps) + " different ones");
+            return true;
+        }), items.end());
+    }
+
     int active = root["activePage"] | 0;
     cfg.activePage = uint8_t(active >= 0 && size_t(active) < cfg.pages.size() ? active : 0);
     readPageRules(root["pageRules"].as<JsonArrayConst>(), cfg.pages.size(), cfg.pageRules, warnings);
@@ -930,6 +1080,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     }
 
     cfg.signalLostAlert = jsonFlag(root["signalLostAlert"], true);
+    readLog(root["log"].as<JsonObjectConst>(), cfg.log, warnings);
 
     JsonObjectConst units = root["units"];
     cfg.units.temperature = readShownUnit(units["temperature"], Quantity::Temperature, "units.temperature", warnings);
@@ -1061,6 +1212,18 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         still["rpm"] = cfg.stillWhileDriving.rpm;
     }
     if (!cfg.signalLostAlert) doc["signalLostAlert"] = false;
+    if (cfg.log != LogConfig{}) {
+        JsonObject log = doc["log"].to<JsonObject>();
+        log["auto"] = cfg.log.automatic;
+        log["minutes"] = cfg.log.minutes;
+        log["rate"] = cfg.log.rate;
+        log["maxMB"] = cfg.log.maxMB;
+        log["touch"] = cfg.log.touch;
+        if (!cfg.log.values.empty()) {
+            JsonArray keys = log["values"].to<JsonArray>();
+            for (const std::string& key : cfg.log.values) keys.add(key);
+        }
+    }
     if (cfg.coldEngine != ColdEngineConfig{}) {
         JsonObject cold = doc["coldEngine"].to<JsonObject>();
         cold["enabled"] = cfg.coldEngine.enabled;

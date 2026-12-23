@@ -12,6 +12,7 @@
 #include <memory>
 
 #include "app/app_state.h"
+#include "app/logs.h"
 #include "app/runtime.h"
 #include "can/bitrate_detect.h"
 #include "can/can_driver.h"
@@ -388,6 +389,7 @@ void canTask(void*) {
             updateDemo(*rt, now);
         }
         updateOwnValues();
+        logs::sample(*rt, gen, demo, now);
         if (dash::msElapsed(now, lastTick, 100)) {
             lastTick = now;
             if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(5)}) app::frameStats.tick(now);

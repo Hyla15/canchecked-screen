@@ -155,8 +155,13 @@ AssignedValue namedValue(const std::string& key, const ScreenConfig& screen, con
 constexpr size_t kMaxValueText = 15;
 std::string valueText(const ValueReading& reading, uint8_t decimals);
 
+// How an alert is called in a log: "CLT > 105 °C", "Oil P: PULL OVER". `d`: the value it is of.
+std::string alertName(const AlertRule& rule, const ValueDisplay& d);
+
 // Where an alert of a value that is not on the page shows: a strip across the screen, over the
 // lowest values and above the status line. On a round screen its ends are cut off.
 Rect alertStripRect(const Viewport& vp);
+// The sign that a log is recorded: below the status line, inside a ring of shift lights.
+Rect recordSignRect(const Viewport& vp);
 
 }  // namespace dash

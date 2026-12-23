@@ -7,8 +7,10 @@
 #include <cstring>
 
 #include "app/app_state.h"
+#include "app/logs.h"
 #include "dashcore/profile.h"
 #include "dashcore/seed_record.h"
+#include "dashcore/upload_room.h"
 #include "fs_start.h"
 #include "fs_util.h"
 #include "generated/seed_profiles.h"
@@ -125,6 +127,7 @@ size_t seedBytes(const seed::Profile& p) {
     return n;
 }
 
+// At the start there is no other way than to leave a profile out; logs make way when somebody asks for it.
 bool roomFor(const seed::Profile& p) { return seedBytes(p) + storage::kSpareBytes <= storage::freeBytes(); }
 
 bool build(const char* profileJson, size_t profileLen, const char* mappingJson, size_t mappingLen,
@@ -673,8 +676,9 @@ bool addBuiltin(const std::string& id, CommitResult& result, std::string& err) {
         err = "A profile '" + id + "' is in the list already.";
         return false;
     }
-    if (!roomFor(*p)) {
-        err = storage::noRoomMessage();
+    std::vector<uint32_t> gone;  // its files are in the firmware: nothing can break off here
+    if (!logs::makeRoom(seedBytes(*p) + storage::kSpareBytes, gone)) {
+        err = dash::joined(storage::noRoomMessage(), dash::logsGoneText(gone));
         return false;
     }
     if (!prepareStaging(id, err)) return false;
@@ -683,7 +687,7 @@ bool addBuiltin(const std::string& id, CommitResult& result, std::string& err) {
         const seed::File& f = p->files[i];
         if (!storage::writeFileAtomic(stagedPath(id, f.name).c_str(), f.data, f.size)) {
             discardStaged(id, {});
-            err = "The dashboard's storage is full.";
+            err = dash::joined("The dashboard's storage is full.", dash::logsGoneText(gone));
             return false;
         }
         files.push_back(f.name);

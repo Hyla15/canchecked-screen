@@ -45,15 +45,16 @@ esp_err_t sendBytes(httpd_req_t* req, const uint8_t* data, size_t size);
 // piece when the whole body is not what the request's code says (coded_request.h): so whoever has
 // read all of it has the right one.
 int receivePiece(httpd_req_t* req, void* buf, size_t len);
-// The answer when receivePiece() ends before the whole body is there.
-esp_err_t sendBrokenUpload(httpd_req_t* req);
+// The answer when receivePiece() ends before the whole body is there. `gone`: the logs that made way for what did come.
+esp_err_t sendBrokenUpload(httpd_req_t* req, const std::vector<uint32_t>& gone = {});
 // The whole body (req->content_len bytes) into `buf`. On failure an error response has been
 // sent and the caller returns ESP_OK.
 bool receiveAll(httpd_req_t* req, uint8_t* buf, size_t len);
 
 // Before an upload of req->content_len bytes is stored on LittleFS: not empty, at most
-// `maxBytes` (else 413 with `tooLarge`), and room left for it beside the settings and the file
-// it replaces (which stays until the new one is complete). On failure an error response has
+// `maxBytes` (else 413 with `tooLarge`), and room for it beside the settings and the file it
+// replaces (which stays until the new one is complete), or room that the logs can make. It only looks:
+// whoever stores the file calls logs::makeRoom right before that. On failure an error response has
 // been sent.
 bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge);
 

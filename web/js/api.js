@@ -200,7 +200,8 @@ export function api(method, path, body, { timeout = 8000 } = {}) {
 // is not sent again). A browser that does not do so waits until this gives up; without it the
 // page waited the whole ten minutes. On another network than the own Wi-Fi the dashboard refuses such
 // a second one, as its code was used or its session is gone, and ask() makes the best of that.
-export async function upload(path, file, onProgress, { method = 'POST', answerMs = 3 * 60 * 1000 } = {}) {
+// `same`: what is still true when it broke off.
+export async function upload(path, file, onProgress, { method = 'POST', answerMs = 3 * 60 * 1000, same = 'Nothing was changed' } = {}) {
   const uri = onTheWire(path);
   const line = { method, uri, contentType: 'application/octet-stream' };
   if (session || secretOfDevice()) {
@@ -211,11 +212,11 @@ export async function upload(path, file, onProgress, { method = 'POST', answerMs
     let hash = '';
     line.hash = () => (hash = hash || sha256Hex(file));
   }
-  return ask(line, (code) => sendUpload(line, code, file, onProgress, answerMs));
+  return ask(line, (code) => sendUpload(line, code, file, onProgress, answerMs, same));
 }
 
 // As `send` of ask().
-function sendUpload({ method, uri, contentType }, code, file, onProgress, answerMs) {
+function sendUpload({ method, uri, contentType }, code, file, onProgress, answerMs, same) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let waiting = null;  // for the answer, once all is sent
@@ -236,8 +237,8 @@ function sendUpload({ method, uri, contentType }, code, file, onProgress, answer
       if (xhr.status >= 200 && xhr.status < 300) resolve({ ok: true, value: data });
       else resolve({ status: xhr.status, data });
     });
-    xhr.onerror = end(() => reject(new ApiError('The connection broke off during the upload. Nothing was changed; try again.', 0)));
-    xhr.ontimeout = end(() => reject(new ApiError('The upload took too long. Nothing was changed; try again.', 0)));
+    xhr.onerror = end(() => reject(new ApiError(`The connection broke off during the upload. ${same}; try again.`, 0)));
+    xhr.ontimeout = end(() => reject(new ApiError(`The upload took too long. ${same}; try again.`, 0)));
     xhr.timeout = 10 * 60 * 1000;
     xhr.send(file);
   });

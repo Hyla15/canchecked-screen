@@ -85,6 +85,7 @@ void AlertEvaluator::configure(const std::vector<ScreenValue>& values, const Val
         }
     }
     values_ = std::move(next);
+    began_.clear();
 }
 
 // A rule for each signal that the rules of `w` need: the value's own, and those of their conditions.
@@ -185,13 +186,20 @@ void AlertEvaluator::update(const ValueTable& table, uint32_t nowMs, uint32_t st
     const auto read = [&](int slot) {
         return slot >= 0 ? table.read(size_t(slot), nowMs, staleAfterMs) : ValueReading{};
     };
+    began_.clear();
+    const auto noteStart = [&](const Rule& r, bool was, int index) {
+        if (r.active && !was) began_.push_back(Began{index, &r.rule, r.lostSlot >= 0});
+    };
     for (Watched& w : values_) {
+        const int index = int(&w - values_.data());
         if (w.rules.empty()) continue;
         const ValueReading reading = read(w.slot);
         const bool fresh = usable(reading);
         for (Rule& r : w.rules) {
+            const bool was = r.active;
             if (r.lostSlot >= 0) {
                 advanceLost(r, watch != nullptr && watch->lost(r.lostSlot), watch, nowMs);
+                noteStart(r, was, index);
                 continue;
             }
             bool now = fresh && matches(r.rule.when, r.rule.limit, r.rule.bit, reading.value);
@@ -203,9 +211,12 @@ void AlertEvaluator::update(const ValueTable& table, uint32_t nowMs, uint32_t st
             // Missing data ends an alert at once: "--" does not say that the limit is still passed.
             // That it is gone is an alarm of its own (lostSlot).
             advance(r, now, /*mayHold=*/fresh, w.hasRoomFor(r), r.rule.showMs, nowMs);
+            noteStart(r, was, index);
         }
     }
+    const bool was = noData_.active;
     advanceLost(noData_, watch != nullptr && watch->allLost(), watch, nowMs);
+    noteStart(noData_, was, -1);
 }
 
 AlertState AlertEvaluator::state(size_t index) const {

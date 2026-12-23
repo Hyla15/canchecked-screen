@@ -7,6 +7,8 @@
 #include <utility>
 
 #include "app/app_state.h"
+#include "app/logs.h"
+#include "app/maps.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
 #include "dashcore/channels.h"
@@ -52,10 +54,13 @@ ValueWidget::Style styleFor(const dash::CustomItem& how, const Rect& r, const da
     return s;
 }
 
+// The strip while it says what somebody has just done (say()).
+constexpr uint32_t kSaidColor = 0x3C4650;
+
 // The colours (0xRRGGBB) that texts, lines, alerts and the strip are drawn in.
 std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen, const dash::PageConfig& page) {
     const dash::Theme& t = screen.themeOf(page);
-    std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
+    std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle, RecordSign::kColor, kSaidColor};
     for (const dash::ScreenValue& v : screen.values) {
         for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
         v.gradient.colors(out);
@@ -176,6 +181,26 @@ void LayoutEngine::addGraph(const dash::AssignedValue& a, const Rect& r, const d
     graphs_.push_back(std::move(graph));
 }
 
+// A correction map. A value that the profile does not have is no reason to leave it out: what was collected still
+// shows, with the value's key for a name.
+void LayoutEngine::addMap(const Rect& r, const dash::CustomItem& how) {
+    const auto shown = [&](const std::string& key) {
+        dash::AssignedValue a = dash::namedValue(key, rt_->screen, rt_->profile.catalog);
+        a.slot = rt_->profile.catalog.findKey(key);  // also when it is off in the value list
+        if (a.slot >= 0) return dash::displayFor(a, rt_->screen, rt_->profile.catalog);
+        dash::ValueDisplay d;
+        d.label = key;
+        d.decimals = 1;
+        return d;
+    };
+    const dash::MapMeasures& m = how.map->measures;
+    auto map = std::make_unique<MapItem>();
+    map->key = m.key();
+    if (!map->widget.setup(display_, r, how.look, theme(), *how.map, shown(m.across.key), shown(m.up.key), shown(m.measured))) return;
+    widgets_.push_back(&map->widget);
+    maps_.push_back(std::move(map));
+}
+
 LayoutEngine::GraphMemories::iterator LayoutEngine::findGraph(GraphMemories& in, const dash::CustomItem& item, size_t columns) {
     return std::find_if(in.begin(), in.end(), [&](const std::unique_ptr<GraphMemory>& m) {
         return m->key == item.key && m->seconds == item.graph.seconds && m->log.columns() == columns;
@@ -250,6 +275,8 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
             widgets_.push_back(&clock_);
         } else if (it.type == dash::CustomItemType::GMeter) {
             addGMeter(r, it);
+        } else if (it.type == dash::CustomItemType::Map) {
+            addMap(r, it);
         } else if (dash::isArt(it.type)) {
             art_.push_back(std::make_unique<ArtWidget>());
             art_.back()->setup(display_, r, it, it.type == dash::CustomItemType::Picture ? pictures_.find(it.file) : nullptr);
@@ -338,6 +365,7 @@ void LayoutEngine::rebuild() {
     plates_.clear();
     meters_.clear();
     graphs_.clear();
+    maps_.clear();
     lines_.clear();
     art_.clear();
     occupied_.clear();
@@ -385,6 +413,8 @@ void LayoutEngine::rebuild() {
     strip_.setup(display_);  // over the values
     stripValue_ = -1;
     widgets_.push_back(&strip_);
+    recordSign_.setup(display_);
+    widgets_.push_back(&recordSign_);
 
     // From the bottom up. The text's soft edges fade into the see-through colour: close to the
     // background's, but not a colour that something is drawn in, which would not show then.
@@ -401,6 +431,7 @@ void LayoutEngine::rebuild() {
     for (const auto& plate : plates_) plate->widget.setBehind(page_.color, used);
     for (const auto& meter : meters_) meter->widget.setBehind(page_.color, used);
     for (const auto& graph : graphs_) graph->widget.setBehind(page_.color, used);
+    for (const auto& map : maps_) map->widget.setBehind(page_.color, used);
     for (CanvasWidget* w : widgets_) {
         memoryOk = w->addTo(compositor_) && memoryOk;
     }
@@ -449,6 +480,7 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
         generation_ = gen;
         rt_ = app::runtime();
         if (rt_ == nullptr) return false;
+        maps::configure(*rt_);
         configureRules(nowMs);
         followRules(nowMs);
         return true;
@@ -483,6 +515,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     updateStatus(nowMs, behind);
     updateClock(behind);
     updateAlertStrip(nowMs, behind);
+    updateRecordSign();
     changed_.clear();
     backdrop_.takeChanges(changed_);
     for (const Rect& r : changed_) compositor_.changed(r);
@@ -529,11 +562,42 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     signals_.update(app::values, nowMs, app::kStaleAfterMs);
     alerts_.update(app::values, nowMs, app::kStaleAfterMs, rt_->screen.signalLostAlert ? &signals_ : nullptr);
     if (switched) return;
+    if (!demo) {
+        maps::step(nowMs);
+        markAlerts(nowMs);
+    }
     peaks_.update(app::values, nowMs, app::kStaleAfterMs);
     for (const auto& m : graphMemory_) {
         m->log.add(m->slot < 0 ? dash::ValueReading{} : app::values.read(size_t(m->slot), nowMs, app::kStaleAfterMs), nowMs);
     }
     motionPeaks_.update(motionNow(dash::Motion::Lateral, nowMs), motionNow(dash::Motion::Longitudinal, nowMs));
+}
+
+void LayoutEngine::markAlerts(uint32_t nowMs) {
+    if (alerts_.began().empty()) return;
+    said_.clear();
+    for (const dash::AlertEvaluator::Began& b : alerts_.began()) {
+        std::string name = "No CAN data";
+        if (b.signalLost) {
+            name = b.rule->text;
+        } else if (b.index >= 0) {
+            dash::AssignedValue a;
+            a.screenValue = b.index;
+            a.slot = rt_->profile.catalog.findKey(rt_->screen.values[size_t(b.index)].key);
+            if (a.slot >= 0) name = dash::alertName(*b.rule, dash::displayFor(a, rt_->screen, rt_->profile.catalog));
+        }
+        logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);
+    }
+}
+
+void LayoutEngine::say(const std::string& text, uint32_t nowMs) {
+    said_ = text;
+    saidMs_ = nowMs;
+}
+
+void LayoutEngine::updateRecordSign() {
+    using Shows = RecordSign::Shows;
+    recordSign_.show(!logs::recording() ? Shows::Nothing : (logs::running() ? Shows::Recording : Shows::Waiting));
 }
 
 // A G-force as it is now.
@@ -602,6 +666,10 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
         if (graph->helpSlot >= 0) now.help = app::values.read(size_t(graph->helpSlot), nowMs, app::kStaleAfterMs);
         graph->widget.update(now, graph->memory->log, behind);
     }
+    for (auto& map : maps_) {
+        maps::view(map->key, [&](const dash::CorrectionMap& m, double x, double y) { map->widget.take(m, x, y, behind); });
+        map->widget.redraw();
+    }
 }
 
 void LayoutEngine::updateCold(uint32_t nowMs) {
@@ -660,6 +728,15 @@ void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) 
         c.color = dash::toRgb565(colors.number);
         strip_.show(c);
     };
+    if (!said_.empty()) {
+        constexpr uint32_t kSaidMs = 1500;
+        if (!dash::msElapsed(nowMs, saidMs_, kSaidMs)) {
+            stripValue_ = -1;
+            c.text = said_;
+            return show(kSaidColor);
+        }
+        said_.clear();
+    }
     if (alerts_.noData()) {
         stripValue_ = -1;
         c.text = "No CAN data";

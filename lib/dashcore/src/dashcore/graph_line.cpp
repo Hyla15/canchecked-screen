@@ -112,19 +112,7 @@ void GraphLine::set(const GraphLog& log, float perUnit, float from) {
     }
 }
 
-void GraphLine::begin(const PlateCanvas& c) {
-    int16_t x0, y0, x1, y1;
-    rotatePointToPanel(c.area.x, c.area.y, c.rotation, c.panelW, c.panelH, x0, y0);
-    rotatePointToPanel(int16_t(c.area.x + 1), c.area.y, c.rotation, c.panelW, c.panelH, x1, y1);
-    turned_ = x1 == x0;
-    // The first pixel of the widget on the panel, and which way it goes from there.
-    int16_t x2, y2;
-    rotatePointToPanel(c.area.x, int16_t(c.area.y + 1), c.rotation, c.panelW, c.panelH, x2, y2);
-    fromX_ = x0;
-    fromY_ = y0;
-    stepX_ = turned_ ? x2 - x0 : x1 - x0;
-    stepY_ = turned_ ? y1 - y0 : y2 - y0;
-}
+void GraphLine::begin(const PlateCanvas& c, const PlateInks&) { turn_ = PlateTurn(c); }
 
 void GraphLine::takeChanges(AreaGrid& grid) {
     if (edges_ == nullptr) return;
@@ -162,23 +150,23 @@ DASH_ALWAYS_INLINE void GraphLine::put(uint16_t& px, const Edge& e, int y) const
 
 void GraphLine::paintRow(int y, int x0, int x1, uint16_t* row) const {
     if (edges_ == nullptr) return;
-    if (!turned_) {
-        const int wy = (y - fromY_) * stepY_;
+    if (!turn_.turned) {
+        const int wy = turn_.across(y);
         for (int x = x0; x < x1; ++x) {
-            const int at = (x - fromX_) * stepX_ - plot_.x;
+            const int at = turn_.along(x) - plot_.x;
             if (at < 0 || at >= plot_.w || edges_[at].none()) continue;
             put(row[x], edges_[at], wy);
         }
         return;
     }
-    const int at = (y - fromY_) * stepY_ - plot_.x;
+    const int at = turn_.across(y) - plot_.x;
     if (at < 0 || at >= plot_.w || edges_[at].none()) return;
     // From the first to the last pixel that it has something of.
     const Edge e = edges_[at];
     const int top = (e.top - 32768 / e.topPace) / kSteps - 1, bottom = (e.bottom + 32768 / e.bottomPace) / kSteps + 1;
-    const int a = fromX_ + top * stepX_, b = fromX_ + bottom * stepX_;
+    const int a = turn_.fromX + top * turn_.stepX, b = turn_.fromX + bottom * turn_.stepX;
     const int from = std::max(x0, std::min(a, b)), to = std::min(x1, std::max(a, b) + 1);
-    for (int x = from; x < to; ++x) put(row[x], e, (x - fromX_) * stepX_);
+    for (int x = from; x < to; ++x) put(row[x], e, turn_.along(x));
 }
 
 }  // namespace dash

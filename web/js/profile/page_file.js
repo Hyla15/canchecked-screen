@@ -15,6 +15,7 @@ import { keysOf } from '../model/gauge_values.js';
 import { normalizeGradient } from '../model/gradient.js';
 import { filesOf } from '../model/item_art.js';
 import { normalizeAlign } from '../model/label_align.js';
+import { renameInMap } from '../model/map_items.js';
 import { MAX_DIFFERENCES, addDifference, differenceKey, differenceOf, differencesOf, fromCan, isDifference, isKey } from '../model/own_values.js';
 import {
   ALERT_STYLES, DEFAULT_THEME, MAX_ALERTS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT, MAX_PAGES,
@@ -165,8 +166,18 @@ const damaged = (what) => new Error(`This file is damaged: ${what}. Nothing was 
  * file. Returns { page, theme, gaugeLook, values, differences, names, pictures }, cleaned; `pictures` is a Map of
  * { bytes, width, height, frames } by id. `layouts`: the ids of the fixed layouts this dashboard has.
  */
-export function readPageFile(json, { layouts, screen }) {
+export function readPageFile(json, dashboard) {
   if (json.length > MAX_PAGE_FILE_BYTES) throw new Error('This file is too large to be a page.');
+  try {
+    return readPage(json, dashboard);
+  } catch (e) {
+    // A list where a colour should be, or an object for a size: the functions that clean a page of our own do not
+    // expect those, and say so with a TypeError.
+    throw e.constructor === Error ? e : damaged('something in it is not what it should be');
+  }
+}
+
+function readPage(json, { layouts, screen }) {
   let doc;
   try {
     doc = JSON.parse(json);
@@ -305,6 +316,7 @@ export function openPage(cfg, file, { choices = {}, alerts = [], files = new Map
   if (page.custom) {
     page.custom.items = page.custom.items.flatMap((it) => {
       if (it.type === 'picture') return files.has(it.file) ? [{ ...it, file: files.get(it.file) }] : [];
+      if (it.type === 'map') return [renameInMap(it, (key) => here.get(key))];  // without one of them it says what is missing
       if (it.type !== 'value' && it.type !== 'graph') return [it];
       const next = { ...it, key: here.get(it.key) };
       if (!next.key) return [];

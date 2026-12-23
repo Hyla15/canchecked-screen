@@ -5,6 +5,8 @@
 #include <Arduino.h>
 
 #include "app/app_state.h"
+#include "app/logs.h"
+#include "app/maps.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "app/short_starts.h"
@@ -31,6 +33,7 @@ void netTask(void*) {
         net::loop(now);
         web::tick(now);
         app::flushPendingSaves(now);
+        maps::loop(now);
         app::crashGuardTick(now);
         app::shortStartsTick(now);
         ota::confirmIfPending(now, web::startedMs());
@@ -40,6 +43,8 @@ void netTask(void*) {
         const uint32_t restartAt = app::requests.restartAtMs.load();
         if (restartAt != 0 && dash::msReached(now, restartAt)) {
             app::flushConfig(now + 60000);  // write anything still waiting
+            maps::saveAll();
+            logs::finish();
             app::logf("[system] restarting");
             delay(200);  // let the serial log task print it
             ESP.restart();

@@ -1,7 +1,7 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
 //   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe[=novalues]]
-//        [--no-profile] [--bad-contact] [--storage=error|new] [--elsewhere]
+//        [--no-profile] [--bad-contact] [--storage=error|new] [--free=<KB>] [--elsewhere] [--replay=drive.mxlog [--speed=4]]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ and answers
 // the same API with made-up but consistent data: moving values over the WebSocket, pages, layouts with
@@ -14,7 +14,9 @@
 // --safe=novalues after more of them, without a profile. --no-profile: it is not known which profile
 // was in use, until one is chosen. --bad-contact: many bus errors between the good frames, so the
 // dashboard only listens. --storage=error: the storage cannot be opened, so nothing is saved until it
-// is erased; --storage=new: it was empty and has been prepared. --elsewhere answers as to a device on another network than the
+// is erased; --storage=new: it was empty and has been prepared; --free=<KB>: so much room is left at the start. --replay plays a log that was downloaded
+// from a dashboard instead of the made-up drive, over and over, --speed times as fast: what is not in the log is "--",
+// and the demo values are off. --elsewhere answers as to a device on another network than the
 // dashboard's own Wi-Fi: the page is closed there until it is opened with a password. While it runs, POST /__elsewhere {"on": true|false} moves the device, and
 // POST /__restarted makes it forget what a restart does; POST /__motion says how the motion sensor is (all mock
 // only). No dependencies.
@@ -48,6 +50,9 @@ import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js'
 import { bytesToHex, encodeSignal } from './can_encode.mjs';
 import { root } from './cli.mjs';
 import { Access, newDevices, pageAccess } from './mock_access.mjs';
+import { LogPlayer, openLog, speedOf } from './log_player.mjs';
+import { MockLogs } from './mock_logs.mjs';
+import { MockMaps } from './mock_maps.mjs';
 
 const WEB = join(root, 'web');
 
@@ -73,9 +78,10 @@ const PORT = Number(args.find((a) => /^\d+$/.test(a)) ?? 8466);
 let safeMode = { '--safe': 'standard', '--safe=novalues': 'novalues' }[args.find((a) => a.startsWith('--safe'))] || '';  // as app::safeStage(): a save or a restart leaves it
 const option = (name, dflt) => (args.find((a) => a.startsWith(`--${name}=`)) || `=${dflt}`).split('=')[1];
 let storage = option('storage', 'ok');  // as dash::storageStartName()
+const replay = option('replay', '') ? new LogPlayer(openLog(option('replay', '')), { speed: speedOf(option('speed', '1')), begin: Date.now() }) : null;
 const NOT_OPEN = 'The storage with your settings, profiles and pictures cannot be opened.';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
-const FS_TOTAL = 10354688;
+let FS_TOTAL = 10354688;
 const MAX_FILE = 4 * 1024 * 1024;
 
 // ---- profiles (in memory) ------------------------------------------------------------------
@@ -125,7 +131,8 @@ function profileChanged() {
   state.gen++;
 }
 
-const fsUsed = () => 61440 + [...store.values()].reduce((n, files) => n + [...files.values()].reduce((m, b) => m + b.length + 4096, 0), 0);
+const fsUsed = () => 61440 + [...store.values()].reduce((n, files) => n + [...files.values()].reduce((m, b) => m + b.length + 4096, 0), 0)
+  + [...state.backgrounds.values()].reduce((n, d) => n + d.length, 0) + (state.startupCustom?.length ?? 0);
 
 function profileProblem() {
   if (safeMode === 'novalues') return 'Safe mode: the profile is not read, because the dashboard kept crashing.';
@@ -207,7 +214,7 @@ const rect = ([x, y, w, h]) => ({ x, y, w, h });
 const screenInfo = () => ({ w: 466, h: 466, round: true });
 
 const state = {
-  gen: 1, pg: 1, demo: true, rx: 0, started: Date.now(), bootAt: Date.now(), downUntil: 0,
+  gen: 1, pg: 1, demo: !replay, rx: 0, started: Date.now(), bootAt: Date.now(), downUntil: 0,
   crash: safeMode ? MOCK_CRASH : null,
   // The dashboard's clock: unknown until a phone sets it (no RTC battery in the mock).
   clock: { offsetMs: null, source: 'none', setAt: 0, tz: '', zone: '' },
@@ -353,6 +360,7 @@ function preview(cfg, index) {
 }
 
 function fakeValues(t) {
+  if (replay && !state.demo) return replay.values();
   const s = t / 1000;
   return {
     rpm: 900 + 3000 * (1 + Math.sin(s / 2)), tps: 50 + 45 * Math.sin(s / 2), map: 30 + 60 * (1 + Math.sin(s / 2)) / 2,
@@ -368,6 +376,10 @@ function fakeValues(t) {
 function motionValues(t) {
   const { sensor, levelled } = state.device.motion;
   if (!state.demo && !(sensor && levelled)) return {};
+  if (replay && !state.demo) {
+    const logged = replay.values();
+    return Object.fromEntries(MOTION.map(({ key }) => [key, logged[key] ?? null]));
+  }
   const s = t / 1000;
   const lat = 0.9 * Math.sin(s * 2 * Math.PI / 7);
   const long = 0.6 * Math.sin(s * 2 * Math.PI / 5);
@@ -395,6 +407,11 @@ function demoValues(t, cat) {
 }
 
 function busValues(t, cat) {
+  // As they were, not as this car's messages can carry them; what the log does not have is not there.
+  if (replay && !state.demo) {
+    const logged = replay.values();
+    return Object.fromEntries(cat.filter((c) => c.signal).map((c) => [c.key, logged[c.key] ?? null]));
+  }
   const p = active();
   const bus = new Map(carFrames(t).map(({ m, bytes }) => [frameKey(m.id, m.ext), { bytes, dlc: bytes.length }]));
   return Object.fromEntries(cat.filter((c) => c.signal).map((c) => {
@@ -674,10 +691,7 @@ async function receiveAnimation(req, what, store) {
     return [413, { ok: false, error: `The ${what} is larger than ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB, too large for the dashboard.` }];
   }
   if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
-  const free = backgroundRoom();
-  if (data.length + 65536 > free) {
-    return [507, { ok: false, error: noRoom(free) }];
-  }
+  if (!logs.canMakeRoom(data.length + SPARE)) return [507, { ok: false, error: noRoom() }];
   let anim;
   try {
     anim = decodeAnimation(new Uint8Array(data));
@@ -687,20 +701,21 @@ async function receiveAnimation(req, what, store) {
   } catch (e) {
     return [400, { ok: false, error: `The dashboard cannot show this file: ${e.message}.` }];
   }
+  logs.makeRoom(data.length + SPARE);  // only now that it is known to be good
   store(data);
   return { ok: true, size: data.length, width: anim.width, height: anim.height, frames: anim.frameCount, frameMs: anim.frameMs };
 }
 
 // As the firmware says it (src/web/http.cpp checkUpload).
-function noRoom(free) {
-  return `Not enough room on the dashboard (${Math.floor(free / 1024)} KB free). Delete a background or a profile you no longer use.`;
+const SPARE = 64 * 1024;
+function noRoom() {
+  return `Not enough room on the dashboard (${Math.floor((logs.free() - logs.used()) / 1024)} KB free). Delete a background or a profile you no longer use.`;
 }
 
 // What is free for pictures: LittleFS is about 9.9 MB on the board; the profiles and the rest
 // take some.
 function backgroundRoom() {
-  return 9 * 1024 * 1024 - [...state.backgrounds.values()].reduce((a, d) => a + d.length, 0)
-    - (state.startupCustom ? state.startupCustom.length : 0);
+  return FS_TOTAL - fsUsed();  // with what the logs have: they make way
 }
 
 async function body(req, limit = 4 * 1024 * 1024) {
@@ -842,8 +857,8 @@ const routes = {
       return [413, { ok: false, error: 'The file is larger than 4 MB, too large for the dashboard.' }];
     }
     if (!data.length) return [400, { ok: false, error: 'The file is empty.' }];
-    const free = FS_TOTAL - fsUsed();
-    if (data.length + 65536 > free) return [507, { ok: false, error: noRoom(free) }];
+    if (!logs.canMakeRoom(data.length + SPARE)) return [507, { ok: false, error: noRoom() }];
+    logs.makeRoom(data.length + SPARE);
     staged.set(`${f.id}/${f.name}`, data);
     return { ok: true, size: data.length };
   },
@@ -960,6 +975,15 @@ const routes = {
     if (!cfg.pages || !cfg.pages[index]) return [400, { ok: false, error: 'No such page.' }];
     return preview(cfg, index);
   },
+  // What the correction maps have collected (src/web/api_maps.cpp).
+  'GET /api/maps': () => ({ maps: maps.list() }),
+  'DELETE /api/maps/*': (req, url) => (maps.clear(url.pathname.split('/').pop())
+    ? { ok: true } : [404, { ok: false, error: 'There is no such map.' }]),
+  // The logs (src/web/api_logs.cpp).
+  'GET /api/logs': () => logs.status(),
+  'GET /api/logs/*': (req, url) => logs.file(Number(url.pathname.split('/').pop())),
+  'DELETE /api/logs/*': (req, url) => logs.remove(Number(url.pathname.split('/').pop())),
+  'POST /api/logs/*': (req, url) => logs.post(url.pathname.slice('/api/logs/'.length)),
   'GET /api/layouts': () => ({
     screen: screenInfo(),
     layouts: LAYOUTS.map((l) => ({
@@ -1184,6 +1208,24 @@ const routes = {
   },
 };
 
+const maps = new MockMaps(() => state.screen, (key) => catalog().find((e) => e.key === key), () => {
+  const cat = catalog();
+  const now = Date.now();
+  return { ...busValues(now, cat), ...motionValues(now) };
+});
+const logs = new MockLogs({
+  screen: () => state.screen, entryOf: (key) => catalog().find((e) => e.key === key), now: maps.now, profile: () => active().profile.name || '',
+  free: () => FS_TOTAL - fsUsed(),
+});
+if (option('free', '')) FS_TOTAL = fsUsed() + logs.used() + Number(option('free', '')) * 1024;
+setInterval(() => {
+  // A log goes sample by sample, however fast it plays: the maps count what they would have counted.
+  if (replay) for (const ms of replay.advance(Date.now())) if (!state.demo) maps.step(ms);
+  if (state.demo) return;
+  if (!replay) maps.step(Date.now());
+  logs.step();
+}, 50).unref();
+
 function timeStatus() {
   const c = state.clock;
   const valid = c.offsetMs !== null;
@@ -1199,6 +1241,8 @@ function nav(a) {
   else if (a === 'right') choosePage((shownPage().page + 1) % n);
   else if (a === 'up') state.device.brightness = Math.min(255, state.device.brightness + 32);
   else if (a === 'down') state.device.brightness = Math.max(8, state.device.brightness - 32);
+  else if (a === 'mark') logs.mark();
+  else if (a === 'record') logs.record(!logs.status().recording);
 }
 
 // The pages that switch by themselves, as dash::PageSwitcher in LayoutEngine: the page that was chosen
@@ -1234,12 +1278,13 @@ const server = createServer(async (req, res) => {
     req.socket.destroy();  // "restarting"
     return;
   }
-  const handler = routes[`${req.method} ${url.pathname}`];
+  const name = url.pathname.replace(/^(\/api\/(?:maps|logs)\/).+/, '$1*');
+  const handler = routes[`${req.method} ${name}`];
   if (handler && url.pathname.startsWith('/api/')) {
     const coded = elsewhere && state.wifi.page.open ? access.check(req) : null;
     const right = coded && coded.state === 'right';
     if (right) res.coded = coded;
-    const route = `${req.method} ${url.pathname.replace(/^(\/api\/background\/).+/, '$1*')}`;
+    const route = `${req.method} ${name.replace(/^(\/api\/background\/).+/, '$1*')}`;
     const no = await refusal(req, url.pathname, coded) || (right ? await access.readContent(req, coded, route) : null);
     if (no) return send(res, ...no);
   }
@@ -1258,13 +1303,13 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith('/api/')) return fail(res, 404, 'Not found.');
-  let name;
+  let file;
   try {
-    name = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname);
+    file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname);
   } catch (e) {
     return fail(res, 400, 'Bad request.');  // a broken %-escape; uncaught it stopped the mock
   }
-  const path = normalize(join(WEB, name));
+  const path = normalize(join(WEB, file));
   if (!path.startsWith(WEB + sep)) return fail(res, 404, 'Not found.');
   try {
     const data = await readFile(path);
@@ -1353,4 +1398,4 @@ setInterval(() => {
   for (const s of sockets) s.write(f);
 }, 100);
 
-server.listen(PORT, () => console.log(`Mock dashboard on http://localhost:${server.address().port}/ (the car on the bus: ${ECU}${SKIP.size ? `, without ${[...SKIP].join(', ')}` : ''})`));
+server.listen(PORT, () => console.log(`Mock dashboard on http://localhost:${server.address().port}/ (${replay ? `replaying log ${replay.log.info.id}, ${replay.speed} times as fast; ` : ''}the car on the bus: ${ECU}${SKIP.size ? `, without ${[...SKIP].join(', ')}` : ''})`));
