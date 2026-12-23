@@ -13,21 +13,21 @@ and how that was tested, the choices made without the user, and where the work s
 |---|---|
 | 0. Baseline | busy |
 | 1. CAN, automatic mapping, sniffer | busy: the mapping is done, findings 1 and 8; still to do: every bitrate to a full bus, the ECU values, the sniffer for an hour |
-| 2. Storing, loading, updating | not started |
-| 3. Network | begun: findings 2 and 3 fixed and tried over 40 restarts |
+| 2. Storing, loading, updating | begun: `tools/bench_store.py` and `tools/bench_power.py` are written, not run yet |
+| 3. Network | begun: findings 2 and 3 fixed and tried over 40 restarts; the web server under trouble (`tools/bench_web.py`): findings 16 and 17 |
 | 4. Updates of the screen a second | a pace per page and needles that glide are written; to be judged by an A/B measurement |
 | 5. The web page | begun: the layout of the tabs at 9 widths in 3 browsers; the loading is written; not yet all the windows, the speed, and losing work |
-| 6. Security | begun: all readers of files and messages fuzzed (findings 9 and 10); the addresses of the web server not yet |
+| 6. Security | begun: all readers of files and messages fuzzed (findings 9 and 10); every address of the web server read, finding 17 |
 | 7. Dimming when hot | written with its tests; the sensor still has to be measured for the standard limit (80 °C until then) |
-| 8. Memory, size, tidying up | not started |
+| 8. Memory, size, tidying up | begun: 81.5 % full (was 93.0), and 54 KB of internal memory left instead of 18 (finding 15) |
 | 9. Long run and last round | finding 5 (stamps of weeks ago); the rest not started |
 
 **Next steps** (2026-12-23, evening):
 
-1. Build and flash the merged code, then `tools/bench.py recover` on the buses `others`, `alone` and `once` (finding 8), the long run of it in the background.
-2. The A/B of part 4: `.pio/hardening/baseline.sh new .pio/hardening/fw-new.bin all` against main above, and what `bheap` says (part 8).
-3. The rest of the baseline: the loading of the web page from the board on main and now (`tools/page_speed.mjs`), the chip's temperature at full brightness.
-4. Then parts 2, 3, 5, 6, 7, 8 and 9 as in the table. The three agents are done and their work is in this branch.
+1. `tools/bench_store.py` (everything stored and read back), then `tools/bench_power.py --count 200` in the background (part 2).
+2. The rest of the baseline: the loading of the web page from the board on main and now (`tools/page_speed.mjs`), the chip's temperature at full brightness.
+3. The rest of part 1: every bitrate up to a full bus, the ECU values with their limits (`tools/bench.py compare`, `edges`, `flags`, `skip`, `noise`), the sniffer for an hour with 300 IDs.
+4. Then parts 2, 3, 5, 6, 7, 8 and 9 as in the table.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
 stays at an older commit until the end: bring it along with `git merge --ff-only origin/hardening`.
@@ -80,7 +80,9 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 12 | CAN | high | A storm of bus errors (a wrong bitrate, or noise) restarts the dashboard: up to 40 error interrupts every ms, and once in 12 changes of the bitrate the processor got to nothing else for 300 ms, so that the interrupt watchdog stepped in | fixed; some 350 disturbances on three kinds of bus after it without a restart |
 | 13 | Console | low | When a computer types on the USB console before the dashboard is ready, the console never hears anything again, also after a restart (8 of 8 times) | fixed, 0 of 10 |
 | 14 | Web page | high | Two phones, or two tabs of a browser: Save wrote over what the other one had saved in the meantime, without a word, when its live message had not come (a phone that was out of reach) | fixed: the page asks the dashboard before it saves. The Display tab then lets you choose whose changes to keep, the Profiles tab asks "Save over the other changes?". Save is also locked from the first tap on, not only after a question. Tests of both tabs fail without it |
-| 15 | Memory | medium | Not more than 17 to 28 KB of internal memory was left on the heavier pages. Wi-Fi, the web server and the stacks need it, and without it the web page stops answering first | fixed: 62 KB at the least, on the same pages |
+| 15 | Memory | medium | Not more than 17 to 28 KB of internal memory was left on the heavier pages. Wi-Fi, the web server and the stacks need it, and without it the web page stops answering first | fixed: 54 KB at the least with everything that the screen reads in every update still in internal memory, and the pages as fast as before (four runs in turn) |
+| 16 | Network, screen | medium | Whenever the web page asked how things are (`/api/info`, the profiles, the pictures), the screen stood still for 0.18 s: LittleFS looked at every file to add up what is in use, twice | fixed: 40 ms (without any request 37 ms), and the answer comes in 0.07 s instead of 0.26 s |
+| 17 | Network, security | medium | Content that comes in a byte a second kept everybody else from the web page for as long as somebody liked; so did a message over the WebSocket, also of somebody who had not logged in. The screen and the CAN bus did not notice | fixed: 30 s of waiting for each 4 KB, 5 s for a message; `tools/bench_web.py slow-content slow-frame` got no answer within 40 s before |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -186,10 +188,12 @@ What `malloc()` takes from PSRAM, larger than 512 bytes instead of 4096, in turn
 
 | Page | 4096: free / lowest | 512: free / lowest | 4096: longer than 33 ms | 512: longer than 33 ms |
 |---|---|---|---|---|
-| heavy, most logs | 45 / 22 to 27 | 79 / 62 | 38 and 39 of 765 | 50 and 29 |
-| heavy, logs, download | 45 / 21 to 22 | 80 / 62 | 98 and 80 of 765 | 134 and 115 |
+| heavy, most logs, everything over the limit in PSRAM | 45 / 22 to 27 | 79 / 62 | 38 and 39 of 765 | 50 and 29 |
+| heavy, logs, download, the same | 45 / 21 to 22 | 80 / 62 | 98 and 80 of 765 | 134 and 115 |
+| heavy, most logs, what the parts of a page keep (1 to 4 KB each) in internal RAM | 45 / 18 to 26 | 71 / 55 | 40 and 33 of 765 | 35 and 38 |
+| heavy, logs, download, the same | 45 / 18 to 22 | 72 / 55 | 75 and 86 of 765 | 89 and 68 |
 
-What the parts of a page keep (1 to 4 KB each, read in every update) stays in internal RAM since then.
+The last two are how it is now.
 
 ## Proposed for CLAUDE.md
 
