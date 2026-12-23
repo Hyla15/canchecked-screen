@@ -112,6 +112,7 @@ test('other points start the map again, and that is asked before saving', async 
   let dialog = await bench.dialog();
   assert.match(dialog.textContent, /Start the map again\?.*\(\d+ readings\) does not fit that and is cleared/);
   press(dialog, 'Cancel');
+  await until(() => hasText(document.body.querySelector('.savebar'), 'button', 'Save'), 'the button to come back');
   assert.equal(dash.asked('PUT /api/screen').length, 0);
   save();
   dialog = await bench.dialog();
