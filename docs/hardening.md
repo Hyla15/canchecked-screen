@@ -16,7 +16,7 @@ and how that was tested, the choices made without the user, and where the work s
 | 2. Storing, loading, updating | not started |
 | 3. Network | begun: findings 2 and 3 written, not on the board yet |
 | 4. Updates of the screen a second | a pace per page and needles that glide are written; to be judged by an A/B measurement |
-| 5. The web page | not started |
+| 5. The web page | begun: the layout of the tabs at 9 widths in 3 browsers; not yet the windows, the loading, the speed, and losing work |
 | 6. Security | not started |
 | 7. Dimming when hot | written with its tests; the sensor still has to be measured for the standard limit (80 °C until then) |
 | 8. Memory, size, tidying up | not started |
@@ -28,7 +28,7 @@ and how that was tested, the choices made without the user, and where the work s
    hooks of `tools/bench_hooks`; the simulator on `drive`, 250 kbit/s.
 2. Findings 1 to 4 are written and pass their unit tests; build the firmware and try them on the board: `tools/bench.py recover` (needs the simulator
    firmware of this branch: `resend`, `jam`, `crowd`), `bootlog.py` for the Wi-Fi.
-3. Two agents work in worktrees of their own: the automatic mapping (from the corpus `test/js/dbc_corpus.mjs`) and the fuzzing. Their work comes on branches
+3. Two agents work in worktrees of their own: the loading of the web page, and the fuzzing. Their work comes on branches
    `worktree-agent-*` and is looked at before it is taken over.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
@@ -68,6 +68,8 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 3 | Network | medium | Joined, but deaf: nothing of the router comes in and after 6 s the connection is lost (reason 200), 2 of 19 restarts | cause not proven; first suspect: the own Wi-Fi starts on channel 1 and has to move to the router's channel at that moment |
 | 4 | Sniffer | medium | Not more than 96 IDs; the messages of the others were only counted. And every row was written again three times a second | fix written, unit tests pass; not on the board yet |
 | 5 | All | low | A stamp of 25 to 49 days ago counted as one of the future, so as brand new: something that had not happened for that long was held back for weeks. Only when the dashboard stays on that long | fixed, unit tests fail without it; not on the board yet |
+| 6 | Mapping | high | The automatic mapping gave wrong signals: on 66 DBC files of which the right answer is known 125 right, 48 wrong, 106 not found, and only 3 of the 8 files that cannot be used got a message that says why | fixed: 227 right, 0 wrong, 0 not found, 39 asked with the reason; 8 of 8 messages. Not with a real ECU |
+| 7 | Web page | low | Buttons of 28 to 40 pixels high on every tab, texts over their edge at 320 wide on the Logs tab, and with large letters the tab bar stuck out | fixed, checked in three browsers with `tools/page_layout.mjs` |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -86,13 +88,42 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 - **Cause:** `ms_time.h` counted the difference signed, to take a stamp of another task that is a little later than `now` as new.
 - **Fix:** only a stamp up to a minute later is new, as `ValueTable` did already. `msDue` is for what may not have been looked at for weeks (a log's next row).
 
+### 6. Automatic mapping
+
+- **Again:** `node test/js/dbc_corpus.mjs --all` has every file and answer; `test/js/automap_corpus.test.mjs` fails on any wrong one.
+- **Cause:** a name that only looked like it was enough, whatever its unit, range or message said; signals with equally good names were chosen between by their order.
+- **Fix:** a channel only gets a signal when the name, the unit, the place in the message and what is on the bus leave one answer. With any doubt it stays
+  without one, and the Profiles tab asks, with the candidates, their value of now and the reason. The rules are in `docs/profile-schema.md`.
+- **Tested:** the list grew to 105 files (364 right, 0 wrong, 60 asked). Checked apart from that with four files that were not used while writing it (names of MaxxECU,
+  Link, ECUMaster and a factory ECU): 36 channels right, 0 wrong. The built-in profiles did not change.
+- **Stays:** a digit that is lost from an ID or a factor, in a line that is otherwise right, cannot be seen.
+
 ## Measurements
 
 ### Before
 
-Only this so far, version before the logs (5a47110), three restarts with `bboot`: the program runs after 0.51 s, the first picture is there
-after 3.4 s and the page after 8.9 s (with the user's own startup animation); 74.8 KB internal memory free, 69.0 KB at the least.
-No time to the first values: the active profile has none.
+Measured on 2026-12-23 with `tools/bench_speed.py`, the simulator on `drive` (410 messages a second, 250 kbit/s), brightness 8, 25 s a page. "Old" is
+5a47110, from before the logs; "main" is 03e5ed3. No message was lost on any page. Times in ms, memory in KB (internal).
+
+| Page | Version | Updates/s | Longer than 33 ms | Took: half / 95 % / most | Longest pause | GIF/s | Free | Lowest |
+|---|---|---|---|---|---|---|---|---|
+| quiet | old | 30.3 | 0 of 765 | 4.5 / 6.0 / 8.2 | 33.5 | - | 76 | 37.5 |
+| heavy | old | 30.3 | 30 of 766 | 26.5 / 32.5 / 36.9 | 37.0 | 20.0 | 62 | 37.5 |
+| rolling scale over GIF | old | 30.3 | 13 of 766 | 30.5 / 32.5 / 45.2 | 45.3 | 20.0 | 58 | 29.4 |
+| quiet | main | 30.3 | 0 of 765 | 4.5 / 6.0 / 8.3 | 33.5 | - | 65 | 27.5 |
+| heavy | main | 30.3 | 29 of 764 | 27.0 / 32.5 / 51.4 | 51.6 | 20.0 | 51 | 27.5 |
+| heavy, logs | main | 30.3 | 40 of 765 | 27.0 / 33.5 / 53.3 | 53.4 | 20.0 | 47 | 27.1 |
+| heavy, most logs | main | 30.3 | 31 of 765 | 27.0 / 33.0 / 63.4 | 63.5 | 20.0 | 43 | 22.1 |
+| heavy, logs, download | main | 30.3 | 108 of 764 | 28.0 / 36.5 / 87.2 | 87.3 | 20.0 | 43 | 19.2 |
+| map over GIF, logs | main | 30.3 | 3 of 765 | 25.5 / 29.0 / 56.3 | 56.3 | 20.0 | 39 | 18.8 |
+| rolling scale over GIF | main | 30.3 | 36 of 765 | 31.0 / 33.0 / 45.7 | 47.3 | 20.0 | 39 | 16.8 |
+
+"Lowest" is since the start, so over the pages above it as well, and the first page has it from loading the trial page.
+How busy the cores are (0 / 1), main: quiet 16 / 15 %, heavy with logs 27 / 66 %, map 29 / 60 %, rolling scale 46 / 81 %. The chip: 45 °C (quiet) to 47 °C.
+Stacks, the least that was left on main: draw_help 2072 (old: 1224), console 1076 (with the bench's own commands), log 2552, the others over 1600 bytes.
+
+The start (five restarts each, with the user's own startup animation of 5 s): the program runs after 0.52 (old) / 0.56 s (main), the first picture 3.48 / 3.58 s, the page and the
+values 8.98 / 9.21 s; internal memory free 72.5 / 55.7 KB, at the least 67.3 / 49.9 KB.
 
 Joining the home network after `reboot`, firmware a13c8b7, 19 restarts (20 started, the last one not counted): 13 times within 6 s, once 7.7 s, once 11.8 s and then
 lost again, 4 times 25 to 33 s. The CAN bitrate (250 kbit/s, simulator on `drive`): found after 2.2 to 2.6 s, once 8.6 s.
