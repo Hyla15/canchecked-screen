@@ -102,6 +102,24 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 21 | Web page | low | Nothing on the Display tab said that alerts are set by tapping a value | fixed: the card is called "Values and alerts", with the number of alerts, and its first line says so |
 | 22 | Storage | medium | When a file is open twice and one of the two is closed, LittleFS counts it twice until the other is closed too: the screen reads the picture of its page (1.5 to 5 s after every save or change of page) and the web page asks for the list of pictures. With a nearly full storage an upload was then refused although there was room, or logs could make way for nothing. Seen as "1300 KB free" where there were 2076; the difference is the size of that picture, 3 of 3 times | fixed: the dashboard keeps track of the files that are counted twice (`dash::OpenReads`), and a count that began before a change no longer overwrites a newer one (`dash::KnownUse`). On the board the free room now stays the same in every order of opening and closing; `tools/bench_store.py count` checks it |
 | 23 | CAN | high | A false "signal lost" alarm: when all messages fall away for a moment and come back (the ECU that starts again, a bad contact) with the RPM first, every value whose message had not had its turn yet was called lost, for a second and over the whole screen when it has such an alert | fixed: time in which nothing came in at all does not count for a signal; `test_back_after_a_gap` fails without it, and one that really stays away still gives the alarm; to be tried on the board with `tools/bench_drive.py` |
+| 24 | CAN | high | With only the ECU and the dashboard on the bus, nobody acknowledges while the dashboard only listens, and the ECU repeats one frame with the same old data thousands of times a second. Each copy counted as a new reading: that value stood on the screen as fresh (worked out: 9 s after a second disturbance, 29 s after a third), its limit alarm looked at old data | to do |
+| 25 | CAN | high | The first acknowledge waits for a whole second without any error, so with 0.1 to 0.3 % errors on such a bus it can take minutes, or for ever (worked out on a model) | to do |
+| 26 | Mapping | high | A signal chosen by hand keeps its old conversion when a new version of the DBC gives it another unit: an oil pressure of 400 kPa shows as 40000, 100 °C as 37.8 | to do |
+| 27 | Web page | high | When the page on the screen is switched (a swipe, the knob, another phone) while a number is typed on the Display tab, the field is drawn again: half of the number is kept and saved ("10" of "105") | to do |
+| 28 | Web page | high | A number in an alert that is refused gets a red edge only. Save then says "Saved" and leaves it out: no delay, or a new alert "above 0" that is always on | to do |
+| 29 | Web page | high | Save in Advanced writes the profile.json back that was read when the tab opened: an old name returns, or a description that does not fit a newer DBC, after which no backup can be made | to do |
+| 30 | Web page | high | Putting a backup back can stop halfway without a word, when the page is loaded again or another tab is opened meanwhile | to do |
+| 31 | Web page | high | Two phones that make a profile with the same name: the second replaces the first one's, as the list of names was read when the tab opened | to do |
+| 32 | Web page | medium | The first tap on Save does nothing while a number field has the focus: the bar's buttons are made again by the change that the tap itself causes | to do |
+| 33 | Security | medium | A log of somebody else can put a formula in a spreadsheet that separates on `;` (as with Windows in Dutch): the text `CLT;=1+1` | to do |
+| 34 | Web page | medium | The phone's Back button leaves a question open over another tab, where it can still be answered | to do |
+| 35 | Web page | low | A half filled-in form (a signal of your own, a network) disappears without a question when another tab is opened | to do |
+| 36 | Web page | low | When the browser cannot keep a draft (storage blocked or full), changes on Display are lost on a change of tab without a question | to do |
+| 37 | Web server | low | `PUT /api/device` stores the first settings of a request that it then refuses for a later one | to do |
+| 38 | CAN | low | A false "signal lost" for a moment when the screen itself stood still for over half a second just while the ECU starts again | to do |
+| 39 | Screen | low | A needle can step back for one update after a late one | to do |
+| 40 | CAN | low | A value that last came in 49.7 days ago counts as new again for a minute | to do |
+| 41 | Screen | low | "Display hot, screen dimmed" also shows when the chosen brightness is already so low that nothing is dimmed | to do |
 
 ### 1. The right bitrate is rejected for a few error frames
 
