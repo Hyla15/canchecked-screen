@@ -102,9 +102,9 @@ def drip(l, s):
 
 
 def slow_content(l):
-    """What anybody may ask on a network where the page is open: logging in, a byte a second."""
+    """The content of a request, a byte a second. Logging in is one that anybody may send where the page is open."""
     s = l.connect()
-    s.sendall(("POST /api/login HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n" % l.host).encode())
+    s.sendall(l.coded("POST", "/api/preview", 500, hashlib.sha256(b"a" * 500).hexdigest()))
     drip(l, s)
 
 
@@ -162,7 +162,7 @@ def deaf_live(l):
 CASES = {"many": many, "reconnect": reconnect, "nothing-said": nothing_said, "half-head": half_head, "slow-head": slow_head,
          "slow-content": slow_content, "slow-frame": slow_frame,
          "deaf-live": deaf_live, "half-upload": half_upload, "slow-reader": slow_reader}
-WITH_LOGIN = ("half-upload", "slow-reader")
+WITH_LOGIN = ("half-upload", "slow-reader", "slow-content")
 
 
 def timed(host, timeout=40):

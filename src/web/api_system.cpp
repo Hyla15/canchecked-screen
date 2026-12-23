@@ -26,6 +26,7 @@
 #include "ota/ota.h"
 #include "server.h"
 #include "storage/fs_start.h"
+#include "storage/fs_util.h"
 
 namespace web {
 namespace {
@@ -93,8 +94,8 @@ esp_err_t getInfo(httpd_req_t* req) {
     // Of the display itself. Not among the values: it says nothing about the engine.
     const float own = app::ownHeat();
     if (std::isfinite(own)) dev["ownTempC"] = std::lround(own);
-    dev["fsUsed"] = LittleFS.usedBytes();
-    dev["fsTotal"] = LittleFS.totalBytes();
+    dev["fsUsed"] = storage::usedToShow();
+    dev["fsTotal"] = storage::totalBytes();
     dev["storage"] = dash::storageStartName(storage::started());
     const auto rt = app::runtime();
     JsonObject profile = doc["profile"].to<JsonObject>();

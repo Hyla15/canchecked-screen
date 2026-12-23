@@ -3,9 +3,11 @@
 #include <LittleFS.h>
 
 #include <algorithm>
+#include <atomic>
 
 #include "app/app_state.h"
 #include "app/lock.h"
+#include "dashcore/ms_time.h"
 
 namespace storage {
 
@@ -104,6 +106,10 @@ bool PieceReader::next(size_t bytes, std::string& why) {
 
 namespace {
 
+// What freeBytes() found last, for usedToShow().
+std::atomic<uint32_t> knownUsed{0}, knownMs{0};
+std::atomic<bool> changedSince{true};
+
 // How long a save waits for a task that reads the old file: a second.
 constexpr int kRenameAttempts = 50;
 constexpr uint32_t kRenameWaitMs = 20;
@@ -181,7 +187,10 @@ bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
     // It refuses while another task has the old one open: that is read in a moment.
     for (int attempt = 0; attempt < kRenameAttempts; ++attempt) {
         if (attempt > 0) delay(kRenameWaitMs);
-        if (LittleFS.rename(tmp.c_str(), path)) return true;
+        if (LittleFS.rename(tmp.c_str(), path)) {
+            contentsChanged();
+            return true;
+        }
     }
     LittleFS.remove(tmp.c_str());
     return false;
@@ -192,7 +201,10 @@ bool removeFile(const char* path) {
     // it reads in pieces; it lets go after a few of them.
     for (int attempt = 0; attempt < kRenameAttempts; ++attempt) {
         if (attempt > 0) delay(kRenameWaitMs);
-        if (!LittleFS.exists(path) || LittleFS.remove(path)) return true;
+        if (!LittleFS.exists(path) || LittleFS.remove(path)) {
+            contentsChanged();
+            return true;
+        }
     }
     return false;
 }
@@ -239,11 +251,33 @@ bool removeDir(const char* path) {
     return LittleFS.rmdir(path);
 }
 
+size_t totalBytes() {
+    static std::atomic<uint32_t> known{0};  // LittleFS.totalBytes() looks at every file as well
+    if (known.load() == 0) known.store(uint32_t(LittleFS.totalBytes()));
+    return known.load();
+}
+
 size_t freeBytes() {
-    const size_t total = LittleFS.totalBytes();
+    const size_t total = totalBytes();
+    changedSince.store(false);  // before adding up: a change meanwhile counts for the next time
     const size_t used = LittleFS.usedBytes();
+    knownMs.store(millis());
+    knownUsed.store(uint32_t(used));
     return total > used ? total - used : 0;
 }
+
+size_t usedToShow() {
+    constexpr uint32_t kKnownForMs = 60000;
+    if (changedSince.load() || knownUsed.load() == 0 || dash::msElapsed(millis(), knownMs.load(), kKnownForMs)) freeBytes();
+    return knownUsed.load();
+}
+
+size_t freeToShow() {
+    const size_t total = totalBytes(), used = usedToShow();
+    return total > used ? total - used : 0;
+}
+
+void contentsChanged() { changedSince.store(true); }
 
 std::string noRoomMessage() {
     return "Not enough room on the dashboard (" + std::to_string(freeBytes() / 1024) +

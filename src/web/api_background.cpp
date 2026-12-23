@@ -56,7 +56,7 @@ esp_err_t getBackgroundList(httpd_req_t* req) {
     JsonDocument doc;
     doc["max"] = dash::kBackgroundFiles;
     doc["maxBytes"] = dash::kMaxUploadedAnimBytes;
-    doc["free"] = storage::freeBytes() + logs::bytesToGive();
+    doc["free"] = storage::freeToShow() + logs::bytesToGive();
     JsonArray files = doc["files"].to<JsonArray>();
     // The files that are there, from the folder: opening every place to find them would take 16 ms
     // each.

@@ -119,6 +119,7 @@ bool reloadRuntime(std::string& err) {
 bool changeProfiles(const std::function<bool(std::string& err)>& change, bool reload, std::string& err) {
     const Lock lock(reloadMutex());
     const bool ok = change(err);
+    storage::contentsChanged();
     if (ok && reload) {
         leaveSafeMode();
         reloadLocked();

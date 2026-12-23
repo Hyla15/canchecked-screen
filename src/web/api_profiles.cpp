@@ -72,8 +72,8 @@ esp_err_t getProfiles(httpd_req_t* req) {
             o["installed"] = s.installed;
         }
     }
-    doc["fsUsed"] = LittleFS.usedBytes();
-    doc["fsTotal"] = LittleFS.totalBytes();
+    doc["fsUsed"] = storage::usedToShow();
+    doc["fsTotal"] = storage::totalBytes();
     doc["maxFile"] = kMaxFileBytes;
     putProfileResult(doc);
     return sendJson(req, doc);
@@ -161,6 +161,7 @@ esp_err_t putFile(httpd_req_t* req) {
         LittleFS.remove(part.c_str());
         return sendError(req, "500 Internal Server Error", dash::joined("Cannot write " + path + ".", dash::logsGoneText(gone)));
     }
+    storage::contentsChanged();
     JsonDocument doc;
     doc["ok"] = true;
     doc["size"] = got;

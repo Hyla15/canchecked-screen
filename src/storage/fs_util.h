@@ -83,8 +83,16 @@ std::vector<std::string> listDir(const char* path);
 // Deletes a directory with everything in it. True if it is gone.
 bool removeDir(const char* path);
 
-// Bytes free on LittleFS.
+// The size of LittleFS.
+size_t totalBytes();
+// Bytes free on LittleFS, exactly: LittleFS looks at every file for that, 0.2 s in which the screen misses updates.
 size_t freeBytes();
+// The bytes in use and free to show to somebody, without that wait: as they were after the last change, but for what the
+// logs wrote in the last minute.
+size_t usedToShow();
+size_t freeToShow();
+// Something was stored or removed without the functions above: usedToShow() adds up again.
+void contentsChanged();
 
 // Kept free on LittleFS for settings and journals: an upload or a new built-in profile must
 // leave this much room.
