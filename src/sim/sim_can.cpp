@@ -30,7 +30,7 @@ const char* stateName(SimCan::State s) {
     return "?";
 }
 
-bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
+bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest, bool resend) {
     if (!stop()) {
         log_e("the previous TWAI node still holds the controller");
         return false;
@@ -43,7 +43,7 @@ bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
     cfg.io_cfg.bus_off_indicator = GPIO_NUM_NC;
     cfg.bit_timing.bitrate = bitrate;
     cfg.tx_queue_depth = kQueueDepth;
-    cfg.fail_retry_cnt = 0;  // one attempt per frame: a frame without ACK counts as failed
+    cfg.fail_retry_cnt = resend ? -1 : 0;  // 0: one attempt per frame, one without ACK counts as failed; -1: for ever
     cfg.flags.enable_self_test = selfTest ? 1 : 0;
     cfg.flags.no_receive_rtr = 1;
 
@@ -79,6 +79,7 @@ bool SimCan::start(int txPin, int rxPin, uint32_t bitrate, bool selfTest) {
     rxPin_ = rxPin;
     bitrate_ = bitrate;
     selfTest_ = selfTest;
+    resend_ = resend;
     return true;
 }
 
@@ -139,7 +140,7 @@ void SimCan::poll(uint32_t nowMs) {
         } else if (dash::msElapsed(nowMs, recoverSinceMs_, dash::kBusOffRestartMs)) {
             log_w("still bus-off %lu ms after the recovery started: starting the node again",
                   (unsigned long)dash::kBusOffRestartMs);
-            start(txPin_, rxPin_, bitrate_, selfTest_);
+            start(txPin_, rxPin_, bitrate_, selfTest_, resend_);
             return;
         }
     }

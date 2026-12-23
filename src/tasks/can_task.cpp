@@ -74,7 +74,7 @@ void whileDetecting() {
 
 struct BusControl {
     explicit BusControl(const dash::ProfileMeta& profile)
-        : bitrate(profile.bitrate), autoBitrate(profile.autoBitrate), rate(profile.bitrate), likely(profile.bitrate),
+        : bitrate(profile.bitrate), autoBitrate(profile.autoBitrate), rate(profile.bitrate), tryFirst(profile.bitrate),
           guard(/*acknowledges=*/!app::getConfig().can.listenOnly) {}
 
     uint32_t bitrate;               // from the active profile
@@ -82,7 +82,7 @@ struct BusControl {
     uint32_t rate;                  // in use: the profile's, or the one that was detected
     // The detection (bitrate::detect): the bitrate it tries first, which place it is at, and how many times in a row
     // it heard only errors.
-    uint32_t likely;
+    uint32_t tryFirst;
     size_t tryAt = 0;
     uint32_t failedDetections = 0;
     dash::BusGuard guard;           // when to acknowledge, when to listen only
@@ -151,7 +151,7 @@ void restartForCan() {
 
 void detectBitrate(CanDriver& d, BusControl& bc, const CanConfig& cfg) {
     if (!bc.guard.trouble()) setState(app::CanState::Detecting);
-    const bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin, bc.likely, bc.tryAt, whileDetecting);
+    const bitrate::Result r = bitrate::detect(d, cfg.txPin, cfg.rxPin, bc.tryFirst, bc.tryAt, whileDetecting);
     bc.lastRedetectMs = millis();
     bc.failedDetections = r.found || r.silent ? 0 : bc.failedDetections + 1;
     // A bus with only errors on it is looked at every second or so: not a line for each time.
@@ -162,7 +162,7 @@ void detectBitrate(CanDriver& d, BusControl& bc, const CanConfig& cfg) {
     if (r.found) {
         // Clean frames: normal mode is safe (unless the guard has another reason to wait).
         if (!r.noisy) bc.guard.detected(millis(), r.bitrate != bc.rate);
-        bc.rate = bc.likely = r.bitrate;
+        bc.rate = bc.tryFirst = r.bitrate;
         bc.tryAt = 0;
         app::logf("[can] detected %lu kbit/s%s", (unsigned long)(bc.rate / 1000),
                   r.noisy ? ", with errors between the frames" : "");

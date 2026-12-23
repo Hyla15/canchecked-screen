@@ -127,6 +127,38 @@ void cmdAck(Engine& engine, const char* text, const char*) {
     Serial.println(on ? "Frames need an ACK (normal mode)." : "Frames need no ACK (self-test mode).");
 }
 
+void cmdResend(Engine& engine, const char* text, const char*) {
+    bool on = false;
+    if (!parseOnOff(text, on)) {
+        Serial.println("Usage: resend on|off (on: a frame that fails goes out again until it arrives, as an ECU does)");
+        return;
+    }
+    engine.setResend(on);
+    Serial.println(on ? "A frame that fails goes out again until it arrives." : "Each frame goes out once.");
+}
+
+void cmdJam(Engine& engine, const char* text, const char*) {
+    long ms = 0;
+    std::string why;
+    if (!parseInt(text, ms)) {
+        Serial.println("Usage: jam <ms>");
+        return;
+    }
+    reply(engine.jam(ms < 0 ? 0 : uint32_t(ms), why), why, "The bus was disturbed; sending again.");
+}
+
+void cmdCrowd(Engine& engine, const char* idsText, const char* rateText) {
+    long ids = 0, rate = 16000;
+    std::string why;
+    if (idsText != nullptr && strcasecmp(idsText, "off") == 0) {
+        rate = 0;
+    } else if (!parseInt(idsText, ids) || (rateText != nullptr && !parseInt(rateText, rate)) || ids < 0 || rate < 0) {
+        Serial.println("Usage: crowd <ids> [<frames/s>]|off (no rate: as many as fit on the bus)");
+        return;
+    }
+    reply(engine.setCrowd(uint32_t(ids), uint32_t(rate), why), why, ids > 0 ? "Other IDs are sent as well." : "No other IDs.");
+}
+
 void cmdPins(Engine& engine, const char* txText, const char* rxText) {
     long tx = 0, rx = 0;
     if (!parseInt(txText, tx) || !parseInt(rxText, rx)) {
@@ -170,7 +202,8 @@ const struct {
     {"help", cmdHelp},         {"?", cmdHelp},     {"status", cmdStatus}, {"errors", cmdErrors},
     {"values", cmdValues},     {"ecu", cmdEcu},    {"scenario", cmdScenario}, {"set", cmdSet},
     {"rate", cmdRate},         {"skip", cmdSkip},  {"noise", cmdNoise},   {"bitrate", cmdBitrate},
-    {"ack", cmdAck},           {"pins", cmdPins},  {"led", cmdLed},       {"start", cmdStart},
+    {"ack", cmdAck},           {"resend", cmdResend}, {"jam", cmdJam},   {"crowd", cmdCrowd},
+    {"pins", cmdPins},  {"led", cmdLed},       {"start", cmdStart},
     {"stop", cmdStop},         {"reboot", cmdReboot},
 };
 
@@ -204,8 +237,11 @@ void printHelp() {
         "  rate [<id> <hz>|default]  list the messages / another rate for one (0 = off)\n"
         "  skip [<id>|none]          list / leave a message out / send all again\n"
         "  noise on|off              also send IDs that are not in the DBC\n"
+        "  crowd <ids> [<frames/s>]  hundreds of other IDs, as many frames as fit on the bus / off\n"
         "  bitrate 125|250|500|1000  CAN bitrate in kbit/s\n"
         "  ack on|off                off: frames need no ACK (self-test mode)\n"
+        "  resend on|off             on: a frame that fails goes out again until it arrives, as an ECU does\n"
+        "  jam <ms>                  random pulses on the bus for so long, as of a bad contact\n"
         "  pins <tx> <rx>            transceiver pins (default 21 22)\n"
         "  led <pin>|off             the LED (default 2)\n"
         "  stop | start              no frames at all / send again\n"

@@ -21,6 +21,8 @@ Commands (each prints PASS or FAIL lines and exits 1 when something failed):
                            with --load also the web page, pages, profiles and update checks at work
     stress                 CAN started again hundreds of times on both boards, with failed starts
     canlimit               CAN starts that keep failing: one restart after 30 s, the next after 10 min
+    recover                the bus goes silent, is disturbed or gets another bitrate, or the dashboard restarts, over and
+                           over: how soon frames come in again (needs a profile that finds its bitrate itself)
     all                    compare, edges, flags, skip and noise for the ECU on the bus
 
 The simulator must play the ECU of the dashboard's active profile, at its bitrate.
@@ -35,6 +37,7 @@ import itertools
 import json
 import math
 import os
+import random
 import re
 import socket
 import struct
@@ -149,6 +152,15 @@ class Dash:
         self.key = key
         self.session = None  # (id, key, the numbers of its requests)
         self.catalog = None
+
+    def login(self, password):
+        """Logs in with the page's password, as a browser does; gives the secret of this 'browser'."""
+        c = json.loads(self.send("POST", "/api/login/challenge", b"", 20))
+        hashed = hashlib.pbkdf2_hmac("sha256", password.encode(), c["salt"].encode(), c["rounds"]).hex()
+        proof = {"challenge": c["challenge"], "proof": hmac_hex(hashed, "mx5dash login\n" + c["challenge"])}
+        devices = json.loads(self.send("POST", "/api/login", json.dumps(proof).encode(), 20))["devices"]
+        self.key = hmac_hex(hashed, "mx5dash device\n" + devices)
+        return self.key
 
     def raw(self, method, path, data=None, timeout=20):
         """The answer's bytes; `data` is sent as it is."""
@@ -377,6 +389,9 @@ def parse_sim_values(text):
 
 # --- the bench --------------------------------------------------------------------------------
 
+CONSOLES_ONLY = ("recover",)  # commands that need no web API, and so no key
+
+
 class Bench:
     def __init__(self, args):
         dash_port = args.dash or find_port(DASH_VID)
@@ -386,6 +401,8 @@ class Bench:
         self.dash_con = Console(dash_port, "dashboard")
         self.sim_con = Console(sim_port, "simulator")
         self.dash_con.cmd("log off")  # the per-second summary would mix with the answers
+        if args.cmd in CONSOLES_ONLY:
+            return
         host = args.host
         deadline = time.time() + 20  # just after a restart the dashboard is still connecting
         while not host and time.time() < deadline:
@@ -395,6 +412,9 @@ class Bench:
         if not host:
             sys.exit("The dashboard is not on a network ('wifi' shows no address); give --host")
         self.dash = Dash(host, args.key)
+        password = os.environ.get("DASH_PASSWORD")
+        if password and not args.key:
+            self.dash.login(password)
 
     def close(self):
         try:
@@ -1142,6 +1162,104 @@ def cmd_canlimit(bench, args):
     report(st["state"] == "running" and st["rx"] > 0, "canlimit: CAN works at the end (%s, %d frames)" % (st["state"], st["rx"]))
 
 
+def frames_now(bench):
+    """(uptime, frames received, bitrate, dropped) of the dashboard, asked in some 30 ms; None: no answer."""
+    ser = bench.dash_con.ser
+    try:
+        ser.reset_input_buffer()
+        ser.write(b"stats\n")
+        buf, end = b"", time.time() + 1.0
+        while time.time() < end and b"dropped (RX" not in buf:
+            buf += ser.read(ser.in_waiting or 1)
+    except (serial.SerialException, OSError):
+        return None
+    st = parse_dash_stats(buf.decode("utf-8", "replace").replace("\r", ""))
+    return (st["uptime"], st["rx"], st["kbps"], st["drops"]) if b"dropped (RX" in buf else None
+
+
+def until_frames(bench, timeout, kbps):
+    """Seconds until frames come in at `kbps`: two answers in a row with more of them. None: not in time."""
+    t0, before = time.time(), None
+    while time.time() - t0 < timeout:
+        now = frames_now(bench)
+        if now and before and now[2] == kbps and 0 < before[1] < now[1] and now[0] > before[0]:
+            return time.time() - t0
+        before = now
+        time.sleep(0.05)
+    return None
+
+
+def trouble_silence(bench, rate):
+    bench.sim("stop")
+    time.sleep(random.uniform(0.5, 4))
+    bench.sim("start", quiet=0.05)
+    return rate
+
+
+def trouble_jam(bench, rate):
+    bench.sim("jam %d" % random.randint(50, 1500), quiet=2)
+    return rate
+
+
+def trouble_bitrate(bench, rate):
+    rate = random.choice([r for r in (125, 250, 500, 1000) if r != rate])
+    bench.sim("bitrate %d" % rate, quiet=0.05)
+    return rate
+
+
+def trouble_restart(bench, rate):
+    bench.dash_con.ser.write(b"reboot\n")
+    bench.dash_con.close()
+    time.sleep(1.2)
+    bench.dash_con.open(attempts=20)
+    return rate
+
+
+# What goes wrong, and how soon the values have to be back after it (seconds; a restart counts from its command).
+TROUBLES = {"silence": (trouble_silence, 2.0), "jam": (trouble_jam, 2.0), "bitrate": (trouble_bitrate, 2.0), "restart": (trouble_restart, 5.0)}
+# How the simulator sends: with others on the bus that acknowledge, as an ECU that is alone with the dashboard, and
+# the same without sending a failed frame again.
+BUSES = {"others": ("ack off", "resend off"), "alone": ("ack on", "resend on"), "once": ("ack on", "resend off")}
+
+
+def cmd_recover(bench, args):
+    """Trouble on the bus over and over: how soon frames come in again."""
+    before = bench.sim_status()
+    rate = before["kbps"]
+    random.seed(args.seed)
+    started = bench.dash_stats()
+    try:
+        for bus in args.buses:
+            for line in BUSES[bus]:
+                bench.sim(line)
+            if until_frames(bench, 15, rate) is None:
+                report(False, "recover: no frames at all with the bus '%s'" % bus)
+                continue
+            for kind in args.kinds:
+                trouble, limit = TROUBLES[kind]
+                took = []
+                for _ in range(args.count):
+                    rate = trouble(bench, rate)
+                    took.append(until_frames(bench, 30, rate))
+                    time.sleep(random.uniform(0.2, 1.5))
+                    if kind == "restart":
+                        time.sleep(3)  # the start is over
+                late = [t for t in took if t is None or t > limit]
+                known = sorted(t for t in took if t is not None)
+                report(not late, "recover: %-8s bus '%s', %d times: half within %.2f s, slowest %s; over %.0f s: %d (%s)" % (
+                    kind, bus, len(took), known[len(known) // 2] if known else 99,
+                    "never" if None in took else "%.2f s" % known[-1], limit, len(late),
+                    ", ".join("never" if t is None else "%.1f" % t for t in late[:12]) or "-"))
+    finally:
+        bench.sim("bitrate %d" % before["kbps"])
+        for line in ("ack on", "resend off", "start"):
+            bench.sim(line)
+    after = bench.dash_stats()
+    if "restart" not in args.kinds:
+        report(after["uptime"] > started["uptime"], "recover: the dashboard did not restart")
+    print("frames dropped in the dashboard: %d" % after["drops"])
+
+
 def cmd_all(bench, args):
     a = argparse.Namespace(**vars(args))
     for scenario in ("idle", "drive"):
@@ -1161,7 +1279,8 @@ def main():
     p.add_argument("--host", help="the dashboard's address (default: from its 'wifi' command)")
     p.add_argument("--key", default=os.environ.get("DASH_KEY"),
                    help="the secret of a browser that has logged in to the page (docs/simulator.md), needed on another "
-                        "network than the dashboard's own Wi-Fi; better in the environment variable DASH_KEY than here")
+                        "network than the dashboard's own Wi-Fi; better in the environment variable DASH_KEY than here. "
+                        "Or the page's password itself, in DASH_PASSWORD")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     e = sub.add_parser("errors")
@@ -1192,6 +1311,12 @@ def main():
     cl = sub.add_parser("canlimit")
     cl.add_argument("--fails", type=int, default=80, help="starts that fail on purpose (at most 100)")
     cl.add_argument("--minutes", type=float, default=16)
+    rc = sub.add_parser("recover")
+    names = lambda of: lambda t: [x for x in t.split(",") if x in of] or sys.exit("choose from " + ", ".join(of))
+    rc.add_argument("--count", type=int, default=20, help="times for each kind of trouble on each bus")
+    rc.add_argument("--kinds", type=names(TROUBLES), default=list(TROUBLES))
+    rc.add_argument("--buses", type=names(BUSES), default=list(BUSES))
+    rc.add_argument("--seed", type=int, default=1)
     a = sub.add_parser("all")
     a.add_argument("--scenario", default="idle")
     a.add_argument("--set")
@@ -1202,7 +1327,7 @@ def main():
     try:
         {"status": cmd_status, "errors": cmd_errors, "compare": cmd_compare, "edges": cmd_edges, "flags": cmd_flags,
          "skip": cmd_skip, "noise": cmd_noise, "bitrate": cmd_bitrate, "boot": cmd_boot, "soak": cmd_soak,
-         "stress": cmd_stress, "canlimit": cmd_canlimit, "all": cmd_all}[args.cmd](bench, args)
+         "stress": cmd_stress, "canlimit": cmd_canlimit, "recover": cmd_recover, "all": cmd_all}[args.cmd](bench, args)
     finally:
         bench.close()
     if FAILURES:

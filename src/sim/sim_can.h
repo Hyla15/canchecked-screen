@@ -32,7 +32,8 @@ public:
 
     // `selfTest`: frames need no ACK (the controller's self-test mode), as on a car bus
     // where other nodes acknowledge. Otherwise a frame needs the dashboard's ACK.
-    bool start(int txPin, int rxPin, uint32_t bitrate, bool selfTest);
+    // `resend`: a frame that fails goes out again until it arrives, as an ECU does.
+    bool start(int txPin, int rxPin, uint32_t bitrate, bool selfTest, bool resend);
     bool stop();  // false when the node could not be deleted (twai_diag::releaseNode)
     bool running() const { return node_ != nullptr; }
 
@@ -89,6 +90,7 @@ private:
     int rxPin_ = -1;
     uint32_t bitrate_ = 0;
     bool selfTest_ = false;
+    bool resend_ = false;
     std::atomic<uint32_t> lastDoneMs_{0};
     std::atomic<uint32_t> lastTxMs_{0};
 

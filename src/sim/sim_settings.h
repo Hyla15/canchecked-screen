@@ -30,6 +30,7 @@ struct Settings {
     int8_t rxPin = 22;
     int8_t ledPin = 2;         // -1: no LED
     bool needAck = true;       // false: self-test mode, frames need no ACK
+    bool resend = false;       // a frame that fails goes out again until it arrives, as an ECU does
     bool running = true;       // false after `stop`
     bool noise = false;        // also send IDs that are not in the DBC
     uint8_t skipCount = 0;

@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -134,7 +135,7 @@ void Engine::startCanLocked() {
     can_.stop();
     canProblem_.clear();
     if (!settings_.running) return;
-    if (!can_.start(settings_.txPin, settings_.rxPin, settings_.bitrate, !settings_.needAck)) {
+    if (!can_.start(settings_.txPin, settings_.rxPin, settings_.bitrate, !settings_.needAck, settings_.resend)) {
         canProblem_ = "the TWAI controller did not start (see the log above)";
     }
 }
@@ -197,6 +198,7 @@ void Engine::tick(uint32_t nowMs) {
         builder_.build(size_t(i), t, values, scenario_ == Scenario::Flags, f);
         can_.send(f);
     }
+    sendCrowdLocked(nowMs);
     if (!settings_.noise) return;
     for (int i; (i = noiseSchedule_.nextDue(nowMs)) >= 0;) {
         dash::CanFrame f;
@@ -209,6 +211,43 @@ void Engine::tick(uint32_t nowMs) {
         for (uint8_t b = 2; b < 8; ++b) f.data[b] = uint8_t(0xA0 + b * 0x11 + i);
         can_.send(f);
     }
+}
+
+// Each frame counts up in its first four bytes, so whoever receives them can see which ones are missing.
+void Engine::sendCrowdLocked(uint32_t nowMs) {
+    if (crowd_.empty()) return;
+    crowdDue_ = std::min<uint32_t>(crowdDue_ + dash::msAge(nowMs, crowdMs_) * crowdPerSecond_, 16000);
+    crowdMs_ = nowMs;
+    for (; crowdDue_ >= 1000; crowdDue_ -= 1000) {
+        const PackedId id = crowd_[crowdCount_ % crowd_.size()];
+        dash::CanFrame f;
+        f.extended = id.ext();
+        f.id = id.id();
+        f.dlc = 8;
+        for (uint8_t b = 0; b < 4; ++b) f.data[b] = uint8_t(crowdCount_ >> (8 * b));
+        for (uint8_t b = 4; b < 8; ++b) f.data[b] = uint8_t(crowdCount_ * (b * 37u) >> 3);
+        if (!can_.send(f)) return;
+        ++crowdCount_;
+    }
+}
+
+bool Engine::setCrowd(uint32_t ids, uint32_t perSecond, std::string& why) {
+    if (ids > 600 || perSecond > 16000 || (ids > 0 && perSecond == 0)) {
+        why = "crowd takes at most 600 IDs and 1 to 16000 frames a second";
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    crowd_.clear();
+    for (uint32_t k = 0; crowd_.size() < ids; ++k) {
+        const PackedId id = k % 3 == 2 ? PackedId::of(0x18DA0000u + k * 0x101u, true) : PackedId::of((0x011u + k * 3u) & 0x7FFu, false);
+        bool used = std::find(crowd_.begin(), crowd_.end(), id) != crowd_.end();
+        for (uint16_t i = 0; i < ecu_->messageCount; ++i) used = used || idOf(ecu_->messages[i]) == id;
+        if (!used) crowd_.push_back(id);
+    }
+    crowdPerSecond_ = perSecond;
+    crowdDue_ = 0;
+    crowdMs_ = millis();
+    return true;
 }
 
 bool Engine::setEcu(const char* id, std::string& why) {
@@ -361,6 +400,32 @@ void Engine::setNeedAck(bool on) {
     saveSettings(settings_);
 }
 
+void Engine::setResend(bool on) {
+    std::lock_guard<std::mutex> lock(mu_);
+    settings_.resend = on;
+    startCanLocked();
+    saveSettings(settings_);
+}
+
+bool Engine::jam(uint32_t ms, std::string& why) {
+    if (ms == 0 || ms > 5000) {
+        why = "jam takes 1 to 5000 ms";
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    can_.stop();
+    const int tx = settings_.txPin;
+    pinMode(tx, OUTPUT);
+    for (const uint32_t t0 = millis(); !dash::msElapsed(millis(), t0, ms);) {
+        digitalWrite(tx, LOW);  // dominant
+        delayMicroseconds(1 + esp_random() % 60);
+        digitalWrite(tx, HIGH);
+        delayMicroseconds(1 + esp_random() % 120);
+    }
+    startCanLocked();
+    return true;
+}
+
 bool Engine::setPins(int tx, int rx, std::string& why) {
     if (!pinUsable(tx, true, why) || !pinUsable(rx, false, why)) return false;
     std::lock_guard<std::mutex> lock(mu_);
@@ -459,10 +524,11 @@ std::string Engine::statusText() {
         out += " (" + (set.empty() ? std::string("nothing set: idle values") : set) + ")";
     }
     out += "\n";
-    out += format("CAN:      %lu kbit/s, TX GPIO%d, RX GPIO%d, %s\n", (unsigned long)(settings_.bitrate / 1000),
+    out += format("CAN:      %lu kbit/s, TX GPIO%d, RX GPIO%d, %s%s\n", (unsigned long)(settings_.bitrate / 1000),
                   settings_.txPin, settings_.rxPin,
                   settings_.needAck ? "normal mode (frames need the dashboard's ACK)"
-                                    : "self-test mode (frames need no ACK; 'ack on' to need one)");
+                                    : "self-test mode (frames need no ACK; 'ack on' to need one)",
+                  settings_.resend ? ", failed frames go out again" : "");
     const double load = busLoadLocked();
     if (!settings_.running) {
         out += "Sending:  no (stopped; 'start' sends again)\n";
@@ -500,6 +566,7 @@ std::string Engine::statusText() {
         faults += (faults.empty() ? "" : "; ") + std::string("rate ") + idText(idOf(ecu_->messages[i]));
         faults += periods_[i] ? format(" every %u ms", unsigned(periods_[i])) : std::string(" off");
     }
+    if (!crowd_.empty()) faults += format("%scrowd of %u IDs, %lu frames/s", faults.empty() ? "" : "; ", unsigned(crowd_.size()), (unsigned long)crowdPerSecond_);
     if (settings_.noise) {
         faults += faults.empty() ? "noise on (" : "; noise on (";
         for (size_t k = 0; k < noiseIds_.size(); ++k) {

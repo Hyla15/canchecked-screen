@@ -29,6 +29,7 @@ Settings loadSettings() {
     s.rxPin = p.getChar("rx", s.rxPin);
     s.ledPin = p.getChar("led", s.ledPin);
     s.needAck = p.getBool("ack", s.needAck);
+    s.resend = p.getBool("resend", s.resend);
     s.running = p.getBool("run", s.running);
     s.noise = p.getBool("noise", s.noise);
     const size_t len = p.isKey("skip") ? p.getBytesLength("skip") : 0;
@@ -53,6 +54,7 @@ void saveSettings(const Settings& s) {
     putChanged(p, "rx", s.rxPin, &Preferences::getChar, &Preferences::putChar);
     putChanged(p, "led", s.ledPin, &Preferences::getChar, &Preferences::putChar);
     putChanged(p, "ack", s.needAck, &Preferences::getBool, &Preferences::putBool);
+    putChanged(p, "resend", s.resend, &Preferences::getBool, &Preferences::putBool);
     putChanged(p, "run", s.running, &Preferences::getBool, &Preferences::putBool);
     putChanged(p, "noise", s.noise, &Preferences::getBool, &Preferences::putBool);
     const size_t bytes = s.skipCount * sizeof(PackedId);

@@ -87,6 +87,9 @@ On USB serial at 115200 baud (a line ends with CR or LF):
 | `noise on\|off` | also send a few IDs that are not in the DBC (the sniffer's unknown IDs) |
 | `bitrate 125\|250\|500\|1000` | CAN bitrate in kbit/s |
 | `ack on\|off` | `off`: send without needing an ACK (the controller's self-test mode), like a car bus with other nodes that acknowledge, so the dashboard's bitrate detection can be tested |
+| `resend on\|off` | `on`: a frame that fails goes out again until it arrives, as an ECU does (with `ack on` and only the two boards on the bus: what the car may be like). Out of the box each frame goes out once |
+| `crowd <ids> [<frames/s>]` / `crowd off` | up to 600 other IDs, a third of them extended, as many frames a second as given or as fit on the bus: a busy bus for the sniffer. Until a restart |
+| `jam <ms>` | random pulses on the bus instead of frames, for at most 5 s: a bad contact |
 | `pins <tx> <rx>` | transceiver pins |
 | `led <pin>\|off` | the board's LED (default GPIO2) |
 | `stop` / `start` | no frames at all ("no data" on the dashboard) / send again |
@@ -131,7 +134,7 @@ Without hardware, the mock server plays one as well: `node tools/mock_server.mjs
 ### Faults
 
 Separate from the scenario, so they combine with every scenario: `skip`, `noise`,
-`bitrate`, `ack off` and `stop`/`start` (see the console). `status` lists the ones that are
+`bitrate`, `ack off`, `resend`, `jam` and `stop`/`start` (see the console). `status` lists the ones that are
 on.
 
 ## How it works
@@ -182,7 +185,7 @@ A separate PlatformIO environment for the classic ESP32 (`board = esp32dev`), co
 the transmit code exists only in the simulator build.
 
 - **TWAI** with the ESP-IDF 5.5 node driver (`esp_twai_onchip.h`), like the dashboard. Each
-  frame is sent once (no automatic retransmission), so without an ACK it counts as failed.
+  frame is sent once (no automatic retransmission, unless `resend on`), so without an ACK it counts as failed.
   A bus-off recovers by itself.
 - A **transmit task** (core 0, every millisecond) sends every message when it is due; the
   console runs in `loop()` on core 1.

@@ -39,6 +39,11 @@ public:
     void setNoise(bool on);
     bool setBitrate(uint32_t bitrate, std::string& why);
     void setNeedAck(bool on);
+    void setResend(bool on);
+    // Disturbs the bus for `ms`, as a bad contact does: pulses of random length, no frames. False: not possible.
+    bool jam(uint32_t ms, std::string& why);
+    // `ids` other IDs (0: none), together `perSecond` frames a second or as many as fit on the bus. Until a restart.
+    bool setCrowd(uint32_t ids, uint32_t perSecond, std::string& why);
     bool setPins(int tx, int rx, std::string& why);
     bool setLedPin(int pin, std::string& why);  // -1: off
     void setRunning(bool on);
@@ -59,6 +64,7 @@ private:
     void useEcuLocked(uint8_t index, uint32_t nowMs);
     void startScenarioLocked(dash::sim::Scenario s);
     void updateSkipLocked();
+    void sendCrowdLocked(uint32_t nowMs);
     int findMessageLocked(const char* text, std::string& why) const;
     double busLoadLocked() const;
 
@@ -79,6 +85,11 @@ private:
     std::vector<PackedId> noiseIds_;
     dash::sim::Schedule noiseSchedule_;
     uint32_t noiseCount_ = 0;
+    std::vector<PackedId> crowd_;
+    uint32_t crowdPerSecond_ = 0;
+    uint32_t crowdDue_ = 0;    // thousandths of a frame
+    uint32_t crowdCount_ = 0;
+    uint32_t crowdMs_ = 0;
 
     uint32_t rateSinceMs_ = 0;  // frames per second, counted over the last second
     uint32_t rateSent_ = 0;
