@@ -23,6 +23,7 @@ namespace web {
 namespace {
 
 constexpr size_t kMaxFileBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxWholeBytes = 512 * 1024;  // profile.json and mapping.json: they are read into memory, not in pieces
 constexpr size_t kChunk = 4096;
 
 void putProfileResult(JsonDocument& doc) {
@@ -114,7 +115,11 @@ esp_err_t putFile(httpd_req_t* req) {
     std::string id;
     std::string name;
     if (!fileParams(req, id, name)) return ESP_OK;
-    if (!checkUpload(req, kMaxFileBytes, "The file is larger than 4 MB, too large for the dashboard.")) return ESP_OK;
+    const bool whole = name == "profile.json" || name == "mapping.json";
+    if (!checkUpload(req, whole ? kMaxWholeBytes : kMaxFileBytes,
+                     whole ? "The file is larger than 512 KB, too large for the dashboard." : "The file is larger than 4 MB, too large for the dashboard.")) {
+        return ESP_OK;
+    }
     const size_t len = req->content_len;
     std::string err;
     if (!profiles::prepareStaging(id, err)) return sendError(req, "500 Internal Server Error", err);

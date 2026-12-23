@@ -38,6 +38,17 @@ test('what cannot fit without any log either costs none', async () => {
   assert.deepEqual(await ids(), had);
 });
 
+test('the files that the dashboard reads in one piece may not be as large as the others', async () => {
+  const had = await ids();
+  for (const [name, size, says] of [['mapping.json', 512, '512 KB'], ['profile.json', 512, '512 KB'], ['source.dbc', 4096, '4 MB']]) {
+    const res = await call('PUT', `/api/profiles/file?id=me442&name=${name}`, new Uint8Array(size * 1024 + 1));
+    assert.deepEqual([res.status, res.json.error], [413, `The file is larger than ${says}, too large for the dashboard.`]);
+  }
+  assert.deepEqual(await ids(), had);
+  const firmware = readFileSync(join(root, 'src/web/api_profiles.cpp'), 'utf8');
+  assert.match(firmware, /kMaxWholeBytes = 512 \* 1024;/);
+});
+
 test('a good one is stored, and the page hears which logs made way', async () => {
   const had = await ids();
   const res = await call('PUT', '/api/background/1', await picture());
