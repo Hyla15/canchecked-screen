@@ -2,10 +2,12 @@
 // what jumps while a tab loads, and whether the page gets heavier while it stays open.
 //
 //   set PLAYWRIGHT=<folder with node_modules/playwright>       (outside the repository; the page itself has no packages)
-//   node tools/page_smooth.mjs [--cpu=4] [--url=http://<dashboard>/] [--open=<minutes>]
+//   node tools/page_smooth.mjs [--cpu=4] [--url=http://<dashboard>/] [--open=<minutes>] [--sniffer=<minutes>]
 //
 // Without --url it starts its own mock dashboard, with values that change ten times a second. --open: only that, Live open for so
-// long, with what the page uses every minute.
+// long, with what the page uses every minute. --sniffer: the same for the sniffer, with a tap on a row and a word in the filter
+// every minute. With the simulator's `crowd <ids>` on the bus of a real dashboard it also looks whether the bytes are right: those
+// of the crowd count on (Engine::sendCrowd), so each of its IDs has its own place in the count.
 
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -97,7 +99,50 @@ try {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
   await page.goto(url);
   await wait(2500);
-  if (args.open) {
+  if (args.sniffer) {
+    const minutes = Number(args.sniffer), rows = [], places = new Map();
+    await page.goto(`${url}#/can`);
+    await page.locator('.frame').first().waitFor();
+    let last = await memory(), most = 0, wrong = [], ids = 0;
+    for (let m = 1; m <= minutes; m += 1) {
+      await take();
+      await wait(50000);
+      const quiet = await take();
+      await page.locator('.frame-row').nth(m % 7).tap();
+      await page.getByLabel('Filter').tap();
+      await page.keyboard.type('7');
+      await wait(700);
+      await page.keyboard.press('Backspace');
+      await wait(1500);
+      const s = await take();
+      const shown = await page.evaluate(() => [...document.querySelectorAll('.frame')].map((el) => ({
+        id: el.querySelector('.fid').textContent, known: !el.querySelector('.fname .muted'), stale: el.classList.contains('stale'),
+        bytes: [...el.querySelectorAll('.bytes > span')].map((b) => parseInt(b.textContent, 16)), wide: el.scrollWidth > el.clientWidth + 1,
+      })));
+      const crowd = shown.filter((f) => !f.known && f.bytes.length === 8);
+      const count = (f) => (f.bytes[0] | (f.bytes[1] << 8) | (f.bytes[2] << 16) | (f.bytes[3] << 24)) >>> 0;
+      const size = Number(args.crowd || 0);
+      for (const f of size ? crowd : []) {
+        const n = count(f), place = n % size;
+        if (![4, 5, 6, 7].every((b) => f.bytes[b] === ((Math.imul(n, b * 37) >>> 3) & 0xFF))) wrong.push(`${f.id} ${f.bytes.map((b) => b.toString(16).padStart(2, '0')).join('')}`);
+        else if ((places.get(f.id) ?? place) !== place) wrong.push(`${f.id} has the message of another ID`);
+        places.set(f.id, place);
+      }
+      if (shown.some((f) => f.wide)) wrong.push('a row is wider than the screen');
+      ids = Math.max(ids, shown.length);
+      const worst = Math.max(0, ...s.taps.map((t) => t[1])), now = await memory();
+      most = Math.max(most, worst);
+      rows.push(now);
+      console.log(`${String(m).padStart(3)} min: ${shown.length} IDs, ${shown.filter((f) => f.stale).length} of them silent; ${now.heapKB} KB, ${now.nodes} nodes, busy ${((now.work - last.work) / 0.55).toFixed(0)} %; `
+        + `slowest answer ${Math.round(worst)} ms; longest work ${Math.max(0, ...quiet.long, ...s.long)} ms${wrong.length ? `; WRONG: ${wrong.slice(0, 3).join(', ')}` : ''}`);
+      last = now;
+    }
+    const early = rows[Math.min(2, rows.length - 1)];
+    const ok = !wrong.length && most <= MOST_MS && last.heapKB < early.heapKB * 1.1 + 500 && last.nodes <= early.nodes * 1.05 + 200
+      && (!args.crowd || (places.size === Number(args.crowd) && new Set(places.values()).size === places.size));
+    console.log(`${ok ? 'PASS' : 'FAIL'}  the sniffer for ${minutes} min with ${ids} IDs: slowest answer ${Math.round(most)} ms, ${early.heapKB} -> ${last.heapKB} KB, ${wrong.length} wrong${args.crowd ? `, ${places.size} IDs of the crowd` : ''}`);
+    failed += ok ? 0 : 1;
+  } else if (args.open) {
     const minutes = Number(args.open), rows = [];
     let last = await memory();
     const first = last;

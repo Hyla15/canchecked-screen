@@ -348,7 +348,7 @@ def case_early(b):
         con.cmd("brecord on")
         time.sleep(2.5)
         con.cmd("brecord off")
-        up = num(r"Uptime:\s+([\d.]+) s", con.cmd("status"), None, float)
+        up = num(r"Uptime:\s+([\d.]+) s", con.cmd("stats"), None, float)
         con.close()
         b.back()
         time.sleep(12)
