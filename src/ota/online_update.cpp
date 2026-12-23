@@ -114,7 +114,7 @@ public:
         cfg.url = url.c_str();
         cfg.crt_bundle_attach = esp_crt_bundle_attach;  // the CA certificates in the firmware
         cfg.timeout_ms = kTimeoutMs;
-        // Over 4096 bytes: malloc() takes those from PSRAM. The check comes while the pages start.
+        // malloc() takes these from PSRAM (src/main.cpp).
         cfg.buffer_size = 4608;     // response headers: GitHub sends long ones
         cfg.buffer_size_tx = 4608;  // the request line: download addresses are long
         cfg.max_redirection_count = 5;

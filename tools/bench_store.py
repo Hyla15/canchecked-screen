@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Everything that can be stored, on the real dashboard: stored, read back and compared byte for byte, up to a full storage.
+
+    C:\\pio\\penv\\Scripts\\python.exe tools/bench_store.py [case ...]
+
+Cases: builtin (each built-in profile that the user did not change: removed, put back, compared with profiles/), picture (small,
+the largest one and broken ones), startup (the uploaded startup picture, put back at the end), profile (the largest one that
+is allowed, and broken ones), screen (display.json with everything in it, and broken ones), full (pictures until nothing fits,
+with what makes way for them, and what is said).
+
+What was there is there again at the end. The page has to be open for this PC: firmware with tools/bench_hooks and `bopen`,
+or its password in DASH_PASSWORD. Make a backup of the whole flash first.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import time
+import urllib.error
+
+import bench
+from bench import report
+from bench_power import PROFILE, ROOT, Bench, animation
+
+FILES = ("profile.json", "signals.json", "mapping.json", "source.dbc")
+MOST = 2 * 1024 * 1024
+
+
+def refused(dash, method, path, data, timeout=60):
+    """(status, message) of a request that has to be refused; (200, "") when it was not."""
+    try:
+        dash.raw(method, path, data, timeout)
+        return 200, ""
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}").get("error", "")
+
+
+def used(dash):
+    return dash.get("/api/profiles")["fsUsed"]
+
+
+def files_of(dash, pid):
+    return {f: dash.raw("GET", "/api/profiles/file?id=%s&name=%s" % (pid, f)) for f in FILES}
+
+
+def repo_files(pid):
+    out = {}
+    for f in FILES:
+        with open(os.path.join(ROOT, "profiles", pid, f), "rb") as h:
+            out[f] = h.read()
+    return out
+
+
+def largest_picture(n=1):
+    """A picture file of just under 2 MB."""
+    side, frames = 300, 12
+    size = len(animation(n, side, 1)) - 144
+    frames = min(int((MOST - 1024) / size), 240)
+    data = animation(n, side, frames)
+    while len(data) > MOST:
+        frames -= 1
+        data = animation(n, side, frames)
+    return data
+
+
+def case_builtin(b):
+    d = b.dash
+    profiles = {p["id"]: p for p in d.get("/api/profiles")["profiles"]}
+    for seed in d.get("/api/profiles")["builtins"]:
+        pid, want = seed["id"], repo_files(seed["id"])
+        if pid not in profiles:
+            print("      %s was removed by the user: left alone" % pid)
+            continue
+        if files_of(d, pid) != want:
+            print("      %s was changed by the user: left alone" % pid)
+            continue
+        if profiles[pid]["active"]:
+            continue
+        d.call("DELETE", "/api/profiles?id=" + pid)
+        gone = pid not in {p["id"] for p in d.get("/api/profiles")["profiles"]}
+        d.call("POST", "/api/profiles/builtin", {"id": pid})
+        report(gone and files_of(d, pid) == want, "store: built-in profile %s removed, put back and the same as in the repository" % pid)
+
+
+def case_picture(b):
+    d, path = b.dash, "/api/background/32"
+    before = used(d)
+    for name, data in (("small", animation(1, 40, 2)), ("the largest", largest_picture())):
+        t0 = time.time()
+        d.raw("PUT", path, data, 90)
+        up = time.time() - t0
+        t0 = time.time()
+        same = d.raw("GET", path, None, 90) == data
+        report(same, "store: %s picture, %d KB, up in %.1f s, down in %.1f s, the same" % (name, len(data) // 1024, up, time.time() - t0))
+    good = d.raw("GET", path, None, 90)
+    data = animation(2, 100, 4)
+    broken = {"cut off": data[:-7], "a byte more": data + b"\0", "another kind of file": b"GIF89a" + data[6:], "empty": b"",
+              "impossible size": data[:4] + b"\xff\xff\xff\xff" + data[8:], "too large": bytes(MOST + 1)}
+    for name, bad in broken.items():
+        code, text = refused(d, "PUT", path, bad)
+        report(400 <= code < 500 and text and d.raw("GET", path, None, 90) == good, "store: a picture that is %s: %d %s" % (name, code, text))
+    d.call("DELETE", path)
+    report(abs(used(d) - before) <= 16384, "store: the room is back after removing the picture (%+d bytes)" % (used(d) - before))
+
+
+def case_startup(b):
+    d, path = b.dash, "/api/startup/custom"
+    try:
+        own = d.raw("GET", path, None, 90)
+    except urllib.error.HTTPError:
+        own = None
+    data = animation(5, 200, 20)
+    d.raw("PUT", path, data, 90)
+    report(d.raw("GET", path, None, 90) == data, "store: a startup picture of %d KB, the same" % (len(data) // 1024))
+    if own is None:
+        d.call("DELETE", path)
+    else:
+        d.raw("PUT", path, own, 90)
+        report(d.raw("GET", path, None, 90) == own, "store: the user's own startup picture is back (%d KB)" % (len(own) // 1024))
+
+
+def case_profile(b):
+    d, before = b.dash, used(b.dash)
+    want = repo_files("haltech")
+    p = json.loads(want["profile.json"])
+    p.update(id=PROFILE, name="Bench, with \"quotes\", <tags> and é 漢")
+    sig = json.loads(want["signals.json"])
+    grown = dict(sig, messages=[])
+    n = 0
+    while len(json.dumps(grown)) < 3 * 1024 * 1024:  # many more messages than any ECU has
+        for m in sig["messages"]:
+            grown["messages"].append(dict(m, id=(m["id"] + n) % 0x1FFFFFFF, ext=True) if n else m)
+        n += 0x800
+    big = dict(want, **{"profile.json": json.dumps(p).encode(), "signals.json": json.dumps(grown).encode()})
+    t0 = time.time()
+    for f, data in big.items():
+        d.raw("PUT", "/api/profiles/file?id=%s&name=%s" % (PROFILE, f), data, 120)
+    d.call("POST", "/api/profiles/commit", {"id": PROFILE, "files": list(FILES), "activate": False}, 120)
+    took = time.time() - t0
+    report(files_of(d, PROFILE) == big, "store: a profile with %d messages, %d KB, stored in %.1f s, the same" % (
+        len(grown["messages"]), sum(map(len, big.values())) // 1024, took))
+    for name, f, data in (("profile.json that is no JSON", "profile.json", b"{\"schema\":1,"), ("mapping.json of another version", "mapping.json", b"{\"schema\":99}"),
+                          ("signals.json that is cut off", "signals.json", want["signals.json"][:5000])):
+        d.raw("PUT", "/api/profiles/file?id=%s&name=%s" % (PROFILE, f), data)
+        code, text = refused(d, "POST", "/api/profiles/commit", json.dumps({"id": PROFILE, "files": [f], "activate": False}).encode())
+        report(400 <= code < 500 and text and files_of(d, PROFILE) == big, "store: a %s: %d %s" % (name, code, text))
+    d.call("DELETE", "/api/profiles?id=" + PROFILE)
+    report(abs(used(d) - before) <= 16384, "store: the room is back after removing the profile (%+d bytes)" % (used(d) - before))
+
+
+def case_screen(b):
+    d = b.dash
+    try:
+        with open(os.path.join(ROOT, "test", "fixtures", "display_full.json"), encoding="utf-8") as f:
+            full = json.load(f)
+    except OSError:
+        full = json.loads(json.dumps(b.screen))
+        full["pages"] = (full["pages"] * 10)[:10]
+    d.call("PUT", "/api/screen", full)
+    once = d.get("/api/screen")["config"]
+    d.call("PUT", "/api/screen", once)
+    report(d.get("/api/screen")["config"] == once, "store: display.json with %d pages, twice through the dashboard, the same" % len(once["pages"]))
+    for name, bad in (("no JSON", b"{\"pages\": ["), ("a list", b"[1,2]"), ("another version", b"{\"schema\":99,\"pages\":[]}"), ("empty", b"")):
+        code, text = refused(d, "PUT", "/api/screen", bad)
+        report(400 <= code < 500 and text and d.get("/api/screen")["config"] == once, "store: a display.json that is %s: %d %s" % (name, code, text))
+    d.call("PUT", "/api/screen", b.screen)
+    report(d.get("/api/screen")["config"] == b.screen, "store: the user's own display.json is back")
+
+
+def case_full(b):
+    d = b.dash
+    logs = {g["id"] for g in d.get("/api/logs")["logs"]}
+    taken = {str(f["id"]) for f in d.get("/api/background")["files"]}
+    hashes = {i: hashlib.sha256(d.raw("GET", "/api/background/" + i, None, 90)).hexdigest() for i in taken}
+    data, mine, said = largest_picture(9), [], None
+    for place in (str(i) for i in range(32, 0, -1)):
+        if place in taken:
+            continue
+        code, text = refused(d, "PUT", "/api/background/" + place, data, 120)
+        if code != 200:
+            said = "%d %s" % (code, text)
+            break
+        mine.append(place)
+        print("      place %s: %d KB free after it, %d logs" % (place, (d.get("/api/background")["free"]) // 1024, len(d.get("/api/logs")["logs"])))
+    left = {g["id"] for g in d.get("/api/logs")["logs"]}
+    report(bool(said), "store: full after %d pictures of 2 MB; %d of %d logs made way; it says: %s" % (
+        len(mine), len(logs - left), len(logs), said))
+    intact = all(hashlib.sha256(d.raw("GET", "/api/background/" + i, None, 90)).hexdigest() == h for i, h in hashes.items())
+    report(intact and all(d.raw("GET", "/api/background/" + i, None, 90) == data for i in mine), "store: every picture is whole")
+    code, text = refused(d, "PUT", "/api/screen", json.dumps(b.screen).encode())
+    report(code == 200, "store: the settings can still be saved when it is full (%d %s)" % (code, text))
+    for i in mine:
+        d.call("DELETE", "/api/background/" + i)
+    report({str(f["id"]) for f in d.get("/api/background")["files"]} == taken, "store: only the pictures of before are left")
+
+
+CASES = {"builtin": case_builtin, "picture": case_picture, "startup": case_startup, "profile": case_profile, "screen": case_screen, "full": case_full}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("cases", nargs="*", help=", ".join(CASES))
+    p.add_argument("--dash")
+    p.add_argument("--host")
+    args = p.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+    b = Bench(args)
+    for name in args.cases or CASES:
+        CASES[name](b)
+    sys.exit(1 if bench.FAILURES else 0)
+
+
+if __name__ == "__main__":
+    main()

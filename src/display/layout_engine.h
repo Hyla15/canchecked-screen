@@ -106,7 +106,7 @@ private:
         dash::ValueGradient gradient;  // in that unit
         float rest = 0;           // where its meter is empty, on its scale (0..1)
     };
-    struct Item : Source {
+    struct Item : Source, psram::NotInPsram {
         ValueWidget widget;
         uint16_t baseValue = 0;   // number colour without an alert
         dash::PlateReading now;
@@ -115,12 +115,12 @@ private:
     struct PlateSource : Source {
         size_t place = 0;  // of the design's values
     };
-    struct Plate {
+    struct Plate : psram::NotInPsram {
         PlateWidget widget;
         std::vector<PlateSource> sources;     // of the places that have one
         std::vector<dash::PlateReading> now;  // by place
     };
-    struct Meter {
+    struct Meter : psram::NotInPsram {
         GMeterWidget widget;
         Source total;
     };
@@ -132,13 +132,13 @@ private:
         psram::Ptr<dash::GraphColumn> columns;
         dash::GraphLog log;
     };
-    struct GraphItem {
+    struct GraphItem : psram::NotInPsram {
         GraphWidget widget;
         Source value;
         int helpSlot = -1;
         const GraphMemory* memory = nullptr;
     };
-    struct MapItem {
+    struct MapItem : psram::NotInPsram {
         MapWidget widget;
         std::string key;  // of the map (dash::MapMeasures)
     };
