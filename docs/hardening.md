@@ -25,7 +25,10 @@ and how that was tested, the choices made without the user, and where the work s
 **Next steps** (2026-12-23, evening):
 
 1. `tools/bench_power.py --count 210` in the background, then the logs, updates and safe mode (part 2).
-   Runs since 22:34 (`.pio/hardening/res/power.txt`, about an hour).
+   Runs since 22:42 (`.pio/hardening/res/power.txt`, some 40 minutes); a first run of 10 resets stopped on two faults of the script itself.
+   After it: flash the measuring build with the count for a nearly full storage and run `tools/bench_store.py count full` again.
+   - A first round of three fresh reviewers (CAN and screen; storage, updates and network; web page and security) was started at 22:36, while the board was busy. The
+     round that was asked for after the long run still has to come.
    - To find out: once, at about 22:33, the download of a picture stood still for 90 s without the connection being closed, and after that everything worked. The Wi-Fi may
      have been away. Download for a quarter of an hour with the console beside it, on this firmware and on main.
 2. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`, both written, not run yet; part 3).
@@ -53,6 +56,9 @@ stays at an older commit until the end: bring it along with `git merge --ff-only
 
 ## Choices made without the user
 
+- When a new free-room count is uncertain (LittleFS cuts its own count off in a nearly full storage), the dashboard counts again for up to half a second and then keeps the last
+  good count, instead of refusing an upload or removing logs for nothing.
+- The network tests use names and passwords made up for the bench, and the storage of the backup is written back after them, so the user's own passwords are never read or typed.
 - The baseline runs with a trial build (`tools/bench_hooks`), so the user's own settings, pages and page password stay as they are.
 
 - The first three failed tries to join the home network are repeated quickly (0.5, 1.5 and 4 s) before the 20 s that was decided earlier, which stays.
