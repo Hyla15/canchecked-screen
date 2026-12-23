@@ -71,13 +71,13 @@ esp_err_t getBackgroundList(httpd_req_t* req) {
     std::sort(ids.begin(), ids.end());
     for (const uint8_t id : ids) {
         const std::string path = backdrop::filePath(id);
-        File f = LittleFS.open(path.c_str(), "r");
-        if (!f || f.isDirectory()) continue;
+        storage::OpenFile f;
+        if (!f.open(path.c_str())) continue;
         uint8_t head[dash::kBootAnimHeaderBytes] = {};
-        const size_t n = f.read(head, sizeof head);
+        const size_t n = f.file().read(head, sizeof head);
         JsonObject o = files.add<JsonObject>();
         o["id"] = std::to_string(id);
-        o["size"] = f.size();
+        o["size"] = f.file().size();
         f.close();
         if (n == sizeof head) {
             o["width"] = head[4] | (head[5] << 8);
@@ -100,8 +100,9 @@ esp_err_t getBackgroundFile(httpd_req_t* req) {
     if (!queryValue(req, "first", first) || first != "1") {
         return sendFile(req, path.c_str(), "application/octet-stream", kMissing);
     }
-    File f = LittleFS.open(path.c_str(), "r");
-    if (!f || f.isDirectory()) return sendError(req, "404 Not Found", kMissing);
+    storage::OpenFile opened;
+    if (!opened.open(path.c_str())) return sendError(req, "404 Not Found", kMissing);
+    fs::File& f = opened.file();
     const size_t size = f.size();
     std::vector<uint8_t> head(std::min(size, dash::kBootAnimMaxHeadBytes));
     dash::BootAnim anim;

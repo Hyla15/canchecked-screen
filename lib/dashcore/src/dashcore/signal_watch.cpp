@@ -12,13 +12,26 @@ void SignalWatch::Signal::take(uint32_t atMs) {
         periodMs = smoothedPeriod(periodMs, std::min(msAge(atMs, lastMs), kMaxPeriodMs));
     }
     lastMs = atMs;
+    excusedMs = 0;
     late = false;
     if (readings < kKnownAfter) ++readings;
 }
 
 bool SignalWatch::Signal::overdue(uint32_t nowMs, uint32_t staleAfterMs) const {
     return readings >= kKnownAfter && periodMs < kMaxPeriodMs &&
-           msAge(nowMs, lastMs) > std::max(staleAfterMs, periodMs * 7 / 2);
+           msAge(nowMs, lastMs) - excusedMs > std::max(staleAfterMs, periodMs * 7 / 2);
+}
+
+void SignalWatch::Signal::excuse(uint32_t gapMs, uint32_t nowMs, uint32_t staleAfterMs) {
+    const uint32_t age = msAge(nowMs, lastMs);
+    excusedMs = gapMs < age - excusedMs ? excusedMs + gapMs : age;
+    late = late && overdue(nowMs, staleAfterMs);  // one that was gone before that stays gone
+}
+
+uint32_t SignalWatch::Signal::gapBefore(uint32_t atMs) const {
+    if (readings < kKnownAfter || atMs == lastMs) return 0;
+    const uint32_t gap = msAge(atMs, lastMs);
+    return gap > periodMs * 7 / 2 ? gap : 0;
 }
 
 void SignalWatch::configure(size_t slots, int rpmSlot, uint32_t source) {
@@ -56,6 +69,11 @@ void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t stale
     if (!any) {
         all_ = Signal{};
         return;
+    }
+    if (const uint32_t gap = all_.gapBefore(newestMs); gap > 0) {
+        for (Signal& s : signals_) {
+            if (s.readings > 0 && msAge(newestMs, s.lastMs) >= gap) s.excuse(gap, nowMs, staleAfterMs);
+        }
     }
     all_.take(newestMs);
     if (!fresh && all_.overdue(nowMs, staleAfterMs)) all_.late = true;

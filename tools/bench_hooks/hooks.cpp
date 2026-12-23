@@ -347,6 +347,8 @@ void started() {
     askedUs = rtcAskedUs;
     rtcAsked = 0;
     appMs.store(sinceAsked());
+    Preferences p;
+    if (p.begin("bench", true)) saying.store(p.getBool("say", false));
 }
 
 void strip(const uint16_t* px, int x, int y, int w, int h) {
@@ -374,6 +376,23 @@ void flushed() {
     wanted.store(false);
 }
 
+// `bsay on`: tells at once when an alarm begins, and when the RPM is gone or there again.
+std::atomic<bool> saying{false};
+
+void sayValues() {
+    static bool there = false;
+    if (!saying.load(std::memory_order_relaxed)) return;
+    const auto rt = app::runtime();
+    const int slot = rt ? rt->profile.catalog.findChannel(dash::Channel::Rpm) : -1;
+    const uint32_t now = millis();
+    const bool fresh = slot >= 0 && app::values.read(size_t(slot), now, app::kStaleAfterMs).state == dash::ValueState::Fresh;
+    if (std::exchange(there, fresh) != fresh) Serial.printf("[say] values %s at %lu\n", fresh ? "there" : "gone", (unsigned long)now);
+}
+
+void alarm(const std::string& text, uint32_t nowMs) {
+    if (saying.load()) Serial.printf("[say] alarm %s at %lu\n", text.c_str(), (unsigned long)nowMs);
+}
+
 void updated(uint32_t startUs, uint32_t tookUs) {
     if (clearRounds.exchange(false)) {
         took = Rounds{};
@@ -381,6 +400,7 @@ void updated(uint32_t startUs, uint32_t tookUs) {
         lastStartUs = 0;
     }
     watchUsb(millis());
+    sayValues();
     took.add(tookUs);
     if (lastStartUs != 0) apart.add(startUs - lastStartUs);
     lastStartUs = startUs;
@@ -443,6 +463,11 @@ bool command(const char* name, char* a1, char* a2) {
         const size_t f = storage::freeBytes(), k = size_t(std::max(0, atoi(a1))) * 1024;
         taken.store(atoi(a1) < 0 || f < k ? 0 : f - k);
         Serial.printf("free %u KB, really %u\n", unsigned(storage::freeBytes() / 1024), unsigned(f / 1024));
+    } else if (is("bsay") && a1) {
+        saying.store(!strcmp(a1, "on"));
+        Preferences p;
+        if (p.begin("bench", false)) p.putBool("say", saying.load());
+        Serial.println(saying.load() ? "[say] on, also after a restart" : "[say] off");
     } else if (is("bload")) {
         if (a1 && !strcmp(a1, "last")) Serial.println(lastLoad.c_str());
         else showLoad(uint32_t(a1 ? std::max(1, atoi(a1)) : 5));

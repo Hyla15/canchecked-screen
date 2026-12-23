@@ -14,6 +14,25 @@ namespace storage {
 // Reads a whole (small) file. Returns false if it does not exist or cannot be read.
 bool readFile(const char* path, std::string& out);
 
+// A file that is open for reading. For every file of more than a few KB that stays open for a while, or that can be open
+// in two tasks at once: freeBytes() has to know of those (dash::OpenReads).
+class OpenFile {
+public:
+    OpenFile() = default;
+    ~OpenFile() { close(); }
+    OpenFile(const OpenFile&) = delete;
+    OpenFile& operator=(const OpenFile&) = delete;
+
+    bool open(const char* path);  // false: there is no such file
+    void close();
+    explicit operator bool() const { return number_ != 0; }
+    fs::File& file() { return file_; }
+
+private:
+    fs::File file_;
+    uint32_t number_ = 0;  // of dash::OpenReads
+};
+
 // Reads a file of 1 to `maxBytes` bytes into PSRAM a piece at a time, for a task that has other
 // things to do in between. It lets go of the file now and then, as a file that is open cannot be
 // replaced (writeFileAtomic waits a second at most); whoever uses this has to notice when that
@@ -40,7 +59,7 @@ private:
     bool open();
 
     std::string path_;
-    fs::File file_;
+    OpenFile file_;
     uint8_t pieces_ = 0;    // read since it was opened
     bool letGo_ = false;    // the next time nothing is read
     psram::Ptr<uint8_t> data_;
@@ -91,7 +110,7 @@ size_t freeBytes();
 // logs wrote in the last minute.
 size_t usedToShow();
 size_t freeToShow();
-// Something was stored or removed without the functions above: usedToShow() adds up again.
+// Something was stored or removed without the functions of this file: usedToShow() adds up again.
 void contentsChanged();
 
 // Kept free on LittleFS for settings and journals: an upload or a new built-in profile must

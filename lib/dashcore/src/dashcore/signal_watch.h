@@ -16,6 +16,9 @@ namespace dash {
 // times at the start, is not. A slow one gets three and a half of its own periods, however slow it
 // is, so it does not come and go in between; the value table calls it stale sooner.
 //
+// Time in which nothing came in at all does not count for a signal: after a gap (a bad contact, the ECU that starts again) the
+// slow ones have not had their turn yet.
+//
 // All data can be gone too: nothing comes in any more. Then the RPM is gone as well, so what
 // counts is whether the engine ran at the last one. Switching the ignition off can look exactly
 // the same, so an alarm without an RPM has to end by itself (engineSure()).
@@ -45,10 +48,14 @@ private:
         uint8_t readings = 0;  // counted up to kKnownAfter
         uint32_t lastMs = 0;
         uint32_t periodMs = 0;
+        uint32_t excusedMs = 0;  // since lastMs: nothing came in at all
         bool late = false;     // until the next reading
 
         void take(uint32_t atMs);
         bool overdue(uint32_t nowMs, uint32_t staleAfterMs) const;
+        void excuse(uint32_t gapMs, uint32_t nowMs, uint32_t staleAfterMs);
+        // How long nothing had come in before `atMs`, when that was longer than usual; otherwise 0.
+        uint32_t gapBefore(uint32_t atMs) const;
     };
 
     std::vector<Signal> signals_;  // by slot

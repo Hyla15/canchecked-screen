@@ -5,7 +5,8 @@
 
 Cases: builtin (each built-in profile that the user did not change: removed, put back, compared with profiles/), picture (small,
 the largest one and broken ones), startup (the uploaded startup picture, put back at the end), profile (the largest one that
-is allowed, and broken ones), screen (display.json with everything in it, and broken ones), full (pictures until nothing fits,
+is allowed, and broken ones), screen (display.json with everything in it, and broken ones), count (the free room while the screen
+reads the picture of its page and the web page asks for the list), full (pictures until nothing fits,
 with what makes way for them, and what is said).
 
 What was there is there again at the end. The page has to be open for this PC: firmware with tools/bench_hooks and `bopen`,
@@ -169,6 +170,38 @@ def case_screen(b):
     report(d.get("/api/screen")["config"] == b.screen, "store: the user's own display.json is back")
 
 
+def case_count(b):
+    """LittleFS counts a file twice that is open while it is opened again: the room has to stay the same all the same."""
+    d = b.dash
+    sizes = {str(f["id"]): f["size"] for f in d.get("/api/background")["files"]}
+    pages = {i: sizes.get(str(p.get("background", {}).get("file"))) for i, p in enumerate(b.screen["pages"])}
+    pages = {i: n for i, n in pages.items() if n and b.screen["pages"][i]["background"].get("type") in ("gif", "picture")}
+    if not pages or len(b.screen["pages"]) < 2:
+        return print("      count: left out, as no page with a picture can be switched to")
+    page = max(pages, key=pages.get)
+    before, seen, dbc = None, [], repo_files("me442")["source.dbc"]
+    try:
+        for _ in range(3):
+            d.call("POST", "/api/page", {"index": next(i for i in range(len(b.screen["pages"])) if i != page)})
+            time.sleep(4)
+            d.call("POST", "/api/page", {"index": page})
+            for _ in range(8):  # while the screen reads it
+                d.get("/api/background")
+                d.raw("PUT", "/api/profiles/file?id=%s&name=source.dbc" % PROFILE, dbc)  # so that it is counted again
+                now = d.get("/api/info")["device"]["fsUsed"]
+                before = before or now
+                seen.append((now - before) // 1024)
+                time.sleep(0.1)
+    finally:
+        try:
+            d.call("DELETE", "/api/profiles?id=" + PROFILE)
+        except urllib.error.HTTPError:
+            pass
+        d.call("POST", "/api/page", {"index": b.screen.get("activePage", 0)})
+    report(max(map(abs, seen)) <= 64, "store: what is in use stays the same while a picture of %d KB is read (%d to %d KB more, %d times)" % (
+        pages[page] // 1024, min(seen), max(seen), len(seen)))
+
+
 def case_full(b):
     d = b.dash
     logs = {g["id"] for g in d.get("/api/logs")["logs"]}
@@ -196,7 +229,7 @@ def case_full(b):
     report({str(f["id"]) for f in d.get("/api/background")["files"]} == taken, "store: only the pictures of before are left")
 
 
-CASES = {"builtin": case_builtin, "picture": case_picture, "startup": case_startup, "profile": case_profile, "screen": case_screen, "full": case_full}
+CASES = {"builtin": case_builtin, "picture": case_picture, "startup": case_startup, "profile": case_profile, "screen": case_screen, "count": case_count, "full": case_full}
 
 
 def main():

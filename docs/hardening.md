@@ -29,7 +29,7 @@ and how that was tested, the choices made without the user, and where the work s
 3. The rest of part 1: every bitrate up to a full bus, the ECU values with their limits (`tools/bench.py compare`, `edges`, `flags`, `skip`, `noise`), the sniffer for an hour with 300 IDs.
    - Asked by the user on 2026-12-23, to do with part 1: play a real drive on the board with the simulator as the ME442, a number of times. Ignition on, starting the engine with
      messages that fall away for a moment or the dashboard that restarts, driving, switching off, starting again at once. Also with the dashboard on before the ECU, and the
-     other way round. Wanted: no false alarm at the start, values back quickly, and no broken log.
+     other way round. Wanted: no false alarm at the start, values back quickly, and no broken log. Written as `tools/bench_drive.py`; not run yet.
 4. Then parts 2, 3, 5, 6, 7, 8 and 9 as in the table.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
@@ -90,6 +90,8 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 19 | Web page | low | With an iPhone on its side the title, the status, the tab bar and the Save bar were partly under the notch, and with the keyboard open a field could be under the Save bar | fixed, 42 views with a notch checked, nothing under it. The first version of this gave narrow screens far too wide margins; seen on a screenshot and repaired the same evening |
 | 20 | Web page | medium | A profile without any signal of an ECU ("Start without a DBC", which is what this dashboard has now) said nowhere why there were no engine values; the Live tab only showed empty tiles | fixed: Live says that there are no engine values and NO ALERTS, with a button to Profiles |
 | 21 | Web page | low | Nothing on the Display tab said that alerts are set by tapping a value | fixed: the card is called "Values and alerts", with the number of alerts, and its first line says so |
+| 22 | Storage | medium | LittleFS counts a file twice while it is open and was opened once more: the screen reads the picture of its page (1.5 to 5 s after every save or change of page) and the web page asks for the list of pictures. With a nearly full storage an upload was then refused although there was room, or logs could make way for nothing. Seen as "1300 KB free" where there were 2076; the difference is the size of that picture, 3 of 3 times | busy: the dashboard keeps track of the files that are counted twice (`dash::OpenReads`), and a count that began before a change no longer overwrites a newer one (`dash::KnownUse`); unit tests; still to be tried on the board (`tools/bench_store.py count full`) |
+| 23 | CAN | high | A false "signal lost" alarm: when all messages fall away for a moment and come back (the ECU that starts again, a bad contact) with the RPM first, every value whose message had not had its turn yet was called lost, for a second and over the whole screen when it has such an alert | fixed: time in which nothing came in at all does not count for a signal; `test_back_after_a_gap` fails without it, and one that really stays away still gives the alarm; to be tried on the board with `tools/bench_drive.py` |
 
 ### 1. The right bitrate is rejected for a few error frames
 

@@ -55,6 +55,10 @@ def main():
         ("void DisplayDriver::sendStrip(const Rect& area) {\n",
          "void DisplayDriver::sendStrip(const Rect& area) {\n    bench::strip(strip(), area.x, area.y, area.w, area.h);\n"))
     sub("src/display/layout_engine.cpp", ("    compositor_.flush();\n", "    compositor_.flush();\n    bench::flushed();\n"))
+    with open(os.path.join(tree, "src/display/layout_engine.cpp"), encoding="utf-8") as f:
+        if "logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);" in f.read():  # not in the firmware of before the logs
+            sub("src/display/layout_engine.cpp", ("        logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);\n",
+                                                  "        logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);\n        bench::alarm(name, nowMs);\n"), include=False)
     sub("src/tasks/display_task.cpp",
         ("        const uint32_t took = micros() - t0;\n",
          "        const uint32_t took = micros() - t0;\n        bench::updated(t0, took);\n"))

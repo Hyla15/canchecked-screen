@@ -4,12 +4,82 @@
 
 #include <algorithm>
 #include <atomic>
+#include <utility>
 
 #include "app/app_state.h"
 #include "app/lock.h"
-#include "dashcore/ms_time.h"
+#include "dashcore/storage_count.h"
 
 namespace storage {
+
+namespace {
+
+// How much is in use: the files that LittleFS counts too often now, and what was found last. Both under countMutex().
+dash::OpenReads openReads;
+dash::KnownUse knownUse;
+
+SemaphoreHandle_t countMutex() {
+    static const SemaphoreHandle_t m = xSemaphoreCreateMutex();
+    return m;
+}
+
+// Around opening a file for reading, and after closing it.
+void begun() {
+    const app::Lock lock(countMutex());
+    openReads.opening();
+}
+uint32_t ended(bool there, const std::string& path, size_t bytes) {
+    const app::Lock lock(countMutex());
+    if (there) return openReads.opened(path, bytes);
+    openReads.notOpened();
+    return 0;
+}
+void closed(uint32_t number) {
+    const app::Lock lock(countMutex());
+    openReads.closed(number);
+}
+
+// Looks at every file. Once more when another task opened or closed one meanwhile, as it is not clear then what was counted
+// twice; in the end it takes what LittleFS says, which is never too little.
+size_t countUsed() {
+    constexpr int kTries = 3;
+    constexpr size_t kBlockBytes = 4096;
+    for (int i = 0;; ++i) {
+        uint32_t version = 0, since = 0;
+        bool steady = false;
+        {
+            const app::Lock lock(countMutex());
+            version = openReads.version();
+            since = knownUse.begin();
+            steady = openReads.steady();
+        }
+        const size_t used = LittleFS.usedBytes();
+        const app::Lock lock(countMutex());
+        steady = steady && openReads.steady() && openReads.version() == version;
+        if (!steady && i + 1 < kTries) continue;
+        const size_t twice = steady ? openReads.countedTwice(kBlockBytes) : 0, really = used - std::min(used, twice);
+        knownUse.found(since, really, millis());
+        return really;
+    }
+}
+
+}  // namespace
+
+bool OpenFile::open(const char* path) {
+    close();
+    begun();
+    file_ = LittleFS.open(path, "r");
+    const bool there = file_ && !file_.isDirectory();
+    number_ = ended(there, path, there ? file_.size() : 0);
+    if (!there) file_ = File();
+    return there;
+}
+
+void OpenFile::close() {
+    if (number_ == 0) return;
+    file_ = File();
+    closed(std::exchange(number_, 0));
+}
 
 bool readFile(const char* path, std::string& out) {
     File f = LittleFS.open(path, "r");
@@ -44,14 +114,13 @@ psram::Ptr<uint8_t> readFilePsram(const char* path, size_t maxBytes, size_t& siz
 
 void PieceReader::stop() {
     data_.reset();
-    file_ = File();
+    file_.close();
 }
 
 bool PieceReader::open() {
-    file_ = LittleFS.open(path_.c_str(), "r");
     pieces_ = 0;
     letGo_ = false;
-    return file_ && !file_.isDirectory();
+    return file_.open(path_.c_str());
 }
 
 bool PieceReader::begin(const std::string& path, size_t maxBytes, std::string& why) {
@@ -62,7 +131,7 @@ bool PieceReader::begin(const std::string& path, size_t maxBytes, std::string& w
         why = "has not been uploaded";
         return false;
     }
-    size_ = file_.size();
+    size_ = file_.file().size();
     if (size_ == 0 || size_ > maxBytes) {
         why = "has a bad size (" + std::to_string(size_) + " bytes)";
         stop();
@@ -90,25 +159,21 @@ bool PieceReader::next(size_t bytes, std::string& why) {
         return false;
     }
     const size_t n = bytes < size_ - got_ ? bytes : size_ - got_;
-    const bool there = file_ || (open() && file_.size() == size_ && file_.seek(got_));
-    if (!there || file_.read(data_.get() + got_, n) != n) {
+    const bool there = file_ || (open() && file_.file().size() == size_ && file_.file().seek(got_));
+    if (!there || file_.file().read(data_.get() + got_, n) != n) {
         why = "could not be read";
         stop();
         return false;
     }
     got_ += n;
     if (done() || ++pieces_ >= kPiecesOpen) {
-        file_ = File();
+        file_.close();
         letGo_ = true;
     }
     return true;
 }
 
 namespace {
-
-// What freeBytes() found last, for usedToShow().
-std::atomic<uint32_t> knownUsed{0}, knownMs{0};
-std::atomic<bool> changedSince{true};
 
 // How long a save waits for a task that reads the old file: a second.
 constexpr int kRenameAttempts = 50;
@@ -226,11 +291,16 @@ std::vector<std::string> listDir(const char* path) {
     std::vector<std::string> out;
     File dir = LittleFS.open(path, "r");
     if (!dir || !dir.isDirectory()) return out;
-    for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
-        std::string p = f.path();
-        if (p.empty() || p[0] != '/') p = std::string(path) + "/" + f.name();
+    for (;;) {
+        begun();
+        File f = dir.openNextFile();  // opens it, for reading
+        std::string p = f ? f.path() : "";
+        if (f && (p.empty() || p[0] != '/')) p = std::string(path) + "/" + f.name();
+        const uint32_t number = ended(bool(f), p, f ? f.size() : 0);
+        if (!f) break;
         out.push_back(p);
         f.close();
+        closed(number);
     }
     dir.close();
     return out;
@@ -258,18 +328,18 @@ size_t totalBytes() {
 }
 
 size_t freeBytes() {
-    const size_t total = totalBytes();
-    changedSince.store(false);  // before adding up: a change meanwhile counts for the next time
-    const size_t used = LittleFS.usedBytes();
-    knownMs.store(millis());
-    knownUsed.store(uint32_t(used));
+    const size_t total = totalBytes(), used = countUsed();
     return total > used ? total - used : 0;
 }
 
 size_t usedToShow() {
     constexpr uint32_t kKnownForMs = 60000;
-    if (changedSince.load() || knownUsed.load() == 0 || dash::msElapsed(millis(), knownMs.load(), kKnownForMs)) freeBytes();
-    return knownUsed.load();
+    {
+        const app::Lock lock(countMutex());
+        size_t used = 0;
+        if (knownUse.known(millis(), kKnownForMs, used)) return used;
+    }
+    return countUsed();
 }
 
 size_t freeToShow() {
@@ -277,7 +347,10 @@ size_t freeToShow() {
     return total - std::min(total, usedToShow());
 }
 
-void contentsChanged() { changedSince.store(true); }
+void contentsChanged() {
+    const app::Lock lock(countMutex());
+    knownUse.changed();
+}
 
 std::string noRoomMessage() {
     return "Not enough room on the dashboard (" + std::to_string(freeBytes() / 1024) +

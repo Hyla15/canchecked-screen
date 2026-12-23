@@ -102,9 +102,9 @@ std::string uriTail(httpd_req_t* req, const char* prefix) {
 }
 
 esp_err_t sendFile(httpd_req_t* req, const char* path, const char* type, const std::string& missing) {
-    File f = LittleFS.open(path, "r");
-    if (!f || f.isDirectory()) return sendError(req, "404 Not Found", missing);
-    return sendFilePart(req, f, 0, f.size(), type);
+    storage::OpenFile f;
+    if (!f.open(path)) return sendError(req, "404 Not Found", missing);
+    return sendFilePart(req, f.file(), 0, f.file().size(), type);
 }
 
 esp_err_t sendFilePart(httpd_req_t* req, fs::File& f, size_t from, size_t to, const char* type,

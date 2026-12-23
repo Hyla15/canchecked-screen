@@ -414,6 +414,53 @@ void test_ignition_off() {
     TEST_ASSERT_LESS_THAN(kSignalLostShowMs + 2000, shown);
 }
 
+// All messages fall away for a moment (a bad contact, the ECU that starts again) and come back, the fast ones first. The slow
+// ones are not lost then: they have not had their turn yet.
+void test_back_after_a_gap() {
+    for (const uint32_t slow : {100u, 200u, 500u, 1000u}) {
+        for (const uint32_t gap : {150u, 400u, 600u, 2000u, 45000u}) {
+            Bench b(kOilAndClt);
+            b.ecu[Bench::kOil].everyMs = slow;
+            b.ecu[Bench::kClt].everyMs = 1000;
+            b.run(20000);
+            b.silence();
+            b.run(gap);
+            b.ecu[Bench::kRpm] = {20, 3000, b.now};
+            b.ecu[Bench::kOil] = {slow, 300, b.now + slow};
+            b.ecu[Bench::kClt] = {1000, 90, b.now + 1000};
+            for (int i = 0; i < 100; ++i) {
+                b.tick();
+                char what[80];
+                snprintf(what, sizeof what, "every %u ms, gone for %u ms, %d ms after it", unsigned(slow), unsigned(gap), int(i * kFrameMs));
+                TEST_ASSERT_TRUE_MESSAGE(b.alerts.began().empty(), what);
+            }
+        }
+    }
+}
+
+// One that does not come back after the gap is lost all the same, and so is one that was gone before it.
+void test_not_back_after_a_gap() {
+    Bench b(kOilFlashes);
+    b.run(10000);
+    b.silence();
+    b.run(3000);
+    b.ecu[Bench::kRpm].everyMs = b.ecu[Bench::kClt].everyMs = 20;
+    b.run(kAlertHoldMs + 200);
+    TEST_ASSERT_TRUE(b.anything());
+    TEST_ASSERT_FALSE(b.alerts.noData());
+
+    Bench before(kOilFlashes);
+    before.run(10000);
+    before.ecu[Bench::kOil].everyMs = 0;
+    before.run(2000);
+    TEST_ASSERT_TRUE(before.anything());
+    before.ecu[Bench::kRpm].everyMs = before.ecu[Bench::kClt].everyMs = 0;
+    before.run(3000);
+    before.ecu[Bench::kRpm].everyMs = before.ecu[Bench::kClt].everyMs = 20;
+    before.run(100);
+    TEST_ASSERT_TRUE(before.watch.lost(Bench::kOil));
+}
+
 // Only slow messages: they do not make all data come and go either.
 void test_a_slow_bus() {
     Bench b(kOilFlashes);
@@ -541,6 +588,8 @@ int main(int, char**) {
     RUN_TEST(test_no_can_data_at_all);
     RUN_TEST(test_all_data_gone_is_one_alarm);
     RUN_TEST(test_ignition_off);
+    RUN_TEST(test_back_after_a_gap);
+    RUN_TEST(test_not_back_after_a_gap);
     RUN_TEST(test_a_slow_bus);
     RUN_TEST(test_no_alarm_when_the_values_are_cleared);
     RUN_TEST(test_without_an_rpm);
