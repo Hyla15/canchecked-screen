@@ -23,6 +23,7 @@ import { gaugeSvg } from './gauge_svg.js';
 import { NEW_ICON, NEW_TEXT, artParts, artSvg, choosePicture } from './item_art.js';
 import { gMeterParts, gMeterSvg, newGMeter } from './item_gmeter.js';
 import { graphParts, graphSvg, newGraph } from './item_graph.js';
+import { mapParts, mapSvg } from './item_map.js';
 import { lampsSvg, numberSvg, screenShape } from './screen_svg.js';
 import {
   LINE_THICKNESS, MAX_ITEMS, MAX_OF, clampFree, cell, defaultRect, endedAt, fitsEasy, freeSpot, gridLines, handlesOf, hasClock,
@@ -59,6 +60,8 @@ const UNDO_MAX = 30;
 // (an element to put behind the items; occupied: where the items are, in screen pixels).
 // `theme()`: the theme colours. `motionNote()`: what the motion sensor needs before a G-meter works, or ''.
 // `helpValues(key)`: the values that the dashed line of a graph of `key` can follow, { key, label }.
+// `maps`: what a correction map needs, { start(): a new one, changed(item), notes(item): mapNotes(), choices(now): { key, label }
+// of the values it can look at, ownUnit(key), whole(): shows the whole map }; without it none can be placed.
 // `pictures`: the uploaded pictures, { screen(), list(), version(id), freePlace(), uploaded(id) } (display_look.js); without
 // it none can be placed.
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
@@ -68,7 +71,7 @@ export function createLayoutEditor({
   screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
   gaugeValues = () => [], scaleOf = () => ({ min: 0, max: 100 }),
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
-  wantPeak = () => {}, limitNote = () => '', theme = () => ({}), motionNote = () => '', helpValues = () => [], pictures = null,
+  wantPeak = () => {}, limitNote = () => '', theme = () => ({}), motionNote = () => '', helpValues = () => [], maps = null, pictures = null,
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
   // scales them to the screen it has.
@@ -80,7 +83,7 @@ export function createLayoutEditor({
   let drag = null;        // a move, resize or new item in progress
   let undo = [];
   let afterDrag = null;   // a render the page asked for during a drag
-  let lookOpen = false;   // the colours and options of the selected gauge are shown
+  const foldsOpen = new Set();  // which parts of the panel of the selected item are shown, such as 'look'
   const partsOpen = new Set();  // and the label and scale of which of its values
   let picking = false;    // a colour is being picked or a slider dragged (one undo step for all of it)
 
@@ -179,7 +182,7 @@ export function createLayoutEditor({
     commit();
   }
 
-  const NAMES = { line: 'lines', graph: 'graphs', text: 'texts', icon: 'icons', picture: 'pictures' };
+  const NAMES = { line: 'lines', graph: 'graphs', map: 'maps', text: 'texts', icon: 'icons', picture: 'pictures' };
   const fullText = (item) => (item.type in NAMES
     ? `A page holds at most ${MAX_OF[item.type]} ${NAMES[item.type]}.` : `A page holds at most ${MAX_ITEMS} items.`);
 
@@ -207,6 +210,7 @@ export function createLayoutEditor({
     if (it.type === 'clock') return start ? 'The clock' : 'the clock';
     if (it.type === 'gmeter') return start ? 'The G-meter' : 'the G-meter';
     if (it.type === 'graph') return `${start ? 'The' : 'the'} graph of ${describe(it.key).label}`;
+    if (it.type === 'map') return start ? 'The map' : 'the map';
     if (isLine(it)) return start ? 'The line' : 'a line';
     if (isArt(it)) return it.type === 'text' ? `${start ? 'The' : 'the'} text "${it.text}"` : `${start ? 'The' : 'the'} ${it.type}`;
     return describe(it.key).label;
@@ -218,6 +222,7 @@ export function createLayoutEditor({
     if (it.type === 'clock') return 'Clock';
     if (it.type === 'gmeter') return 'G-meter';
     if (it.type === 'graph') return `Graph of ${describe(it.key).label}`;
+    if (it.type === 'map') return 'Correction map';
     if (isLine(it)) return isVertical(it) ? 'Vertical line' : 'Horizontal line';
     if (it.type === 'text') return 'Text';
     if (it.type === 'icon') return `Icon: ${ICONS[it.icon].label}`;
@@ -451,6 +456,7 @@ export function createLayoutEditor({
           const prev = undo.pop();
           if (!prev) return;
           Object.assign(custom, JSON.parse(prev));
+          if (maps) for (const it of custom.items) if (it.type === 'map') maps.changed(it);
           selected = Math.min(selected, custom.items.length - 1);
           commit();
         },
@@ -489,6 +495,9 @@ export function createLayoutEditor({
       kids.push(svg('rect', { class: `slot dial${d.available && !d.off ? '' : ' missing'} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
       kids.push(graphSvg(r, it, theme(), d, gauge(it.key)?.scale || { min: 0, max: 100 }, (v) => shownNumber(unit, v))
         || svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2, style: 'font-size:14px' }, 'Too small'));
+    } else if (it.type === 'map') {
+      kids.push(svg('rect', { class: `slot dial ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
+      kids.push(mapSvg(r, it, theme(), mapValue) || svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2, style: 'font-size:14px' }, 'Too small'));
     } else if (isArt(it)) {
       kids.push(svg('rect', { class: `slot art ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
       if (it.type !== 'picture' || (pictures && it.file !== '0')) kids.push(artSvg(r, it, pictures, pictureCame));
@@ -510,6 +519,13 @@ export function createLayoutEditor({
       if (barH) kids.push(svg('rect', { class: 'bar', x: r.x + r.w * 0.06, y: r.y + r.h - barH - 2, width: r.w * 0.88, height: barH }));
     }
     return svg('g', { 'data-item': i, class: 'item' }, kids);
+  }
+
+  // How a value is shown on a map; one that is not chosen: "--".
+  function mapValue(key) {
+    const unit = unitOf(key);
+    const { label, unit: text, decimals } = key ? describe(key) : { label: '--', unit: '', decimals: 1 };
+    return { label, unit: text, decimals, ownUnit: maps?.ownUnit(key) || '', shown: (v) => shownNumber(unit, v) };
   }
 
   // A picture that is shown has come from the dashboard.
@@ -599,7 +615,8 @@ export function createLayoutEditor({
       const hidden = p.filter((x) => x.hidden).length;
       if (hidden) parts.push(h('p', { class: 'small warn-text' }, `${hidden} item${hidden === 1 ? ' sticks' : 's stick'} out of the screen: ${round ? 'the corners of the round screen are not visible' : 'that part is not visible'}.`));
     }
-    const values = custom.items.flatMap(keysOf).map(describe);
+    // A map says itself what it misses.
+    const values = custom.items.filter((it) => it.type !== 'map').flatMap(keysOf).map(describe);
     const leftOut = (n, why) => {
       if (n) parts.push(h('p', { class: 'small muted' }, `${n} value${n === 1 ? ' is' : 's are'} ${why} (orange outline): the screen leaves ${n === 1 ? 'it' : 'them'} out.`));
     };
@@ -618,6 +635,7 @@ export function createLayoutEditor({
     const graphed = new Set(custom.items.filter((it) => it.type === 'graph').map((it) => it.key));
     const next = values().find((v) => !graphed.has(v.key) && v.key !== 'g_total') || values()[0];
     if (next) chips.push(['Graph', newGraph(next.key)]);
+    if (maps) chips.push(['Correction map', maps.start()]);
     chips.push(['Text', NEW_TEXT], ['Icon', NEW_ICON]);
     if (pictures) chips.push(['Picture', { type: 'picture' }]);
     chips.push(['Horizontal line', newLine(custom, false)], ['Vertical line', newLine(custom, true)]);
@@ -684,10 +702,13 @@ export function createLayoutEditor({
   }
 
   // The colours and options of an item, which stay open while it is drawn again.
-  function lookDetails(content, title = 'Colours and options') {
+  const lookDetails = (content, title = 'Colours and options') => fold('look', title, content);
+
+  // A part of the panel that can be closed, by the name `id`.
+  function fold(id, title, content) {
     const details = h('details', { class: 'look-details' }, h('summary', null, title), content);
-    details.open = lookOpen;
-    details.addEventListener('toggle', () => { lookOpen = details.open; });
+    details.open = foldsOpen.has(id);
+    details.addEventListener('toggle', () => (details.open ? foldsOpen.add(id) : foldsOpen.delete(id)));
     return details;
   }
 
@@ -850,7 +871,7 @@ export function createLayoutEditor({
     return sel;
   }
 
-  // Another plate for graph `it`: in easy mode a rectangle has corners that a round one has not.
+  // Another plate for graph or map `it`: in easy mode a rectangle has corners that a round one has not.
   function setWide(it, wide) {
     edit(() => {
       it.wide = wide;
@@ -921,6 +942,17 @@ export function createLayoutEditor({
           middle: ownNumber(unit, Number(((scale.min + scale.max) / 2).toPrecision(3))),
         },
         others: helpValues(it.key), setWide: (on) => setWide(it, on),
+      }));
+    }
+    if (it.type === 'map') {
+      const then = (how) => (fn) => how(() => { fn(); maps?.changed(it); });
+      parts.push(...mapParts(it, {
+        edit: then(edit), editFrom, live, theme: theme(), fold, choices: (now) => maps?.choices(now) || [],
+        unitOf: (key) => {
+          const unit = unitOf(key);
+          return { text: unit?.text || (key ? describe(key).unit : ''), shown: (v) => shownNumber(unit, v), own: (v) => ownNumber(unit, v) };
+        },
+        ownUnit: (key) => maps?.ownUnit(key) || '', notes: maps?.notes(it) || [], setWide: (on) => setWide(it, on), whole: () => maps?.whole(),
       }));
     }
     if (it.type === 'value') {

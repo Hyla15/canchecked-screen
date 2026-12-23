@@ -202,6 +202,15 @@ The graph:
 - [ ] Turn to another page for ten seconds and back: the line has gone on.
 - [ ] Ignition off and on with the dashboard still powered: a gap in the line, no line down to 0.
 
+The correction map:
+
+- [ ] A page with the map, engine idling and warm: the dot stands in the right cell, and that cell gets a colour within a second.
+- [ ] Drive gently in one gear with the throttle still: the cells fill, the part that is shown moves along, and nothing jumps to and fro at an edge.
+- [ ] Lift the throttle: nothing counts while the AFR is at its end. The Logs tab: no cell with an AFR that cannot be.
+- [ ] Ignition off and on: the cells are still there (at most the last minute is gone).
+- [ ] Logs tab: the numbers are the same as on the screen; "Copy the numbers" pastes as a table in a spreadsheet.
+- [ ] Before `Lambda_Trim` counts: look on the CAN or Live tab what it is while the ECU corrects nothing (0, 100 or 1), and choose that form.
+
 Texts, icons and pictures:
 
 - [ ] A logo (PNG) with see-through parts over a picture as the background: the background shows through it.

@@ -140,12 +140,26 @@ private:
     std::vector<uint32_t> rows_;
 };
 
-// Something that is not made of shapes, over those that move and under the texts: the line of a graph.
+// From a place on the panel to the one in the widget, for something that is painted in rows of the panel.
+struct PlateTurn {
+    bool turned = false;  // a row of the panel is a column of the widget
+    int fromX = 0, fromY = 0, stepX = 1, stepY = 1;
+
+    PlateTurn() = default;
+    explicit PlateTurn(const PlateCanvas& c);
+    // How far along the widget x is in a row of the panel, and across it, where row y is: the widget's x and y,
+    // or its y and x when it is turned.
+    int along(int x) const { return (x - fromX) * stepX; }
+    int across(int y) const { return (y - fromY) * stepY; }
+};
+
+// Something that is not made of shapes, over those that move and under the texts: the line of a graph, the
+// cells of a map.
 class PlateLayer {
 public:
     virtual ~PlateLayer() = default;
     // Where it goes; everything is drawn after this.
-    virtual void begin(const PlateCanvas& canvas) = 0;
+    virtual void begin(const PlateCanvas& canvas, const PlateInks& inks) = 0;
     // Adds where it looks different from the last time that this was called.
     virtual void takeChanges(AreaGrid& grid) = 0;
     // Its pixels from x0 to x1 in row y of the panel, over what is in `row` (row[x] is the pixel at (x, y)).

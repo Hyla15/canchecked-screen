@@ -206,6 +206,18 @@ const DefaultColor kDefaults[] = {
     {GaugeDesign::Graph, LookRole::Fill, "#F0997B"},
     {GaugeDesign::Graph, LookRole::Digits, "#FFFFFF"},
     {GaugeDesign::Graph, LookRole::Label, "#B3B3B3"},
+
+    // The cells: Low is rich, Fill is good, High is lean, and Track is one without readings.
+    {GaugeDesign::Map, LookRole::Face, "#000000"},
+    {GaugeDesign::Map, LookRole::Rim, "#5E5E5E"},
+    {GaugeDesign::Map, LookRole::Track, "#242424"},
+    {GaugeDesign::Map, LookRole::Low, "#2F7DE1"},
+    {GaugeDesign::Map, LookRole::Fill, "#2E9E4F"},
+    {GaugeDesign::Map, LookRole::High, "#E8472B"},
+    {GaugeDesign::Map, LookRole::Numbers, "#B3B3B3"},
+    {GaugeDesign::Map, LookRole::Needle, "#FFFFFF"},
+    {GaugeDesign::Map, LookRole::Digits, "#FFFFFF"},
+    {GaugeDesign::Map, LookRole::Label, "#B3B3B3"},
 };
 
 // Whether a design shows minor ticks unless the look says otherwise (same table in the web).
@@ -220,7 +232,7 @@ const struct {
     {GaugeDesign::Rolling, true},   {GaugeDesign::Limit, false},   {GaugeDesign::Rings, false},
     {GaugeDesign::Halves, false},   {GaugeDesign::Gear, false},    {GaugeDesign::Trio, false},
     {GaugeDesign::Bars, false},     {GaugeDesign::Quarters, false}, {GaugeDesign::GMeter, false},
-    {GaugeDesign::Graph, false},
+    {GaugeDesign::Graph, false},   {GaugeDesign::Map, false},
 };
 
 // The colours of the values of a design with more than one (the web's DESIGN_PARTS).
@@ -410,6 +422,7 @@ const char* gaugeDesignName(GaugeDesign d) {
         case GaugeDesign::Quarters: return "quarters";
         case GaugeDesign::GMeter: return "gmeter";
         case GaugeDesign::Graph: return "graph";
+        case GaugeDesign::Map: return "map";
         case GaugeDesign::Classic: break;
     }
     return "classic";

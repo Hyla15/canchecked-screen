@@ -20,8 +20,8 @@ enum class GaugeDesign : uint8_t {
     Classic, Sport, Ring, Segments, Vintage,
     Zones, Peak, Middle, Picture, Swell, Rays, Level, Rolling, Limit,
     Rings, Halves, Gear, Trio, Bars, Quarters,
-    // The looks of items that are no gauge of a value, by their colours only (g_meter.h, graph.h). No gauge can have them.
-    GMeter, Graph,
+    // The looks of items that are no gauge of a value, by their colours only (g_meter.h, graph.h, map_panel.h). No gauge can have them.
+    GMeter, Graph, Map,
 };
 constexpr size_t kGaugeDesigns = 20;  // of the gauges
 const char* gaugeDesignName(GaugeDesign d);

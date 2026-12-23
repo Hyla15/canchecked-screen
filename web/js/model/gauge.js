@@ -75,9 +75,9 @@ export const DESIGN_IDS = [
 const DESIGN_VALUES = { rings: 2, gear: 2, halves: 3, trio: 3, bars: 3, quarters: 5 };
 export const designValues = (design) => DESIGN_VALUES[design] || 1;
 export const ARC_IDS = ['auto', '270', '240', '180'];
-// The looks of items that are no gauge of a value (g_meter.js, graph.js): only their colours. No gauge
+// The looks of items that are no gauge of a value (g_meter.js, graph.js, map_panel.js): only their colours. No gauge
 // can have them.
-export const PANEL_IDS = ['gmeter', 'graph'];
+export const PANEL_IDS = ['gmeter', 'graph', 'map'];
 const FAMILY = { classic: 'classic', sport: 'face', vintage: 'face', ring: 'band', segments: 'band' };
 export const hasPlate = (design) => !(design in FAMILY);
 // Smallest outer radius per design; a smaller place shows the number.

@@ -8,6 +8,7 @@ import { profileProblemText } from './profile/device.js';
 import { ask, h, icon, keepRoomForSafeArea, keyboardOnlyByTap, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
 import * as displayPage from './pages/display.js';
+import * as logsPage from './pages/logs.js';
 import * as profilesPage from './pages/profiles.js';
 import * as networkPage from './pages/network.js';
 import * as canPage from './pages/can.js';
@@ -17,6 +18,7 @@ import { lockCard } from './pages/login.js';
 const PAGES = [
   { id: 'live', title: 'Live', icon: 'live', mod: livePage },
   { id: 'display', title: 'Display', icon: 'display', mod: displayPage },
+  { id: 'logs', title: 'Logs', icon: 'logs', mod: logsPage },
   { id: 'profiles', title: 'Profiles', icon: 'profiles', mod: profilesPage },
   { id: 'can', title: 'CAN', icon: 'can', mod: canPage },
   { id: 'network', title: 'Network', icon: 'network', mod: networkPage },

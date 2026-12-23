@@ -25,6 +25,7 @@
 #include "widgets/g_meter_widget.h"
 #include "widgets/graph_widget.h"
 #include "widgets/line_widget.h"
+#include "widgets/map_widget.h"
 #include "widgets/plate_widget.h"
 #include "widgets/status_widget.h"
 #include "widgets/value_widget.h"
@@ -56,8 +57,8 @@
 // "style") is an analog dial in the design of its look (a custom item's "look", otherwise
 // display.json "gaugeLook"): its needle follows the raw reading every frame, its digits the
 // averaged one, and the value's above/below alert limits colour its scale. The designs on a round
-// plate have a widget of their own (PlateWidget), and so have the G-meter (GMeterWidget)
-// and a graph (GraphWidget).
+// plate have a widget of their own (PlateWidget), and so have the G-meter (GMeterWidget),
+// a graph (GraphWidget) and a correction map (MapWidget, app/maps.h).
 //
 // An alert can colour the whole screen, flashing or for as long as it is on: that colour takes
 // the place of the page's background.
@@ -127,6 +128,10 @@ private:
         int helpSlot = -1;
         const GraphMemory* memory = nullptr;
     };
+    struct MapItem {
+        MapWidget widget;
+        std::string key;  // of the map (dash::MapMeasures)
+    };
 
     void rebuild();
     void buildCustom(const dash::PageConfig& page, int16_t dx, int16_t dy);
@@ -136,6 +141,7 @@ private:
     bool addPlate(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how, const dash::GaugeLook& look);
     void addGMeter(const Rect& r, const dash::CustomItem& how);
     void addGraph(const dash::AssignedValue& a, const Rect& r, const dash::CustomItem& how);
+    void addMap(const Rect& r, const dash::CustomItem& how);
     void configureGraphs();
     using GraphMemories = std::vector<std::unique_ptr<GraphMemory>>;
     static GraphMemories::iterator findGraph(GraphMemories& in, const dash::CustomItem& item, size_t columns);
@@ -175,6 +181,7 @@ private:
     std::vector<std::unique_ptr<Plate>> plates_;
     std::vector<std::unique_ptr<Meter>> meters_;
     std::vector<std::unique_ptr<GraphItem>> graphs_;
+    std::vector<std::unique_ptr<MapItem>> maps_;
     StatusWidget status_;
     ClockWidget clock_;
     std::vector<std::unique_ptr<LineWidget>> lines_;

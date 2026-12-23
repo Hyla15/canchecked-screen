@@ -8,6 +8,7 @@
 import { HEX } from './color.js';
 import { designOf, designValues } from './gauge.js';
 import { partColor } from './gauge_design.js';
+import { mapNames } from './map_items.js';
 
 // The values that suit each place of a design, the best first.
 const FITS = {
@@ -50,8 +51,12 @@ export function filledParts(item) {
   }));
 }
 
-// The keys of the values an item shows.
-export const keysOf = (item) => (item.type === 'graph' ? [item.key, item.helpKey].filter(Boolean) : item.type === 'value' ? [item.key, ...normalizeParts(item.parts, item.look).slice(1).map((p) => p.key).filter(Boolean)] : []);
+// The keys of the values an item shows, or looks at.
+export function keysOf(item) {
+  if (item.type === 'graph') return [item.key, item.helpKey].filter(Boolean);
+  if (item.type === 'map') return mapNames(item);
+  return item.type === 'value' ? [item.key, ...normalizeParts(item.parts, item.look).slice(1).map((p) => p.key).filter(Boolean)] : [];
+}
 
 // The first of `wanted` that is offered and not taken, else any that is not; '' without one.
 function pick(wanted, offered, taken) {

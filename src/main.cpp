@@ -12,9 +12,11 @@
 #include "app/crash_report.h"
 #include "app/firmware_info.h"
 #include "app/i2c_bus.h"
+#include "app/maps.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "app/short_starts.h"
+#include "app/update_end.h"
 #include "clock/wallclock.h"
 #include "config/device_config.h"
 #include "dashcore/ms_time.h"
@@ -115,9 +117,11 @@ void setup() {
     app::init(cfg);
     // Where uploads of up to 2 MB land; the profiles clean up after themselves. Nothing saves yet.
     if (storage::ready()) {
-        for (const char* dir : {"/config", backdrop::kDir}) storage::removeTemporaryFiles(dir);
+        for (const char* dir : {"/config", backdrop::kDir, maps::kDir}) storage::removeTemporaryFiles(dir);
     }
     input::init();
+    maps::init();
+    app::initUpdateEnd();
     printBootReport(cfg);
     app::beginSafeMode();
     app::beginCrashReport();

@@ -31,7 +31,7 @@ public:
     // The log as it is now: a value v is at (v * perUnit + from) of the height of the plot, and stays in it.
     void set(const GraphLog& log, float perUnit, float from);
 
-    void begin(const PlateCanvas& canvas) override;
+    void begin(const PlateCanvas& canvas, const PlateInks& inks) override;
     void takeChanges(AreaGrid& grid) override;
     void paintRow(int y, int x0, int x1, uint16_t* row) const override;
 
@@ -48,9 +48,7 @@ private:
     bool colorChanged_ = false;
     float pen_[2 * kMostHalf + 1] = {};  // how far the pen reaches above and below its middle
     int reach_ = 0;                      // and to the sides, in whole pixels
-    // From the panel to the widget.
-    bool turned_ = false;  // a row of the panel is a column of the widget
-    int fromX_ = 0, fromY_ = 0, stepX_ = 1, stepY_ = 1;
+    PlateTurn turn_;
 };
 
 }  // namespace dash

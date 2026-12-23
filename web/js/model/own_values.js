@@ -5,6 +5,7 @@
 
 import { channelById } from '../profile/channels.js';
 import { GAUGE_DEFAULTS } from './gauge_defaults.js';
+import { mapNames, mapsIn, renameInMap } from './map_items.js';
 
 // To the right (in a right-hand bend) and forwards (while the car accelerates) are positive.
 export const MOTION = [
@@ -68,6 +69,9 @@ export function ownEntry(key, cfg, catalog) {
   };
 }
 
+// What the catalog says about any value: { label, unit (its own), available, ... }; undefined for one it does not know.
+export const catalogEntry = (key, cfg, catalog) => ownEntry(key, cfg, catalog) || catalog?.values?.find((v) => v.key === key);
+
 // Where the arc of "From the middle" starts for one with two directions.
 export const ownMiddle = (key) => (isDifference(key) || motionOf(key)?.twoWays ? 0 : undefined);
 
@@ -84,10 +88,10 @@ export function differenceChoices(cfg, catalog, a) {
 
 const rulesOf = (cfg) => (Array.isArray(cfg.pageRules) ? cfg.pageRules : []);
 
-// The keys of the value list, of what the cold engine and the page rules look at, and of what its differences are of.
+// The keys of the value list, of what the cold engine, the page rules and the correction maps look at, and of what its differences are of.
 export const usedKeys = (cfg) => [...new Set([
   ...cfg.values.map((v) => v.key), ...(cfg.coldEngine?.enabled && cfg.coldEngine.key && fromCan(cfg.coldEngine.key) ? [cfg.coldEngine.key] : []),
-  ...rulesOf(cfg).map((r) => r.key).filter(fromCan), ...differencesOf(cfg).flatMap((d) => [d.a, d.b]),
+  ...rulesOf(cfg).map((r) => r.key).filter(fromCan), ...mapsIn(cfg).flatMap(({ it }) => mapNames(it)).filter(fromCan), ...differencesOf(cfg).flatMap((d) => [d.a, d.b]),
 ])];
 
 // What a new difference starts with: the mixture against what it should be, or the first that this
@@ -135,7 +139,7 @@ export function isUsed(cfg, key) {
 }
 
 // Takes a difference away, wherever it is used: the next one gets its number, and must not show up
-// in its places. The page rules that looked at it go too. A cold engine that looked at it is off, without a value: it does not go on with another
+// in its places. The page rules that looked at it go too; a correction map has no value there then. A cold engine that looked at it is off, without a value: it does not go on with another
 // one that nobody chose.
 export function removeDifference(cfg, key) {
   cfg.differences = differencesOf(cfg).filter((d) => differenceKey(d.id) !== key);
@@ -152,7 +156,8 @@ export function removeDifference(cfg, key) {
     if (page.assign !== undefined) page.assign = clear(page.assign);
     for (const old of Object.values(page.saved || {})) if (old.assign !== undefined) old.assign = clear(old.assign);
     if (!page.custom?.items) continue;
-    page.custom.items = page.custom.items.filter((it) => it.key !== key);
+    page.custom.items = page.custom.items.filter((it) => it.key !== key).map((it) => (it.type === 'map' && mapNames(it).includes(key)
+      ? renameInMap(it, (k) => (k === key ? '' : k)) : it));
     for (const it of page.custom.items) {
       for (const part of it.parts || []) if (part.key === key) delete part.key;
       if (it.helpKey === key) delete it.helpKey;

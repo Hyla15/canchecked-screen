@@ -12,6 +12,7 @@
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "app/short_starts.h"
+#include "app/update_end.h"
 #include "dashcore/retry.h"
 #include "dashcore/rtc_count.h"
 #include "display/boot_screen.h"
@@ -161,6 +162,7 @@ void displayTask(void*) {
             screen.update(millis());
         }
         const uint32_t took = micros() - t0;
+        app::updateEnded();
         app::status.displayLoops.fetch_add(1, std::memory_order_relaxed);
         if (took > kFramePeriodMs * 1000) app::status.displayOver.fetch_add(1, std::memory_order_relaxed);
         if (took > app::status.displayMaxUs.load(std::memory_order_relaxed)) app::status.displayMaxUs.store(took);

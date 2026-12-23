@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "app/app_state.h"
+#include "app/maps.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
 #include "dashcore/channels.h"
@@ -176,6 +177,26 @@ void LayoutEngine::addGraph(const dash::AssignedValue& a, const Rect& r, const d
     graphs_.push_back(std::move(graph));
 }
 
+// A correction map. A value that the profile does not have is no reason to leave it out: what was collected still
+// shows, with the value's key for a name.
+void LayoutEngine::addMap(const Rect& r, const dash::CustomItem& how) {
+    const auto shown = [&](const std::string& key) {
+        dash::AssignedValue a = dash::namedValue(key, rt_->screen, rt_->profile.catalog);
+        a.slot = rt_->profile.catalog.findKey(key);  // also when it is off in the value list
+        if (a.slot >= 0) return dash::displayFor(a, rt_->screen, rt_->profile.catalog);
+        dash::ValueDisplay d;
+        d.label = key;
+        d.decimals = 1;
+        return d;
+    };
+    const dash::MapMeasures& m = how.map->measures;
+    auto map = std::make_unique<MapItem>();
+    map->key = m.key();
+    if (!map->widget.setup(display_, r, how.look, theme(), *how.map, shown(m.across.key), shown(m.up.key), shown(m.measured))) return;
+    widgets_.push_back(&map->widget);
+    maps_.push_back(std::move(map));
+}
+
 LayoutEngine::GraphMemories::iterator LayoutEngine::findGraph(GraphMemories& in, const dash::CustomItem& item, size_t columns) {
     return std::find_if(in.begin(), in.end(), [&](const std::unique_ptr<GraphMemory>& m) {
         return m->key == item.key && m->seconds == item.graph.seconds && m->log.columns() == columns;
@@ -250,6 +271,8 @@ void LayoutEngine::buildCustom(const dash::PageConfig& page, int16_t dx, int16_t
             widgets_.push_back(&clock_);
         } else if (it.type == dash::CustomItemType::GMeter) {
             addGMeter(r, it);
+        } else if (it.type == dash::CustomItemType::Map) {
+            addMap(r, it);
         } else if (dash::isArt(it.type)) {
             art_.push_back(std::make_unique<ArtWidget>());
             art_.back()->setup(display_, r, it, it.type == dash::CustomItemType::Picture ? pictures_.find(it.file) : nullptr);
@@ -338,6 +361,7 @@ void LayoutEngine::rebuild() {
     plates_.clear();
     meters_.clear();
     graphs_.clear();
+    maps_.clear();
     lines_.clear();
     art_.clear();
     occupied_.clear();
@@ -401,6 +425,7 @@ void LayoutEngine::rebuild() {
     for (const auto& plate : plates_) plate->widget.setBehind(page_.color, used);
     for (const auto& meter : meters_) meter->widget.setBehind(page_.color, used);
     for (const auto& graph : graphs_) graph->widget.setBehind(page_.color, used);
+    for (const auto& map : maps_) map->widget.setBehind(page_.color, used);
     for (CanvasWidget* w : widgets_) {
         memoryOk = w->addTo(compositor_) && memoryOk;
     }
@@ -449,6 +474,7 @@ bool LayoutEngine::needsRebuild(uint32_t nowMs) {
         generation_ = gen;
         rt_ = app::runtime();
         if (rt_ == nullptr) return false;
+        maps::configure(*rt_);
         configureRules(nowMs);
         followRules(nowMs);
         return true;
@@ -529,6 +555,7 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     signals_.update(app::values, nowMs, app::kStaleAfterMs);
     alerts_.update(app::values, nowMs, app::kStaleAfterMs, rt_->screen.signalLostAlert ? &signals_ : nullptr);
     if (switched) return;
+    if (!demo) maps::step(nowMs);
     peaks_.update(app::values, nowMs, app::kStaleAfterMs);
     for (const auto& m : graphMemory_) {
         m->log.add(m->slot < 0 ? dash::ValueReading{} : app::values.read(size_t(m->slot), nowMs, app::kStaleAfterMs), nowMs);
@@ -601,6 +628,10 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
         now.value = readingOf(graph->value, nowMs);
         if (graph->helpSlot >= 0) now.help = app::values.read(size_t(graph->helpSlot), nowMs, app::kStaleAfterMs);
         graph->widget.update(now, graph->memory->log, behind);
+    }
+    for (auto& map : maps_) {
+        maps::view(map->key, [&](const dash::CorrectionMap& m, double x, double y) { map->widget.take(m, x, y, behind); });
+        map->widget.redraw();
     }
 }
 

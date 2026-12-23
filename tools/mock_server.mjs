@@ -48,6 +48,7 @@ import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js'
 import { bytesToHex, encodeSignal } from './can_encode.mjs';
 import { root } from './cli.mjs';
 import { Access, newDevices, pageAccess } from './mock_access.mjs';
+import { MockMaps } from './mock_maps.mjs';
 
 const WEB = join(root, 'web');
 
@@ -960,6 +961,10 @@ const routes = {
     if (!cfg.pages || !cfg.pages[index]) return [400, { ok: false, error: 'No such page.' }];
     return preview(cfg, index);
   },
+  // What the correction maps have collected (src/web/api_maps.cpp).
+  'GET /api/maps': () => ({ maps: maps.list() }),
+  'DELETE /api/maps/*': (req, url) => (maps.clear(url.pathname.split('/').pop())
+    ? { ok: true } : [404, { ok: false, error: 'There is no such map.' }]),
   'GET /api/layouts': () => ({
     screen: screenInfo(),
     layouts: LAYOUTS.map((l) => ({
@@ -1184,6 +1189,13 @@ const routes = {
   },
 };
 
+const maps = new MockMaps(() => state.screen, (key) => catalog().find((e) => e.key === key), () => {
+  const cat = catalog();
+  const now = Date.now();
+  return { ...busValues(now, cat), ...motionValues(now) };
+});
+setInterval(() => { if (!state.demo) maps.step(Date.now()); }, 100).unref();
+
 function timeStatus() {
   const c = state.clock;
   const valid = c.offsetMs !== null;
@@ -1234,12 +1246,13 @@ const server = createServer(async (req, res) => {
     req.socket.destroy();  // "restarting"
     return;
   }
-  const handler = routes[`${req.method} ${url.pathname}`];
+  const name = url.pathname.replace(/^(\/api\/maps\/).+/, '$1*');
+  const handler = routes[`${req.method} ${name}`];
   if (handler && url.pathname.startsWith('/api/')) {
     const coded = elsewhere && state.wifi.page.open ? access.check(req) : null;
     const right = coded && coded.state === 'right';
     if (right) res.coded = coded;
-    const route = `${req.method} ${url.pathname.replace(/^(\/api\/background\/).+/, '$1*')}`;
+    const route = `${req.method} ${name.replace(/^(\/api\/background\/).+/, '$1*')}`;
     const no = await refusal(req, url.pathname, coded) || (right ? await access.readContent(req, coded, route) : null);
     if (no) return send(res, ...no);
   }
@@ -1258,13 +1271,13 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith('/api/')) return fail(res, 404, 'Not found.');
-  let name;
+  let file;
   try {
-    name = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname);
+    file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname);
   } catch (e) {
     return fail(res, 400, 'Bad request.');  // a broken %-escape; uncaught it stopped the mock
   }
-  const path = normalize(join(WEB, name));
+  const path = normalize(join(WEB, file));
   if (!path.startsWith(WEB + sep)) return fail(res, 404, 'Not found.');
   try {
     const data = await readFile(path);

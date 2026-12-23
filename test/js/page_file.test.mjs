@@ -138,6 +138,31 @@ test('differences: the same one is used, another one gets a free number, also in
   assert.equal(turned.differences.length, 2);
 });
 
+test('a correction map goes along with its settings, its values and nothing that was collected', () => {
+  const cfg = mine();
+  cfg.pages[0].custom.items = [{
+    type: 'map', ...rect, up: { key: 'diff2', points: [-2, 0, 1, 5] }, measured: '768:Oil pump', target: 'afr_target', trim: 'diff3', shows: 'percent', cells: 4,
+    collected: [1, 2, 3], look: { colors: { fill: '#00AA00' } },
+  }];
+  const file = read(makePageFile({ cfg, index: 0, pictures: pictures(), screen: SCREEN }));
+  assert.deepEqual(pageKeys(file.page), ['rpm', 'diff2', '768:Oil pump', 'afr_target', 'diff3', 'clt']);
+  assert.ok(!JSON.stringify(file).includes('collected'));
+  const there = theirs();
+  const plan = planPage(file, there, (key) => key !== '768:Oil pump');
+  assert.deepEqual(plan.values.filter((v) => !v.known).map((v) => v.key), ['768:Oil pump']);
+  openPage(there, file, { choices: { '768:Oil pump': 'afr', clt: '' } });
+  const [map] = there.pages[2].custom.items;
+  assert.deepEqual([map.across.key, map.up, map.measured, map.target, map.trim, map.warmKey, map.trimForm, map.shows, map.cells],
+    ['rpm', { key: 'diff2', points: [-2, 0, 1, 5] }, 'afr', 'afr_target', 'diff3', '', 'off', 'percent', 4]);
+  assert.deepEqual(there.differences.map((d) => [d.id, d.a]), [[1, 'iat'], [2, 'afr'], [3, 'oil_temp']]);
+  assert.deepEqual(map.look, { colors: { fill: '#00AA00' } });
+  // From someone else: what is no map becomes one, what is no value is refused.
+  const broken = (change) => { const doc = makePageFile({ cfg, index: 0, pictures: pictures(), screen: SCREEN }); change(doc.page.custom.items[0]); return () => read(doc); };
+  assert.equal(broken((it) => { it.across = [1]; it.up.points = [5, 4, 3, 2]; it.cells = {}; })().page.custom.items[0].cells, 6);
+  assert.throws(broken((it) => { it.measured = '<img src=x>'; }), /damaged/);
+  assert.throws(broken((it) => { it.up.key = 'diff7'; }), /damaged/);
+});
+
 test('all eight differences in use: said, and never the number of someone else', () => {
   const file = read(made());
   const cfg = { ...theirs(), differences: Array.from({ length: 8 }, (_, i) => ({ id: i + 1, a: `${700 + i}:A`, b: `${700 + i}:B` })) };

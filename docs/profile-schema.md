@@ -19,6 +19,7 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 /config/update.json            an installed update waiting to prove itself (firmware only)
 /config/update_last.json       result of the last update, shown on the Update tab
 /config/crash.json             the report of the last crash: version and text (firmware only)
+/maps/<id>.map                 what a correction map collected (see [Correction map](#correction-map))
 /profiles/index.json           list of profiles and the active one
 /profiles/builtins.json        the built-in profiles this dashboard was given (see below)
 /profiles/<id>/profile.json    meta data and CAN settings
@@ -256,7 +257,7 @@ puts it back:
 - **`device.motion`** (`filter` and `turn` of the motion sensor) is newer too. That the sensor is levelled is not in
   it: that is measured in the car.
 - **Not in it:** the Wi-Fi settings, as the dashboard never gives a password away, and pictures and
-  GIFs. The pins and the panel in `device.json` belong to the board and are not in it either.
+  GIFs, and what the correction maps collected. The pins and the panel in `device.json` belong to the board and are not in it either.
 - **Checked first:** the page reads the whole file, compares each DBC with the `sha256` in its
   `profile.json`, and lets the dashboard check the screen settings (`POST /api/preview`). Only then
   it asks, and only after that something changes: the profiles one by one, the active profile, the
@@ -395,12 +396,12 @@ dragging; see [Layouts](#your-own-layout).
   another size the items are scaled to fit. Missing or out of range: the items are in the
   screen's own pixels.
 - **`items`**, in drawing order: a later item is drawn on top of an earlier one. At most 12 values, status line and
-  clock together; besides those 12 lines, one G-meter, four graphs, eight texts, eight icons and four pictures.
+  clock together; besides those 12 lines, one G-meter, four graphs, two correction maps, eight texts, eight icons and four pictures.
   - `x`, `y`, `w`, `h`: the item's rectangle. Parts outside the screen (with a 2-pixel
     margin, for the pixel shift) are cut off; an item smaller than 16 pixels is ignored.
   - `type`: `value` (default), `status` (the CAN status line), `clock` (the time of day),
-    `line` (a dividing line), `gmeter` (see [G-meter](#g-meter)), `graph` (see [Graph](#graph)), or
-    `text`, `icon` or `picture` (see [Texts, icons and pictures](#texts-icons-and-pictures)). At most one status
+    `line` (a dividing line), `gmeter` (see [G-meter](#g-meter)), `graph` (see [Graph](#graph)),
+    `map` (see [Correction map](#correction-map)), or `text`, `icon` or `picture` (see [Texts, icons and pictures](#texts-icons-and-pictures)). At most one status
     line, one clock and one G-meter.
   - `key`: the value key. A value that is off in `values` is left out: its alerts are off
     too. One that the profile cannot decode shows `--`.
@@ -482,6 +483,60 @@ The value `key` over the last seconds, with its number, and a dashed line to com
 - **It goes on while another page is up**, and after saving the settings as long as its value, time and size stay. It starts
   again with another profile, when the demo starts or ends, and after a restart.
 - The number, its alerts and its gradient are those of the value in `values`. A value that is off there is left out.
+
+#### Correction map
+
+```json
+{ "type": "map", "x": 2, "y": 2, "w": 462, "h": 462,
+  "across": { "key": "rpm", "points": [500, 1000, 1500, 2000] }, "up": { "key": "tps", "points": [0, 10, 40, 100] },
+  "measured": "afr", "target": "afr_target", "trim": "774:Lambda_Trim", "trimForm": "off",
+  "stayMs": 500, "warm": true, "warmKey": "clt", "warmFrom": 70,
+  "shows": "factor", "cells": 6, "numbers": "auto", "bigNumber": true, "span": 10, "wide": false }
+```
+
+A grid with a dot where the engine runs now. Each cell collects how far the measured mixture was from what was wanted. It needs
+76 × 76 pixels, or 100 × 80 with `wide`. The rules are in `lib/dashcore/src/dashcore/correction_map.h`, how it looks in `map_panel.h`; the
+web page has both in `web/js/model/`.
+
+**What it measures.** Another text here is another map, with cells of its own; two items with the same are one map.
+
+- `across`, `up`: the value of each side and its `points`: 4 to 16 rising numbers in the value's own unit, not necessarily as far
+  apart. Without them, or when they make no sense (with a warning): 500 to 8000 for `rpm`, 0 to 100 for `tps`, 20 to 170 for `map`, and 0 to 75 for
+  another value. A cell reaches halfway to the points beside it, and as far past the ends.
+- `measured`: the measured mixture. `target`: what was wanted, or `targetAt` (optional): a fixed number, which goes first. Without either the
+  correction is `--`, and the measured mixture goes on.
+- `trim` and `trimForm`: the correction that the ECU makes itself: `off` (default: it does not count), `percent0` (0 is none, +5 is 5 % more),
+  `percent100` (100 is none) or `factor` (1 is none).
+- The correction is measured / wanted × trim. AFR against lambda is converted (lambda 1 is AFR 14.7) when the unit or the channel of both says what they
+  are; otherwise they are taken for the same kind. A correction above 4 or below 0.25 cannot be one and does not count.
+
+**When a reading counts.** Of two items with the same map the first one's count.
+
+- `stayMs`: 0 to 5000 (default 500): so long in the same cell, with fresh values. After that ten readings a second.
+- `low`, `high` (optional): the mixture lies between them. Without: 10 and 18, for lambda 0.68 and 1.22.
+- `warm` (default `true`): only when `warmKey` (default `clt`) is `warmFrom` (default 70) or more. A temperature that is not there does not stop anything.
+- The values of the demo never count.
+
+**How it looks.** None of this changes what was collected.
+
+- `shows`: `factor` (1.05), `percent` (+5) or `measured` (the mixture, on average).
+- `cells`: 2 to 16, even (default 6): so many each way. A map with more shows the part around the dot: from 6 on it moves when the dot
+  comes in the outer row, below that when it leaves. A side with fewer points shows all of them.
+- `numbers` in the cells: `auto` (default: where they are at least 15 pixels high), `on` or `off`. `bigNumber` (default `true`): that of the cell with the dot.
+- `span`: 1 to 50 percent (default 10): so far off is all of the colour for rich or lean. `goodAt` (optional): the good mixture for `measured` without a
+  target; default 14.7, for lambda 1.
+- `wide`: `false` (default) a round plate, `true` a rectangle.
+- `look` (optional): only `colors` and `opacity`. Roles: `face`, `rim`, `digits` and `label` as on the G-meter, `track` (a cell without
+  readings, `#242424`, with `opacity`), `low` (rich, `#2F7DE1`), `fill` (good, `#2E9E4F`), `high` (lean, `#E8472B`), `numbers` (the points, `#B3B3B3`) and
+  `needle` (the dot, `#FFFFFF`). A cell with fewer than 100 readings is fainter, in three steps (10, 30, 100).
+
+At most four that are different on all pages together; a fifth is left out with a warning.
+
+**What was collected** is not in `display.json`, in a backup or in a page file. It is in `/maps/<id>.map`, `id` being the CRC-32 of what the map
+measures as a text (`MapMeasures::key()`), and saved at most once a minute, only when something changed. Little-endian: `MXM1`, that text, the number of cells
+that have readings, of each its place, count, sum, count and sum of the corrections, and a CRC-32 of it all. A number is written in 7 bits a byte, lowest
+first; one that can be negative as 0, -1, 1, -2. A text has its length in front. A map that no page has any more keeps its file, in case it comes back; the first of more than
+eight goes.
 
 #### Texts, icons and pictures
 
@@ -1038,6 +1093,7 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 - `theme` and `gaugeLook` of a page and `auto` of a value are optional (since 2026-12-23). Firmware before them shows such a page
   in the colours of the screen, can show such a value on a page with `"assign": "auto"`, and drops all three when it saves the file
   itself.
+- The item type `map` is optional (since 2026-12-23). Firmware before it leaves it out, with a warning, and drops it when it saves the file itself.
 - The item types `gmeter`, `graph`, `text`, `icon` and `picture` are optional. Firmware before them (up to 0.9) leaves them out, with a warning, and
   drops them when it saves the file itself.
 - `differences` and the keys `diff1` … `diff8`, `g_lat`, `g_long` and `g_total` are optional. Firmware before them
@@ -1113,7 +1169,7 @@ its `sha256` or cannot be decoded.
 
 - Values that are in the value list keep the settings they have. Others are added with those of the file and `"auto": false`.
 - A difference with the same A and B is used; another one gets a free number. Every place that names it follows: items, parts, `helpKey` of a
-  graph and the condition of an alert.
+  graph, the values of a correction map and the condition of an alert.
 - Alerts only when someone turns them on. They come after those the value has, four at most.
 - Pictures get an empty place, never one that is in use.
 - `theme` and `gaugeLook` are only kept on the page when they differ from those of the screen.
@@ -1203,7 +1259,7 @@ The layout `custom` (format above) has no slots: each item has its own rectangle
 
 - **Easy mode** (web editor): a grid of 24 × 24 cells. Items snap to the grid lines, keep
   a minimum size of 60 × 40 pixels (status line 60 × 18, clock 60 × 24, G-meter and graph 96 × 96, a
-  rectangular graph 96 × 64, text 36 × 18, icon and picture 24 × 24), cannot overlap and stay inside
+  rectangular graph 96 × 64, correction map 116 × 116 or 116 × 96, text 36 × 18, icon and picture 24 × 24), cannot overlap and stay inside
   the visible area, on a round screen inside the circle. An item dropped where it does
   not fit goes to the nearest place where it does.
   A line lies with its middle on a grid line, or halfway between two items less than a cell apart.
@@ -1211,7 +1267,7 @@ The layout `custom` (format above) has no slots: each item has its own rectangle
   through an item: where something is in its way it gets shorter.
 - **Advanced mode:** placement to the pixel (even numbers), minimum 32 × 24 pixels (status
   line and clock 32 × 16, a line 24 long, G-meter and graph 76 × 76, a rectangular graph
-  90 × 60, text, icon and picture 16 × 16), overlap allowed. The editor marks items that overlap or stick out.
+  90 × 60, correction map 76 × 76 or 100 × 80, text, icon and picture 16 × 16), overlap allowed. The editor marks items that overlap or stick out.
 - Switching from Advanced to Easy moves only the items that do not fit, to the nearest
   free place (smaller if needed), after asking.
 - **Drawing:** every item draws in a sprite of its own, only what is different. The screen is

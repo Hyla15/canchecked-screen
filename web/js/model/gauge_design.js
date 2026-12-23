@@ -91,6 +91,7 @@ const ROLE_LABELS = {
   limit: { low: 'Line while cold', tip: 'Limit while cold' },
   gmeter: { major: 'Outer circle', minor: 'Inner circle and cross', fill: 'Trail', needle: 'Ball', digits: 'G-forces together', label: 'Most in each direction' },
   graph: { major: 'Dashed line', fill: 'Line', digits: 'Number' },
+  map: { track: 'Empty cells', low: 'Rich', fill: 'Good', high: 'Lean', numbers: 'Numbers along the sides', needle: 'Dot', digits: 'Large number' },
 };
 
 // Defaults per design. A colour is "#RRGGBB", "none" (the dial only: see-through) or a theme
@@ -151,6 +152,7 @@ export const DESIGN_DEFAULTS = {
   // No gauges (PANEL_IDS).
   gmeter: panel({ major: '#5E5E5E', minor: '#444444', fill: '#993C1D', needle: '#F0997B' }),
   graph: panel({ major: '#878787', fill: '#F0997B' }),
+  map: panel({ track: '#242424', low: '#2F7DE1', fill: '#2E9E4F', high: '#E8472B', numbers: '#B3B3B3', needle: '#FFFFFF' }),
 };
 
 // The defaults of a design on a plate: what they all have, and `colors` of its own.
@@ -183,7 +185,7 @@ export const hasNeedle = (design) => ['classic', 'sport', 'vintage', 'zones', 'r
 export const hasBand = (design) => designValues(design) > 1 || ['ring', 'segments', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'limit', 'graph'].includes(design);
 // Ticks with numbers, and an arc to choose.
 export const hasTicks = (design) => !hasPlate(design) || design === 'rolling';
-export const hasArc = (design) => !['gmeter', 'graph', 'level', 'rolling', 'halves', 'trio', 'bars', 'quarters'].includes(design);
+export const hasArc = (design) => !['gmeter', 'graph', 'map', 'level', 'rolling', 'halves', 'trio', 'bars', 'quarters'].includes(design);
 // Whether a part can let through what lies behind it: the dial, and the empty part of a band.
 export const hasOpacity = (design, role) => (role === 'face' || role === 'track') && role in DESIGN_DEFAULTS[design].colors;
 // And whether it can be left out ("none"): those, and the rim of a plate.

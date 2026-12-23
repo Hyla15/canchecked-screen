@@ -241,6 +241,38 @@ export function saveFile(name, text, type = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+// Puts `text` on the clipboard. Without the browser's own way, which only works over https, it is copied
+// from a field; and when that fails too, a dialog shows it. Resolves to whether it was copied.
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    // not over http
+  }
+  const area = h('textarea', { value: text, readOnly: true, 'aria-label': 'Text to copy', style: { position: 'fixed', left: '0', top: '0', opacity: '0' } });
+  document.body.append(area);
+  let ok = false;
+  try {
+    area.select();
+    area.setSelectionRange(0, text.length);
+    ok = document.execCommand('copy');
+  } catch (e) {
+    // shown below
+  }
+  area.remove();
+  if (ok) return true;
+  await modal('Copy this', null, (done) => {
+    const shown = h('textarea', { value: text, readOnly: true, rows: 8, 'aria-label': 'Text to copy' });
+    return {
+      body: [h('p', { class: 'muted' }, 'This browser does not let the page copy it. Select the text and copy it yourself.'), shown,
+        h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => done(null) }, 'Done'))],
+      focus: () => shown.focus(),
+    };
+  });
+  return false;
+}
+
 // The rows of a definition list (<dl class="kv">): `rows` are [name, value] pairs.
 export function kvRows(rows) {
   return rows.map(([name, value]) => [h('dt', null, name), h('dd', null, value)]);
@@ -332,6 +364,7 @@ export function debounce(fn, ms) {
 const ICON_PATHS = {
   live: 'M3 12h4l3-8 4 16 3-8h4',
   display: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 12l5-4',
+  logs: 'M4 4v16h16M8 15l4-5 3 3 5-7',
   network: 'M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01',
   can: 'M4 6h16M4 12h16M4 18h16M8 4v4M14 10v4M10 16v4',
   update: 'M12 3v12M7 10l5 5 5-5M4 21h16',

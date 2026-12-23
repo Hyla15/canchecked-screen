@@ -472,7 +472,7 @@ bool start() {
     cfg.core_id = 0;
     cfg.task_priority = tskIDLE_PRIORITY + 5;
     cfg.max_open_sockets = kMaxSockets;
-    cfg.max_uri_handlers = 64;
+    cfg.max_uri_handlers = 80;
     cfg.max_resp_headers = 8;
     cfg.lru_purge_enable = true;  // phones open many connections (captive checks)
     cfg.send_wait_timeout = 3;    // a sleeping phone must not stall the server for long
@@ -500,6 +500,7 @@ bool start() {
     registerCanApi(server);
     registerProfilesApi(server);
     registerBackgroundApi(server);
+    registerMapsApi(server);
     routeWithContent(server, dash::kFirmwareRoute, HTTP_POST, ota::handleUpload);
     routeWithContent(server, "/api/update/previous", HTTP_POST, ota::handlePrevious);
     route(server, "/*", HTTP_GET, handleStatic);  // last: everything else

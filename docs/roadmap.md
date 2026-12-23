@@ -1053,6 +1053,46 @@ A page as a file, for someone else's dashboard. The format and the rules for rea
   is replaced, also not one that no page shows. Discard takes them off again. If one cannot be stored, those before it go too and nothing changes.
 - **A page that has to go when all eight are in use** is chosen by the person, and the rules that show it are named.
 
+## Writing to flash while the screen runs (measured 2026-12-23)
+
+While flash is written, neither core can run code or read pictures from it, so the logs and the maps had to be measured first. On the
+board, port closed, a page with a GIF as large as the screen, four gauges with gradients, digits and the shift lights, and 410 CAN frames a second. A write
+every 1.5 s for 15 s; an update of over 33 ms is late.
+
+| Write | Updates a second | Longest update around it, average (most) | Late updates | GIF frames left out | CAN frames a second |
+| --- | --- | --- | --- | --- | --- |
+| nothing | 30.3 | 25.8 (27.6) ms | 0 | 0 | 409.9 |
+| 1 KB and sync, at any moment | 30.3 | 50.3 (79.1) ms | with 10 of 11 | 0 | 407.6 |
+| **1 KB and sync, right after an update** | 30.3 | 30.6 (50.2) ms | with 1 of 11 | 0 | 408.5 |
+| 2 KB and sync, at any moment | 30.3 | 43.1 (89.4) ms | with 11 of 11 | 1 | 407.7 |
+| 2 KB and sync, right after an update | 30.3 | 34.5 (51.4) ms | with 4 of 11 | 0 | 408.2 |
+| erasing 4 KB, nothing else | 30.3 | 37.4 (44.1) ms | with 13 | 0 | 408.5 |
+
+- **How long a write takes:** 256 bytes and sync 39 ms, 1 KB 43 ms, 4 KB 56 ms; 4 KB without sync 29 ms; a file of 400 bytes written again 15 ms.
+  Most of it is erasing a block, so fewer and not smaller writes are what helps.
+- **Every regular write starts right after an update** (`app::waitForUpdateEnd()`), at most 1 KB at a time. That leaves the most time until the next
+  one. About two CAN frames are lost per write.
+
+## A correction map (asked 2026-12-23)
+
+The format and the rules are in [profile-schema.md](profile-schema.md#correction-map).
+
+- **It only reads.** Nothing goes to the ECU: the numbers are for a person to type into the VE table.
+- **What was collected belongs to what is measured**, not to an item or a page: the values, the points and the form of the lambda correction as a text are its
+  name. So two pages can show one map in two ways, another view never clears anything, and other points cannot mix with old readings.
+- **Other points or values start again, and Save asks first**, with how many readings go. A map that is only taken off its page keeps its file, so putting it back brings
+  the cells back.
+- **Both the mixture and the correction are summed per cell**, so changing between them clears nothing. They are whole numbers: C++ and JavaScript give the
+  same cells to the last reading, which the examples in `test/fixtures/correction_map.json` check.
+- **The form of the lambda correction is never guessed.** Off, it does not count, and the page says so.
+- **A unit that is not known is said.** Only AFR against lambda is converted, and only when the profile says which is which.
+- **A missing coolant temperature does not stop it**, as was asked; the page says that a cold engine counts then.
+- **A difference that is removed leaves its place empty**, and the page says what is missing. Another value would fill the map with something else.
+- **The part that is shown moves at the last moment that keeps the dot in it with a cell to spare** (from six cells on). To move back the dot has to cross
+  the whole part, so it never goes to and fro.
+- **Four maps at most**, each 8 KB in memory and a few KB in flash. A copied number has three decimals, one more than the screen shows.
+- **Texts that become cells of a spreadsheet** never start with `=`, `+`, `-` or `@` (`model/table_text.js`): a DBC can hold any name.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

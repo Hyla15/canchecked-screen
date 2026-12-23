@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -232,9 +233,12 @@ struct ScreenConfig {
     const Theme& themeOf(const PageConfig& p) const { return p.theme ? *p.theme : theme; }
     const GaugeLook& lookOf(const PageConfig& p) const { return p.gaugeLook ? *p.gaugeLook : gaugeLook; }
     // Value sources from the CAN bus that are not plain mapped channels and must be decoded as well: the
-    // value list, the explicit assignments of every page, the values of custom pages (not the
+    // value list, the explicit assignments of every page, the values and maps of custom pages (not the
     // saved layouts), what alerts, the cold engine and the page rules look at, and the A and B of the differences.
     std::vector<ValueSource> sources() const;
+    // The maps that are collected (correction_map.h): those of every page, each once. Of two that measure the
+    // same, the rules of the first count.
+    std::vector<std::shared_ptr<const MapOptions>> maps() const;
     // Whether `o` needs the same values in the same places of the value table.
     bool sameSources(const ScreenConfig& o) const { return differences == o.differences && sources() == o.sources(); }
 };
