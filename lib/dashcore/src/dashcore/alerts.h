@@ -96,6 +96,13 @@ public:
     // Checks every rule against what is in the table now. `watch`: which signals are gone, brought
     // up to date with the same table; nullptr: there is no alarm for that.
     void update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs, const SignalWatch* watch = nullptr);
+    // The alerts that came on at the last update, on whatever page.
+    struct Began {
+        int index = -1;                   // of the screen value; -1: nothing comes in any more
+        const AlertRule* rule = nullptr;  // until configure()
+        bool signalLost = false;          // rule->text says which one
+    };
+    const std::vector<Began>& began() const { return began_; }
     // The alerts of screen value `index`.
     AlertState state(size_t index) const;
 
@@ -149,6 +156,7 @@ private:
 
     std::vector<Watched> values_;  // as display.json "values"
     Rule noData_;
+    std::vector<Began> began_;
 };
 
 // True in the "on" half of the flash period.

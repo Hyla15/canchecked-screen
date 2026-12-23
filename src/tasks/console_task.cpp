@@ -6,6 +6,7 @@
 #include <esp_wifi.h>
 
 #include "app/app_state.h"
+#include "app/logs.h"
 #include "app/crash_report.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
@@ -48,7 +49,7 @@ void printHelp() {
         "  layouts                      available layouts\n"
         "  layout <id>                  layout of the current page\n"
         "  page <n>                     show page n\n"
-        "  nav <left|right|up|down|click>  as the knob and the touch screen: pages, brightness\n"
+        "  nav <left|right|up|down|click|mark|record>  as the knob and the touch screen\n"
         "  shift <on|off>               pixel shift against burn-in\n"
         "  bright <0-255>               display brightness\n"
         "  touch [on|off]               the touch screen: what it saw / its gestures on or off\n"
@@ -147,9 +148,13 @@ void printStats() {
     } else {
         Serial.println("Backdrop: a plain colour");
     }
+    if (const logs::Work w = logs::work(); w.writes > 0) {
+        Serial.printf("Logs:     %lu writes, %lu KB, longest %lu ms, at most %lu samples waiting\n", (unsigned long)w.writes,
+                      (unsigned long)(w.bytes / 1024), (unsigned long)w.longestMs, (unsigned long)w.mostWaiting);
+    }
     // The least stack each task has had free since the start: a task near 0 needs more.
     Serial.print("Stacks:   least free bytes:");
-    for (const char* name : {"can", "display", "draw_help", "net", "httpd", "touch", "motion", "console", "serial_log", "update"}) {
+    for (const char* name : {"can", "display", "draw_help", "net", "httpd", "touch", "motion", "console", "serial_log", "log", "update"}) {
         const TaskHandle_t t = xTaskGetHandle(name);
         if (t != nullptr) Serial.printf(" %s %u", name, unsigned(uxTaskGetStackHighWaterMark(t)));
     }

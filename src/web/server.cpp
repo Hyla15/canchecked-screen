@@ -501,6 +501,7 @@ bool start() {
     registerProfilesApi(server);
     registerBackgroundApi(server);
     registerMapsApi(server);
+    registerLogsApi(server);
     routeWithContent(server, dash::kFirmwareRoute, HTTP_POST, ota::handleUpload);
     routeWithContent(server, "/api/update/previous", HTTP_POST, ota::handlePrevious);
     route(server, "/*", HTTP_GET, handleStatic);  // last: everything else

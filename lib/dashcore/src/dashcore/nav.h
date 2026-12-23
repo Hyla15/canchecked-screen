@@ -13,16 +13,17 @@
 
 namespace dash {
 
-enum class NavAction : uint8_t { Left, Right, Up, Down, Click };
+// Mark: a mark in the log; Record: starts or stops recording one.
+enum class NavAction : uint8_t { Left, Right, Up, Down, Click, Mark, Record };
 
-constexpr uint8_t kNavActionCount = 5;
+constexpr uint8_t kNavActionCount = 7;
 
 const char* navActionName(NavAction a);
 
-// Case-insensitive: "left", "right", "up", "down", "click".
+// Case-insensitive: "left", "right", "up", "down", "click", "mark", "record".
 bool navActionFromName(const char* name, NavAction& out);
 
-// Page after `action` on a screen with `count` pages (wraps around). Up, Down and Click
+// Page after `action` on a screen with `count` pages (wraps around). The others
 // leave the page as it is.
 uint8_t pageAfter(NavAction action, uint8_t current, uint8_t count);
 

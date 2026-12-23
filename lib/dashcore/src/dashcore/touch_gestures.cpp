@@ -20,6 +20,8 @@ const char* gestureName(Gesture g) {
         case Gesture::HoldUp: return "held up";
         case Gesture::HoldDown: return "held down";
         case Gesture::DoubleTap: return "double tap";
+        case Gesture::Press: return "press";
+        case Gesture::LongPress: return "long press";
         case Gesture::None: break;
     }
     return "none";
@@ -34,6 +36,8 @@ bool navActionFor(Gesture g, NavAction& out) {
         case Gesture::SwipeDown:
         case Gesture::HoldDown: out = NavAction::Down; return true;
         case Gesture::DoubleTap: out = NavAction::Click; return true;
+        case Gesture::Press: out = NavAction::Mark; return true;
+        case Gesture::LongPress: out = NavAction::Record; return true;
         case Gesture::None: break;
     }
     return false;
@@ -67,11 +71,15 @@ Gesture GestureReader::update(uint8_t fingers, int16_t x, int16_t y, uint32_t no
             y0_ = y;
             downMs_ = nowMs;
             moved_ = false;
+            presses_ = 0;
             return Gesture::None;
         case Phase::Down: {
             const int dx = x - x0_, dy = y - y0_;
             if (!near(dx, dy, s_.tapSlopPx)) moved_ = true;
-            if (near(dx, dy, s_.swipePx)) return Gesture::None;
+            if (near(dx, dy, s_.swipePx)) {
+                if (moved_ || presses_ == 2 || !msElapsed(nowMs, downMs_, presses_ == 0 ? s_.pressMs : s_.longPressMs)) return Gesture::None;
+                return ++presses_ == 1 ? Gesture::Press : Gesture::LongPress;
+            }
             if (std::abs(dx) >= std::abs(dy)) {
                 phase_ = Phase::Swiped;  // one page a swipe
                 return dx < 0 ? Gesture::SwipeLeft : Gesture::SwipeRight;

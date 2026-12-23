@@ -13,6 +13,7 @@
 #include "custom_layout.h"
 #include "gauge_look.h"
 #include "gradient.h"
+#include "log_plan.h"
 #include "page_rules.h"
 #include "shift_light.h"
 #include "shown_unit.h"
@@ -227,6 +228,7 @@ struct ScreenConfig {
     // An alarm when a signal that alerts look at is gone while the engine runs, or all of them
     // (dash::SignalWatch). On unless it was turned off, also in a file without it.
     bool signalLostAlert = true;
+    LogConfig log;
 
     const PageConfig& page() const { return pages[activePage < pages.size() ? activePage : 0]; }
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }
@@ -234,7 +236,7 @@ struct ScreenConfig {
     const GaugeLook& lookOf(const PageConfig& p) const { return p.gaugeLook ? *p.gaugeLook : gaugeLook; }
     // Value sources from the CAN bus that are not plain mapped channels and must be decoded as well: the
     // value list, the explicit assignments of every page, the values and maps of custom pages (not the
-    // saved layouts), what alerts, the cold engine and the page rules look at, and the A and B of the differences.
+    // saved layouts), what alerts, the cold engine and the page rules look at, the A and B of the differences, and what is logged.
     std::vector<ValueSource> sources() const;
     // The maps that are collected (correction_map.h): those of every page, each once. Of two that measure the
     // same, the rules of the first count.

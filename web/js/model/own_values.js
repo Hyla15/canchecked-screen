@@ -5,6 +5,7 @@
 
 import { channelById } from '../profile/channels.js';
 import { GAUGE_DEFAULTS } from './gauge_defaults.js';
+import { logOf, removeFromLog } from './log_settings.js';
 import { mapNames, mapsIn, renameInMap } from './map_items.js';
 
 // To the right (in a right-hand bend) and forwards (while the car accelerates) are positive.
@@ -88,10 +89,11 @@ export function differenceChoices(cfg, catalog, a) {
 
 const rulesOf = (cfg) => (Array.isArray(cfg.pageRules) ? cfg.pageRules : []);
 
-// The keys of the value list, of what the cold engine, the page rules and the correction maps look at, and of what its differences are of.
+// The keys of the value list, of what the cold engine, the page rules, the correction maps and the logs look at, and of what its differences are of.
 export const usedKeys = (cfg) => [...new Set([
   ...cfg.values.map((v) => v.key), ...(cfg.coldEngine?.enabled && cfg.coldEngine.key && fromCan(cfg.coldEngine.key) ? [cfg.coldEngine.key] : []),
   ...rulesOf(cfg).map((r) => r.key).filter(fromCan), ...mapsIn(cfg).flatMap(({ it }) => mapNames(it)).filter(fromCan), ...differencesOf(cfg).flatMap((d) => [d.a, d.b]),
+  ...logOf(cfg).values.filter(fromCan),
 ])];
 
 // What a new difference starts with: the mixture against what it should be, or the first that this
@@ -139,7 +141,7 @@ export function isUsed(cfg, key) {
 }
 
 // Takes a difference away, wherever it is used: the next one gets its number, and must not show up
-// in its places. The page rules that looked at it go too; a correction map has no value there then. A cold engine that looked at it is off, without a value: it does not go on with another
+// in its places. The page rules that looked at it go too, and the logs do not have it any more; a correction map has no value there then. A cold engine that looked at it is off, without a value: it does not go on with another
 // one that nobody chose.
 export function removeDifference(cfg, key) {
   cfg.differences = differencesOf(cfg).filter((d) => differenceKey(d.id) !== key);
@@ -150,6 +152,7 @@ export function removeDifference(cfg, key) {
     cfg.pageRules = rulesOf(cfg).filter((r) => r.key !== key);
     if (!cfg.pageRules.length) delete cfg.pageRules;
   }
+  removeFromLog(cfg, key);
   if (coldLooksAt(cfg, key)) cfg.coldEngine = { ...cfg.coldEngine, enabled: false, key: '' };
   const clear = (keys) => (Array.isArray(keys) ? keys.map((k) => (k === key ? '' : k)) : keys);
   for (const page of cfg.pages || []) {

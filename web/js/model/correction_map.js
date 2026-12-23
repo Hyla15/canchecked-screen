@@ -82,7 +82,7 @@ function shortNumber(v) {
   return s === '-0' ? '0' : s;
 }
 
-const usesTrim = (o) => o.trimForm !== 'off' && !!o.trim;
+export const usesTrim = (o) => o.trimForm !== 'off' && !!o.trim;
 
 /** What a map measures as a text: another text is another map, with readings of its own. */
 export function mapKey(o) {

@@ -48,6 +48,7 @@ import { effectiveSignal, normalizeMapping } from '../web/js/profile/mapping.js'
 import { bytesToHex, encodeSignal } from './can_encode.mjs';
 import { root } from './cli.mjs';
 import { Access, newDevices, pageAccess } from './mock_access.mjs';
+import { MockLogs } from './mock_logs.mjs';
 import { MockMaps } from './mock_maps.mjs';
 
 const WEB = join(root, 'web');
@@ -965,6 +966,11 @@ const routes = {
   'GET /api/maps': () => ({ maps: maps.list() }),
   'DELETE /api/maps/*': (req, url) => (maps.clear(url.pathname.split('/').pop())
     ? { ok: true } : [404, { ok: false, error: 'There is no such map.' }]),
+  // The logs (src/web/api_logs.cpp).
+  'GET /api/logs': () => logs.status(),
+  'GET /api/logs/*': (req, url) => logs.file(Number(url.pathname.split('/').pop())),
+  'DELETE /api/logs/*': (req, url) => logs.remove(Number(url.pathname.split('/').pop())),
+  'POST /api/logs/*': (req, url) => logs.post(url.pathname.slice('/api/logs/'.length)),
   'GET /api/layouts': () => ({
     screen: screenInfo(),
     layouts: LAYOUTS.map((l) => ({
@@ -1194,7 +1200,15 @@ const maps = new MockMaps(() => state.screen, (key) => catalog().find((e) => e.k
   const now = Date.now();
   return { ...busValues(now, cat), ...motionValues(now) };
 });
-setInterval(() => { if (!state.demo) maps.step(Date.now()); }, 100).unref();
+const logs = new MockLogs({
+  screen: () => state.screen, entryOf: (key) => catalog().find((e) => e.key === key), now: maps.now, profile: () => active().profile.name || '',
+  free: () => FS_TOTAL - fsUsed(), timeKnown: () => !!timeStatus().valid,
+});
+setInterval(() => {
+  if (state.demo) return;
+  maps.step(Date.now());
+  logs.step();
+}, 50).unref();
 
 function timeStatus() {
   const c = state.clock;
@@ -1211,6 +1225,8 @@ function nav(a) {
   else if (a === 'right') choosePage((shownPage().page + 1) % n);
   else if (a === 'up') state.device.brightness = Math.min(255, state.device.brightness + 32);
   else if (a === 'down') state.device.brightness = Math.max(8, state.device.brightness - 32);
+  else if (a === 'mark') logs.mark();
+  else if (a === 'record') logs.record(!logs.status().recording);
 }
 
 // The pages that switch by themselves, as dash::PageSwitcher in LayoutEngine: the page that was chosen
@@ -1246,7 +1262,7 @@ const server = createServer(async (req, res) => {
     req.socket.destroy();  // "restarting"
     return;
   }
-  const name = url.pathname.replace(/^(\/api\/maps\/).+/, '$1*');
+  const name = url.pathname.replace(/^(\/api\/(?:maps|logs)\/).+/, '$1*');
   const handler = routes[`${req.method} ${name}`];
   if (handler && url.pathname.startsWith('/api/')) {
     const coded = elsewhere && state.wifi.page.open ? access.check(req) : null;

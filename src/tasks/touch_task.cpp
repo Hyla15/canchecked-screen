@@ -12,6 +12,7 @@
 
 #include "app/app_state.h"
 #include "app/i2c_bus.h"
+#include "app/runtime.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/touch_gestures.h"
 #include "dashcore/viewport.h"
@@ -49,6 +50,7 @@ void touchTask(void*) {
     dash::GestureReader reader;
     bool contact = false;  // a finger was on the screen at the last reading
     bool use = false;      // touch was on when this contact began
+    bool holds = false;    // and a finger that is held marks and records
     DisplayConfig shape;   // rotation and panel size, read with it
     uint32_t failsInARow = 0;
     uint32_t awakeMs = millis();  // the last finger or nap
@@ -67,6 +69,8 @@ void touchTask(void*) {
         if (fingers > 0 && !contact) {
             shape = app::getConfig().display;
             use = shape.touch;
+            const auto rt = app::runtime();
+            holds = rt && rt->screen.log.touch;
             if (!use) reader.reset();
         }
         contact = fingers > 0;
@@ -86,6 +90,7 @@ void touchTask(void*) {
         const dash::Gesture g = reader.update(fingers, x, y, now);
         dash::NavAction action;
         if (!dash::navActionFor(g, action)) continue;
+        if (!holds && (g == dash::Gesture::Press || g == dash::Gesture::LongPress)) continue;
         if (!input::post(action)) continue;  // the queue is full: the display task is busy
         gestureCount.fetch_add(1, std::memory_order_relaxed);
         lastGesture.store(uint8_t(g));

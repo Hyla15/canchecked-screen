@@ -56,7 +56,7 @@ Network tab, there too, asks every device for the password again.
 |---|---|
 | **Live** | All values as the dashboard reads them, which page the screen shows, buttons that act like the knob and the touch screen, CAN status, demo values. A value that stays outside what its channel can plausibly be is marked: usually a wrong signal or unit in the profile. |
 | **Display** | Pages (up to 8), each with its layout and which value goes where (automatic or by hand; each layout remembers its own choices). Each place shows its value as a number, an analog gauge with a needle, or a gauge with the number in it; mix them on one page. Up to eight rules show a page by themselves while a value is above or below a limit, for as long as you like, and then go back to the page you chose; changing the page yourself always wins. Save a page as a file for someone else, with its colours, pictures and the settings of its values, and open one from a file as a new page: nothing you have changes, and alerts stay off until you turn them on. The label of a number goes left, in the middle or right. Gauges come in twenty designs: Classic, Sport, Ring, Segments and Vintage; nine on a round plate (Zones, Peak, From the middle, On a picture, Swell, Rays, Level, Rolling scale and Limit mark); and six that show two to five values at once, each with its own colour, name and scale, on your own layout (Two rings, Half rings, Gear and blocks, Three small rings, Bars and Four quarters). Each has its own colours and options, chosen per gauge on your own layout; the dial and the empty part of an arc can be see-through or half see-through. One look is the default for the rest. A gallery shows all designs and puts one over the whole screen on a new page, with values that suit it. The gauge scale is set per value, and its alert limits colour the scale. Or your own layout: drag values, the CAN status, a clock, a G-meter (a ball with its trail, the G-forces together and the most in each direction, from the sensor on the board), graphs of a value over the last 10 to 60 seconds, a correction map (a table of RPM and throttle, or two other values, with in each cell how far the measured AFR was from the wanted one, and a dot where the engine runs now), texts, icons (oil, water, battery, fuel, turbo, temperature, warning), pictures from the phone with their see-through parts, and dividing lines (horizontal or vertical, in any colour and 2 to 20 pixels thick) onto the screen and off it, move them and resize them by a corner; Easy mode snaps to a grid and keeps them apart, Advanced places to the pixel and lets them overlap. The clock gets the time from the phone (or the internet) and keeps it in the board's RTC. Temperatures in °C or °F, pressures in kPa, bar or psi and the speed in km/h or mph: for the whole dashboard, and any value can differ; alert limits and gauge scales come along. Any value can also show the highest or the lowest it has been: a small number behind the label, or a mark on the scale of a gauge. The value list (on/off, label, unit, decimals, peak, gauge scale, a colour gradient for the number or the meter, order) with alerts per value: above or below a limit, or one bit of a bit mask (bit names from the DBC), if you want only while another value is above or below a limit too, and only when it lasts; number in colour, background in colour, or the whole screen flashing, with an optional text instead of the label. Shift lights: along the top edge, half a ring or a ring around the whole screen, as dots or as a solid band (green, orange, red, flashing at the shift RPM you set). While the engine is cold they can come on at a lower RPM, in a colour of their own; that is only a picture, nothing is sent to the ECU. A startup screen for 1–5 s while the dashboard starts: a pixel-art raccoon, cat or monkey spinning on a turntable, or your own picture or GIF from the phone (converted in the browser), or off; a knob click or a touch gesture skips it. After it the needles can swing once to the end of their scale and back. Background and colours: the colours, and per page a picture or GIF from the phone (darkened if you like) and a pixel-art raccoon, cat or monkey in five sizes that lives between the values and reacts to the car; the values always come first. Screen: brightness, rotation, touch on or off, refresh speed 0–10, pixel shift. Edits stay a draft until Save, also across a reload. |
-| **Logs** | The whole correction map with every number and how often each cell was measured, to copy as a table, and to clear after you changed the VE table in the ECU. |
+| **Logs** | The last 15 minutes of each of the last three drives, kept by themselves, and what you record yourself: start and stop, set a mark, save one so that it stays, download it (as a file to open here again, or as CSV for a spreadsheet, also for Excel in Dutch) or remove it. Look at one as a graph: up to eight values, zoom with two fingers, with the marks in it; and the correction map of just that log. Open a log file that somebody gave you. Choose which values are logged (up to 24), how often (1 to 20 times a second), how many minutes and how many MB. The whole correction map with every number and how often each cell was measured, to copy as a table, and to clear after you changed the VE table in the ECU. |
 | **Profiles** | One profile per ECU. Upload a DBC: the page maps the signals to the channels (RPM, CLT, ...) by name, unit and range, and with the ignition on also by what is on the bus, then shows what it found ("14 channels mapped · 1 message not received") and switches to it. A new version of the DBC keeps the mapping and corrections, and lists what changed. Switch, rename, export and import (one file with the DBC), delete; a deleted built-in profile can be added again. **Advanced:** choose the signal per channel, correct a signal (factor, offset, signed, byte order, start bit, length, CAN ID, unit; the DBC value stays next to it, with Reset), add your own signals (an ECU without a DBC works too), CAN speed. |
 | **CAN** | Sniffer: every CAN ID on the bus with its latest bytes (changes light up), rate and count; tap a row for its signals decoded with the DBC, bit masks by name. |
 | **Network** | Optional: up to three home networks and phone hotspots, for updates from the internet, and whether the page opens there too. Settings of the dashboard's own Wi-Fi. |
@@ -82,9 +82,11 @@ over. When there is no such alert, the click starts the highest and lowest value
 - swipe left or right: the next or the previous page (the page follows the finger, as on a phone);
 - swipe up or down: brighter or darker. Keep the finger on the screen after the swipe and it goes
   on, a step every quarter of a second, until the finger leaves;
-- tap twice: what a click on the knob does.
+- tap twice: what a click on the knob does;
+- hold a finger still for a second: a mark in the log. Hold it for two seconds and a half: recording starts, or
+  stops. The strip at the bottom says which, and a red dot shows while it records. A switch on the Logs tab turns this off.
 
-One tap, a press without moving, and two fingers or more (a palm, a cloth) do nothing.
+One tap, and two fingers or more (a palm, a cloth) do nothing.
 
 **Refresh speed** applies to the small values:
 - 0 shows a new number every 2 s;
@@ -140,6 +142,7 @@ Tests keep each pair the same:
   `test/fixtures/encode_vectors.json`;
 - the gauge designs, against `test/fixtures/gauge_designs.json` (`tools/gauge_trace.mjs`);
 - the correction map, against `test/fixtures/correction_map.json` (`tools/map_trace.mjs`);
+- the log files, against `test/fixtures/logs.json` (`tools/log_trace.mjs`);
 - the shift lights, against `test/fixtures/shift_lights.json` (`tools/shift_light_trace.mjs`);
 - which page a rule shows (the mock server has the copy), against `test/fixtures/page_rules.json`
   (`tools/page_rules_trace.mjs`);
@@ -171,7 +174,7 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `pins <tx> <rx>` | transceiver pins |
 | `demo on\|off` | moving fake values for every channel, for bench tests |
 | `layouts`, `layout <id>`, `page <n>` | list layouts, set the layout of the current page (its previous setup is kept), switch page |
-| `nav left\|right\|up\|down\|click` | same as the knob: page back/forward, brighter/dimmer |
+| `nav left\|right\|up\|down\|click\|mark\|record` | same as the knob and the touch screen: page back/forward, brighter/dimmer, a mark in the log, recording on or off |
 | `touch [on\|off]` | the touch screen: whether its controller answers, the last gesture / its gestures on or off |
 | `wifi` | Wi-Fi status, with the dashboard Wi-Fi password |
 | `wifi reset` | dashboard Wi-Fi back to MX5-Dash with a new password (on the screen), home network off |
@@ -238,7 +241,7 @@ xtensa-esp32s3-elf-addr2line -pfiaC -e firmware.elf 0x4205894a 0x42058909
 ```
 
 Device settings are in `/config/device.json`, the screen setup in `/config/display.json`,
-Wi-Fi in `/config/wifi.json` and profiles in `/profiles/` on LittleFS. They all survive
+Wi-Fi in `/config/wifi.json`, profiles in `/profiles/` and the logs in `/logs/` on LittleFS. They all survive
 firmware updates.
 
 ## Layout
@@ -258,7 +261,8 @@ src/display/    driver of the panel, layout engine, page background
                 (backdrop), startup screen; widgets/: value (number or gauge), clock and
                 status line on one canvas base
 src/storage/    profiles on LittleFS, seed profiles, file helpers
-src/tasks/      FreeRTOS tasks: CAN (high priority), display, serial log, console, net, touch
+src/tasks/      FreeRTOS tasks: CAN (high priority), display, serial log, console, net, touch (the one that
+                writes the logs is in src/app/logs.cpp)
 src/config/     device configuration on LittleFS
 src/net/        Wi-Fi: access point with captive DNS, optional home networks, mDNS
 src/web/        HTTP server, WebSocket live data, JSON API, uploads of pictures and animations

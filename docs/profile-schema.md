@@ -20,6 +20,7 @@ Older numbers are migrated on load; the hooks are in `src/storage/profile_store.
 /config/update_last.json       result of the last update, shown on the Update tab
 /config/crash.json             the report of the last crash: version and text (firmware only)
 /maps/<id>.map                 what a correction map collected (see [Correction map](#correction-map))
+/logs/                         the logs (see [Logs on the dashboard](#logs-on-the-dashboard))
 /profiles/index.json           list of profiles and the active one
 /profiles/builtins.json        the built-in profiles this dashboard was given (see below)
 /profiles/<id>/profile.json    meta data and CAN settings
@@ -257,7 +258,7 @@ puts it back:
 - **`device.motion`** (`filter` and `turn` of the motion sensor) is newer too. That the sensor is levelled is not in
   it: that is measured in the car.
 - **Not in it:** the Wi-Fi settings, as the dashboard never gives a password away, and pictures and
-  GIFs, and what the correction maps collected. The pins and the panel in `device.json` belong to the board and are not in it either.
+  GIFs, what the correction maps collected, and the logs. What is logged (`log`) is in it, as part of the screen settings. The pins and the panel in `device.json` belong to the board and are not in it either.
 - **Checked first:** the page reads the whole file, compares each DBC with the `sha256` in its
   `profile.json`, and lets the dashboard check the screen settings (`POST /api/preview`). Only then
   it asks, and only after that something changes: the profiles one by one, the active profile, the
@@ -352,7 +353,8 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "signalLostAlert": false,
   "coldEngine": { "enabled": true, "key": "oil_temp", "below": 70, "rpm": 4000, "color": "#378ADD" },
   "pageRules": [ { "key": "rpm", "when": "above", "limit": 5000, "forMs": 1000, "page": 1 } ],
-  "differences": [ { "id": 1, "a": "afr", "b": "afr_target" } ]
+  "differences": [ { "id": 1, "a": "afr", "b": "afr_target" } ],
+  "log": { "auto": true, "minutes": 30, "rate": 20, "maxMB": 4, "touch": true, "values": ["rpm", "tps", "afr", "diff1"] }
 }
 ```
 
@@ -1071,6 +1073,20 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 - With fewer than two usable points there is no gradient, and saving gives a warning. Older firmware (up to
   0.9) ignores it, and drops it at the next save from its own settings.
 
+### What is logged
+
+`log` (optional) says what the dashboard writes down of a drive. Without it, or for a field that is not there or not possible, it is as if it
+said the defaults; when all of them are the defaults, it is not written.
+
+- `auto` (default `true`): keeps the last `minutes` (5, 15 or 30; default 15) of every drive by itself, of the last three drives.
+- `rate`: 1 to 20 samples a second (default 10).
+- `maxMB`: 1 to 8 (default 4): so much of what was recorded and saved is kept, together.
+- `values`: up to 24 value keys, of any kind ([Value keys](#value-keys)). Not there or empty: the values that are on in `values`. A key that the
+  profile does not have is not logged; it stays in the list.
+- `touch` (default `true`): a finger that is held on the screen sets a mark, or starts and stops recording.
+
+It is part of a backup, and never of a [page file](#page-file).
+
 ### Highest and lowest value
 
 `peak` of a value in `values`: `"max"` shows the highest it has been since the dashboard started,
@@ -1093,6 +1109,7 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
 - `theme` and `gaugeLook` of a page and `auto` of a value are optional (since 2026-12-23). Firmware before them shows such a page
   in the colours of the screen, can show such a value on a page with `"assign": "auto"`, and drops all three when it saves the file
   itself.
+- `log` is optional (since 2026-12-23). Firmware before it logs nothing, drops it when it saves the file itself, and leaves the files in `/logs` alone.
 - The item type `map` is optional (since 2026-12-23). Firmware before it leaves it out, with a warning, and drops it when it saves the file itself.
 - The item types `gmeter`, `graph`, `text`, `icon` and `picture` are optional. Firmware before them (up to 0.9) leaves them out, with a warning, and
   drops them when it saves the file itself.
@@ -1173,6 +1190,56 @@ its `sha256` or cannot be decoded.
 - Alerts only when someone turns them on. They come after those the value has, four at most.
 - Pictures get an empty place, never one that is in use.
 - `theme` and `gaugeLook` are only kept on the page when they differ from those of the screen.
+
+## Log file
+
+What `GET /api/logs/<id>` gives, and what the Logs tab saves as `<name>.mxlog` and opens again. One encoder writes it on the dashboard
+(`lib/dashcore/src/dashcore/log_format.h`) and one in the browser (`web/js/model/log_file.js`); `test/fixtures/logs.json` has examples that both give byte
+for byte.
+
+It begins with the 8 bytes `MXLOG`, CR, LF, 0. After that come blocks:
+
+| Bytes | What |
+| --- | --- |
+| 2 | `LG` |
+| 1 | type |
+| 2 | length of the content, little-endian |
+| … | content |
+| 4 | CRC-32 of the type, the length and the content, little-endian |
+
+A block that is damaged or not whole is skipped up to the next `LG` that begins a good one, so half a write at the end costs only that write. A type that a
+reader does not know is skipped too.
+
+In the content a number is written in 7 bits a byte, lowest first; one that can be negative as 0, -1, 1, -2, …. A text is its length in bytes and UTF-8. Every time
+is in milliseconds since the dashboard started.
+
+| Type | Content |
+| --- | --- |
+| 0 Info | version (1 byte, now 1), id, kind (1 byte: 0 automatic, 1 recorded, 2 saved), from, to (0: open), the start of the dashboard in ms since 1970 (0: not known), firmware. Only what lies between from and to is of this log. |
+| 1 Head | version (1 byte), milliseconds between samples (2 bytes), name of the profile, number of values (up to 24), and of each: key, label, unit, decimals (1 byte). A new one follows when the values change. |
+| 2 Samples | the last byte of the head's checksum they belong to (a head that is lost does not give wrong names), time of the first, how long after it the last is; then the samples: from the second on first the difference of its time with what `rate` gives, then one bit per value that changed, and of those the difference |
+| 3 Mark | time, kind (1 byte: 0 by hand, 1 an alert that began), text |
+| 4 Gap | from, how long: the dashboard could not write this part |
+
+A value is a whole number of its last decimal; 0 stands for "not there", so 0 and more are written one higher. It is in the unit of its channel (°C, kPa, km/h), also
+when the screen shows another one, with up to two decimals more than the screen has where the signal is that fine. Every block with samples begins from nothing, so
+each can be read alone. Ten samples a second of 16 values is about 11 KB a minute.
+
+The web page treats a file as something from a stranger: at most 32 MB, every length and number checked, texts only as text, and a cell of a CSV never begins a formula.
+
+### Logs on the dashboard
+
+A drive goes from the start of the dashboard until it goes off. It is written once, however many logs have a part of it, in pieces of about 64 KB. Everything about the logs is in the
+names in `/logs`, so nothing has to be kept in step:
+
+```
+12-60000.seg                    drive 12, from 60.000 s on: blocks as above, without the 8 bytes in front
+12-1798020820123.time           when drive 12 started, once the time was known
+13-12-r-60000-720000.log        log 13 (empty file): of drive 12, recorded (a automatic, s saved), from and to; 0: goes on
+13.last                         the last number that was given
+```
+
+A piece goes when no log has a part of it any more.
 
 ## Wi-Fi: /config/wifi.json
 

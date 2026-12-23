@@ -8,6 +8,7 @@ import {
   MAX_DIFFERENCES, addDifference, differenceChoices, differenceOf, coldLooksAt, differencesOf, firstDifference, fromCan, isUsed, ownEntry, rulesLookingAt,
   removeDifference, setDifference,
 } from '../model/own_values.js';
+import { logLooksAt, logOf } from '../model/log_settings.js';
 import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.js';
 import { shownNumber } from '../profile/units.js';
 import { ask, field, focusOn, h, replace, switchRow } from '../ui.js';
@@ -202,6 +203,7 @@ export function createValuesCard({ st, changed, toast }) {
         isUsed(d, key) ? 'It also goes from the pages and the alerts that use it.' : '',
         rules.length ? `${rules.length > 1 ? `Rules ${rules.join(', ')} under` : `Rule ${rules[0]} under`} "Pages that switch by themselves" ${rules.length > 1 ? 'look at it and go' : 'looks at it and goes'} too.` : '',
         cold ? 'The cold engine (under Shift lights) looks at it: that is switched off.' : '',
+        logLooksAt(d, key) ? `The logs do not have it any more${logOf(d).values.length === 1 ? ', and have the value list again, as it was the only one' : ''}.` : '',
       ].filter(Boolean).join(' ');
       if (uses && !(await ask({ title: `Remove "${label}"?`, body: uses, ok: 'Remove', danger: true }))) return;
       removeDifference(d, key);

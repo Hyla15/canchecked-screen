@@ -244,6 +244,36 @@ void readColdEngine(JsonObjectConst o, ColdEngineConfig& out, std::vector<std::s
     }
 }
 
+// What is logged ("log").
+void readLog(JsonObjectConst o, LogConfig& out, std::vector<std::string>& warnings) {
+    if (o.isNull()) return;
+    const LogConfig standard;
+    out.automatic = jsonFlag(o["auto"], standard.automatic);
+    out.touch = jsonFlag(o["touch"], standard.touch);
+    const double minutes = jsonNumber(o["minutes"], standard.minutes);
+    if (minutes == 5 || minutes == 15 || minutes == 30) out.minutes = uint8_t(minutes);
+    else warnings.push_back("display.json: log.minutes must be 5, 15 or 30");
+    const auto whole = [&](const char* name, uint8_t most, uint8_t& to) {
+        const double v = jsonNumber(o[name], to);
+        if (!(v >= 1 && v <= most)) warnings.push_back(std::string("display.json: log.") + name + " must be 1 to " + std::to_string(most));
+        to = uint8_t(clampRound(v, 1, most));
+    };
+    whole("rate", LogConfig::kMostRate, out.rate);
+    whole("maxMB", LogConfig::kMostMB, out.maxMB);
+    for (JsonVariantConst v : o["values"].as<JsonArrayConst>()) {
+        const std::string key = v | "";
+        ValueSource probe;
+        if (!ValueSource::fromKey(key, probe)) {
+            warnings.push_back("display.json: log.values has '" + key + "', which is no value; it is left out");
+        } else if (out.values.size() >= kMaxLogValues) {
+            warnings.push_back("display.json: a log has at most " + std::to_string(kMaxLogValues) + " values, the rest is left out");
+            break;
+        } else if (std::find(out.values.begin(), out.values.end(), key) == out.values.end()) {
+            out.values.push_back(key);
+        }
+    }
+}
+
 // A value's "gradient". What is no point is left out; with fewer than two there is none.
 void readGradient(JsonObjectConst o, const std::string& key, ValueGradient& out, std::vector<std::string>& warnings) {
     if (o.isNull()) return;
@@ -817,6 +847,7 @@ std::vector<ValueSource> ScreenConfig::sources() const {
         addKey(d.a);
         addKey(d.b);
     }
+    for (const std::string& key : log.values) addKey(key);
     return out;
 }
 
@@ -1049,6 +1080,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     }
 
     cfg.signalLostAlert = jsonFlag(root["signalLostAlert"], true);
+    readLog(root["log"].as<JsonObjectConst>(), cfg.log, warnings);
 
     JsonObjectConst units = root["units"];
     cfg.units.temperature = readShownUnit(units["temperature"], Quantity::Temperature, "units.temperature", warnings);
@@ -1180,6 +1212,18 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         still["rpm"] = cfg.stillWhileDriving.rpm;
     }
     if (!cfg.signalLostAlert) doc["signalLostAlert"] = false;
+    if (cfg.log != LogConfig{}) {
+        JsonObject log = doc["log"].to<JsonObject>();
+        log["auto"] = cfg.log.automatic;
+        log["minutes"] = cfg.log.minutes;
+        log["rate"] = cfg.log.rate;
+        log["maxMB"] = cfg.log.maxMB;
+        log["touch"] = cfg.log.touch;
+        if (!cfg.log.values.empty()) {
+            JsonArray keys = log["values"].to<JsonArray>();
+            for (const std::string& key : cfg.log.values) keys.add(key);
+        }
+    }
     if (cfg.coldEngine != ColdEngineConfig{}) {
         JsonObject cold = doc["coldEngine"].to<JsonObject>();
         cold["enabled"] = cfg.coldEngine.enabled;

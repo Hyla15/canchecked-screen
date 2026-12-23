@@ -220,10 +220,26 @@ the Live tab keeps running meanwhile.
 | `DELETE /api/maps/<id>` | Starts that map again: nothing is left of what it collected. 404 when there is no such map. |
 | `GET /api/layouts` | `screen` and every layout: `id`, `name`, `description`, `fits`, `slots` (`name`, `kind`, `preferred`), `settings` (`key`, `label`, `type`, `default`, `min`, `max`), `preview` rects with all slots used. |
 | `POST /api/page` | `{"index": 1}`: show that page. Saved after 2 s without further changes. It is a choice by hand, also for the page that was chosen already: the page rules that apply now wait until they have been over. |
-| `POST /api/nav` | `{"action": "left\|right\|up\|down\|click"}`: same as the knob and the touch screen. Left and right count from the page on the screen, also when a rule shows it. A click takes an alert off the whole screen, or else starts the highest and lowest values again. |
+| `POST /api/nav` | `{"action": "left\|right\|up\|down\|click\|mark\|record"}`: same as the knob and the touch screen. `mark` and `record` (starts or stops) also say on the screen what happened. Left and right count from the page on the screen, also when a rule shows it. A click takes an alert off the whole screen, or else starts the highest and lowest values again. |
 | `GET /api/device` | `brightness`, `rotation` (quarter turns), `touch` (the touch screen's gestures on), `width`, `height`, `round`, `panel`, and `motion`: `sensor` (it answers), `levelled`, `filter` (`calm` or `quick`), `turn` (degrees). |
 | `PUT /api/device` | `{"brightness": 0-255}` (applied at once, saved after 2 s quiet) and/or `{"rotation": 0-3}` and/or `{"touch": true\|false}` (from the next touch) and/or `{"motion": {"filter": "calm"\|"quick", "turn": -180-180}}` (at once; see `device.json` in [profile-schema.md](profile-schema.md)). |
 | `POST /api/device/level` | Levels the motion sensor: takes what it measured in the last two seconds as standing still on level ground, and stores that. No body. Answer `{ok}`; 409 with the reason in `error` when the sensor does not answer, the car drives or moves, or what it measures is not gravity. |
+
+## Logs
+
+What is logged is in `display.json` (`log`, see [profile-schema.md](profile-schema.md#what-is-logged)). Everything here is as any other request: closed on another network until the page is
+opened there, and with a code. None of the `POST`s takes content.
+
+| Request | Answer |
+|---|---|
+| `GET /api/logs` | `ready` (the folder has been read), `off` (logs cannot work: no storage, or safe mode), `running` (values are logged now), `recording`, `full` (no room to write at all), `now` (ms since the start), `kept` and `most` (bytes that recorded and saved logs take, in whole pieces, and may take now), `all` (bytes of all logs), `next` (the log that goes first when there is no room; not there without one), `lostMs` (that writing could not keep up with), `removed` (ids of recorded and saved logs that made way since the start), and `logs`, newest first: `id`, `kind` (`automatic`, `recorded`, `saved`), `drive`, `from`, `to` (ms since the start of its drive), `bytes` (about: its part of the pieces), `start` (ms since 1970 that its drive began, when known), `running`, `recording`. |
+| `GET /api/logs/<id>` | The log as a file ([Log file](profile-schema.md#log-file), `application/octet-stream`), also while it goes on. 404 when there is none. |
+| `DELETE /api/logs/<id>` | Removes it. One that is recorded now stops. |
+| `POST /api/logs/<id>/save` | Keeps an automatic log: a new drive does not replace it any more. Of the drive of now it keeps what there is so far. Nothing is copied. |
+| `POST /api/logs/start`, `/stop` | Starts and stops recording. Started before the ECU sends anything, it begins when that does. 503 when logs cannot work. |
+| `POST /api/logs/mark` | Sets a mark, now. 409 when nothing is logged. |
+
+An upload that does not fit makes logs go first, the automatic ones before those that were recorded or saved (`logs::makeRoom`).
 
 ## CAN
 

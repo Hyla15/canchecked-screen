@@ -12,6 +12,7 @@
 #include "app/crash_report.h"
 #include "app/firmware_info.h"
 #include "app/i2c_bus.h"
+#include "app/logs.h"
 #include "app/maps.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
@@ -121,6 +122,7 @@ void setup() {
     }
     input::init();
     maps::init();
+    logs::init();
     app::initUpdateEnd();
     printBootReport(cfg);
     app::beginSafeMode();
@@ -134,6 +136,7 @@ void setup() {
 
     tasks::watchdog::begin();
     tasks::startSerialLog();
+    logs::start();
     tasks::startCan();
     tasks::startDisplay();
     tasks::startMotion();

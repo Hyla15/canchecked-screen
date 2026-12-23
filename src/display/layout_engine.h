@@ -27,6 +27,7 @@
 #include "widgets/line_widget.h"
 #include "widgets/map_widget.h"
 #include "widgets/plate_widget.h"
+#include "widgets/record_sign.h"
 #include "widgets/status_widget.h"
 #include "widgets/value_widget.h"
 
@@ -53,6 +54,8 @@
 // so is a bus where nothing comes in any more, which shows in the strip on every page. When there is no
 // such alert, the strip says what is wrong with the dashboard itself (app::Runtime::notice).
 //
+// A small red dot at the bottom (RecordSign) says that a log is recorded (app/logs.h). Every alert that begins is a mark in the logs.
+//
 // A value whose place has the style "gauge" or "both" (a page's "styles", a custom item's
 // "style") is an analog dial in the design of its look (a custom item's "look", otherwise
 // display.json "gaugeLook"): its needle follows the raw reading every frame, its digits the
@@ -72,6 +75,8 @@ public:
 
     bool begin(DisplayDriver& display);
     void update(uint32_t nowMs);
+    // Shows `text` in the strip for a moment: what a finger or a button has just done. An alert that begins goes first.
+    void say(const std::string& text, uint32_t nowMs);
 
     // Lets the needles swing once, from the next update on (display.json "startup".sweep). An alert or
     // another page ends that at once.
@@ -163,6 +168,8 @@ private:
     void updateStatus(uint32_t nowMs, const dash::Behind& behind);
     void updateClock(const dash::Behind& behind);
     void updateAlertStrip(uint32_t nowMs, const dash::Behind& behind);
+    void markAlerts(uint32_t nowMs);
+    void updateRecordSign();
     void updateCold(uint32_t nowMs);
     void updateShiftLights(uint32_t nowMs);
     void updateBackground(uint32_t nowMs, bool waits);
@@ -188,6 +195,9 @@ private:
     std::vector<std::unique_ptr<ArtWidget>> art_;
     ItemPictures pictures_;        // of the items of the page
     AlertStripWidget strip_;
+    RecordSign recordSign_;
+    std::string said_;  // see say()
+    uint32_t saidMs_ = 0;
     int stripValue_ = -1;          // the value in it, as in display.json "values"; -1: none
     int stripSlot_ = -1;
     dash::ValueDisplay stripDisplay_;

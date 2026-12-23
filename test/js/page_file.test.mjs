@@ -74,6 +74,15 @@ test('a file has the page and what is on it, and nothing else', () => {
   assert.equal(file.names['768:Oil pump'], 'the 768:Oil pump');
 });
 
+test('what is logged is of the dashboard, not of a page', () => {
+  const cfg = { ...mine(), log: { auto: true, minutes: 30, rate: 20, maxMB: 8, touch: true, values: ['rpm'] } };
+  const file = makePageFile({ cfg, index: 0, pictures: pictures(), screen: SCREEN });
+  assert.ok(!('log' in file) && !JSON.stringify(file).includes('maxMB'));
+  const mineToo = { ...mine(), log: { ...cfg.log, minutes: 5 } };
+  openPage(mineToo, read(file));
+  assert.equal(mineToo.log.minutes, 5, 'and opening one leaves it as it is');
+});
+
 test('a page with automatic values keeps those that it shows now, and a picture that is gone is left out', () => {
   const file = makePageFile({ cfg: mine(), index: 1, keys: ['rpm', '', 'clt'], screen: SCREEN });
   assert.deepEqual(file.page, { layout: 'grid6', assign: ['rpm', '', 'clt'], settings: { bigBar: true }, styles: ['gauge'], labelAligns: ['left'] });

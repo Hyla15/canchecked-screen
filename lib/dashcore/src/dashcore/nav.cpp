@@ -5,7 +5,7 @@
 namespace dash {
 namespace {
 
-const char* const kNames[kNavActionCount] = {"left", "right", "up", "down", "click"};
+const char* const kNames[kNavActionCount] = {"left", "right", "up", "down", "click", "mark", "record"};
 
 }  // namespace
 

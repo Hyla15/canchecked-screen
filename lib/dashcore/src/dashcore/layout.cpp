@@ -267,10 +267,28 @@ std::string valueText(const ValueReading& reading, uint8_t decimals) {
     return text;
 }
 
+std::string alertName(const AlertRule& rule, const ValueDisplay& d) {
+    if (!rule.text.empty()) return d.label + ": " + rule.text;
+    if (rule.when == AlertWhen::Bit) return d.label + " bit " + std::to_string(rule.bit);
+    ValueReading limit;
+    limit.state = ValueState::Fresh;
+    limit.value = d.number(rule.limit);
+    return d.label + (rule.when == AlertWhen::Below ? " < " : " > ") + valueText(limit, d.decimals) + (d.unit.empty() ? "" : " " + d.unit);
+}
+
 Rect alertStripRect(const Viewport& vp) {
     const int16_t h = layout_util::even(std::max(24, int(vp.height() * 0.135f)));
     const int16_t bottom = int16_t(layout_util::statusRect(vp).y - 2);  // the pixel shift moves the line
     return alignEvenInward(Rect{0, int16_t(bottom - h), vp.width(), h});
+}
+
+Rect recordSignRect(const Viewport& vp) {
+    const Rect status = layout_util::statusRect(vp);
+    const int16_t size = layout_util::even(std::max(12, int(vp.height() * 0.043f)));
+    // On a square screen there is no room below it: at its end then.
+    const int16_t x = vp.round() ? int16_t((vp.width() - size) / 2) : int16_t(vp.width() - size - 4);
+    const int16_t y = vp.round() ? int16_t(status.y + status.h + 2) : status.y;
+    return alignEvenInward(Rect{x, y, int16_t(size + 1), int16_t(size + 1)});
 }
 
 }  // namespace dash

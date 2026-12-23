@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 
+#include "app/logs.h"
 #include "coded_request.h"
 #include "server.h"
 #include "storage/fs_util.h"
@@ -171,7 +172,7 @@ bool checkUpload(httpd_req_t* req, size_t maxBytes, const char* tooLarge) {
         sendError(req, "413 Payload Too Large", tooLarge);
         return false;
     }
-    if (len + storage::kSpareBytes > storage::freeBytes()) {
+    if (!logs::makeRoom(len + storage::kSpareBytes)) {
         sendError(req, "507 Insufficient Storage", storage::noRoomMessage());
         return false;
     }

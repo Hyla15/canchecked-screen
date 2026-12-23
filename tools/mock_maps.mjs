@@ -24,7 +24,7 @@ const looks = (o, value) => ({
 });
 
 // A drive: the throttle and the RPM go their own ways, and the mixture is off by a bit that belongs to the place.
-function driveValues(ms, usual) {
+export function driveValues(ms, usual) {
   const s = ms / 1000;
   const wave = (period, shift) => 0.5 + 0.5 * Math.sin((2 * Math.PI * s) / period + shift);
   const load = wave(47, 0) * wave(131, 1);

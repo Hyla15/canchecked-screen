@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "app/app_state.h"
+#include "app/logs.h"
 #include "app/maps.h"
 #include "app/safe_mode.h"
 #include "clock/wallclock.h"
@@ -53,10 +54,13 @@ ValueWidget::Style styleFor(const dash::CustomItem& how, const Rect& r, const da
     return s;
 }
 
+// The strip while it says what somebody has just done (say()).
+constexpr uint32_t kSaidColor = 0x3C4650;
+
 // The colours (0xRRGGBB) that texts, lines, alerts and the strip are drawn in.
 std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen, const dash::PageConfig& page) {
     const dash::Theme& t = screen.themeOf(page);
-    std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle};
+    std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle, RecordSign::kColor, kSaidColor};
     for (const dash::ScreenValue& v : screen.values) {
         for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
         v.gradient.colors(out);
@@ -409,6 +413,8 @@ void LayoutEngine::rebuild() {
     strip_.setup(display_);  // over the values
     stripValue_ = -1;
     widgets_.push_back(&strip_);
+    recordSign_.setup(display_);
+    widgets_.push_back(&recordSign_);
 
     // From the bottom up. The text's soft edges fade into the see-through colour: close to the
     // background's, but not a colour that something is drawn in, which would not show then.
@@ -509,6 +515,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     updateStatus(nowMs, behind);
     updateClock(behind);
     updateAlertStrip(nowMs, behind);
+    updateRecordSign();
     changed_.clear();
     backdrop_.takeChanges(changed_);
     for (const Rect& r : changed_) compositor_.changed(r);
@@ -555,12 +562,42 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     signals_.update(app::values, nowMs, app::kStaleAfterMs);
     alerts_.update(app::values, nowMs, app::kStaleAfterMs, rt_->screen.signalLostAlert ? &signals_ : nullptr);
     if (switched) return;
-    if (!demo) maps::step(nowMs);
+    if (!demo) {
+        maps::step(nowMs);
+        markAlerts(nowMs);
+    }
     peaks_.update(app::values, nowMs, app::kStaleAfterMs);
     for (const auto& m : graphMemory_) {
         m->log.add(m->slot < 0 ? dash::ValueReading{} : app::values.read(size_t(m->slot), nowMs, app::kStaleAfterMs), nowMs);
     }
     motionPeaks_.update(motionNow(dash::Motion::Lateral, nowMs), motionNow(dash::Motion::Longitudinal, nowMs));
+}
+
+void LayoutEngine::markAlerts(uint32_t nowMs) {
+    if (alerts_.began().empty()) return;
+    said_.clear();
+    for (const dash::AlertEvaluator::Began& b : alerts_.began()) {
+        std::string name = "No CAN data";
+        if (b.signalLost) {
+            name = b.rule->text;
+        } else if (b.index >= 0) {
+            dash::AssignedValue a;
+            a.screenValue = b.index;
+            a.slot = rt_->profile.catalog.findKey(rt_->screen.values[size_t(b.index)].key);
+            if (a.slot >= 0) name = dash::alertName(*b.rule, dash::displayFor(a, rt_->screen, rt_->profile.catalog));
+        }
+        logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);
+    }
+}
+
+void LayoutEngine::say(const std::string& text, uint32_t nowMs) {
+    said_ = text;
+    saidMs_ = nowMs;
+}
+
+void LayoutEngine::updateRecordSign() {
+    using Shows = RecordSign::Shows;
+    recordSign_.show(!logs::recording() ? Shows::Nothing : (logs::running() ? Shows::Recording : Shows::Waiting));
 }
 
 // A G-force as it is now.
@@ -691,6 +728,15 @@ void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) 
         c.color = dash::toRgb565(colors.number);
         strip_.show(c);
     };
+    if (!said_.empty()) {
+        constexpr uint32_t kSaidMs = 1500;
+        if (!dash::msElapsed(nowMs, saidMs_, kSaidMs)) {
+            stripValue_ = -1;
+            c.text = said_;
+            return show(kSaidColor);
+        }
+        said_.clear();
+    }
     if (alerts_.noData()) {
         stripValue_ = -1;
         c.text = "No CAN data";

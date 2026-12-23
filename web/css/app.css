@@ -472,3 +472,41 @@ ul.facts .badge { margin-left: 4px; }
 .icon-tile.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .bg-thumb.art-thumb { border-radius: 8px; }
 .bg-thumb { width: 64px; height: 64px; border-radius: 50%; background: #000; image-rendering: pixelated; }
+
+/* Logs: the list, and one as a graph */
+.log > .row + .row { margin-top: 8px; }
+.log > .actions { flex-wrap: nowrap; gap: 6px; }
+.log > .actions button { flex: 1 1 auto; padding: 0 8px; }
+.rec-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--danger); flex: none; }
+.meter { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; margin-top: 12px; }
+.meter > span { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+.choice { display: block; width: 100%; text-align: left; margin-top: 10px; padding: 10px 14px; height: auto; }
+.choice > span { display: block; font-weight: 400; white-space: normal; }
+.log-values { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 0 12px; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.check input { flex: none; }
+.check > span { overflow-wrap: anywhere; min-width: 0; }
+.log-title { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.log-chart { touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: crosshair; margin-top: 12px; }
+.log-chart svg { display: block; overflow: visible; }
+.log-grid { stroke: var(--border); stroke-width: 1; opacity: 0.6; }
+.log-lane { stroke: var(--border); stroke-width: 1; }
+.log-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.log-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.log-name { fill: var(--text); font-size: 12px; font-weight: 600; }
+.log-gap { fill: var(--muted); opacity: 0.18; }
+.log-cursor { stroke: var(--text); stroke-width: 1; }
+.log-dot { stroke: var(--surface); stroke-width: 2; }
+.log-mark line { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 3; }
+.log-mark path { fill: var(--text); }
+.log-mark.alarm line { stroke: var(--danger); }
+.log-mark.alarm path { fill: var(--danger); }
+.log-zoom { gap: 6px; flex-wrap: nowrap; margin: 8px 0; }
+.log-save { margin-top: 16px; }
+.log-readout { font-variant-numeric: tabular-nums; }
+.log-row { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.log-row > b { min-width: 4.5em; text-align: right; }
+.log-row > .grow { min-width: 0; overflow-wrap: anywhere; }
+.log-key { width: 14px; height: 3px; border-radius: 2px; flex: none; }
+.log-marks { display: flex; flex-wrap: wrap; gap: 8px; }
+.log-marks .alarm { border-color: var(--danger); }
