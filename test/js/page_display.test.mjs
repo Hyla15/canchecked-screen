@@ -143,7 +143,7 @@ test('values by hand start as the screen has them now', async () => {
   assert.deepEqual(draft().pages[0].assign, ['rpm', 'clt', '', 'batt', 'oil_temp']);
   const shown = () => view.querySelector('.page-preview').textContent;
   await until(() => shown().includes('RPM') && !shown().includes('AFR'), 'the preview');
-  card('Values (').open = true;
+  card('Values and alerts (').open = true;
   control(view, 'Show RPM').click();
   assert.ok(hasText(control(view, 'Value of Main value'), 'option', 'RPM (off in the value list)'));
   await until(() => shown().includes('CLT') && !shown().includes('RPM'), 'the preview without the value that is off');
@@ -271,8 +271,8 @@ test('show a page on the screen, saving first when there is something to save', 
 
 test('the alarm for a lost signal: on unless turned off, also in settings from before it', async () => {
   assert.equal('signalLostAlert' in original, false);
-  await open(['Values (']);
-  const values = () => card('Values (');
+  await open(['Values and alerts (']);
+  const values = () => card('Values and alerts (');
   const toggle = () => control(values(), 'Alarm when a signal is lost');
   assert.equal(toggle().checked, true);
   assert.ok(!hasText(values(), 'p', /has no RPM/));
@@ -288,8 +288,8 @@ test('the alarm for a lost signal says what it cannot know without an RPM', asyn
   const cat = await (await fetch('/api/catalog')).json();
   cat.channels.find((c) => c.id === 'rpm').mapped = false;
   dash.answers['GET /api/catalog'] = { json: cat };
-  await open(['Values (']);
-  assert.ok(hasText(card('Values ('), 'p', /has no RPM/));
+  await open(['Values and alerts (']);
+  assert.ok(hasText(card('Values and alerts ('), 'p', /has no RPM/));
 });
 
 test('a save that fails keeps the changes; notes of the dashboard are shown', async () => {
@@ -470,10 +470,10 @@ test('the gallery puts a gauge over the whole screen of a new page', async () =>
 
 // ---- values --------------------------------------------------------------------------------------
 
-const list = () => card('Values (');
+const list = () => card('Values and alerts (');
 
 test('a value gets its own label, unit, decimals and gauge range', async () => {
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   const i = original.values.findIndex((v) => v.key === 'rpm');
   byText(list(), 'button', /^RPMrpm/).click();
   enter(control(list(), 'Label'), 'Revs');
@@ -493,7 +493,7 @@ test('a value gets its own label, unit, decimals and gauge range', async () => {
 });
 
 test('a value gets a colour gradient, and loses it again', async () => {
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   const value = () => draft().values.find((v) => v.key === 'clt');
   byText(list(), 'button', /^CLTclt/).click();
   const toggle = () => control(list(), 'Colour gradient');
@@ -514,7 +514,7 @@ test('a value gets a colour gradient, and loses it again', async () => {
 // Limits and gauge ends are typed in the unit a value is shown in; what is saved stays in °C,
 // kPa and km/h, so another unit changes no alert.
 test('units: for the whole dashboard, and for one value', async () => {
-  await open(['Values (', 'Units']);
+  await open(['Values and alerts (', 'Units']);
   const value = (key) => draft().values.find((v) => v.key === key);
   const units = () => card('Units');
   assert.equal(units().querySelector('summary').textContent, 'Units: °C, kPa, km/h');
@@ -551,7 +551,7 @@ test('units: for the whole dashboard, and for one value', async () => {
 test('the highest or lowest value: behind the label of a number, a mark on a gauge', async () => {
   await changeElsewhere({ pages: [{ layout: 'grid6', assign: ['clt', 'oil_press', '', '', '', ''], settings: {}, styles: ['number', 'both'] }], activePage: 0 });
   await bench.open(display);
-  card('Values (').open = true;
+  card('Values and alerts (').open = true;
   await until(() => hasText(view, 'text', 'CLT'), 'the preview');
   const lines = () => view.querySelector('.page-preview .gauge').querySelectorAll('polygon').length;
   const before = lines();
@@ -574,7 +574,7 @@ test('the highest or lowest value: behind the label of a number, a mark on a gau
 test('a unit that was typed before stays a text, and the page says so', async () => {
   const values = original.values.map((v) => (v.key === 'oil_press' ? { ...v, unit: 'psi', alerts: [{ when: 'below', limit: 100, style: 'number', color: '#FF0000' }] } : v));
   await changeElsewhere({ values, units: { pressure: 'bar' } });
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   byText(list(), 'button', /^Oil Poil_press · psi · 0 decimals/).click();
   assert.ok(hasText(list(), 'p', /^"psi" is only a text: the number is not converted\./));
   assert.equal(control(list(), 'Limit').value, '100');
@@ -598,7 +598,7 @@ test('the bar of the main value and the speed to stand still at, in the chosen u
 });
 
 test('the list of values: order, off, remove and add', async () => {
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   const keys = () => draft().values.map((v) => v.key);
   byText(list(), 'button', /^RPMrpm/).click();
   press(list(), '↓ Later');
@@ -609,7 +609,7 @@ test('the list of values: order, off, remove and add', async () => {
   assert.ok(!keys().includes('rpm'));
   control(list(), 'Show CLT').click();
   assert.equal(draft().values.find((v) => v.key === 'clt').enabled, false);
-  assert.equal(list().querySelector('summary').textContent, `Values (${original.values.length - 2} on)`);
+  assert.equal(list().querySelector('summary').textContent, `Values and alerts (${original.values.length - 2} on, no alerts)`);
 
   const add = () => control(list(), 'Value to add');
   enter(add(), '');
@@ -629,7 +629,7 @@ test('the list of values: order, off, remove and add', async () => {
 const itemOf = (text) => [...list().querySelectorAll('.item')].find((it) => hasText(it, 'div', text));
 
 test('one value minus another: added, changed, used as any other value, and removed everywhere', async () => {
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   press(list(), '+ One value minus another');
   assert.deepEqual(draft().differences, [{ id: 1, a: 'afr', b: 'afr_target' }]);
   assert.equal(draft().values.at(-1).key, 'diff1');
@@ -669,14 +669,14 @@ test('one value minus another: added, changed, used as any other value, and remo
 });
 
 test('the G-forces of the dashboard are values to add, also without CAN', async () => {
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   enter(control(list(), 'Value to add'), 'g_lat');
   assert.ok(!hasText(itemOf(/^g_lat/), 'span', 'No data'));
   assert.ok((await save()).values.some((v) => v.key === 'g_lat'));
 });
 
 test('alerts: limits, bits, texts and colours', async () => {
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   const alerts = () => draft().values.find((v) => v.key === 'clt').alerts;
   byText(list(), 'button', /^CLT/).click();
   press(list(), '+ Add alert');
@@ -710,7 +710,7 @@ test('alerts: limits, bits, texts and colours', async () => {
 });
 
 test('an alert only if another value is there too, and only when it lasts', async () => {
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   const alert = () => draft().values.find((v) => v.key === 'oil_press').alerts[0];
   byText(list(), 'button', /^Oil P/).click();
   press(list(), '+ Add alert');
@@ -743,7 +743,7 @@ test('an alert only if another value is there too, and only when it lasts', asyn
 });
 
 test('an alert for a time, and only on the pages with its value', async () => {
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   byText(list(), 'button', /^CLT/).click();
   press(list(), '+ Add alert');
   press(list(), '+ Add alert');
@@ -777,7 +777,7 @@ test('an alert for a time, and only on the pages with its value', async () => {
 });
 
 test('alerts on a bit mask use the names of the DBC', async () => {
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   enter(control(list(), 'Value to add'), 'protection_flags');
   await until(() => hasText(list(), 'p', /one of these bits is on/), 'the names');
   const alert = () => draft().values.find((v) => v.key === 'protection_flags').alerts[0];
@@ -796,7 +796,7 @@ test('no bit alerts on a value of more than 24 bits', async () => {
   const signals = await (await fetch('/api/signals')).json();
   signals.messages.flatMap((m) => m.signals).find((s) => s.name === 'EPS_Ev_Msk').len = 32;
   dash.answers['GET /api/signals'] = { json: signals };
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   enter(control(list(), 'Value to add'), 'protection_flags');
   press(list(), '+ Add alert');
   await until(() => hasText(list(), 'option', 'Bit is on (not for more than 24 bits)'), 'the signal');
@@ -809,7 +809,7 @@ test('no bit alerts on a value of more than 24 bits', async () => {
   await changeElsewhere({ values: [{ key: 'rpm' }, { key: 'protection_flags', alerts: [{ when: 'bit', bit: 1, style: 'flash', color: '#FF0000' }] }] });
   bench.leave();
   sessionStorage.removeItem('draft.display');
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   byText(list(), 'button', /^Prot/).click();
   await until(warning, 'the warning');
   assert.equal(control(list(), 'When').value, 'bit');
@@ -884,7 +884,7 @@ test('a difference that a rule looks at: the question names the rule', async () 
     values: [...original.values, { key: 'diff1' }], differences: [{ id: 1, a: 'oil_temp', b: 'iat' }],
     pageRules: [{ key: 'rpm', when: 'above', limit: 6000, page: 1 }, { key: 'diff1', when: 'above', limit: 40, page: 1 }],
   });
-  await open(['Values (']);
+  await open(['Values and alerts (']);
   [...list().querySelectorAll('.item')].at(-1).querySelector('button').click();
   [...list().querySelectorAll('button')].filter((b) => b.textContent === 'Remove').at(-1).click();
   await until(() => hasText(document.body, 'button', 'Cancel'), 'the question');
@@ -1028,7 +1028,7 @@ test('a cold engine whose value the profile does not have, or whose difference i
     values: [...original.values, { key: 'diff1' }], differences: [{ id: 1, a: 'oil_temp', b: 'iat' }],
     coldEngine: { enabled: true, key: '900:Gearbox', below: 50, rpm: 3000, color: '#378ADD' },
   });
-  await open(['Shift lights', 'Values (']);
+  await open(['Shift lights', 'Values and alerts (']);
   const c = () => card('Shift lights');
   assert.ok(c().textContent.includes('so the lights work as usual'));
   enter(control(c(), 'How warm the engine is'), 'diff1');

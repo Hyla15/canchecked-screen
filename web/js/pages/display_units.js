@@ -19,7 +19,7 @@ export function createUnitsCard({ st, changed }) {
     replace(el,
       h('summary', null, `Units: ${UNIT_KINDS.map((k) => unitForAll(d, k).text).join(', ')}`),
       h('div', { class: 'stack' },
-        h('p', { class: 'small muted' }, 'What the screen and this page show. One value can have another unit: open it under Values. An alert goes off at the same moment in any unit.'),
+        h('p', { class: 'small muted' }, 'What the screen and this page show. One value can have another unit: open it under Values and alerts. An alert goes off at the same moment in any unit.'),
         h('div', { class: 'grid2' }, UNIT_KINDS.map(choice))));
   }
 

@@ -72,7 +72,7 @@ lasts (yes) or disappears after a number of seconds.
 alert depends on, stops coming in while the engine runs ("Oil P signal lost"), and when no CAN data
 comes in at all ("No CAN data"). Switching the ignition off can look the same to the dashboard, so
 without an RPM the alarm ends by itself after 30 seconds. One switch on the Display tab, under
-Values, turns it off. It cannot see a broken sensor whose ECU goes on sending a value.
+Values and alerts, turns it off. It cannot see a broken sensor whose ECU goes on sending a value.
 
 A click on the knob (a double tap on the screen, or the middle button on the Live tab) gives the
 screen its own background back; the value (or the strip) keeps its alert colour until the alert is

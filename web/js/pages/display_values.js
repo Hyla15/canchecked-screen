@@ -1,4 +1,4 @@
-// The Display tab's "Values" card: the values in the order the pages that choose automatically
+// The Display tab's "Values and alerts" card: the values in the order the pages that choose automatically
 // take them, each with its label, unit, decimals, gauge range and alerts, and adding a value
 // (from the catalog, or any signal of the profile, or one minus another).
 
@@ -132,9 +132,10 @@ export function createValuesCard({ st, changed, toast }) {
       changed({ values: true });
     });
 
+    const alerts = d.values.reduce((n, v) => n + (v.enabled !== false && v.alerts ? v.alerts.length : 0), 0);
     replace(el,
-      h('summary', null, `Values (${d.values.filter((v) => v.enabled !== false).length} on)`),
-      h('p', { class: 'small muted' }, 'The order counts: pages that choose automatically take values from the top. A value that is off is never shown. A value from the DBC starts to show after saving.'),
+      h('summary', null, `Values and alerts (${d.values.filter((v) => v.enabled !== false).length} on, ${alerts === 1 ? '1 alert' : `${alerts || 'no'} alerts`})`),
+      h('p', { class: 'small muted' }, 'Tap a value for its name, its decimals and its alerts: a warning when it gets too high or too low. The order counts: pages that choose automatically take values from the top. A value that is off is never shown. A value from the DBC starts to show after saving.'),
       h('div', { class: 'list' }, rows),
       h('div', { style: { marginTop: '12px' } }, addSel),
       h('div', { class: 'row', style: { marginTop: '8px' } }, minusButton()),

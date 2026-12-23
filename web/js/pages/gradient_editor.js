@@ -1,4 +1,4 @@
-// The colour gradient of a value (its row in the Display tab's "Values" card): on or off, what has
+// The colour gradient of a value (its row in the Display tab's "Values and alerts" card): on or off, what has
 // the colours, and two to four points, each a value with a colour. The rules are in model/gradient.js.
 
 import { GRADIENT_ON, MAX_POINTS, MIN_POINTS, newGradient, normalizeGradient, withPoint } from '../model/gradient.js';
