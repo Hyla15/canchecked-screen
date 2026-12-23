@@ -128,7 +128,7 @@ esp_err_t putFile(httpd_req_t* req) {
     // the request's code (receivePiece).
     const std::string part = path + ".tmp";
     std::unique_ptr<char[]> buf(new (std::nothrow) char[kChunk]);
-    if (!buf) return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
+    if (!buf) return sendError(req, "503 Service Unavailable", "Not enough memory right now. Try again in a moment.");
     File f = LittleFS.open(part.c_str(), "w");
     if (!f) return sendError(req, "500 Internal Server Error", "Cannot write " + path + ".");
 

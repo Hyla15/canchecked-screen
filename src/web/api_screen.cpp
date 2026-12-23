@@ -322,7 +322,7 @@ esp_err_t postNav(httpd_req_t* req) {
     if (!dash::navActionFromName(body["action"] | "", a)) {
         return sendError(req, "400 Bad Request", "Use left, right, up, down or click.");
     }
-    if (!input::post(a)) return sendError(req, "503 Service Unavailable", "The screen is busy.");
+    if (!input::post(a)) return sendError(req, "503 Service Unavailable", "The screen is busy. Try again.");
     return sendOk(req);
 }
 

@@ -7,6 +7,7 @@
 //   get <path> [<name for Host>]           a GET to the router's address (as a phone does): status, bytes, time
 //   loop <seconds> <path>                  the same over and over; how many, how slow at most, how many failed
 //   post <path> <json>
+//   power <dBm>                            how strong the router sends (2 to 19): a weak signal
 //   status                                 who is here, where am I
 
 #include <Arduino.h>
@@ -143,10 +144,13 @@ void run(String line) {
             bytes += a.bytes;
         }
         Serial.printf("asked %lu times, %lu failed, slowest %lu ms, %lu KB\nok\n", (unsigned long)n, (unsigned long)failed, (unsigned long)slowest, (unsigned long)(bytes / 1024));
+    } else if (what == "power") {
+        const int dbm = word(line).toInt();
+        Serial.println(WiFi.setTxPower(wifi_power_t(std::min(78, std::max(8, dbm * 4)))) ? "ok" : "failed: no power");
     } else if (what == "status") {
         Serial.printf("stations %d; station status %d, %s, channel %d, %d dBm\nok\n", int(WiFi.softAPgetStationNum()), int(WiFi.status()), WiFi.localIP().toString().c_str(), int(WiFi.channel()), int(WiFi.RSSI()));
     } else if (what.length()) {
-        Serial.println("failed: ap, sta, get, loop, post or status");
+        Serial.println("failed: ap, sta, get, loop, post, power or status");
     }
 }
 

@@ -110,7 +110,7 @@ esp_err_t sendFile(httpd_req_t* req, const char* path, const char* type, const s
 esp_err_t sendFilePart(httpd_req_t* req, fs::File& f, size_t from, size_t to, const char* type,
                        const std::vector<uint8_t>& before) {
     std::unique_ptr<char[]> buf(new (std::nothrow) char[kSendChunk]);
-    if (!buf) return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
+    if (!buf) return sendError(req, "503 Service Unavailable", "Not enough memory right now. Try again in a moment.");
     if (to < from || to > f.size() || !f.seek(from)) return sendError(req, "500 Internal Server Error", "The file is broken.");
     httpd_resp_set_type(req, type);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");

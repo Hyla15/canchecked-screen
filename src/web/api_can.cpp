@@ -34,7 +34,7 @@ void hexBytes(const uint8_t* data, uint8_t len, char* out) {
 //   {"id":768,"ext":false,"dlc":8,"data":"D007000000000000","hz":50.0,"n":1234,"age":12}]}
 esp_err_t getFrames(httpd_req_t* req) {
     std::unique_ptr<dash::FrameStatsEntry[]> entries(new (std::nothrow) dash::FrameStatsEntry[app::frameStats.most()]);
-    if (!entries) return sendError(req, "503 Service Unavailable", "Not enough memory right now.");
+    if (!entries) return sendError(req, "503 Service Unavailable", "Not enough memory right now. Try again in a moment.");
     size_t count = 0;
     size_t ids = 0;
     uint32_t untracked = 0;

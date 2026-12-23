@@ -21,7 +21,7 @@ bool storeAnimation(httpd_req_t* req, const char* path, const char* what, const 
     const size_t len = req->content_len;
     psram::Ptr<uint8_t> buf = psram::alloc<uint8_t>(len);
     if (!buf) {
-        sendError(req, "503 Service Unavailable", "Not enough memory right now.");
+        sendError(req, "503 Service Unavailable", "Not enough memory right now. Try again in a moment.");
         return false;
     }
     if (!receiveAll(req, buf.get(), len)) return false;

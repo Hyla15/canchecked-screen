@@ -25,7 +25,11 @@ and how that was tested, the choices made without the user, and where the work s
 **Next steps** (2026-12-23, evening):
 
 1. `tools/bench_power.py --count 210` in the background, then the logs, updates and safe mode (part 2).
-2. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net`, part 3).
+   Runs since 22:34 (`.pio/hardening/res/power.txt`, about an hour).
+   - To find out: once, at about 22:33, the download of a picture stood still for 90 s without the connection being closed, and after that everything worked. The Wi-Fi may
+     have been away. Download for a quarter of an hour with the console beside it, on this firmware and on main.
+2. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`, both written, not run yet; part 3).
+   It replaces the Wi-Fi settings by test ones: write the storage of the backup back after it.
 3. The rest of part 1: every bitrate up to a full bus, the ECU values with their limits (`tools/bench.py compare`, `edges`, `flags`, `skip`, `noise`), the sniffer for an hour with 300 IDs.
    - Asked by the user on 2026-12-23, to do with part 1: play a real drive on the board with the simulator as the ME442, a number of times. Ignition on, starting the engine with
      messages that fall away for a moment or the dashboard that restarts, driving, switching off, starting again at once. Also with the dashboard on before the ECU, and the
