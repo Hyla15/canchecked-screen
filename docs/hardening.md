@@ -24,11 +24,10 @@ and how that was tested, the choices made without the user, and where the work s
 
 **Next steps** (2026-12-23, evening):
 
-1. `tools/bench_power.py --count 210` in the background, then the logs, updates and safe mode (part 2).
-   Runs since 22:42 (`.pio/hardening/res/power.txt`, some 40 minutes); a first run of 10 resets stopped on two faults of the script itself.
-   After it: flash the measuring build with the count for a nearly full storage and run `tools/bench_store.py count full` again.
-   - A first round of three fresh reviewers (CAN and screen; storage, updates and network; web page and security) was started at 22:36, while the board was busy. The
-     round that was asked for after the long run still has to come.
+1. The power test is done (210 resets, nothing damaged). Busy: 60 hard resets with the console beside them, to see why 3 of 210 took 16 to 45 s to join the home network. Then
+   `.pio/hardening/after-power.sh` (the board checks of findings 24, 42, 43, 47, 50 and 52, and the user's drives), `tools/bench.py repeats`, and the logs, updates and
+   safe mode (part 2).
+   - The first round of three fresh reviewers is done: findings 24 to 52. The round that was asked for after the long run still has to come.
    - To find out: once, at about 22:33, the download of a picture stood still for 90 s without the connection being closed, and after that everything worked. The Wi-Fi may
      have been away. Download for a quarter of an hour with the console beside it, on this firmware and on main.
 2. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`, both written, not run yet; part 3).
@@ -275,6 +274,10 @@ of 2356 messages (3141 KB, 53 s) all come back byte for byte. Eleven broken file
 With the storage full, two logs made way for a picture and the settings could still be saved.
 
 Dimming when hot (`test heat`, on the board): 95 °C with the switch off changes nothing; with it on the screen dims, stays so at 77 °C, and the chosen brightness stays what it was.
+
+The power that goes at any moment (`tools/bench_power.py --count 210`, seed 203943717, 23 December): 210 resets at random moments while a display.json, device.json, the chosen page, a
+picture, the startup animation, a profile or a log was written. Nothing was damaged and the dashboard always started; 69 times the new version was there, otherwise the old one. The page
+was back within 10.1 s after 207 of them, and after 16.3, 17.4 and 44.9 s after the others: that is the home network (finding 2).
 
 The console says `i2c_master_transmit_receive failed: ... ESP_ERR_INVALID_STATE` about once a minute. That is no fault: the touch controller is put to sleep and woken every 60 s on
 purpose (`touchpanel::nap`), it is asked until it does not answer any more, and Arduino writes a line for every transfer without an answer.

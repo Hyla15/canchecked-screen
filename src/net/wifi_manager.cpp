@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <utility>
 
 #include "app/app_state.h"
 #include "app/lock.h"
@@ -359,7 +360,15 @@ void handleSta(uint32_t now) {
             staAsked = true;
             staProblem = "Connection lost; reconnecting.";
         } else if (sta == StaState::Connecting && reason != WIFI_REASON_ASSOC_LEAVE) {
-            joinFailed(now, reason);
+            // After the first failure since the start Arduino tries again at once by itself (STA.cpp): a try of our own would
+            // break that one off.
+            static bool arduinoTries = true;
+            if (std::exchange(arduinoTries, false)) {
+                staTryStartMs = now;
+                app::logf("[wifi] '%s': reason %d; trying again at once", current.ssid.c_str(), reason);
+            } else {
+                joinFailed(now, reason);
+            }
         }
     }
     if (sta == StaState::Connecting && dash::msElapsed(now, staTryStartMs, kConnectTimeoutMs)) {
