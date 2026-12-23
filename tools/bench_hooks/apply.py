@@ -2,7 +2,9 @@
 """Hooks the bench's measuring and trial code into a worktree (tools/bench_hooks/README.md).
 
     git worktree add --detach C:/repo/canchecked-bench HEAD
-    python tools/bench_hooks/apply.py C:/repo/canchecked-bench
+    python tools/bench_hooks/apply.py C:/repo/canchecked-bench [--broken=crash|dead]
+
+--broken: firmware for tools/bench_ota.py that crashes at the start, or that never starts its web page.
 
 It changes sources there, so the worktree has to be a clean checkout and may not be this repository.
 """
@@ -16,7 +18,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 
 
 def main():
-    if len(sys.argv) != 2:
+    broken = sys.argv[2][9:] if len(sys.argv) == 3 and sys.argv[2].startswith("--broken=") else ""
+    if len(sys.argv) != (3 if broken else 2) or broken not in ("", "crash", "dead"):
         sys.exit(__doc__)
     tree = os.path.abspath(sys.argv[1])
     if os.path.normcase(tree) == os.path.normcase(ROOT):
@@ -81,6 +84,10 @@ def main():
         ("    return total > used ? total - used : 0;",
          "    const size_t free = total > used ? total - used : 0, less = bench::taken.load();\n"
          "    return free > less ? free - less : 0;"))
+    if broken == "crash":
+        sub("src/main.cpp", ("    Serial.println(\"Type 'help' for commands.\");\n", "    delay(1500);\n    abort();\n"), include=False)
+    if broken == "dead":
+        sub("src/tasks/net_task.cpp", ("        if (web::start()) return webRetry.started();\n", ""), include=False)
     print("hooks applied to " + tree)
 
 
