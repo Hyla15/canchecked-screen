@@ -23,6 +23,8 @@ Commands (each prints PASS or FAIL lines and exits 1 when something failed):
     canlimit               CAN starts that keep failing: one restart after 30 s, the next after 10 min
     recover                the bus goes silent, is disturbed or gets another bitrate, or the dashboard restarts, over and
                            over: how soon frames come in again (needs a profile that finds its bitrate itself)
+    repeats                an ECU that is alone with the dashboard, after trouble: it repeats one old frame while nobody
+                           acknowledges, and that old value may not stay on the screen
     all                    compare, edges, flags, skip and noise for the ECU on the bus
 
 The simulator must play the ECU of the dashboard's active profile, at its bitrate.
@@ -1277,6 +1279,40 @@ def cmd_recover(bench, args):
     print("frames dropped in the dashboard: %d" % after["drops"])
 
 
+def cmd_repeats(bench, args):
+    """The value changes while the ECU can only repeat an old frame: nothing, or the new value, but never the old one."""
+    old, limit = 1000, 1.0  # a second is what the display gives a value before it is of the past
+    wrong, took, listened = [], [], 0
+    try:
+        for line in ("ack on", "resend on", "set rpm %d" % old):
+            bench.sim(line)
+        for i in range(args.count):
+            bench.sim("set rpm %d" % old)
+            if not wait_value(bench, "rpm", old, 30, 60)[0]:
+                sys.exit("repeats: the dashboard does not show the simulator's RPM (the profile has to be that of its ECU)")
+            bench.sim("jam %d" % args.jam, quiet=args.jam / 1000 + 0.3, timeout=args.jam / 1000 + 4)
+            new = 3000 + 20 * i
+            bench.sim("set rpm %d" % new)
+            t0, back = time.time(), None
+            while time.time() - t0 < 90 and back is None:
+                v = bench.dash.live()["values"].get("rpm")
+                at = time.time() - t0
+                if v is not None and abs(v - new) <= 30:
+                    back = at
+                elif v is not None and abs(v - old) <= 30 and at > limit:
+                    wrong.append("%.1f s" % at)
+                time.sleep(0.1)
+            listened += back is None or back > 2
+            took.append(back)
+            print("  %d: the new value after %s" % (i + 1, "never" if back is None else "%.1f s" % back))
+    finally:
+        for line in ("resend off", "ack on", "scenario drive"):
+            bench.sim(line)
+    report(not wrong, "repeats: %d times trouble of %.1f s, %d of them with the dashboard only listening for a while; the old value was shown %d times%s" % (
+        args.count, args.jam / 1000, listened, len(wrong), ": after " + ", ".join(wrong[:8]) if wrong else ""))
+    report(None not in took, "repeats: the new value came every time")
+
+
 def cmd_all(bench, args):
     a = argparse.Namespace(**vars(args))
     for scenario in ("idle", "drive"):
@@ -1334,6 +1370,9 @@ def main():
     rc.add_argument("--kinds", type=names(TROUBLES), default=list(TROUBLES))
     rc.add_argument("--buses", type=names(BUSES), default=list(BUSES))
     rc.add_argument("--seed", type=int, default=1)
+    rp = sub.add_parser("repeats")
+    rp.add_argument("--count", type=int, default=6)
+    rp.add_argument("--jam", type=int, default=3000, help="ms of trouble each time (at most 5000)")
     a = sub.add_parser("all")
     a.add_argument("--scenario", default="idle")
     a.add_argument("--set")
@@ -1344,7 +1383,7 @@ def main():
     try:
         {"status": cmd_status, "errors": cmd_errors, "compare": cmd_compare, "edges": cmd_edges, "flags": cmd_flags,
          "skip": cmd_skip, "noise": cmd_noise, "bitrate": cmd_bitrate, "boot": cmd_boot, "soak": cmd_soak,
-         "stress": cmd_stress, "canlimit": cmd_canlimit, "recover": cmd_recover, "all": cmd_all}[args.cmd](bench, args)
+         "stress": cmd_stress, "canlimit": cmd_canlimit, "recover": cmd_recover, "repeats": cmd_repeats, "all": cmd_all}[args.cmd](bench, args)
     finally:
         bench.close()
     if FAILURES:

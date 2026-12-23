@@ -18,9 +18,10 @@ namespace {
 DeviceConfig sharedConfig;
 SemaphoreHandle_t configMutex = nullptr;
 std::atomic<bool> configDirty{false};
-std::atomic<uint32_t> configChangedMs{0};
+std::atomic<uint32_t> configChangedMs{0};  // or when saving did not work
 constexpr uint32_t kConfigQuietMs = 2000;
-constexpr uint32_t kSaveAgainMs = 28000;  // and kConfigQuietMs, after a save that did not work
+constexpr uint32_t kSaveAgainMs = 30000;  // after a save that did not work
+std::atomic<uint32_t> configWaitMs{kConfigQuietMs};
 SemaphoreHandle_t saveMutex = nullptr;    // of device.json; taken before the other one
 QueueHandle_t logLineQueue = nullptr;
 constexpr UBaseType_t kRawLogQueueLength = 512;
@@ -88,7 +89,8 @@ bool saveConfig() {
         configDirty.store(false);  // the copy includes earlier changes that waited
     }
     if (config::save(copy)) return true;
-    configChangedMs.store(millis() + kSaveAgainMs);  // later than now: it waits that much longer (ms_time.h)
+    configChangedMs.store(millis());
+    configWaitMs.store(kSaveAgainMs);
     configDirty.store(true);
     return false;
 }
@@ -109,11 +111,12 @@ void updateConfigLater(const std::function<void(DeviceConfig&)>& change) {
         change(sharedConfig);
     }
     configChangedMs.store(millis());
+    configWaitMs.store(kConfigQuietMs);
     configDirty.store(true);
 }
 
 void flushConfig(uint32_t nowMs) {
-    if (!configDirty.load() || !dash::msElapsed(nowMs, configChangedMs.load(), kConfigQuietMs)) return;
+    if (!configDirty.load() || !dash::msElapsed(nowMs, configChangedMs.load(), configWaitMs.load())) return;
     if (!saveConfig()) logf("[config] could not save device.json; trying again later");
 }
 

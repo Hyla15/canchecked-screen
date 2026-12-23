@@ -276,6 +276,12 @@ With the storage full, two logs made way for a picture and the settings could st
 
 Dimming when hot (`test heat`, on the board): 95 °C with the switch off changes nothing; with it on the screen dims, stays so at 77 °C, and the chosen brightness stays what it was.
 
+The console says `i2c_master_transmit_receive failed: ... ESP_ERR_INVALID_STATE` about once a minute. That is no fault: the touch controller is put to sleep and woken every 60 s on
+purpose (`touchpanel::nap`), it is asked until it does not answer any more, and Arduino writes a line for every transfer without an answer.
+
+On a slow phone (4 times slower) with slow Wi-Fi (150 KB/s, 80 ms there and back) every tap but the very first got its answer within 60 ms, scrolling and dragging go at 60 pictures a
+second and nothing jumps (`tools/page_smooth.mjs` through `tools/slow_link.mjs`).
+
 ## Proposed for CLAUDE.md
 
 That file has the user's instructions, so it is not changed in this round. What is out of date in it or worth adding:
