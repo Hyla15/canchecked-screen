@@ -59,10 +59,12 @@ export class MockMaps {
       const m = this.#start(key, it);
       this.#maps.set(id, m);
       if (mapNames(it).slice(0, 3).some((k) => !this.entryOf(k)?.available)) continue;
-      const usual = (k) => (this.entryOf(k)?.available ? this.now()[k] ?? null : null);
+      // Looked up once: the whole drive goes in one answer, which has to be there before the page gives up.
+      const now = this.now();
+      const there = new Set(Object.values(looks(it, (k) => k)).filter((k) => k && this.entryOf(k)?.available));
       for (let ms = 0; ms < DRIVE_MS; ms += 100) {
-        const value = driveValues(ms, () => null);
-        m.map.step(looks(it, (k) => (k && this.entryOf(k)?.available ? value(k) ?? usual(k) : null)), ms);
+        const value = driveValues(ms, (k) => now[k] ?? null);
+        m.map.step(looks(it, (k) => (there.has(k) ? value(k) : null)), ms);
       }
     }
   }
