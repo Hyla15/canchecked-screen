@@ -293,7 +293,7 @@ Bytes noise(Random& r, size_t most) {
     return b;
 }
 
-// The places of the values (and of the members of objects) in a JSON text that is right.
+// The places of the values (and of the members of objects) in a JSON text. In one that is not right they are somewhere in it.
 struct JsonPlaces {
     struct Piece {
         size_t from, to;
@@ -309,36 +309,40 @@ private:
         while (at_ < t_.size() && std::strchr(" \t\r\n", t_[at_]) != nullptr) ++at_;
     }
     void string() {
-        for (++at_; at_ < t_.size() && t_[at_] != '"'; ++at_) at_ += t_[at_] == '\\';
-        ++at_;
+        for (step(); at_ < t_.size() && t_[at_] != '"'; step()) {
+            if (t_[at_] == '\\') step();
+        }
+        step();
     }
+    void step() { at_ = std::min(at_ + 1, t_.size()); }
     void value() {
         space();
         const size_t from = at_;
-        if (t_[at_] == '{' || t_[at_] == '[') {
-            const bool object = t_[at_] == '{';
+        const char first = at_ < t_.size() ? t_[at_] : '\0';
+        if (first == '{' || first == '[') {
+            const bool object = first == '{';
             const char end = object ? '}' : ']';
-            ++at_;
+            step();
             for (space(); at_ < t_.size() && t_[at_] != end; space()) {
                 const size_t member = at_;
                 if (object) {
                     string();
                     keys.push_back({member, at_});
                     space();
-                    ++at_;  // the colon
+                    step();  // the colon
                 }
                 value();
                 members.push_back({member, at_});
                 space();
                 if (at_ < t_.size() && (t_[at_] == ',' || at_ == member)) ++at_;  // always on, also past what is not right
             }
-            ++at_;
-        } else if (t_[at_] == '"') {
+            step();
+        } else if (first == '"') {
             string();
         } else {
             while (at_ < t_.size() && std::strchr(",]} \t\r\n", t_[at_]) == nullptr) ++at_;
         }
-        values.push_back({from, std::min(at_, t_.size())});
+        values.push_back({from, at_});
     }
     const std::string& t_;
     size_t at_ = 0;
