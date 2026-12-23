@@ -5,7 +5,7 @@
 import { loadSignals as loadProfileSignals } from '../model/signals.js';
 import { gaugeScale } from '../model/gauge.js';
 import {
-  MAX_DIFFERENCES, addDifference, differenceChoices, differenceOf, differencesOf, firstDifference, fromCan, isUsed, ownEntry,
+  MAX_DIFFERENCES, addDifference, differenceChoices, differenceOf, coldLooksAt, differencesOf, firstDifference, fromCan, isUsed, ownEntry,
   removeDifference, setDifference,
 } from '../model/own_values.js';
 import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.js';
@@ -19,7 +19,7 @@ import {
   setAlertCondition, setSignalLostAlert, setValueEnabled, setValueOverride, signalLostAlert, tooWideForBits, valueDisplay,
 } from '../model/screen.js';
 
-export function createValuesCard({ st, changed }) {
+export function createValuesCard({ st, changed, toast }) {
   const el = h('details', { class: 'card' });
 
   // The profile's signals, loaded the first time they are needed.
@@ -194,8 +194,14 @@ export function createValuesCard({ st, changed }) {
     const { key } = d.values[i];
     if (differenceOf(key, d)) {
       const { label } = valueDisplay(key, d, st.cat);
-      if (isUsed(d, key) && !(await ask({ title: `Remove "${label}"?`, body: 'It also goes from the pages and the alerts that use it.', ok: 'Remove', danger: true }))) return;
+      const cold = coldLooksAt(d, key);
+      const uses = [
+        isUsed(d, key) ? 'It also goes from the pages and the alerts that use it.' : '',
+        cold ? 'The cold engine (under Shift lights) looks at it: that is switched off.' : '',
+      ].filter(Boolean).join(' ');
+      if (uses && !(await ask({ title: `Remove "${label}"?`, body: uses, ok: 'Remove', danger: true }))) return;
       removeDifference(d, key);
+      if (cold) toast(`The cold engine is off now: it looked at "${label}". Choose another value under Shift lights to turn it on again.`, 'info', 8000);
     } else {
       removeValue(d, i);
     }

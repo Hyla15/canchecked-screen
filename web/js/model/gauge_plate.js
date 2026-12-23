@@ -20,7 +20,7 @@ const POINTER_SCALE = { thin: 0.6, normal: 1, thick: 1.6 };
 // The band of a design: its outer and inner radius, and whether its thickness can be chosen.
 const BANDS = {
   zones: [70.5, 61.5, true], peak: [70.5, 57.5, true], middle: [65.5, 54.5, true], picture: [71, 61, true],
-  rays: [71, 57, true], level: [70.5, 67.5, false], rolling: [71, 69, false],
+  rays: [71, 57, true], limit: [70.5, 61.5, true], level: [70.5, 67.5, false], rolling: [71, 69, false],
 };
 function bandOf(look) {
   const [outer, inner, choice] = BANDS[look.design] || BANDS.zones;
@@ -47,9 +47,10 @@ function levelAngle(fraction) {
 const rollingAngle = (t, value, at) => 270 + ((value - at) / t.step) * ROLLING_STEP;
 
 // A value as a design draws it, with what is not given filled in; all places are fractions of its
-// scale. `color`: of its meter instead of its own, an alert's; `peak`: -1 for none.
+// scale. `color`: of its meter instead of its own, an alert's; `peak`: -1 for none; `mark`: of Limit, the
+// RPM to stay under while the engine is cold, -1 when it is not.
 const valueOf = (v) => ({
-  zones: [], low: ZONE_LOW, high: ZONE_HIGH, middle: 0.5, fresh: false, fraction: 0, peak: -1, color: null, ...v,
+  zones: [], low: ZONE_LOW, high: ZONE_HIGH, middle: 0.5, fresh: false, fraction: 0, peak: -1, mark: -1, color: null, ...v,
 });
 
 // The static part of a plate. `n`: normalizeLook(); `c`: lookColors(); `values`: what it shows.
@@ -180,6 +181,7 @@ export function plateValue(g, n, c, values, { stale = '#424242', background = '#
   } else {
     fill(0, f, plain);
   }
+  if (n.design === 'limit' && v.mark >= 0) p.spoke(gaugeAngle(g, Math.min(1, v.mark)), 58, 74, 2, 2, c.tip);
   if (v.peak < 0) return out;
   const a = gaugeAngle(g, Math.min(1, v.peak));
   if (n.design === 'peak') {
@@ -225,11 +227,13 @@ const TEXTS = {
   middle: { number: -2, label: 20, numberRoom: 90, labelRoom: 110 }, swell: { numberRoom: 92 }, rays: { numberRoom: 92 },
   level: { number: 24, label: -18, size: 26, numberRoom: 120, labelRoom: 110 },
   rolling: { number: 26, label: 46, size: 26, numberRoom: 124, labelRoom: 96 },
+  limit: { number: 0, label: 20, labelRoom: 106 },
 };
 
 // The texts of a plate: [{ what, value, x, baseline, size, room, color, own, onPatch }]. `what`:
 // 'number' (the value with its unit), 'label', 'labelUnit' (a gauge without digits), 'peak' ("max
-// 8120"), and those of gauge_parts.js; `value`: which of the values; `color`: the role it has the
+// 8120"), of Limit 'coldMax' ("Cold, max 4000" while the engine is cold, otherwise the label) and
+// 'coldValue' ("Oil T 48 °C", only then), and those of gauge_parts.js; `value`: which of the values; `color`: the role it has the
 // colour of, or `own`: that of its value; `onPatch` false: an alert's colour behind its value is not
 // behind this text. In the middle at x, `size` pixels to the em, or smaller to stay within `room`.
 export function plateTexts(g, n, digits) {
@@ -239,13 +243,15 @@ export function plateTexts(g, n, digits) {
   const add = (what, baseline, size, room, color) => out.push({
     what, value: 0, x: g.cx, baseline: g.cy + baseline * unit, size: size * unit, room: room * unit, color, own: false, onPatch: true,
   });
+  const limit = n.design === 'limit';
   const t = { number: 6, label: 26, numberRoom: 104, labelRoom: 88, size: 24, ...TEXTS[n.design] };
   if (digits) {
     add('number', t.number, t.size, t.numberRoom, 'digits');
-    add('label', t.label, 12, t.labelRoom, 'label');
+    add(limit ? 'coldMax' : 'label', t.label, 12, t.labelRoom, 'label');
   } else {
-    add('labelUnit', n.design === 'rolling' ? 30 : 5, 14, t.numberRoom, 'label');
+    add(limit ? 'coldMax' : 'labelUnit', n.design === 'rolling' ? 30 : 5, 14, t.numberRoom, 'label');
   }
+  if (limit) add('coldValue', digits ? 38 : 25, 12, digits ? 90 : 104, 'label');
   if (n.design === 'peak') add('peak', 26, 12, 96, 'tip');
   return out;
 }

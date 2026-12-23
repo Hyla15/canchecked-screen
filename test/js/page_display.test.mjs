@@ -423,7 +423,7 @@ test('the gallery puts a gauge over the whole screen of a new page', async () =>
   await open();
   press(view, '+ Full-screen gauge…');
   let gallery = await bench.dialog();
-  assert.equal(gallery.querySelectorAll('[data-choice]').length, 19);
+  assert.equal(gallery.querySelectorAll('[data-choice]').length, 20);
   press(gallery, 'Cancel');
   await wait(5);
   assert.ok(hasText(view, 'span', '2 of 8'));
@@ -843,6 +843,86 @@ test('shift lights: on, and the RPM to shift at', async () => {
   assert.equal(shownLights().length, 11, 'in the preview');
   assert.ok(!c().textContent.includes('has no RPM'));
   assert.equal(c().querySelector('summary').textContent, 'Shift lights: shift at 6500 rpm');
+});
+
+test('a cold engine: a lower RPM in a colour of its own, also with the usual lights off', async () => {
+  await open(['Shift lights']);
+  const c = () => card('Shift lights');
+  const on = () => control(c(), 'Lower RPM while the engine is cold');
+  assert.equal(on().checked, false);
+  assert.ok(c().textContent.includes('sends nothing to the ECU and never changes its rev limiter'), 'also before it is on');
+  on().click();
+  assert.deepEqual(draft().coldEngine, { enabled: true, key: 'oil_temp', below: 70, rpm: 4000, color: '#378ADD' });
+  assert.equal(draft().shiftLight.enabled, false);
+  assert.equal(c().querySelector('summary').textContent, 'Shift lights: cold at 4000 rpm');
+  assert.ok(c().textContent.includes('Without a temperature the lights work as usual'));
+  assert.ok(!c().textContent.includes('The active profile has no'));
+
+  enter(control(c(), 'Shift at while cold (RPM)'), '3500');
+  enter(control(c(), 'Cold below'), '65.5');
+  enter(control(c(), 'Colour while the engine is cold'), '#00a0ff');
+  enter(control(c(), 'How warm the engine is'), 'clt');
+  const want = { enabled: true, key: 'clt', below: 65.5, rpm: 3500, color: '#00A0FF' };
+  assert.deepEqual(draft().coldEngine, want);
+  enter(control(c(), 'Cold below'), '');
+  assert.equal(draft().coldEngine.below, 65.5, 'nothing is no limit');
+  assert.deepEqual((await save()).coldEngine, want);
+  assert.deepEqual((await (await fetch('/api/screen')).json()).config.coldEngine, want);
+
+  // In Fahrenheit: the same limit, and 5 degrees Celsius of room are 9.
+  const kind = card('Units');
+  kind.open = true;
+  enter(control(kind, 'Temperature'), 'degF');
+  assert.equal(control(c(), 'Cold below').value, '149.9');
+  assert.ok(c().textContent.includes('only 9 °F under the limit'));
+  enter(control(c(), 'Cold below'), '158');
+  assert.equal(draft().coldEngine.below, 70);
+
+  // The usual lights come first when they are earlier.
+  control(c(), 'Shift lights').click();
+  enter(control(c(), 'Shift at (RPM)'), '3000');
+  assert.ok(c().textContent.includes('3000 rpm counts then too'));
+  assert.equal(c().querySelector('summary').textContent, 'Shift lights: shift at 3000 rpm, cold at 3000 rpm');
+
+  // Off, with everything as it was at the start: nothing is left of it.
+  enter(control(c(), 'How warm the engine is'), 'oil_temp');
+  enter(control(c(), 'Shift at while cold (RPM)'), '4000');
+  enter(control(c(), 'Colour while the engine is cold'), '#378add');
+  on().click();
+  assert.equal(draft().coldEngine, undefined);
+  assert.equal((await save()).coldEngine, undefined);
+  assert.equal((await (await fetch('/api/screen')).json()).config.coldEngine, undefined);
+});
+
+test('a cold engine whose value the profile does not have, or whose difference is removed', async () => {
+  await changeElsewhere({
+    values: [...original.values, { key: 'diff1' }], differences: [{ id: 1, a: 'oil_temp', b: 'iat' }],
+    coldEngine: { enabled: true, key: '900:Gearbox', below: 50, rpm: 3000, color: '#378ADD' },
+  });
+  await open(['Shift lights', 'Values (']);
+  const c = () => card('Shift lights');
+  assert.ok(c().textContent.includes('so the lights work as usual'));
+  enter(control(c(), 'How warm the engine is'), 'diff1');
+  assert.ok(!c().textContent.includes('The active profile has no'));
+
+  [...list().querySelectorAll('.item')].at(-1).querySelector('button').click();
+  [...list().querySelectorAll('button')].filter((b) => b.textContent === 'Remove').at(-1).click();
+  await until(() => hasText(document.body, 'button', 'Cancel'), 'the question');
+  const overlay = document.body.querySelector('.overlay');
+  assert.ok(overlay.textContent.includes('The cold engine (under Shift lights) looks at it: that is switched off.'));
+  assert.ok(!overlay.textContent.includes('from the pages'), 'no page has it');
+  press(overlay, 'Remove');
+  await until(() => !draft().values.some((v) => v.key === 'diff1'), 'it to go');
+  assert.deepEqual(draft().coldEngine, { enabled: false, key: '', below: 50, rpm: 3000, color: '#378ADD' });
+  assert.match(bench.toasts.at(-1)[0], /^The cold engine is off now: it looked at /);
+  assert.ok(c().textContent.includes('The value it looked at was removed, so this is off.'));
+  // It stays off until another one is chosen, also after saving.
+  await save();
+  control(c(), 'Lower RPM while the engine is cold').click();
+  assert.equal(control(c(), 'Lower RPM while the engine is cold').checked, false);
+  enter(control(c(), 'How warm the engine is'), 'clt');
+  assert.equal(draft().coldEngine.enabled, true);
+  assert.equal(draft().coldEngine.below, 50);
 });
 
 const shownLights = () => view.querySelector('.page-preview').querySelectorAll('.shift-dot, .shift-band');

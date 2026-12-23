@@ -6,6 +6,7 @@
 
 #include "app/runtime.h"
 #include "dashcore/alerts.h"
+#include "dashcore/cold_engine.h"
 #include "dashcore/compositor.h"
 #include "dashcore/layout.h"
 #include "dashcore/needle_sweep.h"
@@ -41,7 +42,8 @@
 // below.
 //
 // The shift lights (display.json "shiftLight") are dots or a band along the edge (or a part of
-// it), on every page, always in front of everything else.
+// it), on every page, always in front of everything else. While the engine is cold (display.json
+// "coldEngine") they have another colour and come on at a lower RPM; a gauge with the design Limit marks it.
 //
 // An alert of a value that the page does not have shows in a strip over the lowest values
 // (AlertStripWidget), as long as it is on. An alert can also be only for the pages with its value.
@@ -140,6 +142,7 @@ private:
     std::vector<dash::GaugeZone> zonesOf(const Source& s) const;
     const char* peakWordOf(const Source& s) const;
     void addShiftLights(int16_t dx, int16_t dy);
+    void configureCold();
     bool needsRebuild(uint32_t nowMs);
     dash::Behind showAlertColor(uint32_t nowMs, bool& animationWaits);
     void updateAlerts(uint32_t nowMs);
@@ -149,6 +152,7 @@ private:
     void updateStatus(uint32_t nowMs, const dash::Behind& behind);
     void updateClock(const dash::Behind& behind);
     void updateAlertStrip(uint32_t nowMs, const dash::Behind& behind);
+    void updateCold(uint32_t nowMs);
     void updateShiftLights(uint32_t nowMs);
     void updateBackground(uint32_t nowMs, bool waits);
 
@@ -184,6 +188,10 @@ private:
     dash::ShiftLight shiftLight_;
     std::vector<int> lampLights_;  // per light of the compositor: which shift light it is a part of
     int rpmSlot_ = -1;             // catalog slot of the RPM channel, -1: no shift lights
+    dash::ColdEngine coldEngine_;
+    int coldSlot_ = -1;            // of the temperature it looks at, -1: none, so it is never cold
+    Source coldValue_;             // that temperature
+    dash::ColdNow coldNow_;        // for the gauges, while it is cold
     dash::SignalWatch signals_;
     dash::AlertEvaluator alerts_;
     dash::PeakKeeper peaks_;

@@ -986,6 +986,27 @@ The Rolling scale and half see-through plates over a GIF, and the colours of a g
   are the same to the pixel as on main, and 19 the same drawn in pieces as at once. So are the clock and the status line, after
   a minute went by and the bus had been quiet.
 
+## A cold engine (asked 2026-12-23)
+
+While the oil is cold the shift lights ask for a lower RPM, in blue. The format is in
+[profile-schema.md](profile-schema.md), `coldEngine`; the rules in `cold_engine.h` and `model/cold_engine.js`.
+
+- **Only a picture.** The dashboard sends nothing to the ECU and never changes its limiter. The web page says so next to the
+  switch, also while it is off.
+- **A switch of its own, off by default.** With it off nothing is different, and display.json has no new field.
+- **It works with the usual lights off too**, for who only wants them until the engine is warm. Shape and style are the same
+  for both: they are the same lights.
+- **Never later than when warm.** With a lower usual RPM, that one counts, and the page says so.
+- **To and fro:** warm at the limit, cold again only 5 degrees under it, and either only after a second. The first temperature
+  after a start counts at once, or the lights would be wrong for a second.
+- **Without a temperature the lights are the usual ones.** A sensor that is missing must not keep them blue for ever. What the
+  engine was is remembered for when it comes back.
+- **Only temperatures can be chosen**, also one from the DBC or a difference of two. The margin of 5 is of the value's own unit.
+- **The design Limit mark** (number 4 of [gauge-designs.svg](gauge-designs.svg)) is a plain ring when warm. The mark and its
+  lines come from `coldEngine`, so there is no second place to set an RPM. The text of an alert comes before "Cold, max 4000".
+- **A difference that is removed takes the cold engine off**, without a value (`key` is empty), and the page asks for another
+  one. Going on with the oil temperature by itself would be a choice that nobody made.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

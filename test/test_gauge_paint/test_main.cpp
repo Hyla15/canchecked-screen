@@ -84,8 +84,8 @@ struct Gauge {
         std::vector<PlacedText> texts;
         const std::string number = value.fresh ? std::to_string(int(std::lround(value.fraction * 8000))) : "--";
         for (const GaugeText& t : plateTexts(geo, look, true)) {
-            if (t.what == GaugeText::What::Peak && value.peak < 0) continue;
-            const bool digits = t.what != GaugeText::What::Label && t.what != GaugeText::What::Name && t.what != GaugeText::What::LabelPeak && t.what != GaugeText::What::Peak;
+            if ((t.what == GaugeText::What::Peak && value.peak < 0) || t.what == GaugeText::What::ColdValue) continue;
+            const bool digits = t.what != GaugeText::What::Label && t.what != GaugeText::What::ColdMax && t.what != GaugeText::What::Name && t.what != GaugeText::What::LabelPeak && t.what != GaugeText::What::Peak;
             texts.push_back(placeText(text, t, digits ? number : label, digits ? "u" : "", digits ? "8888" : label));
             texts.back().color = toRgb565(colors[t.color]);
             texts.back().unitColor = toRgb565(colors[LookRole::Unit]);
@@ -211,6 +211,7 @@ void test_only_what_changed() {
     } const kMost[] = {
         {GaugeDesign::Zones, 36000}, {GaugeDesign::Peak, 30000}, {GaugeDesign::Middle, 30000}, {GaugeDesign::Picture, 30000},
         {GaugeDesign::Swell, 30000}, {GaugeDesign::Rays, 32000}, {GaugeDesign::Level, 48000},  {GaugeDesign::Rolling, 95000},
+        {GaugeDesign::Limit, 36000},
         {GaugeDesign::Rings, 40000}, {GaugeDesign::Halves, 55000}, {GaugeDesign::Gear, 62000}, {GaugeDesign::Trio, 32000},
         {GaugeDesign::Bars, 40000},  {GaugeDesign::Quarters, 82000},
     };
@@ -510,6 +511,55 @@ void test_a_plate_with_more_values() {
     for (const PlacedText& t : texts) TEST_ASSERT_EQUAL_HEX16(0x0000, t.color);
 }
 
+// Limit is a plain ring with its label, until the engine is cold: then it has a mark at the RPM to stay
+// under, says which one, and how warm the engine is. The text of an alert comes before that.
+void test_the_mark_of_a_cold_engine() {
+    const uint32_t red = 0xE24B4A;
+    PlateGauge g;
+    const auto mark = [&]() -> const GaugeShape* {
+        static std::vector<GaugeShape> shapes;
+        g.moving(shapes);
+        const auto it = std::find_if(shapes.begin(), shapes.end(), [&](const GaugeShape& s) { return s.color == red; });
+        return it == shapes.end() ? nullptr : &*it;
+    };
+    TEST_ASSERT_TRUE(g.configure(300, 300, WidgetStyle::Both, defaultLook(GaugeDesign::Limit), Theme{}, {plateValue("RPM", "", 0, 8000)}));
+    PlateReading r = now(3400);
+    TEST_ASSERT_FALSE(g.update({r}, Behind{}));
+    TEST_ASSERT_EQUAL_STRING("3400\nRPM\n\n", said(g).c_str());
+    TEST_ASSERT_NULL(mark());
+
+    ColdNow cold;
+    cold.rpm = 4000;
+    cold.line = valueLine(plateValue("Oil T", "\xC2\xB0" "C", 0, 150).display, fresh(48.4f));
+    TEST_ASSERT_EQUAL_STRING("Oil T 48 \xC2\xB0" "C", cold.line.c_str());
+    r.cold = &cold;
+    TEST_ASSERT_FALSE(g.update({r}, Behind{}));  // the plate itself stays
+    std::vector<PlacedText> texts;
+    TEST_ASSERT_EQUAL_STRING("3400\nCold, max 4000\nOil T 48 \xC2\xB0" "C\n", said(g, &texts).c_str());
+    TEST_ASSERT_EQUAL_HEX16(toRgb565(0x85B7EB), texts[1].color);
+    TEST_ASSERT_NOT_NULL(mark());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 150, mark()->x);  // half of a scale to 8000: at the top
+    TEST_ASSERT_TRUE(mark()->y < 60);
+    for (const PlacedText& t : texts) TEST_ASSERT_TRUE(t.x > 40 && t.x + t.w < 260);
+
+    r.alert = alert(AlertStyle::Number, kRed, "OIL LOW");
+    g.update({r}, Behind{});
+    TEST_ASSERT_EQUAL_STRING("3400\nOIL LOW\nOil T 48 \xC2\xB0" "C\n", said(g).c_str());
+    r.alert = AlertState{};
+    r.cold = nullptr;
+    g.update({r}, Behind{});
+    TEST_ASSERT_EQUAL_STRING("3400\nRPM\n\n", said(g, &texts).c_str());
+    TEST_ASSERT_EQUAL_HEX16(toRgb565(0xB3B3B3), texts[1].color);
+    TEST_ASSERT_NULL(mark());
+
+    // Without digits, and with a limit past the end of the scale.
+    TEST_ASSERT_TRUE(g.configure(300, 300, WidgetStyle::Gauge, defaultLook(GaugeDesign::Limit), Theme{}, {plateValue("RPM", "", 0, 3000)}));
+    r.cold = &cold;
+    g.update({r}, Behind{});
+    TEST_ASSERT_EQUAL_STRING("Cold, max 4000\nOil T 48 \xC2\xB0" "C\n", said(g).c_str());
+    TEST_ASSERT_NOT_NULL(mark());
+}
+
 // A gradient colours the number, the meter or both, and an alert's colour comes before it.
 void test_a_gradient_on_a_plate() {
     const auto meterHas = [](const PlateGauge& g, uint32_t color) {
@@ -653,6 +703,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_what_a_plate_says);
     RUN_TEST(test_a_plate_with_more_values);
+    RUN_TEST(test_the_mark_of_a_cold_engine);
     RUN_TEST(test_a_gradient_on_a_plate);
     RUN_TEST(test_alerts_and_the_plate);
     RUN_TEST(test_shares_of_plate_and_track);

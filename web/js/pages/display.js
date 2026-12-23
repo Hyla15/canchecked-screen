@@ -17,6 +17,7 @@ import { DEFAULT_LOOK, DESIGNS, storedLook } from '../model/gauge_design.js';
 import { STYLES, designOf, designValues, gaugeFraction, gaugeMiddle, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
 import { filledParts, keysOf } from '../model/gauge_values.js';
 import { gradientTints } from '../model/gradient.js';
+import { coldSample, normalizeColdEngine } from '../model/cold_engine.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
 import { motionOf, motionState } from '../model/motion.js';
 import { differenceChoices } from '../model/own_values.js';
@@ -149,7 +150,7 @@ export async function mount(view, ctx) {
       if (editor) renderEditor();
       if (values) valuesCard.render();
       if (units) unitsCard.render();
-      if (shift) shiftCard.render();
+      if (shift || values || units) shiftCard.render();  // it names a value and its unit
       if (startup) startupCard.render();
       // Pages added, moved or removed: the page backgrounds follow.
       if (look || lookCard.stale()) lookCard.render();
@@ -320,13 +321,30 @@ export async function mount(view, ctx) {
     const unit = shownUnit(key, st.draft);
     const place = (n) => (Number.isFinite(n) ? gaugeFraction(shownNumber(unit, n), scale) : undefined);
     const autoMiddle = place(gaugeMiddle(key));
+    const ifCold = key === 'rpm' ? coldNow() : undefined;
     return {
+      cold: normalizeColdEngine(st.draft.coldEngine).enabled ? ifCold : undefined, coldSample: ifCold,
       tints: tintsOf(key),
       scale, zones: gaugeZones(v && v.alerts, scale, unit), theme: themeOf(st.draft),
       look: own || st.draft.gaugeLook || DEFAULT_LOOK,
       values: item && designValues(designOf(item.look)) > 1 ? gaugeValues(item) : undefined,
       low: place(item?.zoneLow), high: place(item?.zoneHigh), middle: place(item?.middle) ?? autoMiddle, autoMiddle,
     };
+  }
+
+  // What the design Limit shows while the engine is cold.
+  function coldNow() {
+    const key = normalizeColdEngine(st.draft.coldEngine).key || 'oil_temp';
+    const unit = shownUnit(key, st.draft);
+    const { label, unit: text } = valueDisplay(key, st.draft, st.cat);
+    return coldSample(st.draft, { label, unit: text, shown: (n) => shownNumber(unit, n) });
+  }
+
+  // What to say with a gauge in the design Limit of value `key` when it has no limit to mark.
+  function limitNote(key) {
+    if (key !== 'rpm') return 'This design marks the lower RPM of a cold engine, so it only does something for the RPM.';
+    return normalizeColdEngine(st.draft.coldEngine).enabled ? ''
+      : 'The mark and the lines under the number only show while the engine is cold. That is off now: turn on "Lower RPM while the engine is cold" under Shift lights.';
   }
 
   // The colours that the gradient of a value gives it at a number as it is shown.
@@ -401,6 +419,7 @@ export async function mount(view, ctx) {
         gaugeValues,
         scaleOf: (key, part) => gaugeScale(key, st.draft, st.cat, part),
         wantPeak,
+        limitNote,
         backdrop: (occupied) => lookCard.backdrop(st.selected, occupied),
         pictures: lookCard.pictures,
         defaultLook: () => st.draft.gaugeLook || DEFAULT_LOOK,
@@ -450,8 +469,9 @@ export async function mount(view, ctx) {
     const [item] = custom.items;
     const names = keysOf(item).map((key) => valueDisplay(key, st.draft, st.cat).label);
     if (design === 'peak') wantPeak(item.key);
+    const note = design === 'limit' ? limitNote(item.key) : '';
     changed({ values: true });
-    toast(`Page ${st.selected + 1}: ${DESIGNS.find((x) => x.value === design).label} with ${names.join(', ')}. Tap the gauge below to change it.`, 'ok', 5000);
+    toast(`Page ${st.selected + 1}: ${DESIGNS.find((x) => x.value === design).label} with ${names.join(', ')}. Tap the gauge below to change it.${note ? ` ${note}` : ''}`, 'ok', note ? 9000 : 5000);
   }
 
   // Switches a page to its own layout. The first time, it starts as a copy of the layout

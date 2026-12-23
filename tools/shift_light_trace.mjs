@@ -1,12 +1,14 @@
 // Writes test/fixtures/shift_lights.json: where the web page (web/js/model/shift_light.js) puts
 // the shift lights of every shape and style on a few screens, with their colour and the RPM they
 // come on at. The firmware's test (test/test_shift_light) compares lib/dashcore's results with
-// it, and test/js/shift_light.test.mjs checks that it is up to date.
+// it, and test/js/shift_light.test.mjs checks that it is up to date. "cold" has engines that warm up and
+// cool down (web/js/model/cold_engine.js), step by step.
 //
 //   node tools/shift_light_trace.mjs
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ColdEngine, coldShiftLight, normalizeColdEngine } from '../web/js/model/cold_engine.js';
 import { SHAPES, STYLES, shiftLamps, stepCount, stepRpm } from '../web/js/model/shift_light.js';
 import { isMain, root } from './cli.mjs';
 
@@ -36,7 +38,44 @@ export function shiftLightTrace() {
       }
     }
   }
-  return { note: 'Written by tools/shift_light_trace.mjs', cases };
+  return { note: 'Written by tools/shift_light_trace.mjs', cases, cold: COLD.map(coldCase) };
+}
+
+// [ms, temperature or null]: one update after the other.
+const COLD = [
+  {
+    name: 'warms up, hovers around the limit and cools down',
+    cold: { enabled: true },
+    usual: { enabled: true, rpm: 6500 },
+    steps: [[0, 20], [500, 69.9], [1000, 70], [1500, 69.9], [2000, 70.1], [2999, 71], [3000, 71], [4000, 69], [9000, 65.1],
+      [9500, 64.9], [10000, 65], [11000, 64.9], [11999, 60], [12000, 60], [13000, 66], [20000, 69.9], [21000, 70], [22000, 70]],
+  },
+  {
+    name: 'the temperature is gone for a while, cold and warm',
+    cold: { enabled: true, key: 'clt', below: 60, rpm: 3500, color: '#00A0FF' },
+    usual: { enabled: true, rpm: 7000 },
+    steps: [[0, null], [100, null], [200, 30], [300, null], [5000, 30], [5100, 61], [5600, null], [5700, 61], [6200, 61], [6700, 61],
+      [7000, null], [8000, 58], [9500, 58], [10000, null], [11000, 40], [11900, 40], [12000, 40]],
+  },
+  { name: 'warm from the first temperature on', cold: { enabled: true }, usual: { enabled: true, rpm: 6500 }, steps: [[0, 70], [1000, 66], [3000, 66], [4000, 50], [5000, 50]] },
+  { name: 'the usual lights are off', cold: { enabled: true, rpm: 4200 }, usual: { enabled: false, rpm: 3000 }, steps: [[0, 20], [1000, 90], [2000, 90]] },
+  { name: 'the usual lights come earlier', cold: { enabled: true, rpm: 5000 }, usual: { enabled: true, rpm: 4500 }, steps: [[0, 20]] },
+  { name: 'switched off', cold: { enabled: false }, usual: { enabled: true, rpm: 6500 }, steps: [[0, 20], [2000, 20]] },
+  { name: 'without a value', cold: { enabled: true, key: '' }, usual: { enabled: true, rpm: 6500 }, steps: [[0, 20], [2000, 20]] },
+];
+
+// Per step: [ms, temperature, cold, the lights are on, the shift RPM].
+function coldCase({ name, cold, usual, steps }) {
+  const cfg = normalizeColdEngine(cold);
+  const engine = new ColdEngine(cold);
+  return {
+    name, cold: cfg, usual,
+    steps: steps.map(([ms, t]) => {
+      const now = engine.update(t, ms);
+      const lights = now ? coldShiftLight(usual, cfg) : usual;
+      return [ms, t, now ? 1 : 0, lights.enabled ? 1 : 0, lights.rpm];
+    }),
+  };
 }
 
 // Readable: a light per line.
@@ -45,7 +84,7 @@ export function traceText(trace) {
     const { lamps, ...head } = c;
     return `{${JSON.stringify(head).slice(1, -1)}, "lamps": [\n${lamps.map((l) => `  ${JSON.stringify(l)}`).join(',\n')}\n]}`;
   };
-  return `{"note": ${JSON.stringify(trace.note)}, "cases": [\n${trace.cases.map(caseText).join(',\n')}\n]}\n`;
+  return `{"note": ${JSON.stringify(trace.note)}, "cases": [\n${trace.cases.map(caseText).join(',\n')}\n], "cold": [\n${trace.cold.map((c) => JSON.stringify(c)).join(',\n')}\n]}\n`;
 }
 
 if (isMain(import.meta.url)) {

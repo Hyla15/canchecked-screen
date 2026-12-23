@@ -20,7 +20,7 @@ float pointerScale(GaugeThickness t) {
 }
 
 Band bandOf(const GaugeLook& look) {
-    Band b{70.5f, 61.5f};  // Zones
+    Band b{70.5f, 61.5f};  // Zones and Limit
     switch (look.design) {
         case GaugeDesign::Peak: b = {70.5f, 57.5f}; break;
         case GaugeDesign::Middle: b = {65.5f, 54.5f}; break;
@@ -224,6 +224,7 @@ void valueShapes(const GaugeGeometry& g, const GaugeLook& look, const LookColors
         case GaugeDesign::Rolling: rollingShapes(pen, look, c, v, vc); return;
         default: fill(0, f, [&](float from, float to, uint32_t color) { pen.band(b, from, to, color); }); break;
     }
+    if (look.design == GaugeDesign::Limit && v.mark >= 0) pen.spoke(gaugeAngle(g, std::min(1.0f, v.mark)), 58, 74, 2, 2, c[LookRole::Tip]);
     if (v.peak < 0) return;
     const float a = gaugeAngle(g, std::min(1.0f, v.peak));
     if (look.design == GaugeDesign::Peak) {
@@ -281,14 +282,17 @@ std::vector<GaugeText> plateTexts(const GaugeGeometry& g, const GaugeLook& look,
         case GaugeDesign::Rays: numberRoom = 92; break;
         case GaugeDesign::Level: number = 24; label = -18; size = 26; numberRoom = 120; labelRoom = 110; break;
         case GaugeDesign::Rolling: number = 26; label = 46; size = 26; numberRoom = 124; labelRoom = 96; break;
+        case GaugeDesign::Limit: number = 0; label = 20; labelRoom = 106; break;
         default: break;
     }
+    const bool limit = look.design == GaugeDesign::Limit;
     if (digits) {
         add(What::Number, number, size, numberRoom, LookRole::Digits);
-        add(What::Label, label, 12, labelRoom, LookRole::Label);
+        add(limit ? What::ColdMax : What::Label, label, 12, labelRoom, LookRole::Label);
     } else {
-        add(What::LabelUnit, look.design == GaugeDesign::Rolling ? 30 : 5, 14, numberRoom, LookRole::Label);
+        add(limit ? What::ColdMax : What::LabelUnit, look.design == GaugeDesign::Rolling ? 30 : 5, 14, numberRoom, LookRole::Label);
     }
+    if (limit) add(What::ColdValue, digits ? 38 : 25, 12, digits ? 90 : 104, LookRole::Label);
     if (look.design == GaugeDesign::Peak) add(What::Peak, 26, 12, 96, LookRole::Tip);
     return out;
 }

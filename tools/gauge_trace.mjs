@@ -106,6 +106,8 @@ const PLATE_VALUES = [
   [{ fresh: true, fraction: 0.62, zones: ZONES, peak: 0.7, color: '#FFD000', low: 0.2, high: 0.9, middle: 0.7 }],
   [{ fresh: false, zones: ZONES, peak: 0.3, low: 0, high: 1, middle: 0.25 }],
 ];
+// Limit also has the mark of an engine that is cold, with and without a value, and one past the scale.
+const LIMIT_VALUES = [[{ fresh: true, fraction: 0.42, mark: 0.5 }], [{ fresh: false, mark: 0 }], [{ fresh: true, fraction: 0.9, peak: 0.95, mark: 1.2 }]];
 
 // The same for a design with more than one: with their own colours, with alerts and peaks, one that is
 // not chosen, and without data.
@@ -138,7 +140,7 @@ export function plateCases() {
           texts: plateTexts(g, n, style === 'both').map((t) => ({
             ...t, x: n3(t.x), baseline: n3(t.baseline), size: n3(t.size), room: n3(t.room),
           })),
-          cases: (designValues(design) > 1 ? partValues(design) : PLATE_VALUES).map((vs) => {
+          cases: (designValues(design) > 1 ? partValues(design) : design === 'limit' ? [...PLATE_VALUES, ...LIMIT_VALUES] : PLATE_VALUES).map((vs) => {
             const values = vs.map((v) => ({ scale, ...v }));
             return {
               values,

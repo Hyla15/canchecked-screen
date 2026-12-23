@@ -103,7 +103,7 @@ test('the preview of a gauge has the colours too', async () => {
     tints: () => ({ number: '#12AB34', meter: '#AB3412' }), ...more,
   });
   const has = (g, color) => g.querySelectorAll('path, circle, line, rect, polygon, text, tspan').some((e) => [e.getAttribute('fill'), e.getAttribute('stroke'), e.style.cssText || ''].join(' ').includes(color));
-  for (const design of ['classic', 'sport', 'ring', 'segments', 'vintage', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling']) {
+  for (const design of ['classic', 'sport', 'ring', 'segments', 'vintage', 'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling', 'limit']) {
     assert.ok(has(draw(design), '#12AB34') && has(draw(design), '#AB3412'), design);
     assert.ok(!has(draw(design, { tints: undefined }), '#12AB34'), design);
   }

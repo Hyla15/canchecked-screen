@@ -23,7 +23,7 @@ test('designs, arcs and thicknesses have the firmware\'s names', () => {
   assert.deepEqual(DESIGNS.map((d) => d.value), DESIGN_IDS);
   assert.deepEqual(DESIGN_IDS, [
     'classic', 'sport', 'ring', 'segments', 'vintage',
-    'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling',
+    'zones', 'peak', 'middle', 'picture', 'swell', 'rays', 'level', 'rolling', 'limit',
     'rings', 'halves', 'gear', 'trio', 'bars', 'quarters',
   ]);
   assert.deepEqual(DESIGN_IDS.filter(hasPlate), DESIGN_IDS.slice(5));

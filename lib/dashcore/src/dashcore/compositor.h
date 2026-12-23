@@ -96,6 +96,7 @@ public:
     // Adds a light, off.
     void addLight(const LightShape& shape, uint16_t color);
     void setLight(size_t index, bool on);
+    void setLightColor(size_t index, uint16_t color);
     // One colour instead of the background (the screen flashes), and the background again.
     void showColor(uint16_t color);
     void showBackground();

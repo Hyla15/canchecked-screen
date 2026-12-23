@@ -14,6 +14,7 @@ const FITS = {
   classic: [['rpm']], sport: [['rpm']], ring: [['tps', 'map']], segments: [['rpm']], vintage: [['oil_press', 'oil_temp', 'clt']],
   zones: [['clt', 'oil_temp']], peak: [['rpm', 'speed']], middle: [['afr', 'lambda', 'ign_adv']], picture: [['rpm', 'speed']],
   swell: [['rpm', 'speed']], rays: [['clt', 'oil_temp']], level: [['tps', 'batt']], rolling: [['rpm', 'speed']],
+  limit: [['rpm']],
   rings: [['rpm'], ['oil_temp', 'clt']],
   halves: [['rpm', 'speed'], ['clt'], ['oil_temp', 'iat']],
   gear: [['rpm'], ['gear', 'speed']],

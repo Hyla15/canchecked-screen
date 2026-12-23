@@ -14,16 +14,16 @@ namespace dash {
 // The designs. Classic is the gauge as it was before there were designs; Sport and Vintage have
 // a whole round dial with a rim; Ring and Segments are a thick band with the digits in the
 // middle. The ones after those lie on a round plate with a thin rim (docs/gauge-designs.svg, by
-// their numbers there: 7, 10 to 15 and 17; gauge_plate.cpp), and from Rings on they show more than
+// their numbers there: 7, 10 to 15, 17 and 4; gauge_plate.cpp), and from Rings on they show more than
 // one value (2, 5, 6, 8, 9 and 16; gauge_parts.cpp).
 enum class GaugeDesign : uint8_t {
     Classic, Sport, Ring, Segments, Vintage,
-    Zones, Peak, Middle, Picture, Swell, Rays, Level, Rolling,
+    Zones, Peak, Middle, Picture, Swell, Rays, Level, Rolling, Limit,
     Rings, Halves, Gear, Trio, Bars, Quarters,
     // The looks of items that are no gauge of a value, by their colours only (g_meter.h, graph.h). No gauge can have them.
     GMeter, Graph,
 };
-constexpr size_t kGaugeDesigns = 19;  // of the gauges
+constexpr size_t kGaugeDesigns = 20;  // of the gauges
 const char* gaugeDesignName(GaugeDesign d);
 bool gaugeDesignFromName(const char* name, GaugeDesign& out);
 constexpr bool designHasPlate(GaugeDesign d) { return d >= GaugeDesign::Zones; }
@@ -58,7 +58,8 @@ bool gaugeThicknessFromName(const char* name, GaugeThickness& out);
 // Every colour a gauge can have, in the order the look editor shows them. Segments call the
 // lit blocks Fill and the unlit ones Track. Low and High are the outer zones of Zones, which has
 // Fill between them. Needle is also the pointer of a design without a needle, and Tip what
-// stands out of a filled part (the mark of Peak, the surface of Level).
+// stands out of a filled part (the mark of Peak and of Limit, the surface of Level). Low is also the line
+// of Limit while the engine is cold.
 enum class LookRole : uint8_t {
     Face, Rim, Track, Low, Fill, High, Major, Minor, Numbers, Needle, Tip, Hub, Digits, Label, Unit,
 };

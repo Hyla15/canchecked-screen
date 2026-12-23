@@ -7,6 +7,7 @@
 
 #include "background.h"
 #include "boot_anim.h"
+#include "cold_engine.h"
 #include "custom_layout.h"
 #include "gauge_look.h"
 #include "gradient.h"
@@ -208,6 +209,7 @@ struct ScreenConfig {
     Theme theme;
     UnitChoice units;             // what temperatures, pressures and the speed are shown in
     ShiftLightConfig shiftLight;  // on every page, driven by the RPM channel
+    ColdEngineConfig coldEngine;  // what they do while the engine is cold
     StartupConfig startup;        // the animation while the dashboard starts
     // The look of every gauge without one of its own (JSON "gaugeLook"): the gauges of the
     // fixed layouts and custom items without "look".
@@ -221,7 +223,7 @@ struct ScreenConfig {
     PageConfig& page() { return pages[activePage < pages.size() ? activePage : 0]; }
     // Value sources from the CAN bus that are not plain mapped channels and must be decoded as well: the
     // value list, the explicit assignments of every page, the values of custom pages (not the
-    // saved layouts), what alerts look at, and the A and B of the differences.
+    // saved layouts), what alerts and the cold engine look at, and the A and B of the differences.
     std::vector<ValueSource> sources() const;
     // Whether `o` needs the same values in the same places of the value table.
     bool sameSources(const ScreenConfig& o) const { return differences == o.differences && sources() == o.sources(); }

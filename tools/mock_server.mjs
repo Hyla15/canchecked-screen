@@ -28,6 +28,7 @@ import { decodeDbcBytes, parseDbc, toSignalsLayer } from '../web/js/dbc/parser.j
 import { CUSTOM_ID, MAX_OF, normalizeCustom } from '../web/js/model/custom_layout.js';
 import { normalizeStyle } from '../web/js/model/gauge.js';
 import { GAUGE_DEFAULTS } from '../web/js/model/gauge_defaults.js';
+import { storedColdEngine } from '../web/js/model/cold_engine.js';
 import { MOTION, differenceOf, differencesOf, ownEntry, usedKeys } from '../web/js/model/own_values.js';
 import { FILTERS, MAX_TURN } from '../web/js/model/motion.js';
 import { checkFirmware, compareVersions } from '../web/js/model/firmware.js';
@@ -932,9 +933,11 @@ const routes = {
     const before = sources();
     if (safeMode) profileChanged();
     // As the firmware: without one of these the default applies, not what was there before.
-    const { units, gaugeLook, stillWhileDriving, signalLostAlert, differences, ...kept } = state.screen;
+    const { units, gaugeLook, stillWhileDriving, signalLostAlert, differences, coldEngine, ...kept } = state.screen;
     state.screen = { ...kept, ...cfg, schema: 1 };
     state.screen.shiftLight = storedShiftLight(state.screen.shiftLight);
+    state.screen.coldEngine = storedColdEngine(state.screen.coldEngine);
+    if (!state.screen.coldEngine) delete state.screen.coldEngine;
     state.screen.startup = normalizeStartup(state.screen.startup);
     // As the firmware: a custom page is stored normalized (unknown items dropped).
     for (const page of state.screen.pages) {

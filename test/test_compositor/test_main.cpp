@@ -248,6 +248,32 @@ void test_solid_ring() {
     }
 }
 
+// A light that is on takes another colour at once; one that is off has it when it comes on.
+void test_a_light_changes_colour() {
+    FakePanel panel(466, 466);
+    const Pattern background;
+    Compositor c;
+    c.begin(panel, Viewport(466, 466, true), 0, background, kSeeThrough);
+    c.addLight(LightShape::disc(200, 100, 12), 0xF800);
+    c.addLight(LightShape::disc(260, 100, 12), 0xF800);
+    c.setLight(0, true);
+    c.flush();
+    panel.sent = 0;
+    c.setLightColor(0, 0x001F);
+    c.setLightColor(1, 0x001F);
+    c.flush();
+    TEST_ASSERT_EQUAL_HEX16(0x001F, panel.colorAt(200, 100, 0));
+    TEST_ASSERT_TRUE(panel.colorAt(260, 100, 0) != 0x001F && panel.colorAt(260, 100, 0) != 0xF800);
+    TEST_ASSERT_LESS_THAN(2000u, panel.sent);
+    panel.sent = 0;
+    c.setLightColor(0, 0x001F);  // as it is
+    c.flush();
+    TEST_ASSERT_EQUAL(0, panel.sent);
+    c.setLight(1, true);
+    c.flush();
+    TEST_ASSERT_EQUAL_HEX16(0x001F, panel.colorAt(260, 100, 0));
+}
+
 // A light that is a box (a rectangular screen), with odd sides.
 void test_box_light() {
     FakePanel panel(480, 320);
@@ -718,6 +744,7 @@ int main(int, char**) {
     RUN_TEST(test_lights_stay_on_top);
     RUN_TEST(test_ring_pieces);
     RUN_TEST(test_solid_ring);
+    RUN_TEST(test_a_light_changes_colour);
     RUN_TEST(test_box_light);
     RUN_TEST(test_parts_give_the_same_as_the_whole);
     RUN_TEST(test_drawn_while_it_is_sent);

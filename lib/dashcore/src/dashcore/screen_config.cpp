@@ -165,6 +165,35 @@ bool readCondition(JsonVariantConst v, AlertCondition& out) {
     return true;
 }
 
+// What the shift lights do while the engine is cold ("coldEngine"). A value or a limit that cannot be
+// used turns it off: the lights then work as usual, rather than by a limit that nobody chose.
+void readColdEngine(JsonObjectConst o, ColdEngineConfig& out, std::vector<std::string>& warnings) {
+    if (o.isNull()) return;
+    out.enabled = jsonFlag(o["enabled"], false);
+    out.key = o["key"] | kColdKeyDefault;
+    ValueSource probe;
+    if (!out.key.empty() && !ValueSource::fromKey(out.key, probe)) {
+        warnings.push_back("display.json: coldEngine.key '" + out.key + "' is no value; it is off");
+        out.key.clear();
+    }
+    const double below = jsonNumber(o["below"], kColdBelowDefault);
+    if (std::fabs(below) <= kColdMostBelow) {
+        out.below = float(below);
+    } else {
+        warnings.push_back("display.json: coldEngine.below is no usable limit; it is off");
+        out.enabled = false;
+    }
+    if (out.key.empty()) out.enabled = false;
+    const double rpm = jsonNumber(o["rpm"], kColdRpmDefault);
+    out.rpm = int(clampRound(rpm, kShiftRpmMin, kShiftRpmMax));
+    if (!(rpm >= kShiftRpmMin && rpm <= kShiftRpmMax)) {
+        warnings.push_back("display.json: coldEngine.rpm must be " + std::to_string(kShiftRpmMin) + " to " + std::to_string(kShiftRpmMax));
+    }
+    if (!o["color"].isNull() && !parseHexColor(o["color"].as<const char*>(), out.color)) {
+        warnings.push_back("display.json: coldEngine.color is not #RRGGBB");
+    }
+}
+
 // A value's "gradient". What is no point is left out; with fewer than two there is none.
 void readGradient(JsonObjectConst o, const std::string& key, ValueGradient& out, std::vector<std::string>& warnings) {
     if (o.isNull()) return;
@@ -635,6 +664,7 @@ std::vector<ValueSource> ScreenConfig::sources() const {
     for (const ScreenValue& v : values) {
         for (const AlertRule& r : v.alerts) addKey(r.onlyIf.key);
     }
+    if (coldEngine.on()) addKey(coldEngine.key);
     for (const Difference& d : differences) {
         addKey(d.a);
         addKey(d.b);
@@ -802,6 +832,8 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             warnings.push_back(std::string("display.json: unknown shiftLight.style \"") + style + "\"");
         }
     }
+
+    readColdEngine(root["coldEngine"].as<JsonObjectConst>(), cfg.coldEngine, warnings);
 
     JsonObjectConst startup = root["startup"];
     if (!startup.isNull()) {
@@ -980,6 +1012,14 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
         still["rpm"] = cfg.stillWhileDriving.rpm;
     }
     if (!cfg.signalLostAlert) doc["signalLostAlert"] = false;
+    if (cfg.coldEngine != ColdEngineConfig{}) {
+        JsonObject cold = doc["coldEngine"].to<JsonObject>();
+        cold["enabled"] = cfg.coldEngine.enabled;
+        cold["key"] = cfg.coldEngine.key;
+        cold["below"] = cfg.coldEngine.below;
+        cold["rpm"] = cfg.coldEngine.rpm;
+        cold["color"] = colorText(cfg.coldEngine.color);
+    }
     if (!cfg.differences.empty()) {
         JsonArray differences = doc["differences"].to<JsonArray>();
         for (const Difference& d : cfg.differences) {

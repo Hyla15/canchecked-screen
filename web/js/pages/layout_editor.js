@@ -63,12 +63,12 @@ const UNDO_MAX = 30;
 // it none can be placed.
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
 // every gauge without a look of its own, on every page. `wantPeak(key)`: a design is chosen that
-// shows the value's peak.
+// shows the value's peak. `limitNote(key)`: what to say with the design Limit when it has nothing to mark, or ''.
 export function createLayoutEditor({
   screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
   gaugeValues = () => [], scaleOf = () => ({ min: 0, max: 100 }),
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
-  wantPeak = () => {}, theme = () => ({}), motionNote = () => '', helpValues = () => [], pictures = null,
+  wantPeak = () => {}, limitNote = () => '', theme = () => ({}), motionNote = () => '', helpValues = () => [], pictures = null,
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
   // scales them to the screen it has.
@@ -713,6 +713,7 @@ export function createLayoutEditor({
         h('div', { class: 'small muted', style: { marginTop: '4px' } }, own
           ? `Its own look: ${DESIGNS.find((x) => x.value === design).label}${usesDefault ? ', the same as the default look' : ''}.`
           : `The default look (${DESIGNS.find((x) => x.value === design).label}), which every gauge without a look of its own has, on every page. A change below gives this gauge its own look; "Make this the default look" then makes it the default.`)),
+      design === 'limit' && limitNote(it.key) ? h('p', { class: 'small warn-text' }, limitNote(it.key)) : null,
       ...limitParts(it, design, sample),
       many ? valueParts(it, design) : null,
       details,

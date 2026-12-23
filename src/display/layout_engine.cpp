@@ -303,10 +303,9 @@ const dash::Layout* LayoutEngine::buildLayout(const dash::PageConfig& page, int1
 // a solid band stays against the edge of the screen.
 void LayoutEngine::addShiftLights(int16_t dx, int16_t dy) {
     const dash::ScreenConfig& screen = rt_->screen;
-    shiftLight_.configure(screen.shiftLight);
     rpmSlot_ = -1;
     lampLights_.clear();
-    if (!screen.shiftLight.enabled) return;
+    if (!screen.shiftLight.enabled && !screen.coldEngine.on()) return;
     rpmSlot_ = rt_->profile.catalog.findChannel(dash::Channel::Rpm);
     if (rpmSlot_ < 0) {
         app::logf("[display] shift lights: the profile has no RPM");
@@ -317,9 +316,19 @@ void LayoutEngine::addShiftLights(int16_t dx, int16_t dy) {
     for (dash::ShiftLamp& lamp : dash::shiftLamps(screen.shiftLight, display_->viewport())) {
         if (dots) lamp.shape.box = dash::offsetRect(lamp.shape.box, dx, dy);
         const int step = dash::shiftLightStep(lamp.light, count);
-        compositor_.addLight(lamp.shape, dash::toRgb565(dash::shiftStepColor(step, shiftLight_.steps())));
+        compositor_.addLight(lamp.shape, dash::toRgb565(dash::shiftStepColor(step, dash::shiftSteps(screen.shiftLight.shape))));
         lampLights_.push_back(lamp.light);
     }
+}
+
+// What says how warm the engine is. Also a value that is off in the value list: that is about the pages.
+void LayoutEngine::configureCold() {
+    const dash::ScreenConfig& screen = rt_->screen;
+    coldEngine_.configure(screen.coldEngine, rt_->profileGeneration);
+    dash::AssignedValue a = dash::namedValue(screen.coldEngine.key, screen, rt_->profile.catalog);
+    a.slot = coldSlot_ = screen.coldEngine.on() ? rt_->profile.catalog.findKey(screen.coldEngine.key) : -1;
+    coldValue_ = Source{};
+    if (coldSlot_ >= 0) coldValue_ = sourceFor(a, false);
 }
 
 void LayoutEngine::rebuild() {
@@ -350,6 +359,7 @@ void LayoutEngine::rebuild() {
     for (size_t i = 0; i < dash::kMotionCount; ++i) motionSlots_[i] = catalog.findKey(dash::ValueSource::ofMotion(dash::Motion(i)).key());
 
     configureGraphs();
+    configureCold();
 
     const int16_t dx = screen.pixelShift ? kShifts[shiftIndex_][0] : 0;
     const int16_t dy = screen.pixelShift ? kShifts[shiftIndex_][1] : 0;
@@ -434,6 +444,7 @@ void LayoutEngine::update(uint32_t nowMs) {
     sweepShare_ = sweep_.share(nowMs);
     bool animationWaits = false;
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
+    updateCold(nowMs);
     updateShiftLights(nowMs);
     updateBackground(nowMs, animationWaits);
     updateValues(nowMs, behind);
@@ -479,6 +490,7 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
     demo_ = demo;
     if (switched) {
         signals_.reset();
+        coldEngine_.reset();
         clearPeaks();
         for (const auto& m : graphMemory_) m->log.clear();
     }
@@ -538,7 +550,10 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
         item.widget.update(item.now.number, item.widget.gauge() ? &item.now.meter : nullptr, item.now.peak);
     });
     for (auto& plate : plates_) {
-        for (PlateSource& s : plate->sources) plate->now[s.place] = readingOf(s, nowMs);
+        for (PlateSource& s : plate->sources) {
+            dash::PlateReading& now = plate->now[s.place] = readingOf(s, nowMs);
+            if (coldEngine_.cold() && int(s.slot) == moodRpmSlot_) now.cold = &coldNow_;
+        }
         plate->widget.update(plate->now, behind);
     }
     for (auto& meter : meters_) {
@@ -557,10 +572,27 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
     }
 }
 
+void LayoutEngine::updateCold(uint32_t nowMs) {
+    if (coldSlot_ < 0) return;
+    coldEngine_.update(app::values.read(size_t(coldSlot_), nowMs, app::kStaleAfterMs), nowMs);
+    const dash::PlateReading now = readingOf(coldValue_, nowMs);
+    if (!coldEngine_.cold()) return;
+    coldNow_.rpm = dash::coldShiftLight(rt_->screen.shiftLight, rt_->screen.coldEngine).rpm;
+    coldNow_.line = dash::valueLine(coldValue_.display, now.number);
+}
+
 void LayoutEngine::updateShiftLights(uint32_t nowMs) {
     if (rpmSlot_ < 0) return;
+    const dash::ScreenConfig& screen = rt_->screen;
+    const bool cold = coldEngine_.cold();
+    shiftLight_.configure(cold ? dash::coldShiftLight(screen.shiftLight, screen.coldEngine) : screen.shiftLight);
     shiftLight_.update(app::values.read(size_t(rpmSlot_), nowMs, app::kStaleAfterMs), nowMs);
-    for (size_t i = 0; i < lampLights_.size(); ++i) compositor_.setLight(i, shiftLight_.lit(lampLights_[i]));
+    const int count = dash::shiftLightCount(screen.shiftLight.shape);
+    for (size_t i = 0; i < lampLights_.size(); ++i) {
+        const int step = dash::shiftLightStep(lampLights_[i], count);
+        compositor_.setLightColor(i, dash::toRgb565(cold ? screen.coldEngine.color : dash::shiftStepColor(step, dash::shiftSteps(screen.shiftLight.shape))));
+        compositor_.setLight(i, shiftLight_.lit(lampLights_[i]));
+    }
 }
 
 // The background's animation: the GIF's next frame, which the other core unpacks while the values are drawn, and

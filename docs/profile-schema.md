@@ -349,6 +349,7 @@ hand-made ME442 table), the ECUMaster EMU Black and the Haltech broadcast DBC.
   "gaugeLook": { "design": "sport", "colors": { "rim": "#1E6BFF" } },
   "stillWhileDriving": { "enabled": true, "speed": 10, "rpm": 2500 },
   "signalLostAlert": false,
+  "coldEngine": { "enabled": true, "key": "oil_temp", "below": 70, "rpm": 4000, "color": "#378ADD" },
   "differences": [ { "id": 1, "a": "afr", "b": "afr_target" } ]
 }
 ```
@@ -553,7 +554,7 @@ Every value on the screen can be a number, an analog gauge or both.
 
 ### Gauge designs
 
-A gauge has one of nineteen designs, with colours and options of its own. The root
+A gauge has one of twenty designs, with colours and options of its own. The root
 `gaugeLook` is the default look: the fixed layouts use it for every gauge, and so does an
 item of `custom` without its own `look`. Both have the same format. On the web page a
 gauge's look is chosen in the item panel of a "Your own" page (Display tab): a design,
@@ -575,7 +576,7 @@ its colours and options, and "Make this the default look" for `gaugeLook`.
     dimmed (`track`). The number of blocks follows the size (10 to 48).
   - `vintage`: cream dial, dark serif numbers, many fine minor ticks, a thin dark needle
     with a counterweight, and a two-tone metal rim.
-  - `zones`, `peak`, `middle`, `picture`, `swell`, `rays`, `level`, `rolling`: see
+  - `zones`, `peak`, `middle`, `picture`, `swell`, `rays`, `level`, `rolling`, `limit`: see
     [Designs on a plate](#designs-on-a-plate).
   - `rings`, `halves`, `gear`, `trio`, `bars`, `quarters`: see
     [Designs with more values](#designs-with-more-values). Only in an item's `look`; as `gaugeLook` they
@@ -589,7 +590,7 @@ its colours and options, and "Make this the default look" for `gaugeLook`.
   **`band`** (the arc or blocks of Ring and Segments, and the arc of the designs on a plate but
   Level and Rolling): `thin`, `normal` (default) or `thick`.
 - **`colors`:** `#RRGGBB` per part: `face` (the dial), `rim`, `track` (empty arc, unlit
-  blocks), `low` and `high` (the outer zones of Zones), `fill` (filled arc, lit blocks), `major`
+  blocks), `low` and `high` (the outer zones of Zones; `low` is also the line of Limit while the engine is cold), `fill` (filled arc, lit blocks), `major`
   and `minor` (ticks), `numbers` (scale), `needle`, `tip`, `hub`, `digits`, `label`, `unit`.
   `"none"` leaves a part out: `face`, `track`, and on a plate the `rim`. Each design uses some of them; the rest are ignored, as are unknown names and colours that are
   not `#RRGGBB`. The defaults of Classic are the theme colours (`needle` for needle and hub,
@@ -632,6 +633,7 @@ a small line under it. Their sizes and colours are those of
 | `rays` | 14 | 51 rays that light up to the value, and a pointer. |
 | `level` | 15 | A glass that fills with the value. The label is above the number. |
 | `rolling` | 17 | A scale that turns under a fixed pointer, with 42° between two numbers. |
+| `limit` | 4 | A plain ring for the RPM. While the engine is cold (`coldEngine`) it has a mark (`tip`) at the RPM to stay under, and under the number "Cold, max 4000" (`low`) and how warm it is. With another value than the RPM, or without `coldEngine`, it stays a plain ring. |
 
 - **`arc`:** `auto` is 270°, and 180° for `middle`; Level and Rolling do not have it. The plate is
   always a whole circle, as large as its place allows.
@@ -810,6 +812,21 @@ If the file is missing, the defaults apply.
     `half` and `ring` around the corners as well.
   - A dot that is off draws nothing. A dot that is on is always in front of everything else:
     values, gauges, the status line, the clock and the background.
+- **`coldEngine`** (optional): the shift lights while the engine is cold. They then come on at a lower RPM, all in one
+  colour, the flash too. It is only a picture: nothing is sent to the ECU, and its rev limiter stays as it is.
+  - `enabled` (default `false`): on its own switch, so it also works with `shiftLight` off. The `shape` and `style` are those
+    of `shiftLight`.
+  - `key` (default `"oil_temp"`): the value that says how warm the engine is. The web page offers temperatures. `""`:
+    none, and then it is off; that is what is left when the difference it looked at is removed. An unknown key
+    switches it off with a warning.
+  - `below` (default 70, from -1000 to 1000): cold under this, in the value's own unit.
+  - `rpm` (1000–20000, default 4000): the shift RPM while cold. The lights never come later than they do when warm:
+    with a lower `rpm` in a `shiftLight` that is on, that one counts.
+  - `color` (default `"#378ADD"`).
+  - Warm from `below` on, and cold again only 5 under it; both once it has been so for 1 second. The first temperature
+    counts at once.
+  - Without a temperature (missing, stale, or not in the profile) the lights work as `shiftLight` says.
+  - Only written when something in it is not the default.
 - **`startup`:** the startup screen, shown once when the dashboard starts, before the
   first page.
   - `animation` (default `"raccoon"`): `"raccoon"`, `"cat"` or `"monkey"`, a pixel-art
@@ -1007,6 +1024,8 @@ red when it gets hot. It works on every page, for numbers and for every gauge de
   itself.
 - `units` and `showIn` are optional. Firmware before them shows °C, kPa and km/h, with the same alerts,
   and drops both when it saves the file itself.
+- `coldEngine` and the design `limit` are optional (since 2026-12-23). Firmware before them has the usual shift lights,
+  shows the design as Classic, and drops `coldEngine` when it saves the file itself.
 - `shape` and `style` of `shiftLight`, `labelAligns`, `labelAlign` and the item type `line` are
   optional (since 2026-12-21). Firmware before them shows the dots along the top, the labels in the
   middle and no lines, and drops them when it saves the file itself.
