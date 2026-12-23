@@ -118,7 +118,9 @@ dashboard:
 - **Guessing the password** from a login that was overheard, at the cost of PBKDF2 for every try. A long
   password is what stops that.
 - **Changing the page while it loads.** Who can change what comes by (not only read it) can put
-  something in the page that keeps the secret or the password that is typed. Then only a new password helps.
+  something in the page that keeps the secret or the password that is typed, and tell the browser to go on using that page.
+  Then only a new password helps, given with a page that is right: clear what the browser keeps of the dashboard first, or
+  use the dashboard's own Wi-Fi in a private window.
 - **Being in the way:** holding up requests, or keeping the server busy.
 
 HTTPS would stop these, but a browser trusts no certificate for a local address: every device would show a
@@ -136,6 +138,35 @@ script or style in the HTML, connections only to the dashboard, no forms, and no
 the page inside its own. Pictures are drawn on a canvas; the only image address allowed is `data:`, for
 the page's icon. The WebSocket's address is in it by name (`ws://<Host>`), because `'self'` does not
 cover it in older versions of Safari.
+
+## The page's files
+
+Every file of the page but `index.html` has a fingerprint of the whole page in its address: `/v/<build>/js/app.js`. The build
+is the `firmware.web` of `GET /api/info`, and changes when any file does. Relative imports keep it by themselves. So a page
+never runs with files of two versions, and a browser does not ask twice for a file.
+
+| Asked for | Answer |
+|---|---|
+| `/`, `/index.html` | `Cache-Control: no-cache` with an `ETag`: asked for at every visit, mostly a `304`. It names the files of this version |
+| `/v/<build>/…` of this version | `Cache-Control: public, max-age=31536000, immutable`, and an `ETag` for a browser that asks all the same |
+| `/v/…` of any other version | `404`, `no-store`: never a file of this one |
+| `/js/app.js`, `/css/app.css` | `302` to those of this version. The `index.html` of firmware up to 0.9.1 names them, and a browser can still have that |
+| anything else | `404`, `no-store` |
+
+`index.html` is made when the firmware is built, by `tools/web_page.py` (the mock server does the same in
+`tools/web_page.mjs`; a test compares the two). In `web/` it has plain addresses. That puts the build in them, and adds two lists,
+both from the imports in the files:
+
+- `<link rel="modulepreload">` for every file that the page starts with, so a browser asks for them all at once. One without it
+  (Safari before 17) finds them one after the other.
+- `<meta name="later">` for every other tab: the files it needs besides those, in steps. `web/js/model/later.js` loads them when
+  the tab is opened, and quietly, one at a time, once the first tab is there.
+
+**New firmware while a page is open.** The dashboard restarts, so the connection drops. When it is back the page asks
+`/api/info`, sees another `firmware.web` than the build in its own address, and shows a banner with a Reload button. Until
+then it goes on with the files it has. A tab that was not loaded yet gets a `404`: it says that there is new software and offers
+the same reload. Changes on the Display tab that were not saved are there again after it. Without a connection such a tab says that,
+with "Try again".
 
 ## Live: WebSocket `/ws`
 

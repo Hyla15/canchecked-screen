@@ -3,31 +3,29 @@
 import { api, onLocked } from './api.js';
 import { LiveConnection } from './live.js';
 import { phoneClock } from './model/clock.js';
+import { LaterFiles } from './model/later.js';
 import { buildOf, pageBuildWatcher } from './model/page_build.js';
 import { profileProblemText } from './profile/device.js';
 import { ask, h, icon, keepRoomForSafeArea, keyboardOnlyByTap, replace, toast } from './ui.js';
 import * as livePage from './pages/live.js';
-import * as displayPage from './pages/display.js';
-import * as logsPage from './pages/logs.js';
-import * as profilesPage from './pages/profiles.js';
-import * as networkPage from './pages/network.js';
-import * as canPage from './pages/can.js';
-import * as updatePage from './pages/update.js';
 import { lockCard } from './pages/login.js';
 
 // What every file of this page has in its address (model/page_build.js).
 const ownBuild = buildOf(import.meta.url);
 newIndexFirst();
 
+// The first tab comes with the page; `load` gets the others (model/later.js).
 const PAGES = [
   { id: 'live', title: 'Live', icon: 'live', mod: livePage },
-  { id: 'display', title: 'Display', icon: 'display', mod: displayPage },
-  { id: 'logs', title: 'Logs', icon: 'logs', mod: logsPage },
-  { id: 'profiles', title: 'Profiles', icon: 'profiles', mod: profilesPage },
-  { id: 'can', title: 'CAN', icon: 'can', mod: canPage },
-  { id: 'network', title: 'Network', icon: 'network', mod: networkPage },
-  { id: 'update', title: 'Update', icon: 'update', mod: updatePage },
+  { id: 'display', title: 'Display', icon: 'display', load: () => import('./pages/display.js') },
+  { id: 'logs', title: 'Logs', icon: 'logs', load: () => import('./pages/logs.js') },
+  { id: 'profiles', title: 'Profiles', icon: 'profiles', load: () => import('./pages/profiles.js') },
+  { id: 'can', title: 'CAN', icon: 'can', load: () => import('./pages/can.js') },
+  { id: 'network', title: 'Network', icon: 'network', load: () => import('./pages/network.js') },
+  { id: 'update', title: 'Update', icon: 'update', load: () => import('./pages/update.js') },
 ];
+const later = new LaterFiles([...document.querySelectorAll('meta[name="later"]')].map((m) => m.getAttribute('content')),
+  (path) => import(import.meta.url.replace('/js/app.js', path)));
 
 const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 const live = new LiveConnection(wsUrl, async () => (await askInfo()).live);
@@ -52,7 +50,7 @@ const catalog = {
 
 const ctx = { live, catalog, toast, navigate };
 
-let current = null; // { page, cleanup }
+let current = null; // { page, cleanup }: a new one each time a tab is opened
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
 
@@ -78,26 +76,56 @@ async function show() {
   if (lock) return;  // unlock() shows it
   const page = pageFromHash();
   if (current && current.page === page) return;
-  if (current && current.page.mod.canLeave && !(await current.page.mod.canLeave())) {
+  const { canLeave } = (current && current.page.mod) || {};
+  if (canLeave && !(await canLeave())) {
     location.hash = `#/${current.page.id}`;
     return;
   }
   if (current && current.cleanup) current.cleanup();
-  current = { page, cleanup: null };
+  const opened = { page, cleanup: null };
+  current = opened;
   renderTabs(page.id);
   document.title = `${page.title} - MX5 Dash`;
   replace(view);
   window.scrollTo(0, 0);
   try {
+    if (!page.mod) {
+      const waiting = setTimeout(() => { if (current === opened) replace(view, h('p', { class: 'card muted' }, 'Loading…')); }, 400);
+      try {
+        await later.load(page.id);
+        page.mod = await page.load();
+      } catch (e) {
+        throw await whyNotLoaded(page);
+      } finally {
+        clearTimeout(waiting);
+      }
+      if (current !== opened) return;
+    }
     const cleanup = await page.mod.mount(view, ctx);
-    if (current && current.page === page) current.cleanup = cleanup;
+    if (current === opened) current.cleanup = cleanup;
     else if (cleanup) cleanup();
   } catch (e) {
-    if (!current || current.page !== page) return;  // locked or left meanwhile
+    if (current !== opened) return;  // locked or left meanwhile
     replace(view, h('div', { class: 'card' }, h('h2', null, 'This page could not load'),
       h('p', { class: 'muted' }, e.message || String(e)),
-      h('button', { class: 'primary', onclick: () => { current = null; show(); } }, 'Try again')));
+      e.reload ? h('button', { class: 'primary', onclick: () => location.reload() }, 'Reload')
+        : h('button', { class: 'primary', onclick: () => { current = null; show(); } }, 'Try again')));
   }
+}
+
+// The error to show when the files of a tab did not come. After an update the dashboard does not have them any more:
+// then only a reload helps (`reload`), and the banner for new software is there too.
+async function whyNotLoaded(page) {
+  page.misses = (page.misses || 0) + 1;
+  try {
+    await askInfo();
+  } catch (e) {
+    return new Error(`The ${page.title} tab was not loaded yet. ${e.message}`);
+  }
+  if (!newPage.hidden) return Object.assign(new Error(`The dashboard has new software. Reload the page to open the ${page.title} tab.`), { reload: true });
+  const error = new Error(`The files of the ${page.title} tab did not come.`);
+  // The dashboard answers, and still they do not come: a browser may keep to its first answer.
+  return Object.assign(error, { reload: page.misses > 2 });
 }
 
 // An index.html of older software (up to 0.9.1), that the browser showed without asking for it: going back, or opening a tab
@@ -248,9 +276,22 @@ function sendPhoneTime() {
   });
 }
 
+// The other tabs, once the first one is there: see model/later.js. A file that did not come is asked for again.
+let restTimer = null;
+async function loadRest() {
+  await firstTab;
+  if (live.state !== 'open' || !newPage.hidden || await later.loadAll()) return;
+  clearTimeout(restTimer);
+  restTimer = setTimeout(loadRest, 5000);
+}
+
 live.onState((state) => {
   const open = state === 'open';
-  if (open) sendPhoneTime();
+  if (open) {
+    sendPhoneTime();
+    clearTimeout(restTimer);
+    restTimer = setTimeout(loadRest, 500);
+  }
   connPill.textContent = { open: 'Connected', connecting: 'Connecting…', paused: 'Locked' }[state] || 'Reconnecting…';
   connPill.className = `pill ${open ? 'ok' : 'warn'}`;
   offline.hidden = state !== 'reconnecting';
@@ -286,7 +327,8 @@ live.on((msg) => {
 
 window.addEventListener('hashchange', show);
 window.addEventListener('beforeunload', (e) => {
-  if (current && current.page.mod.isDirty && current.page.mod.isDirty()) {
+  const { isDirty } = (current && current.page.mod) || {};
+  if (isDirty && isDirty()) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -295,4 +337,4 @@ window.addEventListener('beforeunload', (e) => {
 keyboardOnlyByTap(document);
 keepRoomForSafeArea(document, window);
 live.start();
-show();
+const firstTab = show();

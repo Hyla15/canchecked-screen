@@ -119,6 +119,7 @@ node tools/mock_server.mjs 8467 --ecu=emu   # ... with an ECUMaster EMU on the b
 node tools/mock_server.mjs 8470 --elsewhere # ... as a device on another network sees it (login)
 node tools/mock_server.mjs 8472 --replay=drive.mxlog --speed=4 # ... playing a log that you downloaded (docs/simulator.md, for the simulator)
 node tools/page_speed.mjs       # how long the page takes to open, in a real Chrome at the speed of the dashboard
+node tools/page_update.mjs      # what an open page does when the dashboard gets other software, in a real Chrome
 node tools/make_profile.mjs     # regenerate the built-in profiles in profiles/ from their DBCs
 node tools/make_sim_ecus.mjs    # regenerate the simulator's ECU tables (src/sim/generated/) from the DBCs
 node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/

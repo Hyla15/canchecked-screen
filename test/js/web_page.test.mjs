@@ -77,8 +77,25 @@ test('the imports are those that JavaScript finds', () => {
   }
 });
 
-test('index.html names what the page starts with', () => {
+test('index.html names what the page starts with, and in steps what a tab needs besides', () => {
   assert.deepEqual(preloaded(), neededBy(page.files, '/js/app.js'));
+  assert.ok(preloaded().length < 40, 'the first tab needs a small part of the page');
+  const app = readFileSync(join(WEB, 'js/app.js'), 'utf8');
+  const tabs = [...app.matchAll(/\{ id: '(\w+)',.* load: \(\) => import\('\.\/pages\/(\w+)\.js'\) \}/g)];
+  assert.deepEqual(tabs.map((m) => m[2]), tabs.map((m) => m[1]), 'a tab is found by the name of its file (model/later.js)');
+  assert.deepEqual(later().map((steps) => steps.at(-1)), tabs.map((m) => [`/js/pages/${m[1]}.js`]));
+  for (const steps of later()) {
+    const there = new Set(preloaded());
+    for (const step of steps) {
+      for (const file of step) {
+        assert.ok(!there.has(file), `${file} once`);
+        for (const needed of importsOf(page.files, file)) assert.ok(there.has(needed), `${needed} before ${file}`);
+      }
+      for (const file of step) there.add(file);
+    }
+  }
+  const all = new Set([...preloaded(), ...later().flat(2)]);
+  assert.deepEqual([...page.files.keys()].filter((f) => f.endsWith('.js') && !all.has(f)), [], 'no file is left out');
 });
 
 test('every address in index.html has the fingerprint in it, and nothing else changed', () => {
@@ -89,12 +106,15 @@ test('every address in index.html has the fingerprint in it, and nothing else ch
   assert.equal(back, readFileSync(join(WEB, 'index.html'), 'utf8'));
 });
 
-test('an import of a file that is not there stops the build', async () => {
+test('an import of a file that is not there, or that goes round, stops the build', async () => {
   const web = copyOfWeb('broken');
   const clock = join(web, 'js/model/clock.js');
   const was = readFileSync(clock, 'utf8');
   writeFileSync(clock, `import { x } from './nothing.js';\n${was}`);
   await assert.rejects(readPage(web), /web\/js\/model\/clock\.js imports \.\/nothing\.js, which is not there/);
+  writeFileSync(clock, was);
+  appendFileSync(join(web, 'js/store.js'), "export { mount } from './pages/logs.js';\n");
+  await assert.rejects(readPage(web), /imports itself, by way of others/);
 });
 
 test('a file is only given to the page it belongs to', async () => {
