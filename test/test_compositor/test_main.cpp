@@ -5,15 +5,19 @@
 #include <unity.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <thread>
 #include <vector>
 
 #include <dashcore/anim_clock.h>
 #include <dashcore/compositor.h>
 #include <dashcore/pixels.h>
 #include <dashcore/shift_light.h>
+
+#include "../support/helper_thread.h"
 
 using namespace dash;
 
@@ -46,6 +50,9 @@ public:
         next_ ^= 1;
     }
 
+    // Not always, or the compositor would never have to go on with something else.
+    bool busy() const override { return ++asked_ % 3 == 0; }
+
     // The colour on a pixel of the screen turned by `rotation`.
     uint16_t colorAt(int x, int y, uint8_t rotation) const {
         int16_t px, py;
@@ -61,6 +68,7 @@ public:
 private:
     std::vector<uint16_t> strips_[2];
     size_t next_ = 0;
+    mutable unsigned asked_ = 0;
 };
 
 // A background with another colour on every pixel (never white or see-through).
@@ -275,6 +283,7 @@ LightShape ringPiece(int16_t w, int16_t h) {
 
 // Whatever changes in whatever order: the panel shows the same as when all of it is sent.
 void test_parts_give_the_same_as_the_whole() {
+    HelperThread thread;
     std::mt19937 rnd(7);
     const auto pick = [&](int n) { return int(rnd() % unsigned(n)); };
     for (uint8_t rotation = 0; rotation < 4; ++rotation) {
@@ -295,6 +304,7 @@ void test_parts_give_the_same_as_the_whole() {
                 c.addLight(LightShape::filledBox(Rect{33, 170, 51, 9}), 0xFFE0);
             };
             Compositor c;
+            c.shareWith(&thread);  // two cores give what one gives
             setUp(c, panel);
             c.flush();
             bool lit[4] = {};
@@ -331,6 +341,119 @@ void test_parts_give_the_same_as_the_whole() {
                     for (int x = 0; x < sw; ++x) {
                         // What is sent beyond the edge of a round screen depends on the strips.
                         if (round && std::hypot(x + 0.5 - 233, y + 0.5 - 233) > 233) continue;
+                        if (panel.colorAt(x, y, rotation) != reference.colorAt(x, y, rotation)) TEST_FAIL_MESSAGE("differs");
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What is drawn while the strips are on their way is on the screen as if it was drawn before them, and
+// nothing is sent twice.
+class Later : public LateDrawing {
+public:
+    Later(const Widget& w, Compositor& c, size_t layer) : block_(w.block), screen_(c), layer_(layer) {}
+    // New colours for its bands, and for the places over them.
+    void next(std::mt19937& rnd) {
+        rows_.assign(1, 0);
+        while (rows_.back() < block_.area.h) rows_.push_back(std::min<int>(block_.area.h, rows_.back() + 1 + int(rnd() % 40)));
+        over_.clear();
+        for (int i = int(rnd() % 4); i > 0; --i) {
+            over_.push_back(intersection(block_.area, Rect{int16_t(block_.area.x + int(rnd() % 80)), int16_t(block_.area.y + int(rnd() % 80)), 50, 20}));
+        }
+        color_ = uint16_t(0x8000 | (rnd() & 0x7FFE));
+        screen_.drawLater(*this);
+    }
+    // All of it at once.
+    void drawIn(const PixelBlock& block) { block_ = block; }
+    void now() {
+        for (size_t i = 0; i < pieces(); ++i) fill(pieceArea(i), pieceColor(i));
+        for (size_t i = 0; i < overPieces(); ++i) fill(overArea(i), overColor(i));
+    }
+
+    size_t pieces() const override { return rows_.size() - 1; }
+    size_t overPieces() const override { return over_.size(); }
+    Rect pieceArea(size_t i) const override {
+        return Rect{block_.area.x, int16_t(block_.area.y + rows_[i]), block_.area.w, int16_t(rows_[i + 1] - rows_[i])};
+    }
+    Rect overArea(size_t i) const override { return over_[i]; }
+    void drawPiece(size_t i, int) override {
+        std::this_thread::sleep_for(std::chrono::microseconds(i % 3 * 20));
+        fill(pieceArea(i), pieceColor(i));
+        screen_.pixels(layer_).look(pieceArea(i));
+    }
+    void drawOver(size_t i) override {
+        fill(overArea(i), overColor(i));
+        screen_.pixels(layer_).look(overArea(i));
+    }
+
+private:
+    uint16_t pieceColor(size_t i) const { return i % 4 == 3 ? kSeeThrough : uint16_t(color_ + 2 * i); }
+    uint16_t overColor(size_t i) const { return uint16_t(color_ ^ (0x20 << i)); }
+    void fill(const Rect& r, uint16_t color) const {
+        for (int y = r.y; y < r.bottom(); ++y) std::fill_n(block_.at(r.x, y), r.w, panelColor(color));
+    }
+
+    PixelBlock block_;
+    Compositor& screen_;
+    size_t layer_;
+    std::vector<int> rows_{0};
+    std::vector<Rect> over_;
+    uint16_t color_ = 0;
+};
+
+void test_drawn_while_it_is_sent() {
+    HelperThread thread;
+    std::mt19937 rnd(5);
+    const Viewport shape(466, 466, true);
+    for (const bool helped : {false, true}) {
+        for (uint8_t rotation = 0; rotation < 4; ++rotation) {
+            FakePanel panel(466, 466), reference(466, 466);
+            Pattern background;
+            Widget a(Rect{20, 30, 200, 300}, rotation, panel), b(Rect{150, 100, 260, 190}, rotation, panel);
+            Widget a2 = a, b2 = b;
+            a2.block.px = a2.px.data();
+            b2.block.px = b2.px.data();
+            const auto setUp = [&](Compositor& c, FakePanel& out, Widget& one, Widget& two) {
+                c.begin(out, shape, rotation, background, kSeeThrough);
+                c.addLayer(one.block);
+                c.addLayer(two.block);
+                c.addLight(LightShape::disc(233, 20, 12), 0xF800);
+                c.setLight(0, true);
+            };
+            Compositor c;
+            if (helped) c.shareWith(&thread);
+            setUp(c, panel, a, b);
+            c.flush();
+            Later one(a, c, 0), two(b, c, 1);
+            for (int turn = 0; turn < 25; ++turn) {
+                const bool all = turn % 3 == 0;
+                if (all) {
+                    ++background.step;  // as a GIF's frame
+                    c.changedAll();
+                }
+                Compositor whole;
+                setUp(whole, reference, a2, b2);
+                for (int i = 0; i < 2; ++i) {
+                    if (rnd() % 3 == 0) continue;
+                    Widget& w = i == 0 ? a : b;
+                    Later& later = i == 0 ? one : two;
+                    later.next(rnd);
+                    c.changed(w.area);
+                    Later twin = later;
+                    twin.drawIn(i == 0 ? a2.block : b2.block);
+                    twin.now();
+                }
+                panel.sent = 0;
+                c.flush();
+                if (all) TEST_ASSERT_LESS_OR_EQUAL(466u * 466, panel.sent);
+                whole.changedLayer(0, a2.area);
+                whole.changedLayer(1, b2.area);
+                whole.flush();
+                for (int y = 0; y < 466; ++y) {
+                    for (int x = 0; x < 466; ++x) {
+                        if (std::hypot(x + 0.5 - 233, y + 0.5 - 233) > 233) continue;
                         if (panel.colorAt(x, y, rotation) != reference.colorAt(x, y, rotation)) TEST_FAIL_MESSAGE("differs");
                     }
                 }
@@ -412,13 +535,24 @@ void test_sparse_block() {
         std::vector<uint16_t> px(size_t(w) * area.h, kSeeThrough);
         const PixelBlock block{px.data(), area};
         SparseBlock sparse(block, kSeeThrough);
-        for (int turn = 0; turn < 30; ++turn) {
+        for (int turn = 0; turn < 60; ++turn) {
             const Rect part = intersection(Rect{int16_t(area.x + pick(w)), int16_t(area.y + pick(12)), int16_t(1 + pick(60)),
                                                 int16_t(1 + pick(5))},
                                            area);
             const uint16_t color = pick(2) ? uint16_t(0x100 + turn) : kSeeThrough;  // drawn, or cleared again
-            for (int y = part.y; y < part.bottom(); ++y) std::fill_n(block.at(part.x, y), part.w, color);
-            sparse.look(part);
+            if (turn % 5 == 4) {
+                sparse.clear(part);
+                for (int y = part.y; y < part.bottom(); ++y) TEST_ASSERT_TRUE(std::all_of(block.at(part.x, y), block.at(part.x, y) + part.w, [](uint16_t c) { return c == kSeeThrough; }));
+            } else if (turn % 2) {
+                for (int y = part.y; y < part.bottom(); ++y) std::fill_n(block.at(part.x, y), part.w, color);
+                sparse.look(part);
+            } else {
+                std::vector<uint16_t> row(size_t(part.w), color);
+                for (int y = part.y; y < part.bottom(); ++y) {
+                    sparse.putRow(y, part.x, part.right(), row.data() - part.x, false);
+                    TEST_ASSERT_TRUE(std::equal(row.begin(), row.end(), block.at(part.x, y)));
+                }
+            }
             const Rect strip{int16_t(pick(20)), int16_t(pick(8)), int16_t(1 + pick(1200)), 6};
             std::vector<uint16_t> want(size_t(strip.w) * strip.h, 0x5A5A), got = want;
             layPixels(PixelBlock{want.data(), strip}, block, kSeeThrough);
@@ -586,6 +720,7 @@ int main(int, char**) {
     RUN_TEST(test_solid_ring);
     RUN_TEST(test_box_light);
     RUN_TEST(test_parts_give_the_same_as_the_whole);
+    RUN_TEST(test_drawn_while_it_is_sent);
     RUN_TEST(test_sends_only_what_changed);
     RUN_TEST(test_shares_strips);
     RUN_TEST(test_sparse_block);

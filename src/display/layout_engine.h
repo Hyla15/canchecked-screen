@@ -16,6 +16,7 @@
 #include "backdrop.h"
 #include "display_driver.h"
 #include "item_pictures.h"
+#include "second_core.h"
 #include "widgets/alert_strip_widget.h"
 #include "widgets/art_widget.h"
 #include "widgets/clock_widget.h"
@@ -94,6 +95,7 @@ private:
     struct Item : Source {
         ValueWidget widget;
         uint16_t baseValue = 0;   // number colour without an alert
+        dash::PlateReading now;
     };
     // A gauge on a plate, with one value or more.
     struct PlateSource : Source {
@@ -154,6 +156,7 @@ private:
     std::shared_ptr<const app::Runtime> rt_;
     uint32_t generation_ = 0;
     bool built_ = false;
+    SecondCore help_;
     dash::Compositor compositor_;
     Backdrop backdrop_;
     bool backdropIn_ = false;      // its first frame came in late: the page is built again

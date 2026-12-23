@@ -169,6 +169,7 @@ bool DisplayDriver::start(const DisplayConfig& cfg) {
     dev.command_bits = 8;
     dev.address_bits = 24;
     dev.clock_speed_hz = int(cfg.spiFreq);
+    pixelsPerMs_ = std::max<uint32_t>(1, cfg.spiFreq / 4 / 1000);  // over four lines
     dev.spics_io_num = cfg.pinCs;
     dev.flags = SPI_DEVICE_HALFDUPLEX;
     dev.queue_size = 1;
@@ -272,6 +273,7 @@ void DisplayDriver::sendStrip(const Rect& area) {
     pixels_.tx_buffer = strip();
     const esp_err_t err = spi_device_polling_start(spi_, &pixels_, portMAX_DELAY);
     sending_ = err == ESP_OK;
+    sentAtUs_ = micros() + uint32_t(area.w) * area.h * 1000 / pixelsPerMs_;
     if (!sending_) {
         sendError_ = true;
         app::logf("[display] pixel write: %s", esp_err_to_name(err));

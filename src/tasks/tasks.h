@@ -13,14 +13,17 @@ namespace tasks {
 constexpr UBaseType_t kCanPriority = 20;
 constexpr UBaseType_t kDisplayPriority = 5;
 constexpr UBaseType_t kNetPriority = 4;
-constexpr UBaseType_t kTouchPriority = 4;
-constexpr UBaseType_t kMotionPriority = 4;
+constexpr UBaseType_t kTouchPriority = 7;  // these two take a fraction of a millisecond each time
+constexpr UBaseType_t kMotionPriority = 7;
+constexpr UBaseType_t kDrawHelpPriority = 6;  // over the web server (5): the display task waits for it
 constexpr UBaseType_t kConsolePriority = 3;
 constexpr UBaseType_t kSerialLogPriority = 2;
 
-// Core 1 runs CAN and display; core 0 runs Wi-Fi, the web server and the rest.
+// Core 1 runs CAN and display; core 0 runs Wi-Fi, the web server and the rest, and helps with the drawing
+// (display/second_core.h).
 constexpr BaseType_t kCanCore = 1;
 constexpr BaseType_t kDisplayCore = 1;
+constexpr BaseType_t kDrawHelpCore = 0;
 constexpr BaseType_t kNetCore = 0;
 constexpr BaseType_t kTouchCore = 0;
 constexpr BaseType_t kMotionCore = 0;
@@ -32,7 +35,7 @@ void startDisplay();
 void startSerialLog();
 void startConsole();
 void startNet();
-// After wallclock::begin(), which starts the I2C bus.
+// After i2cbus::begin().
 void startTouch();
 // The same, and before the console and the net task, which ask for motionStatus().
 void startMotion();

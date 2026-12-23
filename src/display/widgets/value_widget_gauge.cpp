@@ -24,6 +24,42 @@ int32_t px(float v) { return int32_t(std::lround(v)); }
 
 constexpr float kSpotMax = 12.0f;  // discs at least this large are drawn with fillSmoothCircle
 
+// The smallest rectangle around points, each with room around it.
+class Box {
+public:
+    void add(float x, float y, float room) {
+        x0_ = std::min(x0_, x - room);
+        y0_ = std::min(y0_, y - room);
+        x1_ = std::max(x1_, x + room);
+        y1_ = std::max(y1_, y + room);
+    }
+    // Whole pixels; empty without points.
+    Rect rect() const {
+        if (x1_ <= x0_) return Rect{};
+        const int16_t x = int16_t(std::floor(x0_)), y = int16_t(std::floor(y0_));
+        return Rect{x, y, int16_t(std::ceil(x1_) - x), int16_t(std::ceil(y1_) - y)};
+    }
+
+private:
+    float x0_ = 1e9f, y0_ = 1e9f, x1_ = -1e9f, y1_ = -1e9f;
+};
+
+// The pixels of a piece of a band around the middle of the gauge, with room for its edges.
+Rect arcBox(const dash::GaugeGeometry& geo, float outer, float inner, float a0, float a1) {
+    Box box;
+    const auto add = [&](float a, float r) {
+        float x, y;
+        dash::gaugePoint(geo, a, r, x, y);
+        box.add(x, y, 3);
+    };
+    for (const float r : {outer, inner}) {
+        add(a0, r);
+        add(a1, r);
+    }
+    for (float q = std::ceil(a0 / 90.0f) * 90.0f; q < a1; q += 90.0f) add(q, outer);
+    return box.rect();
+}
+
 // A disc with soft edges, unless it lies outside the sprite's clip rectangle. That holds all of
 // the disc or nothing of it: LovyanGFX's drawSpot ignores the rectangle, and clears it.
 void spot(lgfx::LGFX_Sprite& s, int32_t cx, int32_t cy, float r, uint16_t c) {
@@ -40,7 +76,7 @@ float needleK(dash::GaugeThickness t) {
     return t == dash::GaugeThickness::Thin ? 0.6f : (t == dash::GaugeThickness::Thick ? 1.6f : 1.0f);
 }
 
-const lgfx::IFont* serifDigitsFont(int16_t h) {
+const lgfx::GFXfont* serifDigitsFont(int16_t h) {
     return h >= 70 ? &fonts::FreeSerifBold24pt7b : (h >= 40 ? &fonts::FreeSerifBold18pt7b : &fonts::FreeSerifBold12pt7b);
 }
 
@@ -297,7 +333,16 @@ void ValueWidget::drawShape(lgfx::LGFX_Sprite& s, const dash::GaugeShape& sh) {
     switch (sh.kind) {
         case dash::GaugeShape::Kind::Arc: {
             if (sh.a1 - sh.a0 < 0.05f) break;
-            s.fillArc(px(geo_.cx), px(geo_.cy), px(sh.r0), px(sh.r1), sh.a0, sh.a1, c);
+            {  // fillArc() goes through all of the rows that it may draw in
+                int32_t x, y, w, h;
+                s.getClipRect(&x, &y, &w, &h);
+                const Rect in = dash::intersection(Rect{int16_t(x), int16_t(y), int16_t(w), int16_t(h)}, arcBox(geo_, sh.r0, sh.r1, sh.a0, sh.a1));
+                if (!in.empty()) {
+                    s.setClipRect(in.x, in.y, in.w, in.h);
+                    s.fillArc(px(geo_.cx), px(geo_.cy), px(sh.r0), px(sh.r1), sh.a0, sh.a1, c);
+                    s.setClipRect(x, y, w, h);
+                }
+            }
             const float half = (sh.r0 - sh.r1) / 2;
             const float mid = (sh.r0 + sh.r1) / 2;
             for (int end = 0; end < 2; ++end) {
@@ -383,30 +428,6 @@ void ValueWidget::drawNeedle() {
     s.fillSmoothCircle(cx, cy, hub, !fresh ? color : meterColor(lookColor(LookRole::Hub)));
     if (hub >= 6) s.fillSmoothCircle(cx, cy, hub / 3, lookColor(LookRole::Face));
 }
-
-namespace {
-
-// The smallest rectangle around points, each with room around it.
-class Box {
-public:
-    void add(float x, float y, float room) {
-        x0_ = std::min(x0_, x - room);
-        y0_ = std::min(y0_, y - room);
-        x1_ = std::max(x1_, x + room);
-        y1_ = std::max(y1_, y + room);
-    }
-    // Whole pixels; empty without points.
-    Rect rect() const {
-        if (x1_ <= x0_) return Rect{};
-        const int16_t x = int16_t(std::floor(x0_)), y = int16_t(std::floor(y0_));
-        return Rect{x, y, int16_t(std::ceil(x1_) - x), int16_t(std::ceil(y1_) - y)};
-    }
-
-private:
-    float x0_ = 1e9f, y0_ = 1e9f, x1_ = -1e9f, y1_ = -1e9f;
-};
-
-}  // namespace
 
 // Adds the pixels that the needle at `position` covers (with its hub and antialiasing) to
 // `parts`, in the widget: in short pieces, as a box around a slanted needle is mostly empty.
@@ -502,18 +523,14 @@ Rect ValueWidget::bandBox(int16_t from, int16_t to) const {
         a0 = dash::gaugeAngle(geo_, f0) - cap - 1;
         a1 = dash::gaugeAngle(geo_, f1) + cap + 1;
     }
-    Box box;
-    auto add = [&](float a, float r) {
-        float x, y;
-        dash::gaugePoint(geo_, a, r, x, y);
-        box.add(x, y, 3);
-    };
-    for (float r : {outer, inner}) {
-        add(a0, r);
-        add(a1, r);
-    }
-    for (float q = std::ceil(a0 / 90.0f) * 90.0f; q < a1; q += 90.0f) add(q, outer);
-    return withBandStart(box.rect());
+    return withBandStart(arcBox(geo_, outer, inner, a0, a1));
+}
+
+// All of the band up to `to`, in short pieces, as a box around it is mostly empty.
+void ValueWidget::bandParts(int16_t to, std::vector<Rect>& parts) const {
+    constexpr float kPieceDegrees = 20;
+    const int n = std::max(1, int(std::ceil((dash::gaugeAngle(geo_, needleFraction(to)) - geo_.start) / kPieceDegrees)));
+    for (int i = 0; i < n; ++i) parts.push_back(bandBox(int16_t(int(to) * i / n), int16_t(int(to) * (i + 1) / n)));
 }
 
 // What to draw again since the last time. The needle goes over the digits and the peak's mark, and
@@ -543,11 +560,17 @@ ValueWidget::GaugeChange ValueWidget::gaugeChange(bool everything) const {
     const bool markMoved = shownMark_ != drawnMark_;
     const Rect mark = markBox(shownMark_), oldMark = markBox(drawnMark_);
     if (band) {
-        if (moved || markMoved) {
-            c.needle = bandBox(tinted ? int16_t(0) : drawnNeedle_, tinted ? std::max(drawnNeedle_, shownNeedle_) : shownNeedle_);
+        if (tinted) {  // all of the band, with the mark over it
+            bandParts(std::max({drawnNeedle_, shownNeedle_, int16_t(0)}), c.parts);
+            for (const Rect& m : {mark, oldMark}) {
+                if (!m.empty()) c.parts.push_back(m);
+            }
+            c.needle = all;
+        } else if (moved || markMoved) {
+            c.needle = bandBox(drawnNeedle_, shownNeedle_);
             if (markMoved || dash::intersects(c.needle, mark)) {  // with all of the mark, and the band up to it
                 const auto ends = std::minmax({drawnNeedle_, shownNeedle_, drawnMark_, shownMark_});
-                c.needle = withBandStart(dash::unite(bandBox(tinted ? int16_t(0) : ends.first, ends.second), dash::unite(mark, oldMark)));
+                c.needle = withBandStart(dash::unite(bandBox(ends.first, ends.second), dash::unite(mark, oldMark)));
             }
             c.parts.push_back(c.needle);
         }
@@ -564,7 +587,8 @@ ValueWidget::GaugeChange ValueWidget::gaugeChange(bool everything) const {
             c.parts.push_back(oldMark);
         }
     }
-    if (text) c.parts.push_back(digits);
+    // Digits over themselves get harder edges too: all of them come back, or nothing.
+    if (text || (band && tinted && std::any_of(c.parts.begin(), c.parts.end(), onDigits))) c.parts.push_back(digits);
     for (Rect& p : c.parts) p = dash::intersection(p, all);
     if (!band) {  // a larger part could have more of a band in it than `needle`
         dash::mergeRectsIf(c.parts, [](const Rect& a, const Rect& b) { return dash::betterTogether(a, b, kPartCost); });
@@ -585,7 +609,10 @@ void ValueWidget::drawGauge() {
         if (!dialOk_) drawDial(dial_);
         dialOk_ = true;
         const dash::PixelBlock to = display_->pixelsOf(sprite_, area_), from = display_->pixelsOf(dial_, area_);
-        for (const Rect& p : c.parts) dash::copyPixels(to, from, display_->toPanel(dash::offsetRect(p, area_.x, area_.y)));
+        for (const Rect& p : c.parts) {
+            dash::eachBand(screen_->help(), display_->toPanel(dash::offsetRect(p, area_.x, area_.y)),
+                           [&](const Rect& band) { dash::copyPixels(to, from, band); });
+        }
     }
     const bool band = dash::designHasBand(look_.design);
     if (c.mark && !band) drawMark();

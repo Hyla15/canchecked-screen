@@ -34,7 +34,7 @@ This file adds what is easy to get wrong.
   (opening one of the dashboard's JSON files), `json_scan.h` (reading JSON as a stream),
   `line_reader.h` (a line typed on the serial console), `viewport.h` (rectangles, turning them
   with the screen), `pixels.h` (blocks of pixels as the panel takes them, and a layer's veils), `gauge_paint.h` (paints a gauge on a plate, and only what changed; the shapes are in `gauge_plate.cpp`, with more than one value in `gauge_parts.cpp`), `anim_clock.h` (the
-  pace of an animation), `needle_sweep.h` (the needles at the start), `wifi_join.h` (which network to join, and when), `retry.h` (when to try a start that failed again), `latest.h` (the newest reading of one task for another, without waiting), `motion.h` (from what the motion sensor measures to the G-forces of the car, the filter, levelling), `fast_code.h` (include it last in a file with loops per pixel).
+  pace of an animation), `needle_sweep.h` (the needles at the start), `wifi_join.h` (which network to join, and when), `retry.h` (when to try a start that failed again), `latest.h` (the newest reading of one task for another, without waiting), `motion.h` (from what the motion sensor measures to the G-forces of the car, the filter, levelling), `fast_code.h` (include it last in a file with loops per pixel; `DASH_IN_RAM` for the few that run from internal RAM), `shared_work.h` (work that two cores share; nothing in it may use what another piece writes).
 - C++/JS pairs, kept on purpose (the screen and the web page's previews): the decoder, the
   gauge designs, the shift lights, the animals, the values that do not come from the CAN bus (`own_value.h`,
   `model/own_values.js`; examples in `test/fixtures/own_values.json`), the units a person can choose (`shown_unit.h`,
@@ -72,7 +72,7 @@ This file adds what is easy to get wrong.
   it; nothing but the compositor writes to the panel while a page is shown. HTTP handlers use
   `src/web/http.h`, picture and animation uploads `src/web/animation_upload.h`; one that reads the
   request's content is registered with `routeWithContent` (and listed in `tools/mock_access.mjs`), and
-  changes nothing before it has read all of it (docs/web-api.md, Security). Take a mutex
+  changes nothing before it has read all of it (docs/web-api.md, Security). The I2C bus is only used through `src/app/i2c_bus.h`. Take a mutex
   with `app::Lock` (`src/app/lock.h`), restart with `app::requestRestart`. LittleFS is opened in one
   place, `src/storage/fs_start.h`: never `LittleFS.begin(true)`, that erases the user's settings.
 - One place per rule: look for an existing helper before writing one, and when the same lines
@@ -80,11 +80,16 @@ This file adds what is easy to get wrong.
 
 ## The screen's timing
 
+- Core 0 helps the display task (`src/display/second_core.h`). In `LayoutEngine::update` the GIF is unpacked from
+  `updateBackground()` to `takeChanges()`: nothing else of the backdrop may be used in between. A plate is painted during
+  `Compositor::flush()` (`LateDrawing`), the numbers before it, two at a time.
+- Internal RAM is scarce (Wi-Fi, stacks, the update check): `heapMin` in `/api/info` or `stats` says how little was left. A
+  `malloc` of over 4096 bytes comes from PSRAM. Look at it after a change.
 - The display task updates every 33 ms, and everything is drawn in each update. A GIF leaves
   frames out when that takes longer (`AnimClock`).
 - The panel only takes windows with even x, y, width and height (`alignEvenInward`; the
   compositor aligns what it sends).
-- Small sprites (clock, status line) stay in internal RAM; large ones and the background in
+- Sprites of up to 4 KB stay in internal RAM; larger ones and the background are in
   PSRAM. A sprite moved to PSRAM draws slower. Reading PSRAM (about 35 MB/s) is what takes
   longest: do not read or copy what did not change, or what is see-through (`SparseBlock`).
 - Reading a file takes 0.65 ms per KB, opening it 16 ms. The display task reads of a large

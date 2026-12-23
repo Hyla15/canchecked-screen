@@ -219,6 +219,7 @@ struct Panel : StripPanel {
         copyPixels(PixelBlock{px.data(), Rect{0, 0, 32, 32}}, PixelBlock{buffer.data(), r}, r);
         sent += size_t(r.w) * r.h;
     }
+    bool busy() const override { return false; }
     uint16_t at(int x, int y) const { return panelColor(px[size_t(y * 32 + x)]); }
 };
 struct Plain : PixelSource {

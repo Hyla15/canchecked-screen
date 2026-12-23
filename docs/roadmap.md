@@ -514,7 +514,7 @@ Decided without the user, the most careful choice each time:
   the longest 137 ms and 139 to 140 ms; 0 frames dropped and 0 bus errors, the CAN task's longest
   pause 6 ms, each time. The touch task keeps 4 KB
   of its 6 KB stack free. The controller answers; about one reading in 600 gets no answer and is
-  left out.
+  left out (it fell asleep: solved on 2026-12-23, see [hardware.md](hardware.md#touch-controller-ft3168)).
 
 ## No password over another network (2026-12-21)
 
@@ -939,6 +939,51 @@ The G-meter and the graph are designs 1 and 3 of [gauge-designs.svg](gauge-desig
   its limit has 49 items.
 - **display.json may be 96 KB, was 64.** The 55 KB of eight busy pages with gauges, and 32 KB for a G-meter and all graphs,
   texts, icons and pictures on each of them.
+
+## Thirty updates a second, with both cores (asked 2026-12-23)
+
+The Rolling scale and half see-through plates over a GIF, and the colours of a gradient, were late more often than not.
+
+- **The other core helps with the drawing** (`SharedWork`, `src/display/second_core.h`). It has the network and little else to
+  do. Work is cut in pieces that both take from; what the helper has not begun, the display task does itself, so a busy
+  network makes it slower and never stops it. The display task does wait for a piece that the helper has begun, so the
+  helper goes before the web server, and after touch and the motion sensor.
+- **What is shared:** a GIF's next frame is unpacked while the values are drawn; plates are painted, layers are looked at and
+  strips are put together in bands of rows; numbers and the older gauges are drawn at the same time, each in its own pixels.
+- **Plates are drawn while the screen is on its way** (`LateDrawing`): the panel takes 20 ms for a full screen, and the strips
+  without the plate can go already.
+- **The loops per pixel run from internal RAM** (`DASH_IN_RAM`, 8 KB). Code in flash and pixels in PSRAM go through the same
+  bus: with both cores at work the code waited for the pixels. It took a tenth off a full screen.
+- **Nothing is written that was there already.** The compositor knows where a layer has nothing, or only its plate. Painting skips
+  what stays that way, and a number is cleared only where it had digits.
+- **A gradient draws the band again, not the square around it**, and each piece of an arc looks only at the rows it has.
+- **After a long pause no more than three updates are made up for.** It used to be all of them, as fast as it could.
+- **Internal RAM** paid for the loops and the helper's stack, and gets more back: the two log queues and the buffers of the update
+  check went to PSRAM, and so did the clock and the status line, when larger than 4 KB. The least that was free, with pages with a
+  GIF loaded during the update check: 28 KB before, 37 KB now.
+- **Not done:** the panel's bus at 80 MHz is outside its specification.
+- **Measured on the board**, A/B against main (ab0d7a4) with the port closed, 6 s each, the simulator's `sweep`, over a GIF of 20
+  frames a second as large as the screen where it says so. An update of over 33 ms is late.
+
+  | Page | Late: before | Late: after | Longest: before | Longest: after |
+  | --- | --- | --- | --- | --- |
+  | Rolling scale over the GIF | 70 % | 7 % | 73 ms | 44 ms |
+  | Zones, half see-through, over the GIF | 17 % | 1 % | 73 ms | 35 ms |
+  | Level over the GIF | 10 % | 1 % | 54 ms | 34 ms |
+  | Rays over the GIF | 1 % | 1 % | 51 ms | 35 ms |
+  | Ring over the GIF | 11 % | 8 % | 41 ms | 35 ms |
+  | Four numbers over a GIF of 10 frames a second | 28 % | 4 % | 61 ms | 40 ms |
+  | Ring with a gradient | 9 % | 6 % | 72 ms | 54 ms |
+  | Segments with a gradient | 6 % | 1 % | 255 ms | 34 ms |
+  | Rolling scale | 2 % | 0 % | 47 ms | 31 ms |
+  | Classic, Ring | 0 % | 0 % | 28 ms | 28 ms |
+  | G-meter over the GIF | | 0 % | | 28 ms |
+  | Graph of 10 s over the GIF | | 2 % | | 36 ms |
+  | A picture, five icons, two texts and three numbers over the GIF | | 2 % | | 37 ms |
+
+  Every page makes 30 updates a second on average. No CAN frames were lost and there were no bus errors.
+- **Checked on the board** by copying what was sent to the panel: 16 pages, five of them the user's own with a picture behind them,
+  are the same to the pixel as on main, and 19 the same drawn in pieces as at once.
 
 ## Later
 

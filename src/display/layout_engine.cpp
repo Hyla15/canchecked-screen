@@ -75,6 +75,8 @@ uint16_t readable(uint16_t color, const dash::Behind& behind) {
 
 bool LayoutEngine::begin(DisplayDriver& display) {
     display_ = &display;
+    help_.begin();
+    compositor_.shareWith(&help_);
     update(millis());
     return built_;
 }
@@ -432,12 +434,15 @@ void LayoutEngine::update(uint32_t nowMs) {
     sweepShare_ = sweep_.share(nowMs);
     bool animationWaits = false;
     const dash::Behind behind = showAlertColor(nowMs, animationWaits);
+    updateShiftLights(nowMs);
+    updateBackground(nowMs, animationWaits);
     updateValues(nowMs, behind);
     updateStatus(nowMs, behind);
     updateClock(behind);
     updateAlertStrip(nowMs, behind);
-    updateShiftLights(nowMs);
-    updateBackground(nowMs, animationWaits);
+    changed_.clear();
+    backdrop_.takeChanges(changed_);
+    for (const Rect& r : changed_) compositor_.changed(r);
     compositor_.flush();
     // The small pictures of the items first, then what is behind them.
     if (pictures_.loadMore(fromUs + kReadUntilUs)) {
@@ -516,7 +521,7 @@ dash::PlateReading LayoutEngine::readingOf(Source& s, uint32_t nowMs) {
 // The values, over `behind`. A gauge's needle follows the raw reading.
 void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
     for (auto& item : items_) {
-        const dash::PlateReading now = readingOf(*item, nowMs);
+        const dash::PlateReading& now = item->now = readingOf(*item, nowMs);
         const dash::AlertState& a = now.alert;
         item->widget.setColors(dash::valueColors(a, dash::toRgb888(item->baseValue), behind, item->widget.onFace()),
                                seeThrough_);
@@ -526,8 +531,12 @@ void LayoutEngine::updateValues(uint32_t nowMs, const dash::Behind& behind) {
             return meter ? item->gradient.forMeter(r.value) : item->gradient.forNumber(r.value);
         };
         item->widget.setTints(tint(now.number, false), tint(item->widget.gauge() ? now.meter : now.number, true));
-        item->widget.update(now.number, item->widget.gauge() ? &now.meter : nullptr, now.peak);
     }
+    // Each draws in pixels of its own, so both cores can.
+    dash::eachPiece(&help_, items_.size(), [this](size_t i, int) {
+        Item& item = *items_[i];
+        item.widget.update(item.now.number, item.widget.gauge() ? &item.now.meter : nullptr, item.now.peak);
+    });
     for (auto& plate : plates_) {
         for (PlateSource& s : plate->sources) plate->now[s.place] = readingOf(s, nowMs);
         plate->widget.update(plate->now, behind);
@@ -554,7 +563,8 @@ void LayoutEngine::updateShiftLights(uint32_t nowMs) {
     for (size_t i = 0; i < lampLights_.size(); ++i) compositor_.setLight(i, shiftLight_.lit(lampLights_[i]));
 }
 
-// The background's animation: the GIF's next frame, the animal's next step.
+// The background's animation: the GIF's next frame, which the other core unpacks while the values are drawn, and
+// the animal's next step.
 void LayoutEngine::updateBackground(uint32_t nowMs, bool waits) {
     if (!backdrop_.animated()) return;
     float rpm = 0, speed = 0;
@@ -563,9 +573,7 @@ void LayoutEngine::updateBackground(uint32_t nowMs, bool waits) {
     const bool still = waits || dash::backgroundStill(rt_->screen.stillWhileDriving, haveSpeed, speed, haveRpm, rpm);
     const dash::CarMood mood = dash::carMood(haveRpm, rpm, haveSpeed, speed, rpmSlot_ >= 0 && shiftLight_.flashing());
     const bool car = moodRpmSlot_ >= 0 || speedSlot_ >= 0;
-    changed_.clear();
-    backdrop_.step(nowMs, kPeriodMs, car ? &mood : nullptr, still, changed_);
-    for (const Rect& r : changed_) compositor_.changed(r);
+    backdrop_.step(nowMs, kPeriodMs, car ? &mood : nullptr, still, help_);
 }
 
 void LayoutEngine::updateClock(const dash::Behind& behind) {

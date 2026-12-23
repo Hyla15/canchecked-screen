@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "app/app_state.h"
 #include "dashcore/screen_config.h"
@@ -380,7 +381,8 @@ void Backdrop::paint(const dash::PixelBlock& dst) const {
     }
 }
 
-void Backdrop::step(uint32_t nowMs, uint32_t periodMs, const dash::CarMood* mood, bool still, std::vector<Rect>& changed) {
+void Backdrop::step(uint32_t nowMs, uint32_t periodMs, const dash::CarMood* mood, bool still, dash::SharedWork& help) {
+    changed_.clear();
     if (still) {
         gifClock_.hold(nowMs);
         animalClock_.hold(nowMs);
@@ -396,7 +398,7 @@ void Backdrop::step(uint32_t nowMs, uint32_t periodMs, const dash::CarMood* mood
             if (moved < steps) app::status.gifWaits.fetch_add(1, std::memory_order_relaxed);
             if (moved > 0) {
                 frame_ = next;
-                drawFrame(&changed);
+                unpacks_ = &help;
                 app::status.gifFrames.fetch_add(1, std::memory_order_relaxed);
                 app::status.gifSkipped.fetch_add(moved - 1, std::memory_order_relaxed);
             }
@@ -408,7 +410,15 @@ void Backdrop::step(uint32_t nowMs, uint32_t periodMs, const dash::CarMood* mood
         dash::critterChangedAreas(shown_, next_, critterScreen(), boxes_.data(), areas_);
         shown_.swap(next_);
         placeFigures();
-        for (const Rect& r : areas_) changed.push_back(dash::offsetRect(r, dx_, dy_));
+        for (const Rect& r : areas_) changed_.push_back(dash::offsetRect(r, dx_, dy_));
         app::status.animalSteps.fetch_add(1, std::memory_order_relaxed);
     }
+    // Last: it adds to changed_ too.
+    if (unpacks_ != nullptr) help.start([](void* self) { static_cast<Backdrop*>(self)->drawFrame(&static_cast<Backdrop*>(self)->changed_); }, this);
+}
+
+void Backdrop::takeChanges(std::vector<Rect>& changed) {
+    if (unpacks_ != nullptr) std::exchange(unpacks_, nullptr)->finish();
+    changed.insert(changed.end(), changed_.begin(), changed_.end());
+    changed_.clear();
 }

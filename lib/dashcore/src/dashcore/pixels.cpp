@@ -24,7 +24,7 @@ void repeatPixels(uint16_t* d, const uint8_t* s, int count, const uint16_t* pale
     }
 }
 
-void repeatPixels(uint16_t* d, const uint8_t* s, int count, const uint16_t* palette, int times) {
+DASH_IN_RAM void repeatPixels(uint16_t* d, const uint8_t* s, int count, const uint16_t* palette, int times) {
     switch (times) {
         case 1: return repeatPixels<1>(d, s, count, palette);
         case 2: return repeatPixels<2>(d, s, count, palette);
@@ -37,7 +37,7 @@ void repeatPixels(uint16_t* d, const uint8_t* s, int count, const uint16_t* pale
 }
 
 // Lays `count` pixels of a row over others.
-void layRow(uint16_t* d, const uint16_t* s, int count, uint16_t seeThrough) {
+DASH_IN_RAM void layRow(uint16_t* d, const uint16_t* s, int count, uint16_t seeThrough) {
     const auto lay = [seeThrough](uint16_t* to, uint16_t color) {
         if (color != seeThrough) *to = color;
     };
@@ -56,7 +56,7 @@ void layRow(uint16_t* d, const uint16_t* s, int count, uint16_t seeThrough) {
 
 }  // namespace
 
-void fillRow(uint16_t* d, int count, uint16_t color) {
+DASH_IN_RAM void fillRow(uint16_t* d, int count, uint16_t color) {
     if (count <= 0) return;
     if ((reinterpret_cast<uintptr_t>(d) & 2) != 0) {
         *d++ = color;
@@ -105,6 +105,16 @@ private:
 
 // Whether any of `count` pixels has another colour than `color`.
 bool hasOther(const uint16_t* s, int count, uint16_t color) {
+    if (count > 0 && (reinterpret_cast<uintptr_t>(s) & 2) != 0) {  // not where a pair starts
+        if (*s++ != color) return true;
+        --count;
+    }
+    const PixelPair two = PixelPair(color) << 16 | color;
+    const PixelPair* p = reinterpret_cast<const PixelPair*>(s);
+    for (; count >= 8; count -= 8, p += 4) {
+        if (((p[0] ^ two) | (p[1] ^ two) | (p[2] ^ two) | (p[3] ^ two)) != 0) return true;
+    }
+    s = reinterpret_cast<const uint16_t*>(p);
     for (; count > 0; --count) {
         if (*s++ != color) return true;
     }
@@ -168,26 +178,78 @@ void SparseBlock::setVeil(size_t i, const Veil& veil) {
     veils_[i] = veil;
 }
 
+// What there is in cell `i` of row y, with its pixels in `px`. False when all of it is one of the colours that
+// are known, and was already.
+DASH_IN_RAM bool SparseBlock::lookAtCell(int y, int i, const uint16_t* px) {
+    const size_t row = size_t(y - block_.area.y);
+    const uint32_t bit = 1u << i;
+    const int count = std::min(cell_, block_.area.w - i * cell_);
+    const uint16_t first = px[0];
+    const bool even = !hasOther(px, count, first);
+    const bool filled = !even || first != seeThrough_;
+    const bool same = bool(filled_[row] & bit) == filled;
+    filled_[row] = (filled_[row] & ~bit) | (filled ? bit : 0);
+    if (plain_.empty()) return filled || !same;
+    const bool plain = filled && even && first == veils_[0].ink;
+    const bool samePlain = bool(plain_[row] & bit) == plain;
+    plain_[row] = (plain_[row] & ~bit) | (plain ? bit : 0);
+    return !same || !samePlain || (filled && !plain);
+}
+
 void SparseBlock::look(const Rect& area) {
     const Rect c = intersection(area, block_.area);
     if (c.empty()) return;
-    const int first = (c.x - block_.area.x) / cell_, last = (c.right() - 1 - block_.area.x) / cell_;
+    const int first = cellAt(c.x), last = cellAt(c.right() - 1);
     for (int y = c.y; y < c.bottom(); ++y) {
-        uint32_t& row = filled_[size_t(y - block_.area.y)];
+        for (int i = first; i <= last; ++i) lookAtCell(y, i, block_.at(block_.area.x + i * cell_, y));
+    }
+}
+
+void SparseBlock::clear(const Rect& area) {
+    const Rect c = intersection(area, block_.area);
+    if (c.empty()) return;
+    const int first = cellAt(c.x), last = cellAt(c.right() - 1);
+    for (int y = c.y; y < c.bottom(); ++y) {
+        const size_t row = size_t(y - block_.area.y);
         for (int i = first; i <= last; ++i) {
-            const int x = block_.area.x + i * cell_;
-            const int count = std::min(cell_, block_.area.right() - x);
-            const bool filled = hasOther(block_.at(x, y), count, seeThrough_);
-            row = (row & ~(1u << i)) | uint32_t(filled) << i;
-            if (plain_.empty()) continue;
-            uint32_t& plain = plain_[size_t(y - block_.area.y)];
-            plain = (plain & ~(1u << i)) | uint32_t(filled && !hasOther(block_.at(x, y), count, veils_[0].ink)) << i;
+            if (!(filled_[row] >> i & 1)) continue;
+            const int x = block_.area.x + i * cell_, end = std::min<int>(x + cell_, block_.area.right());
+            const int from = std::max<int>(x, c.x), to = std::min<int>(end, c.right());
+            fillRow(block_.at(from, y), to - from, seeThrough_);
+            if (from > x || to < end) {
+                lookAtCell(y, i, block_.at(x, y));
+            } else {
+                filled_[row] &= ~(1u << i);
+                if (!plain_.empty()) plain_[row] &= ~(1u << i);
+            }
         }
     }
 }
 
+DASH_IN_RAM void SparseBlock::putRow(int y, int x0, int x1, const uint16_t* row, bool fresh) {
+    x0 = std::max<int>(x0, block_.area.x);
+    x1 = std::min<int>(x1, block_.area.right());
+    if (x1 <= x0 || y < block_.area.y || y >= block_.area.bottom()) return;
+    const auto write = [&](int from, int to) {
+        if (to > from) std::memcpy(block_.at(from, y), row + from, size_t(to - from) * sizeof(uint16_t));
+    };
+    int from = x0;  // what was looked at, but not written yet
+    for (int i = cellAt(x0), last = cellAt(x1 - 1); i <= last; ++i) {
+        const int x = block_.area.x + i * cell_, end = std::min<int>(x + cell_, block_.area.right());
+        if (x < x0 || end > x1) {  // the rest of the cell is only in the block
+            write(from, std::min(end, x1));
+            from = std::min(end, x1);
+            lookAtCell(y, i, block_.at(x, y));
+        } else if (!lookAtCell(y, i, row + x) && !fresh) {
+            write(from, x);
+            from = end;
+        }
+    }
+    write(from, x1);
+}
+
 // As layOver(), with the veils.
-void SparseBlock::layVeiled(const PixelBlock& dst) const {
+DASH_IN_RAM void SparseBlock::layVeiled(const PixelBlock& dst) const {
     const Rect c = intersection(dst.area, block_.area);
     const VeilPaint first(veils_[0]), second(veils_[1]);
     const uint16_t nothing = seeThrough_, ink0 = veils_[0].ink, ink1 = veils_[1].ink;
@@ -237,7 +299,7 @@ void SparseBlock::layVeiled(const PixelBlock& dst) const {
     }
 }
 
-void SparseBlock::layOver(const PixelBlock& dst) const {
+DASH_IN_RAM void SparseBlock::layOver(const PixelBlock& dst) const {
     if (veils_[0].ink != seeThrough_ || veils_[1].ink != seeThrough_) return layVeiled(dst);
     const Rect c = intersection(dst.area, block_.area);
     for (int y = c.y; y < c.bottom(); ++y) {
@@ -298,7 +360,7 @@ void InkBlock::layOver(const PixelBlock& dst) const {
     }
 }
 
-void enlargePixels(const PixelBlock& dst, const EnlargedPicture& p) {
+DASH_IN_RAM void enlargePixels(const PixelBlock& dst, const EnlargedPicture& p) {
     const Rect c = intersection(dst.area, p.area());
     int drawn = -1;  // the picture's row in the dst row above this one
     for (int y = c.y; y < c.bottom(); ++y) {

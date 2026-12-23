@@ -35,8 +35,8 @@ const uint8_t* critterData(dash::Animal a, size_t& size);
 // it is painted), the monkey's vine, and the sprites of the animal. The picture moves with the
 // pixel shift (build()'s dx, dy).
 //
-// The animation (GIF frames, the animal's steps) advances in step(), which reports the areas
-// that changed.
+// The animation (GIF frames, the animal's steps) advances in step(); takeChanges() tells which areas
+// changed.
 //
 // A large picture or GIF is shown with the page all the same: build() reads its first frame at
 // once, and loadMore() the rest, after each update. Its frames play as they come in.
@@ -71,9 +71,11 @@ public:
     void paint(const dash::PixelBlock& dst) const override;
 
     // Advances the animation when it is due: `mood` the car's (nullptr: none), `still`: hold
-    // it (flash, driving). Called every `periodMs`. Adds the areas of the screen that changed
-    // to `changed`.
-    void step(uint32_t nowMs, uint32_t periodMs, const dash::CarMood* mood, bool still, std::vector<Rect>& changed);
+    // it (flash, driving). Called every `periodMs`. `help` may still be busy with it when this returns:
+    // nothing else here may be used before takeChanges().
+    void step(uint32_t nowMs, uint32_t periodMs, const dash::CarMood* mood, bool still, dash::SharedWork& help);
+    // Waits for that, and adds the areas of the screen that changed to `changed`.
+    void takeChanges(std::vector<Rect>& changed);
 
 private:
     // A sprite of the animal as it is on the panel now.
@@ -126,6 +128,8 @@ private:
     int16_t left_ = 0, top_ = 0;       // where it starts on the screen
     uint16_t frame_ = 0;
     dash::AnimClock gifClock_;
+    dash::SharedWork* unpacks_ = nullptr;  // busy with frame_, since step()
+    std::vector<Rect> changed_;        // since then
 
     // The animal: its sprites (48 x 48 each, paint565 colours, 0 see-through), the vine and
     // what is shown.

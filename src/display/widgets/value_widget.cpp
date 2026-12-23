@@ -216,17 +216,35 @@ Rect ValueWidget::placeDigits(const Rect& box) {
 // Between the value and its unit. With the value's font in use.
 int16_t ValueWidget::unitGap() { return unit_[0] ? int16_t(sprite_.fontHeight() * 0.08f) : 0; }
 
+// Where the digits in `place` stand. With the value's font in use.
+int16_t ValueWidget::digitsBaseline(const Rect& place) { return int16_t(place.y + (place.h + sprite_.fontHeight() * 0.72f) / 2); }
+
 // The value and its unit in `place` (placeDigits()), sharing a baseline.
 void ValueWidget::drawDigits(const Rect& place, uint16_t valueColor, uint16_t unitColor) {
     lgfx::LGFX_Sprite& s = sprite_;
     useValueFont();
-    const int16_t baseline = int16_t(place.y + (place.h + s.fontHeight() * 0.72f) / 2);
+    const int16_t baseline = digitsBaseline(place);
     const int16_t unitX = int16_t(place.x + s.textWidth(shown_) + unitGap());
     s.setTextColor(valueColor);
     s.setTextDatum(lgfx::textdatum_t::baseline_left);
     s.drawString(shown_, place.x, baseline);
     drawOwnUnit(s, unitX, baseline, unitColor);
 }
+
+namespace {
+
+// How far the characters of a text reach above and below its baseline, in pixels of the font as it is.
+void reachOf(const lgfx::GFXfont& font, const char* text, int& top, int& bottom) {
+    for (; *text != '\0'; ++text) {
+        const uint8_t c = uint8_t(*text);
+        if (c < font.first || c > font.last) continue;
+        const lgfx::GFXglyph& g = font.glyph[c - font.first];
+        top = std::min<int>(top, g.yOffset);
+        bottom = std::max<int>(bottom, g.yOffset + g.height);
+    }
+}
+
+}  // namespace
 
 // The part of the number to draw again now that it goes to `place`: all of it, or, when it
 // keeps its place and size, from the first character that differs (a digit is as wide as any other).
@@ -238,7 +256,13 @@ Rect ValueWidget::changedDigits(const Rect& place) {
         for (size_t i = 0; shown_[i] != '\0' && shown_[i] == drawnText_[i]; ++i) same[i] = shown_[i];
         useValueFont();
         const int16_t skip = int16_t(sprite_.textWidth(same));
-        part = Rect{int16_t(place.x + skip), place.y, int16_t(sprite_.textWidth(shown_) - skip), place.h};
+        // Only the rows that the digits reach: the row of a large number is a good deal higher.
+        int top = 0, bottom = 0;
+        for (const char* text : {drawnText_, shown_}) reachOf(*style_.valueFont, text, top, bottom);
+        const int16_t baseline = digitsBaseline(place);
+        const int16_t y = int16_t(baseline + std::floor(float(top) * digitsScale_) - 1);
+        part = Rect{int16_t(place.x + skip), y, int16_t(sprite_.textWidth(shown_) - skip),
+                    int16_t(baseline + std::ceil(float(bottom) * digitsScale_) + 1 - y)};
     }
     return Rect{int16_t(part.x - kRoom), part.y, int16_t(part.w + 2 * kRoom), part.h};
 }
@@ -277,7 +301,7 @@ void ValueWidget::drawLabelRow(int16_t height) {
 void ValueWidget::drawPeak() {
     if (peakBox_.empty()) return;
     lgfx::LGFX_Sprite& s = sprite_;
-    if (drawnOnce_) s.fillRect(peakBox_.x, peakBox_.y, peakBox_.w, peakBox_.h, background_);
+    if (drawnOnce_) clear(peakBox_);
     const std::string text = std::string(" ") + peakWord_ + " " + shownPeak_;
     s.setFont(style_.labelFont);
     s.setTextSize(peakScale_);
@@ -309,7 +333,7 @@ void ValueWidget::drawNumber() {
         const Rect place = placeDigits(row);
         if (drawnOnce_) {
             number = dash::intersection(changedDigits(place), row);
-            s.fillRect(number.x, number.y, number.w, number.h, background_);
+            clear(number);
         }
         s.setClipRect(number.x, number.y, number.w, number.h);
         drawDigits(place, shownFresh_ ? numberColor(style_.valueColor) : readable(style_.staleColor),

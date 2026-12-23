@@ -14,7 +14,7 @@ public:
     virtual ~CanvasWidget() = default;
 
     // The font for digits about `h` pixels high: the closest size, as scaling costs sharpness.
-    static const lgfx::IFont* digitsFont(int16_t h) {
+    static const lgfx::GFXfont* digitsFont(int16_t h) {
         return h >= 110 ? &fonts::DejaVu72 : (h >= 70 ? &fonts::DejaVu56 : &fonts::DejaVu40);
     }
 
@@ -36,6 +36,11 @@ protected:
     virtual size_t addLayer(dash::Compositor& screen, const dash::PixelBlock& pixels) { return screen.addLayer(pixels); }
     // It has its sprite now: for what is measured with that (font sizes) or goes with it.
     virtual void spriteReady() {}
+    // Fills `part` with the background, to draw there again. What is there has been drawn() before.
+    void clear(const Rect& part) {
+        if (drawnOnce_ && screen_->clearLayer(layer_, dash::offsetRect(part, area_.x, area_.y), background_)) return;
+        sprite_.fillRect(part.x, part.y, part.w, part.h, background_);
+    }
     // `part` of the widget was drawn again: call it after the drawing, as the compositor looks
     // what there is now.
     void drawn(const Rect& part) { screen_->changedLayer(layer_, dash::offsetRect(part, area_.x, area_.y)); }
@@ -43,8 +48,9 @@ protected:
     // `baseline`. A leading degree sign is a small ring, as the fonts do not have it. Returns its
     // width in pixels.
     static int16_t drawUnit(lgfx::LGFX_Sprite& s, const char* unit, int16_t x, int16_t baseline, uint16_t color, bool measureOnly);
-    // A line of text (clock, status) stays in internal RAM, which is faster to draw into.
-    virtual bool spriteInPsram() const { return false; }
+    // Internal RAM is kept for Wi-Fi, the web server and the stacks: only a tiny one goes there. PSRAM is fast
+    // enough for drawing digits.
+    virtual bool spriteInPsram() const { return size_t(area_.w) * area_.h * 2 > 4 * 1024; }
 
     DisplayDriver* display_ = nullptr;
     lgfx::LGFX_Sprite sprite_;

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -17,6 +18,7 @@
 #include <dashcore/gauge_paint.h>
 #include <dashcore/plate_gauge.h>
 
+#include "../support/helper_thread.h"
 #include "../support/picture.h"
 
 using namespace dash;
@@ -56,8 +58,25 @@ struct Gauge {
     void start() {
         std::vector<GaugeShape> dial;
         dialShapes(geo, look, colors, values(), dial);
-        scene.begin(picture.canvas, inks);
+        scene.begin(picture.canvas, inks, nullptr, help);
         scene.setDial(dial);
+        seen = std::make_unique<SparseBlock>(sparse());
+    }
+    // The picture as the compositor has it.
+    SparseBlock sparse() const {
+        SparseBlock s(picture.canvas.pixels, panelColor(inks.nothing));
+        if (inks.faceVeil) s.setVeil(0, Veil{panelColor(inks.face), 0x39E7, 128});
+        if (inks.trackVeil) s.setVeil(1, Veil{panelColor(inks.track), 0x7BEF, 64});
+        return s;
+    }
+    // Whether the compositor knows of everything there is, without having looked at all of it.
+    bool allSeen() const {
+        SparseBlock all = sparse();
+        all.look(all.area());
+        std::vector<uint16_t> want(picture.px.size(), 0x1234), got = want;
+        all.layOver(PixelBlock{want.data(), all.area()});
+        seen->layOver(PixelBlock{got.data(), all.area()});
+        return want == got;
     }
     const std::vector<Rect>& draw() {
         std::vector<GaugeShape> shapes;
@@ -71,7 +90,7 @@ struct Gauge {
             texts.back().color = toRgb565(colors[t.color]);
             texts.back().unitColor = toRgb565(colors[LookRole::Unit]);
         }
-        return scene.draw(shapes, texts, text);
+        return scene.draw(shapes, texts, text, seen.get());
     }
 
     GaugeLook look;
@@ -83,7 +102,9 @@ struct Gauge {
     GaugeValue value;
     uint32_t patch = kNoColor;  // behind the second value
     std::string label = "RPM";
+    SharedWork* help = nullptr;
     PlateScene scene;
+    std::unique_ptr<SparseBlock> seen;
 };
 
 size_t pixelsIn(const std::vector<Rect>& parts) {
@@ -101,8 +122,10 @@ int apart(uint16_t a, uint16_t b) {
 
 }  // namespace
 
-// Whatever a value does, drawing what changed gives what drawing all of it gives.
+// Whatever a value does, drawing what changed gives what drawing all of it gives, also when two cores draw
+// it together.
 void test_a_change_gives_the_whole_picture() {
+    HelperThread thread;
     std::mt19937 rnd(7);
     const Rect places[] = {{2, 2, 462, 462}, {40, 100, 180, 150}, {200, 60, 90, 120}};
     for (size_t d = size_t(GaugeDesign::Zones); d < kGaugeDesigns; ++d) {
@@ -113,6 +136,7 @@ void test_a_change_gives_the_whole_picture() {
                     Gauge g(GaugeDesign(d), place, rotation, veils);
                     g.patch = place.w == 180 ? 0xC00000 : kNoColor;
                     TEST_ASSERT_TRUE(g.geo.valid());
+                    g.help = &thread;
                     g.start();
                     g.draw();
                     float f = 0.3f;
@@ -125,6 +149,7 @@ void test_a_change_gives_the_whole_picture() {
                         g.value.color = step % 7 == 6 ? 0xFFD000 : kNoColor;
                         g.label = step % 6 == 5 ? "TOO HIGH" : "RPM";
                         g.draw();
+                        TEST_ASSERT_TRUE_MESSAGE(g.allSeen(), gaugeDesignName(GaugeDesign(d)));
 
                         Gauge all(GaugeDesign(d), place, rotation, veils);
                         all.value = g.value;
@@ -241,8 +266,9 @@ void test_shapes_cover_their_size() {
         ShapePainter painter;
         painter.prepare(p.canvas, inks, {s});
         const Rect all = p.canvas.pixels.area;
-        painter.begin(all);
-        for (int y = all.y; y < all.bottom(); ++y) painter.paintRow(y, p.canvas.pixels.at(0, y));
+        ShapePainter::Part in;
+        painter.begin(all, in);
+        for (int y = all.y; y < all.bottom(); ++y) ShapePainter::paintRow(in, y, p.canvas.pixels.at(0, y));
         double sum = 0;
         for (const uint16_t c : p.px) sum += (panelColor(c) >> 5 & 63) / 63.0;
         return sum;

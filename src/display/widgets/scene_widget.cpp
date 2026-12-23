@@ -38,7 +38,7 @@ void SceneWidget::drawContent(bool dialChanged) {
             canvas.rotation = display_->rotation();
             canvas.panelW = display_->panelShape().width();
             canvas.panelH = display_->panelShape().height();
-            scene_.begin(canvas, inks_, over_);
+            scene_.begin(canvas, inks_, over_, screen_->help());
         }
         content_.dial(shapes_);
         scene_.setDial(shapes_);
@@ -47,7 +47,8 @@ void SceneWidget::drawContent(bool dialChanged) {
     screen_->setVeil(layer_, 1, dash::layerVeil(background_, inks_.track, content_.track()));
     content_.moving(shapes_);
     content_.texts(*this, texts_);
-    for (const Rect& r : scene_.draw(shapes_, texts_, *this)) drawn(r);
+    for (const Rect& r : scene_.prepare(shapes_, texts_, *this)) screen_->changed(dash::offsetRect(r, area_.x, area_.y));
+    screen_->drawLater(*this);
     drawnOnce_ = true;
 }
 

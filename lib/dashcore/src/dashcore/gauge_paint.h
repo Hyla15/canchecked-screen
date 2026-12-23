@@ -6,6 +6,7 @@
 
 #include "gauge_design.h"
 #include "pixels.h"
+#include "shared_work.h"
 #include "viewport.h"
 
 // Draws the designs on a plate (gauge_design.h) into the pixels of a widget, and draws again only
@@ -66,11 +67,18 @@ PlacedText placeText(TextPainter& painter, const GaugeText& at, const std::strin
 
 // Paints shapes, row by row.
 class ShapePainter {
+    struct Piece;
+    struct Near {
+        const Piece* piece;
+        Rect box;  // within the part
+    };
+
 public:
     void prepare(const PlateCanvas& canvas, const PlateInks& inks, const std::vector<GaugeShape>& shapes);
-    // First the part (of the panel, inside the canvas), then its rows; row[x] is the pixel at (x, y).
-    void begin(const Rect& part);
-    void paintRow(int y, uint16_t* row) const;
+    // What there is in a part (of the panel, inside the canvas), and then its rows; row[x] is the pixel at (x, y).
+    using Part = std::vector<Near>;
+    void begin(const Rect& part, Part& in) const;
+    static void paintRow(const Part& in, int y, uint16_t* row);
 
 private:
     // How far something is from a circle, in fixed point, from the difference of the squares.
@@ -113,11 +121,6 @@ private:
 
     Rect canvas_;
     std::vector<Piece> pieces_;
-    struct Near {
-        const Piece* piece;
-        Rect box;  // within the part
-    };
-    std::vector<Near> near_;
 };
 
 // A set of areas of a widget, kept as the cells of a grid. Adding one takes hardly any time, however
@@ -146,31 +149,61 @@ public:
     // Adds where it looks different from the last time that this was called.
     virtual void takeChanges(AreaGrid& grid) = 0;
     // Its pixels from x0 to x1 in row y of the panel, over what is in `row` (row[x] is the pixel at (x, y)).
+    // Two tasks may ask for different rows at the same time.
     virtual void paintRow(int y, int x0, int x1, uint16_t* row) const = 0;
 };
 
 // A gauge on a plate as it is in its widget.
 class PlateScene {
 public:
-    // A widget without anything in it, and the plate that comes in it.
-    void begin(const PlateCanvas& canvas, const PlateInks& inks, PlateLayer* layer = nullptr);
+    // A widget without anything in it, and the plate that comes in it. `help` paints along.
+    void begin(const PlateCanvas& canvas, const PlateInks& inks, PlateLayer* layer = nullptr, SharedWork* help = nullptr);
     void setDial(const std::vector<GaugeShape>& dial);
     // Draws `moving` over the dial and `texts` over that; of the shapes, texts (the numbers of a
-    // scale that moves) join those. Returns the parts of the widget that are different.
-    const std::vector<Rect>& draw(std::vector<GaugeShape>& moving, std::vector<PlacedText>& texts, TextPainter& painter);
+    // scale that moves) join those. Returns the parts of the widget that are different. `seen`: the
+    // canvas as the compositor has it, which gets to know what is there now.
+    const std::vector<Rect>& draw(std::vector<GaugeShape>& moving, std::vector<PlacedText>& texts, TextPainter& painter,
+                                  SparseBlock* seen = nullptr);
+
+    // The same in steps, for the compositor (LateDrawing): what will be different, then all bands of the panel
+    // in any order, by two tasks (`by`), and then the texts by one.
+    const std::vector<Rect>& prepare(std::vector<GaugeShape>& moving, std::vector<PlacedText>& texts, TextPainter& painter);
+    size_t bands() const { return parts_.empty() ? 0 : bands_.size() - 1; }
+    Rect bandArea(size_t i) const { return Rect{canvas_.pixels.area.x, bands_[i], canvas_.pixels.area.w, int16_t(bands_[i + 1] - bands_[i])}; }
+    void paintBand(size_t i, int by, SparseBlock* seen);
+    size_t newTexts() const { return newTexts_.size(); }
+    Rect textArea(size_t i) const { return onPanel(newTexts_[i].clip); }
+    void drawText(size_t i, TextPainter& painter, SparseBlock* seen);
 
 private:
     void findChanges(const std::vector<GaugeShape>& moving, const std::vector<PlacedText>& texts, TextPainter& painter);
-    void paint(const Rect& part);
+    // What a task that paints has for itself.
+    struct Brush {
+        ShapePainter::Part dial, front;
+        std::vector<uint16_t> row;  // small enough for internal RAM
+    };
+    void paint(const Rect& part, Brush& brush, SparseBlock* seen) const;
+    void cutInBands();
+    Rect onPanel(const Rect& part) const;  // of the widget
 
     PlateCanvas canvas_;
     PlateInks inks_;
     ShapePainter dial_, front_;
     PlateLayer* layer_ = nullptr;  // over front_
+    SharedWork* help_ = nullptr;
     bool drawn_ = false;
-    std::vector<uint16_t> row_;       // small enough for internal RAM
+    bool begun_ = false;  // all of the canvas was painted since begin()
+    bool fresh_ = false;  // that is what this time is for
+    Brush brushes_[2];
+    std::vector<Rect> parts_;    // changed_ on the panel
+    std::vector<int16_t> bands_;  // where they start, and the end
     std::vector<GaugeShape> moving_;  // as drawn
     std::vector<PlacedText> texts_;
+    struct NewText {
+        size_t i;   // of texts_
+        Rect clip;  // of the widget
+    };
+    std::vector<NewText> newTexts_;
     AreaGrid grid_;
     std::vector<Rect> changed_;
 };
