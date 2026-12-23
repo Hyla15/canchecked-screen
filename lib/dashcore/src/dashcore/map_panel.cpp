@@ -375,7 +375,7 @@ void MapPanel::texts(TextPainter& painter, std::vector<PlacedText>& out) const {
         for (size_t c = place_.columns; c-- > 0;) {
             if ((place_.columns - 1 - c) % place_.everyColumn != 0) continue;
             const float x = float(g.x) + (float(c) + 0.5f) * float(place_.cellW) - 0.5f * float(place_.gap);
-            const float room = float(place_.cellW) * float(place_.everyColumn);
+            const float room = float(place_.cellW) * float(place_.everyColumn) * 0.88f;  // and some between them
             add(x, float(g.bottom()) + place_.axisSize, place_.axisSize, room, mapPointText(across_.number(options_.measures.across.points[size_t(columns_.from()) + c])), axis, -1);
         }
         for (size_t r = place_.rows; r-- > 0;) {

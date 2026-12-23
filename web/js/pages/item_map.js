@@ -51,7 +51,7 @@ export function mapSvg(rect, item, theme, shownOf) {
   const point = (axis, i, size, d) => pointText(d.shown(axis.points[from(axis.points, size) + i]));
   const axes = [];
   for (let i = columns - 1; i >= 0; i -= g.everyColumn) {
-    axes.push(text(g.grid.x + (i + 0.5) * g.cellW, g.grid.y + g.grid.h + g.axisSize, g.axisSize, g.cellW * g.everyColumn, point(o.across, i, columns, across), c.numbers));
+    axes.push(text(g.grid.x + (i + 0.5) * g.cellW, g.grid.y + g.grid.h + g.axisSize, g.axisSize, g.cellW * g.everyColumn * 0.88, point(o.across, i, columns, across), c.numbers));
   }
   for (let i = rows - 1; i >= 0; i -= g.everyRow) {
     axes.push(text(g.grid.x - g.axisSize * 0.35, g.grid.y + g.grid.h - (i + 0.5) * g.cellH + g.axisSize * CAPITAL / 2, g.axisSize, g.grid.x, point(o.up, i, rows, up), c.numbers, 400, 'end'));
