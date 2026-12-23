@@ -12,6 +12,7 @@ export const EXPORT_FORMAT = 'canchecked-profile';
 export const VALID_ID = /^[a-z0-9_-]{1,32}$/;
 export const MAX_NAME_BYTES = 64;  // as the firmware (dash::kMaxProfileNameBytes)
 export const MAX_DBC_BYTES = 4 * 1024 * 1024;
+const MAX_SIGNALS = 8000;  // about what fits in a signals.json of 4 MB
 
 const utf8 = new TextEncoder();
 
@@ -68,18 +69,41 @@ export function nowIso(date = new Date()) {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
+// Files that people choose instead of the DBC, by how they start: what each is, and what to do.
+const OTHER_FILES = [
+  [/^PK[\x03\x05\x07]/, 'This is a zip file (or a document of Office). Unpack it first, and choose the .dbc file that is in it.'],
+  [/^(?:\x1f\x8b|Rar!|7z\xbc)/, 'This is a packed file. Unpack it first, and choose the .dbc file that is in it.'],
+  [/^%PDF/, 'This is a PDF, not a DBC file. Ask the maker of the ECU for the DBC file itself.'],
+  [/^\s*(?:<!doctype html|<html)/i, 'This is a web page, not a DBC file. Download the file itself (on GitHub with the button "Raw") and choose that one.'],
+  [/^\s*<\?xml/i, 'This is an XML file, not a DBC file. Save or export it as a DBC first.'],
+  [/^\s*\{[^]{0,200}"canchecked-/, 'This is a file of this dashboard, not a DBC file. Use "Import a profile file" for a profile, and the Update tab for a backup.'],
+  [/^\s*[{[]\s*["{[\]}]/, 'This is a JSON file, not a DBC file.'],
+];
+
 /**
- * Parses DBC bytes into the signals layer. Throws an English message when the file is not
- * a usable DBC. Returns { dbc, signals, warnings }.
+ * Parses DBC bytes into the signals layer. Throws an English message, with what is wrong and what to
+ * do, when the file is not a usable DBC. Returns { dbc, signals, warnings }. `inUse`: the DBC of a profile
+ * that exists already: one that stops halfway is taken as it is.
  */
-export function readDbc(bytes) {
+export function readDbc(bytes, { inUse = false } = {}) {
   if (bytes.length > MAX_DBC_BYTES) throw new Error('The file is larger than 4 MB; that is too large for the dashboard.');
+  if (!bytes.length) throw new Error('The file is empty. Download or copy it again.');
+  const start = Array.from(bytes.subarray(0, 8), (b) => String.fromCharCode(b)).join('');
   const text = decodeDbcBytes(bytes);
-  const dbc = parseDbc(text);
-  const signals = toSignalsLayer(dbc);
-  const count = signals.messages.reduce((n, m) => n + m.signals.length, 0);
-  if (!count) throw new Error('This file has no CAN signals. Is it a DBC file?');
-  return { dbc, signals, warnings: dbc.warnings };
+  const other = OTHER_FILES.find(([begins]) => begins.test(start) || begins.test(text.slice(0, 1000)));
+  if (other) throw new Error(other[1]);
+  if (!text.trim()) throw new Error('The file is empty. Download or copy it again.');
+  const dbc = parseDbc(text, { cutOff: inUse });
+  const count = dbc.messages.reduce((n, m) => n + m.signals.length, 0);
+  if (!count) {
+    throw new Error(dbc.messages.length
+      ? `This file has no signals that the dashboard can use. ${dbc.warnings[0] || 'It only has the names of messages.'}`
+      : 'This file has no CAN signals. Is it a DBC file? That is text, with lines that start with BO_ and SG_.');
+  }
+  if (count > MAX_SIGNALS && !inUse) {
+    throw new Error(`This file has ${count} signals, more than the dashboard can keep (${MAX_SIGNALS}). Take the messages out that are not of your ECU.`);
+  }
+  return { dbc, signals: toSignalsLayer(dbc), warnings: dbc.warnings };
 }
 
 /**
@@ -114,7 +138,7 @@ export async function makeProfileJson({ id, name, source = null, can = null, cre
  * autoMap() result.
  */
 export async function newProfileFiles({ name, fileName, bytes, parsed = readDbc(bytes), frames = [], taken = [], createdAt, can = null }) {
-  const auto = autoMap(parsed.signals, { frames });
+  const auto = autoMap(parsed.signals, { frames, lost: parsed.dbc.lost });
   const mapping = buildMapping(parsed.signals, auto.channels, { auto: true });
   const id = makeId(name, taken);
   const profile = await makeProfileJson({
@@ -190,7 +214,7 @@ export function readExportDoc(doc) {
     } catch (e) {
       throw new Error('The DBC in the profile file is damaged.');
     }
-    ({ signals, warnings } = readDbc(dbcBytes));
+    ({ signals, warnings } = readDbc(dbcBytes, { inUse: true }));
   }
   const mapping = normalizeMapping(doc.mapping);
   const entries = (m) => [m?.channels, m?.overrides, m?.manual].reduce((n, list) => n + Object.keys(list || {}).length, 0);

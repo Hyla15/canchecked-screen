@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
-  parseDbc, decodeDbcBytes, extractBitDescriptions, toSignalsLayer,
+  parseDbc, decodeDbcBytes, extractBitDescriptions, lineList, toSignalsLayer,
 } from '../../web/js/dbc/parser.js';
 
 const fixture = (name) => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
@@ -207,10 +207,145 @@ test('parts that are read over: names, comments of the network and of nodes, env
   assert.equal(dbc.version, '1');
   assert.equal(dbc.messages[0].signals[0].comment, null);
   assert.equal(dbc.messages[0].signals[0].type, 'int');
-  assert.deepEqual(dbc.warnings, ['Extended multiplexing (SG_MUL_VAL_) is not supported; simple multiplexing is used.']);
+  assert.deepEqual(dbc.warnings, []);
   assert.throws(() => parseDbc('BO_ 1 A: 8 X\n SG_ S : 0|8@1* (1,0) [0|0] "" X\n'), /invalid sign/);
 });
 
 test('the last statement of a file may be the list of names', () => {
   assert.deepEqual(parseDbc('NS_ :\n\tCM_\n').messages, []);
+});
+
+// ---- files as people have them -----------------------------------------------------------------------
+
+const HEAD = 'VERSION ""\nNS_ :\n\tCM_\nBS_:\nBU_: X\n';
+const RPM = ' SG_ RPM : 0|16@1+ (1,0) [0|0] "rpm" X\n';
+const CLT = ' SG_ CLT : 16|16@1- (0.1,0) [0|0] "°C" X\n';
+const names = (dbc) => dbc.messages.map((m) => [m.name, ...m.signals.map((s) => s.name)]);
+
+test('the same file with other line ends, indented, and in UTF-16', () => {
+  const text = `${HEAD}BO_ 1 A: 8 X\n${RPM}${CLT}\nCM_ SG_ 1 RPM "two\nlines";\nSIG_VALTYPE_ 1 RPM : 1;\n`;
+  const plain = parseDbc(text);
+  assert.equal(plain.messages[0].signals[0].comment, 'two\nlines');
+  for (const other of [text.replaceAll('\n', '\r\n'), text.replaceAll('\n', '\r')]) assert.deepEqual(parseDbc(other), plain);
+  assert.deepEqual(names(parseDbc(text.replaceAll('\n', '\n   '))), names(plain));
+  const le = Buffer.from(text, 'utf16le');
+  const be = Buffer.from(le).swap16();
+  const bom = (a, b, rest) => new Uint8Array([a, b, ...rest]);
+  for (const [what, bytes] of Object.entries({ le, be, 'le, marked': bom(0xff, 0xfe, le), 'be, marked': bom(0xfe, 0xff, be) })) {
+    assert.deepEqual(parseDbc(decodeDbcBytes(new Uint8Array(bytes))), plain, what);
+  }
+});
+
+test('one damaged line costs that line, and the user hears which', () => {
+  const dbc = parseDbc(`${HEAD}BO_ 1 A: 8 X\n${RPM} SG_ Bad : 0|16@1+ (0,1,0) [0|0] "" X\n${CLT}`);
+  assert.deepEqual(names(dbc), [['A', 'RPM', 'CLT']]);
+  assert.deepEqual(dbc.skipped, [8]);
+  assert.deepEqual(dbc.lost, [{ name: 'Bad', line: 8 }]);
+  assert.deepEqual(dbc.warnings, ['Line 8 is skipped: a comma in the factor or the offset (0.1 has a point).']);
+
+  for (const [line, why] of [
+    [' SG_ Bad : 0|16@1+ (NaN,0) [0|0] "" X', /expected the factor/], [' SG_ Bad : 0|16@1+ (1e999,0) [0|0] "" X', /not endless/],
+    [' SG_ Bad : 0|0@1+ (1,0) [0|0] "" X', /invalid length 0/], [' SG_ Bad : 1.5|8@1+ (1,0) [0|0] "" X', /invalid start bit 1\.5/],
+    [' SG_ Bad name : 0|8@1+ (1,0) [0|0] "" X', /'name' after the name Bad means nothing/], [' SG_ Bad : 0|8@1+ (1,0) [0|0] "V X', /no quote at its end/],
+    [` SG_ ${'x'.repeat(129)} : 0|8@1+ (1,0) [0|0] "" X`, /name is too long/], [' SG_ Bad : 0|8@1+ (1,0) 0|0] "" X', /expected '\['/],
+    [' SG_ Bad : 0|8', /expected '@'/], ['XG_ Bad : 0|8@1+ (1,0) [0|0] "" X', /does not start with SG_/],
+  ]) {
+    const d = parseDbc(`${HEAD}BO_ 1 A: 8 X\n${RPM}${line}\n${CLT}`);
+    assert.deepEqual(names(d), [['A', 'RPM', 'CLT']], line);
+    assert.deepEqual([d.skipped, d.warnings.length], [[8], 1], line);
+    assert.match(d.warnings[0], why);
+  }
+});
+
+test('a damaged line that starts a message costs its signals too: nobody knows whose they are', () => {
+  for (const [line, why] of [
+    ['BO_ 2 B 8 X', /expected ':'/], ['BO_ two B: 8 X', /two is not a CAN identifier/], ['BO_ 99999999999 B: 8 X', /not a CAN identifier/],
+    ['BO_ 1610612736 B: 8 X', /not a CAN identifier/], ['BO_ 2 B: 99999 X', /99999 bytes does not exist/], ['O_ 2 B: 8 X', /not part of a DBC/],
+    [`BO_ 2 ${'x'.repeat(129)}: 8 X`, /name is too long/],
+  ]) {
+    const dbc = parseDbc(`${HEAD}BO_ 1 A: 8 X\n${RPM}\n${line}\n${CLT}${CLT}\nBO_ 3 C: 8 X\n${CLT}`);
+    assert.deepEqual(names(dbc), [['A', 'RPM'], ['C', 'CLT']], line);
+    assert.deepEqual(dbc.skipped, [9, 10, 11]);
+    assert.equal(dbc.lost.length, 2);
+    assert.match(dbc.warnings[0], why);
+    assert.match(dbc.warnings[0], /^Line 9 is skipped: .*So are the 2 signals below it\.$/);
+  }
+  // And one without its message at all.
+  const loose = parseDbc(`${HEAD}${CLT}BO_ 1 A: 8 X\n${RPM}`);
+  assert.deepEqual([names(loose), loose.skipped], [[['A', 'RPM']], [6]]);
+});
+
+test('a file that stops halfway is refused, unless it is in use already', () => {
+  const whole = `${HEAD}BO_ 1 A: 8 X\n${RPM}${CLT}CM_ SG_ 1 RPM "speed";\nVAL_ 1 RPM 0 "off" ;\n`;
+  const at = (what, more = 0) => whole.slice(0, whole.indexOf(what) + what.length + more);
+  for (const cut of [at('SG_ CLT'), at('SG_ CLT : 16|16'), at('"°C'), at('RPM "sp'), at('CM_ SG_ 1'), at('0 "off"'), at(CLT, 1), at(CLT, 2), at('A: 8 X', -6)]) {
+    assert.throws(() => parseDbc(cut), /^Error: The file stops halfway: line \d+ is not finished\. Download or copy the file again\.$/, cut.slice(-20));
+    const kept = parseDbc(cut, { cutOff: true });
+    assert.match(kept.warnings.at(-1), /stops halfway/);
+  }
+  assert.deepEqual(names(parseDbc(at('"°C'), { cutOff: true })), [['A', 'RPM']]);
+  for (const fine of [whole, whole.trimEnd(), at(CLT), at('"°C"')]) assert.deepEqual(parseDbc(fine).warnings, []);
+});
+
+test('quotes in a comment, and one without an end, do not swallow what follows', () => {
+  const after = 'SIG_VALTYPE_ 1 RPM : 1;\n';
+  const comment = (c) => {
+    const dbc = parseDbc(`BO_ 1 A: 8 X\n SG_ RPM : 0|32@1- (1,0) [0|0] "" X\n${c}\n${after}`);
+    assert.equal(dbc.messages[0].signals[0].type, 'float32', c);
+    return [dbc.messages[0].signals[0].comment, dbc.warnings];
+  };
+  assert.deepEqual(comment('CM_ SG_ 1 RPM "a 5" pipe";'), ['a 5" pipe', []]);
+  assert.deepEqual(comment('CM_ SG_ 1 RPM "a\nBO_ in a comment; is text\n" ;'), ['a\nBO_ in a comment; is text\n', []]);
+  assert.deepEqual(comment('CM_ SG_ 1 RPM "good"; // remark'), ['good', []]);
+  assert.deepEqual(comment('CM_ SG_ 1 RPM "no end;')[1], ['The CM_ statement at line 3 has no end.']);
+});
+
+test('multiplexing: the switch that is stated, the only one, or none', () => {
+  const file = (...rest) => parseDbc(['BO_ 1 A: 8 X', ' SG_ Inner m0M : 8|8@1+ (1,0) [0|0] "" X', ' SG_ Page M : 0|8@1+ (1,0) [0|0] "" X',
+    ' SG_ B m1 : 16|8@1+ (1,0) [0|0] "" X', ' SG_ C m3 : 16|8@1+ (1,0) [0|0] "" X', ...rest, ''].join('\n'));
+  const mux = (dbc) => Object.fromEntries(dbc.messages[0].signals.map((s) => [s.name, s.mux]));
+  const stated = file('SG_MUL_VAL_ 1 Inner Page 0-0;', 'SG_MUL_VAL_ 1 B Page 1-1;', 'SG_MUL_VAL_ 1 C Inner 3-3, 5-5;');
+  assert.deepEqual(mux(stated), {
+    Inner: { switch: 'Page', value: 0 }, Page: { role: 'multiplexor' }, B: { switch: 'Page', value: 1 }, C: { switch: 'Inner', value: 3 },
+  });
+  assert.deepEqual(stated.warnings, ['Message A: extended multiplexing, of which the dashboard only follows the last switch: C.']);
+  const silent = file();
+  assert.deepEqual(mux(silent).Inner, { switch: 'Page', value: 0 });
+  assert.deepEqual(mux(silent).B, { switch: null, value: 1 });
+  assert.deepEqual(silent.warnings, ['Message A: multiplexed, but the file does not say by which signal: B, C.']);
+});
+
+test('messages and names that are there twice, and identifiers without their mark', () => {
+  const dbc = parseDbc(`BO_ 1 A: 8 X\n${RPM}BO_ 1 A: 8 X\n${RPM}BO_ 1 B: 8 X\n${CLT}${CLT}BO_ 217056256 C: 8 X\n${RPM}CM_ SG_ 217056256 RPM "hi";\n`);
+  assert.deepEqual(names(dbc), [['A', 'RPM'], ['B', 'CLT', 'CLT'], ['C', 'RPM']]);
+  assert.deepEqual([dbc.messages[2].ext, dbc.messages[2].signals[0].comment], [true, 'hi']);
+  assert.deepEqual(dbc.warnings, [
+    'One message has a long identifier without the mark for it, and is read as 29-bit.',
+    'Message A (0x001) is in the file twice, and is used once.',
+    'Two messages have the identifier 0x001: A and B.',
+  ]);
+  assert.match(parseDbc(`BO_ 1 B: 8 X\n${CLT}${CLT}`).warnings[0], /two signals called CLT/);
+});
+
+test('a file made to keep the browser busy does not', () => {
+  const started = performance.now();
+  const n = 60000;
+  const many = parseDbc(`BO_ 1 A: 8 X\n${' SG_ x\n'.repeat(n)}${RPM}`);
+  assert.equal(many.skipped.length, n);
+  assert.equal(many.warnings.length, 41);
+  assert.equal(many.warnings.at(-1), `And ${n - 40} more notes like these.`);
+  for (const text of [
+    ' '.repeat(1e6), `CM_ ${'" '.repeat(5e5)}`, `BO_ 1 A: 8 X\n SG_ ${'m'.repeat(1e6)}`, `BO_ 1 A: 8 X\n SG_ a${' '.repeat(1e6)}m1${' '.repeat(1e6)}`,
+    `BO_ 1 A: 8 X\n${RPM}VAL_ 1 RPM ${'1 "a" '.repeat(2e5)}`, `BO_ 1 A: 8 X\n${RPM}CM_ SG_ 1 RPM "${'\n'.repeat(1e6)}`, `VERSION "${'"'.repeat(1e6)}`,
+    `BO_ 1 A: 8 X\n SG_ B : ${'1'.repeat(1e6)}`, '\n'.repeat(4e6), `BO_ 1 A: 8 X\n${RPM.repeat(3e4)}`, `BO_ 1 A: 8 X\n${RPM}`.repeat(3e4),
+  ]) {
+    try { parseDbc(text, { cutOff: true }); } catch { /* refused is fine */ }
+  }
+  assert.ok(performance.now() - started < 8000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test('line numbers for a person', () => {
+  assert.equal(lineList([12]), '12');
+  assert.equal(lineList([1, 2, 3, 7]), '1-3, 7');
+  assert.equal(lineList([1, 3, 5, 6, 7], 2), '1, 3 and 3 more');
 });

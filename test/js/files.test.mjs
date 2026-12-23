@@ -35,7 +35,20 @@ test('readDbc: signals, and a clear error for other files', () => {
   const { signals, warnings } = readDbc(me14Bytes);
   assert.deepEqual(signals, seedSignals);
   assert.deepEqual(warnings, []);
-  assert.throws(() => readDbc(new TextEncoder().encode('hello world')), /no CAN signals/);
+  const read = (text, opts) => readDbc(typeof text === 'string' ? new TextEncoder().encode(text) : Uint8Array.from(text), opts);
+  for (const [text, why] of [
+    ['hello world', /no CAN signals.*BO_ and SG_/], ['', /empty.*again/], [' \n\r\n', /empty/],
+    ['\n<HTML><body>', /web page.*choose that one/], ['<?xml version="1.0"?><NetworkDefinition/>', /XML/], ['{ "a": 1 }', /JSON/],
+    ['{ "format": "canchecked-profile", "schema": 1 }', /Import a profile file/], ['%PDF-1.7', /PDF/],
+    [[0x50, 0x4b, 3, 4], /zip file.*Unpack/], [[0x1f, 0x8b, 8, 0], /packed file.*Unpack/],
+    ['BO_ 1 A: 8 X\n', /no signals that the dashboard can use/], ['BO_ 1 A: 64 X\n SG_ S : 256|8@1+ (1,0) [0|0] "" X\n', /cannot|can use\. Signal S .* CAN FD/],
+    [`BO_ 1 A: 8 X\n${' SG_ S : 0|8@1+ (1,0) [0|0] "" X\n'.repeat(8001)}`, /8001 signals, more than the dashboard can keep/],
+  ]) assert.throws(() => read(text), why);
+  assert.throws(() => readDbc(new Uint8Array(4 * 1024 * 1024 + 1)), /larger than 4 MB/);
+  // The DBC of a profile that exists keeps working.
+  const cut = 'BO_ 1 A: 8 X\n SG_ S : 0|8@1+ (1,0) [0|0] "" X\nCM_ "half';
+  assert.throws(() => read(cut), /stops halfway/);
+  assert.equal(read(cut, { inUse: true }).signals.messages[0].signals.length, 1);
 });
 
 test('profile.json made in the browser matches the seed', async () => {
