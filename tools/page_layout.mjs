@@ -3,10 +3,11 @@
 //
 //   set PLAYWRIGHT=<folder with node_modules/playwright>       (outside the repository; the page itself has no packages)
 //   node tools/page_layout.mjs [--browsers=chromium,webkit,firefox] [--widths=320,360,...] [--tabs=live,...] [--dialogs]
-//        [--large] [--landscape] [--shots=<folder>] [--url=http://<dashboard>/]
+//        [--large] [--landscape] [--notch=<px>] [--shots=<folder>] [--url=http://<dashboard>/]
 //
 // Without --url it starts its own mock dashboard. --dialogs presses every button and looks at each window that opens, two
-// deep. --large: large letters (a browser's letter size of 24 instead of 16). --shots keeps a picture of everything that it
+// deep. --large: large letters (a browser's letter size of 24 instead of 16). --notch: as an iPhone on its side, with so much room to
+// the left and the right that nothing may be in (only Chromium can do that; with --landscape). --shots keeps a picture of everything that it
 // looked at, to look at with your own eyes: what this script finds is only what can be measured.
 
 import { spawn } from 'node:child_process';
@@ -26,7 +27,7 @@ const tabs = list(args.tabs, TABS);
 const playwright = createRequire(join(process.env.PLAYWRIGHT || '.', 'package.json'))('playwright');
 
 // Runs in the page: what is wrong with what is shown now, inside `scope` (a selector).
-function audit({ scope, touch }) {
+function audit({ scope, touch, notch }) {
   const out = [];
   const box = document.querySelector(scope) || document.body;
   const wide = document.documentElement.clientWidth;
@@ -51,6 +52,9 @@ function audit({ scope, touch }) {
     if ((r.right > wide + 1 || r.left < -1) && !scrolls(el)) out.push(['sticks out', `${name(el)} ${Math.round(r.left)}..${Math.round(r.right)}`]);
     const css = getComputedStyle(el);
     const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (notch && (ownText || el.matches('button, input, select, a')) && (r.left < notch - 0.5 || r.right > wide - notch + 0.5) && !scrolls(el)) {
+      out.push(['under the notch', `${name(el)} ${Math.round(r.left)}..${Math.round(r.right)}`]);
+    }
     if (ownText && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && css.overflowX !== 'visible' && css.overflowX !== 'auto' && css.overflowX !== 'scroll') {
       out.push([css.textOverflow === 'ellipsis' ? 'shortened' : 'cut off', `${name(el)} ${el.scrollWidth} > ${el.clientWidth}`]);
     }
@@ -84,7 +88,7 @@ let looked = 0;
 
 async function look(page, where, scope, touch) {
   looked += 1;
-  for (const [kind, what] of await page.evaluate(audit, { scope, touch })) {
+  for (const [kind, what] of await page.evaluate(audit, { scope, touch, notch: Number(args.notch || 0) })) {
     const key = `${kind}: ${what.replace(/\d+/g, '#')}`;
     if (!found.has(key)) found.set(key, { kind, what, where: [] });
     found.get(key).where.push(where);
@@ -167,6 +171,10 @@ try {
       const size = args.landscape ? { width: h, height: w } : { width: w, height: h };
       const context = await browser.newContext({ viewport: size, deviceScaleFactor: args.shots ? 2 : 1, hasTouch: touch, ...(which === 'firefox' ? {} : { isMobile: touch }) });
       const page = await context.newPage();
+      if (args.notch && which === 'chromium') {
+        const side = Number(args.notch);
+        await (await context.newCDPSession(page)).send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: side, right: side, bottom: 21 } });
+      }
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
       if (args.large && which === 'webkit') await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '24px'; }));
@@ -189,7 +197,7 @@ try {
   dash.stop();
 }
 
-const order = ['error', 'scrolls sideways', 'sticks out', 'cut off', 'text over its edge', 'covered', 'zooms in', 'small', 'shortened'];
+const order = ['error', 'scrolls sideways', 'sticks out', 'under the notch', 'cut off', 'text over its edge', 'covered', 'zooms in', 'small', 'shortened'];
 const all = [...found.values()].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.where.length - a.where.length);
 for (const f of all) console.log(`${f.kind.padEnd(18)} ${f.what}\n${' '.repeat(19)}${f.where.length} times: ${f.where.slice(0, 3).join('; ')}`);
 const bad = all.filter((f) => f.kind !== 'shortened').length;

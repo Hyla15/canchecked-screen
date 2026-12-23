@@ -18,6 +18,9 @@
   --finger: 44px; /* nothing that is tapped is lower than this */
   --tabbar: 64px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* The edge to the sides, clear of the notch of an iPhone that lies on its side. */
+  --edge-left: max(16px, env(safe-area-inset-left, 0px));
+  --edge-right: max(16px, env(safe-area-inset-right, 0px));
   /* The room under the page: the largest safe area seen (ui.js keepRoomForSafeArea), so the page
      does not get shorter when Safari's toolbar comes back, which made it bounce at its end. */
   --safe-bottom-most: 0px;
@@ -59,7 +62,7 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .topbar {
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: calc(env(safe-area-inset-top, 0px) + 10px) 16px 10px;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) var(--edge-right) 10px var(--edge-left);
   background: rgba(13, 15, 18, 0.92);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
@@ -78,14 +81,14 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .pill.bad::before { background: var(--danger); }
 .pill.info::before { background: var(--accent); }
 
-.banner { margin: 12px 16px 0; padding: 12px 14px; border-radius: var(--radius); font-size: 0.95rem; }
+.banner { margin: 12px var(--edge-right) 0 var(--edge-left); padding: 12px 14px; border-radius: var(--radius); font-size: 0.95rem; }
 .banner-warn { background: rgba(245, 165, 36, 0.12); border: 1px solid rgba(245, 165, 36, 0.45); color: #ffd58a; }
 .banner-bad { background: rgba(255, 92, 92, 0.12); border: 1px solid rgba(255, 92, 92, 0.45); color: #ffb0b0; }
 .banner-ok { background: rgba(62, 207, 142, 0.12); border: 1px solid rgba(62, 207, 142, 0.45); color: #a6f0cd; }
 .banner-info { background: rgba(77, 163, 255, 0.1); border: 1px solid rgba(77, 163, 255, 0.4); color: #bfdcff; }
 .banner .row { margin-top: 8px; }
 
-main, .locked { max-width: 720px; margin: 0 auto; padding: 12px 16px; }
+main, .locked { max-width: 720px; margin: 0 auto; padding: 12px max(16px, env(safe-area-inset-right, 0px) - (100vw - 720px) / 2) 12px max(16px, env(safe-area-inset-left, 0px) - (100vw - 720px) / 2); }
 
 /* Cards */
 .card {
@@ -366,7 +369,7 @@ pre.report { overflow-wrap: anywhere; }
 .savebar {
   position: fixed; left: 0; right: 0; z-index: 15;
   bottom: calc(var(--tabbar) + var(--safe-bottom));
-  padding: 10px 16px;
+  padding: 10px var(--edge-right) 10px var(--edge-left);
   background: rgba(23, 26, 31, 0.97);
   border-top: 1px solid var(--border);
   display: flex; align-items: center; gap: 10px;
@@ -379,7 +382,7 @@ body.has-savebar { padding-bottom: calc(var(--tabbar) + var(--room-bottom) + 90p
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
   display: flex;
   height: calc(var(--tabbar) + var(--safe-bottom));
-  padding-bottom: var(--safe-bottom);
+  padding: 0 env(safe-area-inset-right, 0px) var(--safe-bottom) env(safe-area-inset-left, 0px);
   background: rgba(17, 19, 23, 0.98);
   border-top: 1px solid var(--border);
 }
@@ -393,12 +396,12 @@ body.has-savebar { padding-bottom: calc(var(--tabbar) + var(--room-bottom) + 90p
 .tabbar .dot { position: absolute; top: 8px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
 
 /* Toasts and dialogs */
-.toasts { position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 40; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+.toasts { position: fixed; left: var(--edge-left); right: var(--edge-right); top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 40; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { max-width: 520px; width: 100%; padding: 12px 14px; border-radius: 12px; background: #2a313b; color: var(--text); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); pointer-events: auto; }
 .toast.ok { background: #14432f; }
 .toast.bad { background: #5a1d1d; }
 
-.overlay { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.6); display: flex; align-items: flex-end; justify-content: center; padding: 16px; }
+.overlay { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.6); display: flex; align-items: flex-end; justify-content: center; padding: 16px var(--edge-right) 16px var(--edge-left); }
 @media (min-width: 560px) { .overlay { align-items: center; } }
 .dialog { width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; max-height: 100%; overflow-y: auto; margin-bottom: var(--safe-bottom); }
 .dialog:focus { outline: none; }  /* it only holds the focus (ui.js, modal) */
