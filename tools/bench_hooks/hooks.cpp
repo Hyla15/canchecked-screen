@@ -10,6 +10,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <lwip/sockets.h>
+#include <soc/usb_serial_jtag_struct.h>
 
 #include <algorithm>
 #include <string>
@@ -78,6 +79,23 @@ Rounds took, apart;  // how long a round takes; from the start of one to that of
 uint32_t lastStartUs = 0;
 std::atomic<bool> roundsAsked{false}, clearRounds{false};
 Rounds tookCopy, apartCopy;
+
+// The console does not take what the PC sends any more: what the USB port and the console's task are doing.
+void watchUsb(uint32_t nowMs) {
+    static uint32_t lookedMs = 0, waits = 0;
+    if (nowMs - lookedMs < 500) return;
+    lookedMs = nowMs;
+    if (!USB_SERIAL_JTAG.ep1_conf.serial_out_ep_data_avail) {
+        waits = 0;
+        return;
+    }
+    if (++waits % 20 != 4) return;
+    const TaskHandle_t console = xTaskGetHandle("console");
+    app::logf("[usb] unread for %lu x 0.5 s: ena %lx raw %lx st %lx conf %lx out1 %lx; console task state %d, stack %u", (unsigned long)waits,
+              (unsigned long)USB_SERIAL_JTAG.int_ena.val, (unsigned long)USB_SERIAL_JTAG.int_raw.val, (unsigned long)USB_SERIAL_JTAG.int_st.val,
+              (unsigned long)USB_SERIAL_JTAG.ep1_conf.val, (unsigned long)USB_SERIAL_JTAG.out_ep1_st.val,
+              console ? int(eTaskGetState(console)) : -1, console ? unsigned(uxTaskGetStackHighWaterMark(console)) : 0);
+}
 
 // --- what the panel shows ------------------------------------------------------------------------------
 
@@ -322,6 +340,7 @@ void updated(uint32_t startUs, uint32_t tookUs) {
         apart = Rounds{};
         lastStartUs = 0;
     }
+    watchUsb(millis());
     took.add(tookUs);
     if (lastStartUs != 0) apart.add(startUs - lastStartUs);
     lastStartUs = startUs;

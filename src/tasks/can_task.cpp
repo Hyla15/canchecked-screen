@@ -339,7 +339,10 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
         logGuard(bc.guard, change, now, d.bitrate(), frames, errors);
     }
 
-    if (d.listenOnly() != (byChoice || bc.guard.listening())) {
+    if (bc.autoBitrate && change == dash::BusGuard::Change::Trouble && bc.guard.reason() == dash::BusGuard::Reason::NoFrames) {
+        ++bc.tryAt;  // not at this bitrate any more, so another one first
+        startBus(d, bc, /*allowAuto=*/true);
+    } else if (d.listenOnly() != (byChoice || bc.guard.listening())) {
         startBus(d, bc, /*allowAuto=*/false);  // "failed" is retried as any start that fails
     } else if (bc.guard.trouble() && frames == 0 && bc.autoBitrate &&
                dash::msElapsed(now, bc.lastRedetectMs, kRedetectIntervalMs)) {
