@@ -42,6 +42,31 @@ uint32_t BusGuard::waitLeftMs(uint32_t nowMs) const {
     return msElapsed(nowMs, sinceMs_, wait) ? 0 : wait - msAge(nowMs, sinceMs_);
 }
 
+BusGuard::Change BusGuard::trouble(Reason reason, uint32_t nowMs) {
+    reason_ = reason;
+    if (troubles_ < 0xFFFFFFFFu) ++troubles_;
+    enter(Mode::Trouble, nowMs);
+    return Change::Trouble;
+}
+
+void BusGuard::lookFrom(uint32_t nowMs, uint32_t frames, uint32_t errors) {
+    lookMs_ = nowMs;
+    lookFrames_ = frames;
+    lookErrors_ = errors;
+    low_ = 0;
+    high_ = 0;
+}
+
+void BusGuard::started(uint32_t nowMs) { lookFrom(nowMs, 0, 0); }
+
+BusGuard::Change BusGuard::look(uint32_t nowMs, uint32_t frames, uint32_t errors) {
+    const bool none = frames == lookFrames_;
+    if (none && !msElapsed(nowMs, lookMs_, kWindowMs)) return Change::None;
+    const bool busy = errors - lookErrors_ >= kNoFrameErrors || (low_ >= kLineLooks && high_ >= kLineLooks);
+    lookFrom(nowMs, frames, errors);
+    return none && busy && !trouble() ? trouble(Reason::NoFrames, nowMs) : Change::None;
+}
+
 BusGuard::Change BusGuard::window(uint32_t nowMs, uint32_t frames, uint32_t errors) {
     const bool quiet = frames > 0 && (errors == 0 || !atLeast(errors, frames, kQuietPermille));
     quiet_ = quiet ? quiet_ + 1 : 0;
@@ -58,13 +83,7 @@ BusGuard::Change BusGuard::window(uint32_t nowMs, uint32_t frames, uint32_t erro
     }
     bad_ = ((bad_ << 1) | uint32_t(atLeast(errors, frames, kBadPermille))) & kLookBackMask;
     severe_ = ((severe_ << 1) | uint32_t(atLeast(errors, frames, kSeverePermille))) & kLookBackMask;
-    const bool noFrames = frames == 0 && errors >= kNoFrameErrors;
-    if (noFrames || seconds(bad_) >= kBadSeconds || seconds(severe_) >= kSevereSeconds) {
-        reason_ = noFrames ? Reason::NoFrames : Reason::ManyErrors;
-        if (troubles_ < 0xFFFFFFFFu) ++troubles_;
-        enter(Mode::Trouble, nowMs);
-        return Change::Trouble;
-    }
+    if (seconds(bad_) >= kBadSeconds || seconds(severe_) >= kSevereSeconds) return trouble(Reason::ManyErrors, nowMs);
     if (mode_ == Mode::Checking && frames > 0 && errors == 0) {
         enter(Mode::Normal, nowMs);
         return Change::Checked;

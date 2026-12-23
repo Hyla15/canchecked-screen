@@ -45,6 +45,7 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
     };
     if (!stop()) return failed(ESP_ERR_INVALID_STATE);  // the old node still holds the controller
     txPin_ = txPin;
+    rxPin_ = rxPin;
 
     // Listening, the controller gets no TX pin at all: nothing it does can reach the bus.
     if (listenOnly) holdRecessive(txPin);
@@ -139,6 +140,8 @@ CanDriver::ErrorState CanDriver::errorState() const {
         default: return ErrorState::Active;
     }
 }
+
+bool CanDriver::lineLow() const { return rxPin_ >= 0 && gpio_get_level(gpio_num_t(rxPin_)) == 0; }
 
 bool CanDriver::recover() {
     if (node_ == nullptr) return false;

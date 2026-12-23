@@ -62,6 +62,9 @@ public:
     // Bus-off as the driver reports it; otherwise from TEC and REC (dash::errorLevel).
     ErrorState errorState() const;
 
+    // The bus's line as the transceiver gives it at this moment: low is dominant.
+    bool lineLow() const;
+
     // Starts bus-off recovery (only meaningful in normal mode).
     bool recover();
 
@@ -74,6 +77,7 @@ private:
     QueueHandle_t queue_ = nullptr;
     twai_node_handle_t node_ = nullptr;
     int txPin_ = -1;
+    int rxPin_ = -1;
     esp_err_t lastError_ = ESP_OK;
     uint32_t bitrate_ = 0;
     bool listenOnly_ = false;

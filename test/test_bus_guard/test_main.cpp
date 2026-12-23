@@ -3,6 +3,8 @@
 
 #include <unity.h>
 
+#include <initializer_list>
+
 #include "dashcore/bus_guard.h"
 
 using namespace dash;
@@ -15,11 +17,12 @@ namespace {
 
 // A bus with 400 frames per second, one call per second.
 struct Bus {
-    explicit Bus(bool acknowledges = true, uint32_t start = 1000) : guard(acknowledges), t(start) {}
+    explicit Bus(bool acknowledges = true, uint32_t start = 1000) : guard(acknowledges), t(start) { guard.started(t); }
 
     Change second(uint32_t errors, uint32_t frames = 400) {
         t += BusGuard::kWindowMs;
-        return guard.window(t, frames, errors);
+        const Change c = guard.look(t, allFrames += frames, allErrors += errors);
+        return c != Change::None ? c : guard.window(t, frames, errors);
     }
     // Seconds of this until something changes; 0 when nothing did in `max` seconds.
     int until(Change want, uint32_t errors, uint32_t frames = 400, int max = 1000) {
@@ -37,6 +40,7 @@ struct Bus {
 
     BusGuard guard;
     uint32_t t;
+    uint32_t allFrames = 0, allErrors = 0;
 };
 
 }  // namespace
@@ -65,6 +69,52 @@ void test_a_wrong_bitrate_is_seen_in_a_second() {
     TEST_ASSERT_TRUE(c.guard.listening());
     Bus d;
     TEST_ASSERT_EQUAL(int(Change::None), int(d.started().second(19, 0)));
+}
+
+void test_the_second_without_a_good_frame_starts_at_the_last_one() {
+    Bus b;
+    b.started();
+    b.guard.look(b.t + 700, 700, 0);  // the last good frames, long after the window began
+    int ms = 0;
+    while (ms < 5000 && b.guard.look(b.t + 700 + uint32_t(ms += 100), 700, uint32_t(ms)) == Change::None) {}
+    TEST_ASSERT_EQUAL(1000, ms);
+    TEST_ASSERT_TRUE(b.guard.reason() == BusGuard::Reason::NoFrames);
+
+    // The counters begin again with the controller: an error then is one, not four thousand million.
+    Bus c;
+    c.second(5000);
+    c.guard.started(c.t);
+    TEST_ASSERT_EQUAL(int(Change::None), int(c.guard.look(c.t + 1000, 0, 1)));
+
+    // Errors on a silent bus now and then never add up.
+    Bus d;
+    TEST_ASSERT_EQUAL(0, d.started().until(Change::Trouble, 19, 0));
+}
+
+void test_a_line_that_moves_without_a_frame_or_an_error() {
+    // At a wrong bitrate two controllers can keep each other busy with overload frames, which are no errors.
+    Bus b;
+    b.started();
+    for (int i = 0; i < 100; ++i) b.guard.line(i % 3 == 0);
+    TEST_ASSERT_EQUAL(int(Change::Trouble), int(b.second(0, 0)));
+    TEST_ASSERT_TRUE(b.guard.listening());
+    TEST_ASSERT_TRUE(b.guard.reason() == BusGuard::Reason::NoFrames);
+
+    // Between good frames it moves too.
+    Bus c;
+    c.started();
+    for (int s = 0; s < 100; ++s) {
+        for (int i = 0; i < 100; ++i) c.guard.line(i % 3 == 0);
+        TEST_ASSERT_EQUAL(int(Change::None), int(c.second(0)));
+    }
+    // A silent bus is high, and one that is short-circuited or not connected can be low: neither moves. What the line
+    // did before does not count.
+    for (const bool low : {false, true}) {
+        for (int s = 0; s < 100; ++s) {
+            for (int i = 0; i < 100; ++i) c.guard.line(low);
+            TEST_ASSERT_EQUAL(int(Change::None), int(c.second(0, 0)));
+        }
+    }
 }
 
 void test_errors_between_good_frames_make_it_listen_too() {
@@ -182,6 +232,8 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_it_listens_until_the_first_clean_second);
     RUN_TEST(test_a_wrong_bitrate_is_seen_in_a_second);
+    RUN_TEST(test_the_second_without_a_good_frame_starts_at_the_last_one);
+    RUN_TEST(test_a_line_that_moves_without_a_frame_or_an_error);
     RUN_TEST(test_errors_between_good_frames_make_it_listen_too);
     RUN_TEST(test_it_listens_in_trouble_before_it_ever_acknowledged);
     RUN_TEST(test_what_a_bus_that_works_shows_is_not_enough);

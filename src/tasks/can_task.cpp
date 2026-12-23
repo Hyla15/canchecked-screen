@@ -198,6 +198,7 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     d.resetCounters();
     bc.busOff = false;
     bc.windowStartMs = millis();
+    bc.guard.started(bc.windowStartMs);
     bc.windowFrames = 0;
     bc.windowErrors = 0;
     bc.minute.reset(bc.windowStartMs, 0, 0);
@@ -283,7 +284,8 @@ void logGuard(const dash::BusGuard& guard, dash::BusGuard::Change change, uint32
     switch (change) {
         case dash::BusGuard::Change::Trouble:
             if (guard.reason() == dash::BusGuard::Reason::NoFrames) {
-                app::logf("[can] %lu bus errors and no valid frame at %lu kbit/s: wrong bitrate or wiring", (unsigned long)errors, kbps);
+                if (errors > 0) app::logf("[can] %lu bus errors and no valid frame at %lu kbit/s: wrong bitrate or wiring", (unsigned long)errors, kbps);
+                else app::logf("[can] the bus is busy, but no valid frame at %lu kbit/s: wrong bitrate or wiring", kbps);
                 app::logf("[can] the bitrate can be set with 'bitrate <125|250|500|1000>'");
             } else {
                 app::logf("[can] too many bus errors between the good frames (%lu errors, %lu frames in the last second): a bad contact?",
@@ -326,20 +328,22 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
         startBus(d, bc, /*allowAuto=*/true);
         return;
     }
-    if (!dash::msElapsed(now, bc.windowStartMs, dash::BusGuard::kWindowMs)) return;
+    dash::BusGuard::Change change = bc.guard.look(now, c.rxFrames, c.busErrors);
+    const bool deaf = change == dash::BusGuard::Change::Trouble;
+    if (!deaf && !dash::msElapsed(now, bc.windowStartMs, dash::BusGuard::kWindowMs)) return;
     const uint32_t frames = c.rxFrames - bc.windowFrames;
     const uint32_t errors = c.busErrors - bc.windowErrors;
     bc.windowFrames = c.rxFrames;
     bc.windowErrors = c.busErrors;
     bc.windowStartMs = now;
 
-    const dash::BusGuard::Change change = bc.guard.window(now, frames, errors);
+    if (!deaf) change = bc.guard.window(now, frames, errors);
     const bool byChoice = app::getConfig().can.listenOnly;
     if (!byChoice || change == dash::BusGuard::Change::Trouble) {
         logGuard(bc.guard, change, now, d.bitrate(), frames, errors);
     }
 
-    if (bc.autoBitrate && change == dash::BusGuard::Change::Trouble && bc.guard.reason() == dash::BusGuard::Reason::NoFrames) {
+    if (bc.autoBitrate && deaf) {
         ++bc.tryAt;  // not at this bitrate any more, so another one first
         startBus(d, bc, /*allowAuto=*/true);
     } else if (d.listenOnly() != (byChoice || bc.guard.listening())) {
@@ -408,7 +412,9 @@ void canTask(void*) {
             processFrame(f, *rt);
             // Drain whatever else is queued before doing housekeeping.
             for (int i = 0; i < 64 && d.receive(f, 0); ++i) processFrame(f, *rt);
-        } else if (!d.running()) {
+        } else if (d.running()) {
+            bc.guard.line(d.lineLow());
+        } else {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
 

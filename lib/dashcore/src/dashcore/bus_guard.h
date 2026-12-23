@@ -27,6 +27,10 @@ public:
 
     // A second with this many errors and not one good frame: wrong bitrate or wiring.
     static constexpr uint32_t kNoFrameErrors = 20;
+    // Or with a line that moves: seen low and high this many times each. At a wrong bitrate the controller can answer
+    // everything with an overload frame. It does not report those, and with only the ECU on the bus they hold each other
+    // there for good: no frames, no errors, and the ECU cannot send (measured on the bench, from 250 to 500 kbit/s).
+    static constexpr uint32_t kLineLooks = 5;
     // A bad second: at least this share of the frames went wrong; too many bad ones of the last ten.
     static constexpr uint32_t kBadPermille = 20;
     static constexpr int kBadSeconds = 5;
@@ -51,7 +55,15 @@ public:
     // `acknowledges` false: the user chose to only listen, so there is nothing to wait for.
     explicit BusGuard(bool acknowledges = true) : acknowledges_(acknowledges) {}
 
-    // Every kWindowMs: the good frames and the errors since the last call.
+    // The controller starts: its counters begin at 0 again.
+    void started(uint32_t nowMs);
+    // How the bus's line is at a moment that no frame came.
+    void line(bool low) { ++(low ? low_ : high_); }
+    // As often as there is time for: the good frames and the errors since the start. It sees a second without a good
+    // frame, counted from the last one.
+    Change look(uint32_t nowMs, uint32_t frames, uint32_t errors);
+    // Every kWindowMs: the good frames and the errors since the last call. It sees errors between the good frames, and
+    // when they are over.
     Change window(uint32_t nowMs, uint32_t frames, uint32_t errors);
     // The bitrate detection found clean frames, at another bitrate than the one in use or the same.
     void detected(uint32_t nowMs, bool otherBitrate);
@@ -72,6 +84,8 @@ private:
     enum class Mode : uint8_t { Checking, Normal, Trouble };
 
     void enter(Mode mode, uint32_t nowMs);
+    void lookFrom(uint32_t nowMs, uint32_t frames, uint32_t errors);
+    Change trouble(Reason reason, uint32_t nowMs);
 
     bool acknowledges_;
     Mode mode_ = Mode::Checking;
@@ -81,6 +95,8 @@ private:
     uint32_t quiet_ = 0;    // quiet seconds in a row
     uint32_t bad_ = 0;      // the last ten seconds, one bit each
     uint32_t severe_ = 0;
+    uint32_t lookMs_ = 0, lookFrames_ = 0, lookErrors_ = 0;  // since the last good frame, or for a second
+    uint32_t low_ = 0, high_ = 0;                            // how the line was in that time
 };
 
 }  // namespace dash
