@@ -364,6 +364,7 @@ export const CORPUS = [
       M(0x101, 'Data_2', [S('Idle_Speed', 0, 16, 'rpm'), S('Speed_Limit', 16, 16, 'km/h', kPa), S('Gear_Ratio', 32, 16, '', { f: 0.01 }), S('Throttle_Pedal', 48, 16, '%', kPa)]),
       M(0x102, 'Data_3', [S('Soll_Motordrehzahl', 0, 16, '1/min'), S('Consigne_Regime_Moteur', 16, 16, 'tr/min'), S('Exhaust_Manifold_Pressure', 32, 16, 'kPa', kPa), S('Throttle_Angle', 48, 16, 'deg', tempC)])),
   },
+  { name: 'the current of the battery', text: dbc(M(0x100, 'Power', [S('Battery_Current', 0, 16, '', { f: 0.1, signed: true }), S('Current_Gear', 16, 4)])), is: { gear: 'Current_Gear' } },
   { name: 'boost instead of a MAP', text: dbc(M(0x100, 'Engine', [S('Boost_Pressure', 0, 16, 'psi', tempC)])), unsure: { map: ['Boost_Pressure'] } },
   { name: 'the temperature of the engine', text: dbc(M(0x100, 'Engine', [S('Engine_Temp', 0, 16, '°C', tempC)])), unsure: { clt: ['Engine_Temp'] } },
   { name: 'the same beside that of the coolant', text: dbc(M(0x100, 'Engine', [S('Engine_Temp', 0, 16, '°C', tempC), S('Coolant_Temp', 16, 16, '°C', tempC)])), is: { clt: 'Coolant_Temp' } },

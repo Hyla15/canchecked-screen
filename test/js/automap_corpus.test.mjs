@@ -17,7 +17,7 @@ test('no channel gets a wrong signal, and none that can be known is missed', () 
 test('what can be known is not asked', () => {
   const needless = measured.cases.flatMap((c) => c.rows.filter((r) => r.needless).map((r) => `${c.name}: ${r.channel} ${r.detail}`));
   assert.deepEqual(needless, []);
-  assert.ok(measured.total.right >= 363, `${measured.total.right} right`);
+  assert.ok(measured.total.right >= 364, `${measured.total.right} right`);
 });
 
 test('a file that cannot be used gets a message that says what is wrong', () => {

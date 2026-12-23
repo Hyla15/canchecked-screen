@@ -127,7 +127,8 @@ export function readName(name, common = new Set(), message = common) {
       const text = part.join('');
       if (text && part.length > 1 && isUnit(text)) { unit = text; continue; }  // "km_h", "deg_C"
       for (const w of part) {
-        if (FIRST.has(w)) first = true;
+        if (w === 'current' && channel.id === 'batt') other = true;  // amperes; elsewhere it is "now"
+        else if (FIRST.has(w)) first = true;
         else if (isUnit(w)) unit = w;
         else if (has(SAY_NOTHING, w) || (w === 'abs' && channel.id === 'map')) continue;
         else if (NOT_FIRST.has(w) || (/^\d+$/.test(w) && Number(w) < 17)) second = second || !common.has(w);
