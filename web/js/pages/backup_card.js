@@ -10,11 +10,12 @@ import { ask, h, pickFile, replace, saveFile } from '../ui.js';
 
 const quoted = (names) => names.map((n) => `"${n}"`).join(', ');
 
-/** `onBusy(busy)`: a backup is being made or put back, so nothing else may start meanwhile. */
+/** `onBusy(busy)`: a backup is being made or put back (`puttingBack()`), so nothing else may start meanwhile. */
 export function createBackupCard({ ctx, onBusy = () => {} }) {
   const { catalog, toast } = ctx;
   const el = h('section', { class: 'card' });
   let busy = '';      // what is going on
+  let writing = false;
   let result = null;  // what putting a backup back did: { kind, title, lines }
 
   function progress(text) {
@@ -122,6 +123,7 @@ export function createBackupCard({ ctx, onBusy = () => {} }) {
       return;
     }
     if (!(await question(backup, list))) return;
+    writing = true;
     await run('Putting the backup back…', async () => {
       const notes = [];
       let step = '';
@@ -156,6 +158,8 @@ export function createBackupCard({ ctx, onBusy = () => {} }) {
         lines: [...pictures, ...new Set(notes)],
       };
     });
+    writing = false;
+    if (!el.isConnected && result) toast([result.title, ...result.lines].join('. ').replace(/\.\./g, '.'), result.kind === 'bad' ? 'bad' : 'info', 12000);
   }
 
   // ---- drawing -----------------------------------------------------------------------
@@ -173,5 +177,5 @@ export function createBackupCard({ ctx, onBusy = () => {} }) {
   }
 
   render();
-  return { el, render };
+  return { el, render, puttingBack: () => writing };
 }

@@ -176,12 +176,15 @@ test('a small file that would take all of the memory is refused, and the longest
 });
 
 test('names from a file stay texts, and never become a formula', () => {
-  const values = [{ key: 'x', label: '=HYPERLINK("http://x")', unit: '<img src=x>', decimals: 1 }, { key: 'y', label: '+1;2', unit: '', decimals: 0 }];
-  const log = readLog(fileOf(values, [[0, [-1.5, 2]], [100, [null, 3]]], { marks: [{ ms: 100, kind: 'hand', text: '@SUM(A1)' }] }));
+  const values = [{ key: 'x', label: '=HYPERLINK("http://x")', unit: '<img src=x>', decimals: 1 }, { key: 'y', label: 'CLT;=1+1', unit: '', decimals: 0 }];
+  const log = readLog(fileOf(values, [[0, [-1.5, 2]], [100, [null, 3]]], { marks: [{ ms: 100, kind: 'hand', text: 'Mark 1;=2+3' }] }));
   const lines = logCsv(log).join('').replace('\ufeff', '').trimEnd().split('\r\n');
   assert.equal(lines.length, 3);
-  assert.ok(!/(^|[;,"])[=+@]/.test(lines[0].replace(/""/g, '')), lines[0]);
-  assert.ok(!/(^|[;,"])[=+@]/.test(lines[2]), lines[2]);
+  // As a spreadsheet takes them apart: on commas, and on semicolons without a look at the quotes.
+  for (const line of [lines[0], lines[2]]) {
+    const cells = [...line.matchAll(/("(?:[^"]|"")*"|[^,]*)(?:,|$)/g)].map((m) => m[1].replace(/^"/, ''));
+    for (const cell of [...cells, ...line.split(';')]) assert.ok(!/^[=+@]/.test(cell), line);
+  }
   assert.equal(lines[1].split(',')[1], '-1.5', 'a number below 0 stays one');
 });
 

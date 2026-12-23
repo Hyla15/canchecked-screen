@@ -383,6 +383,77 @@ test('a page shown by the knob is followed without losing the edits', async () =
   assert.ok(!hasText(view, 'button', 'Use theirs'));
 });
 
+test('a number that is being typed stays when the page on the screen is switched', async () => {
+  await open(['Values and alerts (']);
+  byText(list(), 'button', /^CLT/).click();
+  press(list(), '+ Add alert');
+  const limit = control(list(), 'Limit');
+  limit.focus();
+  enter(limit, '10');
+  await changeElsewhere({ activePage: 1 });  // a swipe over the screen
+  bench.live.say({ gen: 999 });
+  await until(() => dash.asked('GET /api/screen').length, 'the look at what changed');
+  await wait(20);
+  assert.ok(limit.isConnected, 'the same field');
+  enter(limit, '105');
+  limit.blur();
+  await until(() => hasText(card('Pages'), 'button', /^Page 2On screen after saving/), 'the page, once nobody types');
+  const kept = await save();
+  assert.equal(kept.values.find((v) => v.key === 'clt').alerts[0].limit, 105);
+  assert.equal(kept.activePage, 1);
+});
+
+test('Save while somebody types still sees what another phone saved', async () => {
+  await open(['Values and alerts (']);
+  byText(list(), 'button', /^CLT/).click();
+  press(list(), '+ Add alert');
+  control(list(), 'Limit').focus();  // on an iPhone a tap on a button leaves the cursor where it was
+  await changeElsewhere({ refresh: 9 });
+  bench.live.say({ gen: 999 });
+  press(savebar(), 'Save');
+  await until(() => hasText(view, 'button', 'Keep mine'), 'the question');
+  await wait(20);
+  assert.equal(dash.asked('PUT /api/screen').length, 0);
+});
+
+test('a number that cannot be used is said, and not left out without a word', async () => {
+  await open(['Values and alerts (']);
+  byText(list(), 'button', /^CLT/).click();
+  press(list(), '+ Add alert');
+  enter(control(list(), 'Limit'), '105');
+  for (const [label, wrong, says, right] of [
+    ['Seconds it must last before it comes on', '90', 'Not used yet: this has to be 0 to 60 seconds.', '9'],
+    ['Seconds it stays at least', '601', 'Not used yet: this has to be 0 to 600 seconds.', '5'],
+    ['Limit', '', 'Not used yet: this has to be a number.', '110']]) {
+    enter(control(list(), label), wrong);
+    assert.ok(hasText(list(), 'div', says), says);
+    press(savebar(), 'Save');
+    await bench.toasted(`Not saved: "${label}"`);
+    await wait(10);
+    assert.equal(dash.asked('PUT /api/screen').length, 0);
+    enter(control(list(), label), right);
+    assert.ok(control(list(), label).parentNode.querySelector('.bad-text').hidden);
+    bench.toasts.length = 0;
+  }
+  assert.deepEqual((await save()).values.find((v) => v.key === 'clt').alerts, [
+    { when: 'above', limit: 110, style: 'number', color: '#FF0000', forMs: 9000, keepMs: 5000 }]);
+});
+
+test('a draft that the browser does not keep is asked about before the tab is left', async () => {
+  await open();
+  control(view, 'Pixel shift').click();
+  assert.equal(await display.canLeave(), true, 'it is kept');
+  sessionStorage.blocked = true;
+  control(view, 'Pixel shift').click();
+  control(view, 'Pixel shift').click();
+  const leaving = display.canLeave();
+  press(await bench.dialog(), 'Stay');
+  assert.equal(await leaving, false);
+  sessionStorage.blocked = false;
+  await save();
+  assert.equal(await display.canLeave(), true);
+});
+
 test('what another phone saved while this one was out of reach is not undone without asking', async () => {
   await open();
   control(view, 'Pixel shift').click();
@@ -684,9 +755,9 @@ test('alerts: limits, bits, texts and colours', async () => {
   enter(control(list(), 'Limit'), '105,5');
   assert.equal(alerts()[0].limit, 105.5);
   enter(control(list(), 'Limit'), 'x');
-  assert.equal(control(list(), 'Limit').style.outline, '2px solid var(--danger)');
+  assert.equal(control(list(), 'Limit').getAttribute('aria-invalid'), 'true');
   enter(control(list(), 'Limit'), '110');
-  assert.equal(control(list(), 'Limit').style.outline, '');
+  assert.equal(control(list(), 'Limit').getAttribute('aria-invalid'), 'false');
   enter(control(list(), 'When'), 'below');
   enter(control(list(), 'How it shows'), 'flash');
   enter(control(list(), 'Alert colour'), '#ff8800');
@@ -696,7 +767,7 @@ test('alerts: limits, bits, texts and colours', async () => {
   enter(control(list(), 'When'), 'bit');
   const bit = control(list(), 'Bit number (0 to 31)');
   enter(bit, '40');
-  assert.equal(bit.style.outline, '2px solid var(--danger)');
+  assert.equal(bit.getAttribute('aria-invalid'), 'true');
   enter(bit, '3');
   assert.deepEqual(alerts(), [{ when: 'bit', bit: 3, style: 'flash', color: '#FF8800', text: 'TOO COLD' }]);
   for (let i = 0; i < 3; i++) press(list(), '+ Add alert');
@@ -723,7 +794,7 @@ test('an alert only if another value is there too, and only when it lasts', asyn
   enter(control(list(), 'When the condition is true'), 'below');
   enter(control(list(), 'When the condition is true'), 'above');
   enter(control(list(), 'Limit of the condition'), '');
-  assert.equal(control(list(), 'Limit of the condition').style.outline, '2px solid var(--danger)');
+  assert.equal(control(list(), 'Limit of the condition').getAttribute('aria-invalid'), 'true');
   enter(control(list(), 'Limit of the condition'), '1500');
   enter(control(list(), 'Seconds it must last before it comes on'), '2');
   const { alerts } = (await save()).values.find((v) => v.key === 'oil_press');
@@ -757,7 +828,7 @@ test('an alert for a time, and only on the pages with its value', async () => {
   assert.equal(alerts()[1].showMs, 10000);
   const seconds = control(list(), 'Seconds it shows at most');
   enter(seconds, '0');
-  assert.equal(seconds.style.outline, '2px solid var(--danger)');
+  assert.equal(seconds.getAttribute('aria-invalid'), 'true');
   enter(seconds, '5');
   all('Show on other pages too')[1].click();
   const plain = { when: 'above', limit: 0, style: 'number', color: '#FF0000' };

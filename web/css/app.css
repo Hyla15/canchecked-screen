@@ -237,6 +237,8 @@ button.small { min-height: var(--finger); padding: 0 12px; font-size: 0.9rem; }
 .alert-rule { border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: var(--bg); }
 .alert-rule > * + * { margin-top: 8px; }
 .alert-rule select, .alert-rule input[type="number"], .alert-rule input[type="text"] { width: auto; flex: 1 1 110px; min-width: 0; }
+.number-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 80px; min-width: 0; }
+.alert-rule .number-field input[type="number"] { width: 100%; flex: none; }
 
 /* Release notes (Markdown, web/js/model/markdown.js) */
 .notes summary { cursor: pointer; color: var(--accent); }
@@ -357,6 +359,8 @@ pre.report { overflow-wrap: anywhere; }
 .chip.extra { border-style: dashed; }
 .drag-ghost { position: fixed; z-index: 50; transform: translate(-50%, -140%); padding: 6px 12px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-weight: 700; pointer-events: none; white-space: nowrap; }
 .warn-text { color: #ffd58a; }
+.bad-text { color: var(--danger); }
+input[aria-invalid="true"] { outline: 2px solid var(--danger); }
 .layout-card .drag-arrow { fill: none; stroke: var(--accent); stroke-width: 10; stroke-linecap: round; }
 .page-preview { max-width: 320px; margin: 0 auto; }
 

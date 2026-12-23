@@ -162,6 +162,31 @@ test('the connection drops halfway: it says where, and the same file finishes it
   await until(() => hasText(card(), 'strong', 'The backup is back'));
 });
 
+test('putting back is not stopped or forgotten when another tab is opened', async () => {
+  await bench.open(update);
+  const { text } = await saveBackup();
+  assert.equal(update.isDirty(), false);
+  let go;
+  dash.answers['POST /api/profiles/active'] = () => new Promise((resolve) => { go = () => resolve({ json: { ok: true } }); });
+  dash.answers['PUT /api/screen'] = { status: 500, json: { error: 'Out of reach.' } };
+  await choose(text);
+  assert.equal(update.isDirty(), false, 'nothing is changed before the answer');
+  press(await bench.dialog(), 'Put it back');
+  await until(() => go, 'the profile to be used');
+  assert.equal(update.isDirty(), true, 'a reload is asked about');
+  let leaving = update.canLeave();
+  press(await bench.dialog(), 'Stay');
+  assert.equal(await leaving, false);
+  leaving = update.canLeave();
+  press(await bench.dialog(), 'Leave');
+  assert.equal(await leaving, true);
+  bench.leave();
+  for (const c of [...bench.view.children]) c.remove();
+  go();
+  await bench.toasted('Stopped at the screen settings. Out of reach.');
+  assert.equal(update.isDirty(), false);
+});
+
 test('what the dashboard noted, and pictures it does not have', async () => {
   const screen = (await call('GET', '/api/screen')).config;
   screen.pages[0].background = { type: 'picture', file: '2' };

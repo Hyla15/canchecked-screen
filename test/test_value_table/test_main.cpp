@@ -359,6 +359,13 @@ void test_what_is_weeks_old_is_forgotten() {
         if (now > 6000) TEST_ASSERT_TRUE(r.state != dash::ValueState::Fresh);
         if (now < 20 * 24 * hour && now > 6000) TEST_ASSERT_EQUAL_INT(int(dash::ValueState::Stale), int(r.state));
     }
+    // The very minute in which it does.
+    dash::ValueTable other(1);
+    other.set(0, 42.0f, 5000);
+    for (uint64_t now = 5000; now < (uint64_t(1) << 32) + 5000; now += hour) other.forgetOld(uint32_t(now));
+    for (const int ms : {-59000, -1, 0, 1, 499}) {
+        TEST_ASSERT_TRUE(other.read(0, uint32_t(5000 + ms), 500).state != dash::ValueState::Fresh);
+    }
 }
 
 int main(int, char**) {

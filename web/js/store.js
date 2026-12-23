@@ -10,11 +10,13 @@ export function loadDraft(key) {
   }
 }
 
+/** Whether it is kept: with the storage full or blocked the draft only lives in memory. */
 export function saveDraft(key, value) {
   try {
     sessionStorage.setItem(`draft.${key}`, JSON.stringify(value));
+    return true;
   } catch (e) {
-    // storage full or blocked: the draft only lives in memory
+    return false;
   }
 }
 

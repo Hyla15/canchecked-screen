@@ -27,6 +27,18 @@ function signal(rssi) {
   return 'Weak';
 }
 
+let typedNow = () => false;
+
+/** Something was typed that is not sent to the dashboard yet. It is not kept anywhere: it can be a password. */
+export function isDirty() {
+  return typedNow();
+}
+
+export async function canLeave() {
+  if (!isDirty()) return true;
+  return ask({ title: 'Leave without saving?', body: 'What you filled in on the Network tab is not kept.', ok: 'Leave', cancel: 'Stay' });
+}
+
 export async function mount(view, ctx) {
   const { toast } = ctx;
   let data = null;
@@ -35,6 +47,7 @@ export async function mount(view, ctx) {
   let netForm = null;    // the form below the list, while it is open (createNetworkForm)
   let timer = null;
   let drawn = '';        // what the forms were drawn from
+  typedNow = () => editing || !!netForm?.typed();
 
   const statusHost = h('section', { class: 'card' });
   const listHost = h('div', { class: 'stack' });
@@ -156,7 +169,7 @@ export async function mount(view, ctx) {
       h('button', { class: 'primary', onclick: onsave }, 'Save and connect'));
     if (saved) {
       return {
-        ssid: saved, pw,
+        ssid: saved, pw, typed: () => !!pw.input.value,
         el: h('div', { class: 'stack' },
           h('h3', null, `New password for ${saved}`),
           field('Password', pw.el, 'It replaces the saved one, and the dashboard connects with it.'),
@@ -202,7 +215,7 @@ export async function mount(view, ctx) {
       }
     }
 
-    return { ssid: '', pw, el: h('div', { class: 'stack' },
+    return { ssid: '', pw, typed: () => !!(ssid.value || pw.input.value), el: h('div', { class: 'stack' },
       h('h3', null, 'Add a network'),
       field('Network name', ssid, 'Exactly as the network shows it, capitals and spaces too.'),
       h('div', { class: 'row' }, searchBtn),

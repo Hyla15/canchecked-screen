@@ -488,6 +488,22 @@ test('a profile without a DBC starts empty, with Advanced open', async () => {
   await until(() => hasText(adv(), 'button', 'Add a signal'));
 });
 
+test('a profile that another phone made meanwhile is not replaced by one with the same name', async () => {
+  await bench.open(profiles);
+  const put = (name, body) => call('PUT', `/api/profiles/file?id=my_ecu&name=${name}`, body);
+  await put('profile.json', { schema: 1, id: 'my_ecu', name: 'My ECU' });
+  await put('mapping.json', { schema: 1, channels: {} });
+  await put('signals.json', { schema: 1, messages: [] });
+  await call('POST', '/api/profiles/commit', { id: 'my_ecu', files: ['profile.json', 'mapping.json', 'signals.json'] });
+  press(card('Add a profile'), 'Start without a DBC');
+  press(await bench.dialog(), 'Make the profile');
+  await until(() => result(), 'the result');
+  const { profiles: all, active } = await call('GET', '/api/profiles');
+  assert.ok(all.some((p) => p.id === 'my_ecu'));
+  assert.notEqual(active, 'my_ecu');
+  assert.equal(all.filter((p) => p.id.startsWith('my_ecu')).length, 2);
+});
+
 // ---- Advanced ----------------------------------------------------------------------------------------
 
 async function openAdvanced() {
@@ -799,6 +815,41 @@ test('Advanced: edits of a profile that was changed elsewhere are kept, and aske
   await until(() => savebar().hidden && !adv().inert, 'the save');
   assert.equal(sent('profile.json').can.bitrate, 250000);
   assert.equal(draft(), undefined);
+});
+
+test('Advanced: saving the CAN speed does not bring an old name back', async () => {
+  await openAdvanced();
+  const { active, profiles: [first] } = await call('GET', '/api/profiles');
+  assert.equal(first.id, active);
+  press(actions(first.name), 'Rename');
+  const question = await bench.dialog();
+  enter(question.querySelector('input'), 'My MX-5');
+  press(question, 'Rename');
+  await until(() => hasText(list(), 'div', /^My MX-5/), 'the new name');
+  await idle();
+  press(adv(), '250');
+  await save();
+  assert.equal(sent('profile.json').name, 'My MX-5');
+  assert.equal(sent('profile.json').can.bitrate, 250000);
+});
+
+test('Advanced: a signal that is being filled in is not lost without a question', async () => {
+  await openAdvanced();
+  press(adv(), 'Add a signal');
+  assert.equal(await profiles.canLeave(), true, 'nothing typed yet');
+  enter(control(row('New signal'), 'Name'), 'Boost');
+  row('MAP');  // something else is opened
+  assert.ok(!hasText(adv(), 'div', 'New signal'));
+  assert.equal(profiles.isDirty(), true);
+  const leaving = profiles.canLeave();
+  const question = await bench.dialog();
+  assert.ok(question.textContent.includes('is not kept'));
+  press(question, 'Stay');
+  assert.equal(await leaving, false);
+  press(adv(), 'Add a signal');
+  assert.equal(control(row('New signal'), 'Name').value, 'Boost', 'as it was left');
+  press(row('New signal'), 'Cancel');
+  assert.equal(profiles.isDirty(), false);
 });
 
 test('Advanced: a new profile asks about unsaved changes first, and saving takes no edits', async () => {

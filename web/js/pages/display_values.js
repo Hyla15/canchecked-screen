@@ -11,7 +11,7 @@ import {
 import { logLooksAt, logOf } from '../model/log_settings.js';
 import { setUnitOf, shownUnit, unitForAll, unitKind } from '../model/shown_unit.js';
 import { shownNumber } from '../profile/units.js';
-import { ask, field, focusOn, h, replace, switchRow } from '../ui.js';
+import { ask, field, focusOn, h, numberField, replace, switchRow } from '../ui.js';
 import { gradientEditor } from './gradient_editor.js';
 import {
   ALERT_SHOW_S, ALERT_STYLES, PEAKS, MAX_ALERTS, MAX_ALERT_BITS, MAX_ALERT_FOR_S, MAX_ALERT_SHOW_S, MAX_ALERT_TEXT,
@@ -258,17 +258,11 @@ export function createValuesCard({ st, changed, toast }) {
     const box = h('div', { class: 'stack' });
     const edited = () => changed({ pages: false, editor: false });
     // A field for a number; `set` answers whether it took what was typed.
-    const numberField = (value, label, set, props = {}) => {
-      const input = h('input', {
-        type: 'number', step: 'any', value: String(value), 'aria-label': label, ...props,
-        oninput: () => {
-          const ok = set(input.value);
-          input.style.outline = ok ? '' : '2px solid var(--danger)';
-          if (ok) edited();
-        },
-      });
-      return input;
-    };
+    const number = (value, label, set, props) => numberField(value, label, (text) => {
+      const ok = set(text);
+      if (ok) edited();
+      return ok;
+    }, props).el;
     // "Only if RPM is | above | 500 rpm".
     const conditionRows = (a, j) => {
       const key = a.if ? a.if.key : '';
@@ -289,7 +283,7 @@ export function createValuesCard({ st, changed, toast }) {
       return [
         h('div', { class: 'row' }, sel),
         h('div', { class: 'row' }, when,
-          numberField(shownNumber(shownUnit(key, d), a.if.limit), 'Limit of the condition', (text) => setAlertCondition(d, i, j, 'limit', text)),
+          number(shownNumber(shownUnit(key, d), a.if.limit), 'Limit of the condition', (text) => setAlertCondition(d, i, j, 'limit', text)),
           other.unit ? h('span', { class: 'muted' }, other.unit) : null),
         other.available ? null : h('p', { class: 'small warn-text' }, `There is no data for ${other.label} in this profile (a value you just added gets it after saving). Without it this alert never shows.`),
       ];
@@ -305,7 +299,12 @@ export function createValuesCard({ st, changed, toast }) {
     };
     if (entry && entry.signal) {
       if (st.signals) lookUp();
-      else loadSignals().then(() => { lookUp(); draw(); });
+      else {
+        loadSignals().then(() => {
+          lookUp();
+          if (tooWide || Object.keys(names).length) draw();  // not for nothing: somebody may be typing by now
+        });
+      }
     }
     const draw = () => {
       const v = d.values[i];
@@ -349,9 +348,9 @@ export function createValuesCard({ st, changed, toast }) {
                 },
               }, Array.from({ length: 32 }, (_, b) => b).filter((b) => names[b] || b === a.bit)
                 .map((b) => h('option', { value: String(b), selected: b === a.bit }, names[b] ? `${b}: ${names[b]}` : `Bit ${b}`)))
-              : numberField(a.bit ?? 0, 'Bit number (0 to 31)', (text) => setAlert(d, i, j, 'bit', text), { min: 0, max: 31, step: 1 });
+              : number(a.bit ?? 0, 'Bit number (0 to 31)', (text) => setAlert(d, i, j, 'bit', text), { min: 0, max: 31, step: 1, allowed: '0 to 31' });
           }
-          const limit = a.when === 'bit' ? null : numberField(shownNumber(shownUnit(v.key, d), a.limit), 'Limit', (text) => setAlert(d, i, j, 'limit', text));
+          const limit = a.when === 'bit' ? null : number(shownNumber(shownUnit(v.key, d), a.limit), 'Limit', (text) => setAlert(d, i, j, 'limit', text));
           const style = h('select', { 'aria-label': 'How it shows', onchange: () => { setAlert(d, i, j, 'style', style.value); edited(); } },
             ALERT_STYLES.map((s) => h('option', { value: s.value, selected: s.value === a.style }, s.label)));
           const color = h('input', { type: 'color', value: (a.color || '#FF0000').toLowerCase(), 'aria-label': 'Alert colour',
@@ -363,10 +362,10 @@ export function createValuesCard({ st, changed, toast }) {
             a.when === 'bit' && tooWide ? h('p', { class: 'small warn-text' }, `This value has more than ${MAX_ALERT_BITS} bits, and the dashboard cannot tell the bits apart then: this alert can come on for another bit. Use Above or Below, or remove it.`) : null,
             conditionRows(a, j),
             h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Comes on after'),
-              numberField((a.forMs || 0) / 1000, 'Seconds it must last before it comes on', (text) => setAlert(d, i, j, 'forS', text), { min: 0, max: MAX_ALERT_FOR_S }),
+              number((a.forMs || 0) / 1000, 'Seconds it must last before it comes on', (text) => setAlert(d, i, j, 'forS', text), { min: 0, max: MAX_ALERT_FOR_S, allowed: `0 to ${MAX_ALERT_FOR_S} seconds` }),
               h('span', { class: 'muted' }, 's')),
             h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Then stays at least'),
-              numberField((a.keepMs || 0) / 1000, 'Seconds it stays at least', (text) => setAlert(d, i, j, 'keepS', text), { min: 0, max: MAX_ALERT_SHOW_S }),
+              number((a.keepMs || 0) / 1000, 'Seconds it stays at least', (text) => setAlert(d, i, j, 'keepS', text), { min: 0, max: MAX_ALERT_SHOW_S, allowed: `0 to ${(a.showMs || MAX_ALERT_SHOW_S * 1000) / 1000} seconds` }),
               h('span', { class: 'muted' }, 's')),
             h('div', { class: 'row' }, style),
             h('div', { class: 'row' }, textInput),
@@ -376,7 +375,7 @@ export function createValuesCard({ st, changed, toast }) {
               draw();
             }),
             a.showMs ? h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'At most'),
-              numberField(a.showMs / 1000, 'Seconds it shows at most', (text) => setAlert(d, i, j, 'showS', text), { min: 1, max: MAX_ALERT_SHOW_S }),
+              number(a.showMs / 1000, 'Seconds it shows at most', (text) => setAlert(d, i, j, 'showS', text), { min: 1, max: MAX_ALERT_SHOW_S, allowed: `${Math.max(1, (a.keepMs || 0) / 1000)} to ${MAX_ALERT_SHOW_S} seconds` }),
               h('span', { class: 'muted' }, 's')) : null,
             switchRow('Show on other pages too', a.otherPages !== false, (on) => { setAlert(d, i, j, 'otherPages', on); edited(); },
               'On a page without this value: in a strip at the bottom of the screen.'),

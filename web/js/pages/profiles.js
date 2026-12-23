@@ -31,7 +31,9 @@ export function isDirty() {
 export async function canLeave() {
   if (!isDirty()) return true;
   return ask({
-    title: 'Leave without saving?', body: 'Your changes in Advanced are kept in this browser tab, but the dashboard does not use them until you save.',
+    title: 'Leave without saving?',
+    body: advancedNow.hasForm() ? 'The signal that you are filling in under Advanced is not kept.'
+      : 'Your changes in Advanced are kept in this browser tab, but the dashboard does not use them until you save.',
     ok: 'Leave', cancel: 'Stay',
   });
 }
@@ -91,6 +93,12 @@ export async function mount(view, ctx) {
   const freshCatalog = () => catalog.get(true).catch(() => null);
 
   const ids = () => st.list.profiles.map((p) => p.id);
+  // Asked again right before a profile is made: another phone may have made one since the list was drawn, and a profile that
+  // gets the id of another one replaces it.
+  async function idsNow() {
+    st.list = await listProfiles();
+    return ids();
+  }
   const names = () => st.list.profiles.map((p) => p.name);
 
   // Channels a new profile shows that the screen's value list lacks: added, so pages that
@@ -169,7 +177,7 @@ export async function mount(view, ctx) {
     await run('Looking at the CAN bus…', async (progress) => {
       const frames = await liveFrames();
       progress('Mapping the signals…');
-      const { id, auto, mapping, files } = await newProfileFiles({ name, fileName: file.name, bytes, parsed, frames, taken: ids() });
+      const { id, auto, mapping, files } = await newProfileFiles({ name, fileName: file.name, bytes, parsed, frames, taken: await idsNow() });
       const res = await storeProfile(id, files, { activate: true, onProgress: progress });
       advanced.discard();
       const added = await addToScreen(mappedChannels(mapping));
@@ -275,7 +283,7 @@ export async function mount(view, ctx) {
     });
     if (name === null) return;
     await run('Making the profile…', async (progress) => {
-      const id = makeId(name, ids());
+      const id = makeId(name, await idsNow());
       const profile = await makeProfileJson({ id, name, createdAt: nowIso() });
       const res = await storeProfile(id, {
         'signals.json': emptySignals(), 'mapping.json': emptyMapping(), 'profile.json': profile,
@@ -304,7 +312,8 @@ export async function mount(view, ctx) {
     }
     await run('Importing…', async (progress) => {
       const p = data.profile;
-      const id = VALID_ID.test(p.id) && !ids().includes(p.id) ? p.id : makeId(p.name, ids());
+      const taken = await idsNow();
+      const id = VALID_ID.test(p.id) && !taken.includes(p.id) ? p.id : makeId(p.name, taken);
       let name = String(p.name).trim() || id;
       if (checkName(name)) name = id;
       name = uniqueName(name, names());

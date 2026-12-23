@@ -27,7 +27,7 @@ import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
 import { pageRulesOf, rulesOfPage } from '../model/page_rules.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
-import { ask, createSaveBar, debounce, field, h, replace, segmented, svg, switchRow } from '../ui.js';
+import { ask, createSaveBar, debounce, field, firstWrong, focusOn, h, opensKeyboard, replace, segmented, svg, switchRow } from '../ui.js';
 import {
   MAX_PAGES, addPage, canonical, clone, commonAlign, commonStyle, movePage, removePage, sameConfig, setAllAligns, setAllStyles,
   setAuto, setSlot, setSlotAlign, setSlotStyle, slotAlign, slotLabel, slotStyle, switchLayout, lookOf, themeOf, unofferedLabel, valueDisplay,
@@ -49,9 +49,15 @@ const PAGE_STYLES = [
 ];
 
 let dirtyNow = () => false;
+let kept = true;  // the draft, for when this tab opens again
 
 export function isDirty() {
   return dirtyNow();
+}
+
+export async function canLeave() {
+  if (kept || !isDirty()) return true;
+  return ask({ title: 'Leave without saving?', body: 'This browser does not let the page keep your changes, so they are gone when you leave this tab.', ok: 'Leave', cancel: 'Stay', danger: true });
 }
 
 export async function mount(view, ctx) {
@@ -154,7 +160,7 @@ export async function mount(view, ctx) {
   function changed({
     pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false, rules = false,
   } = {}) {
-    saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected, opened: st.opened });
+    kept = saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected, opened: st.opened });
     keepPlace(() => {
       if (pages) renderPages();
       if (editor) renderEditor();
@@ -214,6 +220,13 @@ export async function mount(view, ctx) {
       toast(`Not saved: the pages have ${differentMaps(st.draft).length} different correction maps, and the dashboard keeps at most ${MAX_MAPS}. Two that measure the same are one map.`, 'bad', 8000);
       return;
     }
+    const wrong = firstWrong(view);
+    if (wrong) {
+      toast(`Not saved: "${wrong.getAttribute('aria-label')}" has something in it that cannot be used.`, 'bad', 8000);
+      wrong.scrollIntoView({ block: 'center' });
+      focusOn(wrong);
+      return;
+    }
     lock(true);
     renderSaveBar();
     try {
@@ -252,7 +265,8 @@ export async function mount(view, ctx) {
   // Whether somebody else saved something meanwhile that this save would undo. Live messages say so as well, but not to a
   // phone that was out of reach until now.
   async function conflicts() {
-    await (checking || askServer());
+    await checking;
+    await askServer();
     if (!st.conflict) return false;
     window.scrollTo(0, 0);  // where the question is
     toast('Not saved yet: choose at the top of this page whose changes to keep.', 'bad', 6000);
@@ -365,18 +379,32 @@ export async function mount(view, ctx) {
   // Reads the screen settings again and follows them: a page shown from here, the knob,
   // another phone. Live messages say when something changed; the page also asks after its
   // own page switch and when it comes back into view, so it stays right without them.
+  // Not while somebody types: the field would be made again, with half of a number in it.
   let checking = null;  // a promise, while it asks
+  let waiting = false;  // it did not follow, as somebody was typing
+  const typing = () => opensKeyboard(document.activeElement) && view.contains(document.activeElement);
   function followServer(pg) {
     if (st.gen === null || st.saving) return checking;
-    checking ??= askServer(pg).finally(() => { checking = null; });
+    checking ??= askServer(pg, true).finally(() => { checking = null; });
     return checking;
   }
+  view.addEventListener('focusout', () => {
+    setTimeout(() => {  // the next field may have the cursor by then
+      if (!waiting || typing()) return;
+      waiting = false;
+      followServer();
+    });
+  });
 
-  async function askServer(pg) {
+  async function askServer(pg, canWait = false) {
     try {
       if (st.cat && pg !== undefined && pg !== st.cat.pg) st.cat = await catalog.get(true);
       const screen = await api('GET', '/api/screen');
       if (screen.gen === st.gen) return;
+      if (canWait && typing()) {
+        waiting = true;
+        return;
+      }
       const before = canonical(st.draft);
       adoptServer(screen, false);
       renderAll();

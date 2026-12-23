@@ -144,6 +144,39 @@ test('re-upload: a new unit changes the conversion of an automatic mapping', () 
   assert.match(changes.find((c) => c.channel === 'oil_press').text, /converted from bar/);
 });
 
+test('re-upload: another unit also counts for a signal that was chosen by hand', () => {
+  const file = (id, sig) => layerOf(`BO_ 768 A: 8 X\n SG_ RPM : 0|16@1+ (1,0) [0|8000] "rpm" X\n\nBO_ ${id} B: 8 X\n SG_ ${sig} X\n`);
+  // What the dashboard shows for a signal of `value` in the DBC's unit.
+  const shown = (m, value) => (m.convert ? value * m.convert.scale + (m.convert.offset || 0) : value);
+  for (const [ch, name, before, after, value, expected] of [
+    ['oil_press', 'Oil_P', '(0.01,0) [0|10] "bar"', '(1,0) [0|1000] "kPa"', 400, 400],
+    ['oil_press', 'Oil_P', '(1,0) [0|1000] "kPa"', '(0.01,0) [0|10] "bar"', 4, 400],
+    ['clt', 'CLT', '(0.5,0) [0|300] "degF"', '(0.25,0) [0|150] "degC"', 100, 100],
+  ]) {
+    for (const id of [769, 770]) {  // in the same message, and moved to another one
+      const v1 = file(769, `${name} : 0|16@1+ ${before}`);
+      const old = buildMapping(v1, autoMap(v1).channels);  // by hand
+      assert.equal(old.channels[ch].auto, false);
+      const v2 = file(id, `${name} : 0|16@1+ ${after}`);
+      const now = updateMapping(old, v2, { oldSignals: v1 }).mapping.channels[ch];
+      assert.equal(now.msg, id);
+      assert.ok(Math.abs(shown(now, value) - expected) < 0.01, `${ch}, ${before} to ${after}: ${shown(now, value)}`);
+
+      // A conversion that was typed was for the old unit too; it stays while the unit means the same.
+      const typed = { from: 'x', to: 'y', scale: 7, offset: 1 };
+      old.channels[ch].convert = typed;
+      assert.deepEqual(updateMapping(old, v2, { oldSignals: v1 }).mapping.channels[ch].convert, now.convert);
+      const same = file(id, `${name} : 0|16@1+ ${before.replace('(', '(2')}`);
+      assert.deepEqual(updateMapping(old, same, { oldSignals: v1 }).mapping.channels[ch].convert, typed);
+
+      // A unit that does not go with it: rather no value than a wrong one.
+      const r = updateMapping(old, file(id, `${name} : 0|16@1+ (1,0) [0|5] "V"`), { oldSignals: v1 });
+      assert.equal(r.mapping.channels[ch], undefined);
+      assert.match(r.changes.find((c) => c.channel === ch).text, /in another unit now, which does not go with it/);
+    }
+  }
+});
+
 test('a damaged mapping: entries that name no signal are left out', () => {
   const good = { msg: 5, ext: false, signal: 'A' };
   const m = normalizeMapping({

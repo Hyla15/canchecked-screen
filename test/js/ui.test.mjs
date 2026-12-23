@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 
-import { byText, control, enter, installBrowser, press } from './fake_browser.mjs';
+import { byText, control, enter, hasText, installBrowser, press } from './fake_browser.mjs';
 import { clearDraft, loadDraft, saveDraft } from '../../web/js/store.js';
 import {
   ask, askText, clear, createSaveBar, debounce, field, fmtBytes, fmtDuration, fmtValue, h, icon, keepRoomForSafeArea, keyboardOnlyByTap, modal,
@@ -112,6 +112,12 @@ test('ask answers true for the button and false for Cancel, Escape and a tap bes
   overlay().fire('click');
   assert.equal(await answer, false);
   assert.equal(document.listenerCount('keydown'), 0);
+
+  // The phone's Back button opens another tab of the page: the question does not stay over that.
+  answer = ask({ title: 'Delete it?', body: '' });
+  window.fire('hashchange');
+  assert.equal(await answer, false);
+  assert.equal(overlay(), null);
 });
 
 test('modal gives what its content says; the keyboard goes back only to what is still there', async () => {
@@ -249,6 +255,11 @@ test('the save bar shows while there is something to save', () => {
   press(el, 'Discard');
   press(el, 'Save');
   assert.deepEqual(pressed, ['discard', 'save']);
+  // A field that says what was typed when it loses the cursor does so between the finger and the click.
+  const button = byText(el, 'button', 'Save');
+  bar.update(true, { ...on, text: 'More changes' });
+  assert.ok(button.isConnected && byText(el, 'button', 'Save') === button, 'the same button');
+  assert.ok(hasText(el, 'div', 'More changes'));
   bar.update(true, { ...on, busy: true, saving: true });
   assert.equal(byText(el, 'button', 'Saving…').disabled, true);
   bar.update(false, {});
@@ -334,7 +345,7 @@ test('debounce runs once, with the last arguments, after the quiet time', () => 
 
 test('a draft survives in this tab; without storage the page goes on', () => {
   assert.equal(loadDraft('display'), null);
-  saveDraft('display', { a: [1] });
+  assert.equal(saveDraft('display', { a: [1] }), true);
   assert.deepEqual(loadDraft('display'), { a: [1] });
   assert.equal(loadDraft('other'), null);
   clearDraft('display');
@@ -343,7 +354,7 @@ test('a draft survives in this tab; without storage the page goes on', () => {
   assert.equal(loadDraft('display'), null);
 
   sessionStorage.blocked = true;
-  saveDraft('display', { a: 1 });
+  assert.equal(saveDraft('display', { a: 1 }), false);
   clearDraft('display');
   assert.equal(loadDraft('display'), null);
 });

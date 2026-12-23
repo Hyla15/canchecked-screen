@@ -468,16 +468,24 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
 
   // ---- own signals -------------------------------------------------------------------
 
+  // A form that was left open for something else comes back as it was.
   function startOwn(s) {
+    const open = s ? `own:${refKey(s)}` : 'own:new';
+    st.workError = '';
+    if (st.work?.changed && st.work.open === open) {
+      st.open = open;
+      render();
+      return;
+    }
     const src = s || { msg: 0, ext: false, signal: '', dlc: 8, def: { ...MANUAL_DEFAULT } };
     st.work = {
+      open, changed: false,
       replacing: s ? { msg: s.msg, ext: s.ext, signal: s.signal } : null,
       signal: src.signal, id: s ? idText(src.msg, src.ext) : '', ext: !!src.ext, dlc: String(src.dlc ?? 8),
       start: String(src.def.start), len: String(src.def.len), order: src.def.order || 'intel', signed: !!src.def.signed,
       factor: String(src.def.factor ?? 1), offset: String(src.def.offset ?? 0), unit: src.def.unit || '',
     };
-    st.workError = '';
-    st.open = s ? `own:${refKey(s)}` : 'own:new';
+    st.open = open;
     render();
   }
 
@@ -491,7 +499,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
     const w = st.work;
     const text = (k, label, props = {}) => {
       const input = h('input', { type: 'text', value: w[k], autocomplete: 'off', spellcheck: false, ...props });
-      input.addEventListener('input', () => { w[k] = input.value; });
+      input.addEventListener('input', () => { w[k] = input.value; w.changed = true; });
       return field(label, input);
     };
     const save = () => {
@@ -518,12 +526,12 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
         text('signal', 'Name', { placeholder: 'Boost' }),
         text('id', 'CAN ID', { placeholder: '0x5F0' }),
         h('label', { class: 'switch' }, h('span', { class: 'grow small muted' }, 'Extended (29-bit) ID'),
-          h('input', { type: 'checkbox', role: 'switch', checked: w.ext, onchange: (ev) => { w.ext = ev.target.checked; } })),
+          h('input', { type: 'checkbox', role: 'switch', checked: w.ext, onchange: (ev) => { w.ext = ev.target.checked; w.changed = true; } })),
         text('dlc', 'Message length (bytes)', { inputMode: 'numeric' }),
         text('start', 'Start bit', { inputMode: 'numeric' }),
         text('len', 'Length (bits)', { inputMode: 'numeric' }),
-        field('Byte order', orderSelect(w.order, (v) => { w.order = v; })),
-        field('Sign', signSelect(w.signed, (v) => { w.signed = v; })),
+        field('Byte order', orderSelect(w.order, (v) => { w.order = v; w.changed = true; })),
+        field('Sign', signSelect(w.signed, (v) => { w.signed = v; w.changed = true; })),
         text('factor', 'Factor', { inputMode: 'decimal' }),
         text('offset', 'Offset', { inputMode: 'decimal' }),
         text('unit', 'Unit', { placeholder: 'kPa' })),
@@ -636,6 +644,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
       Object.assign(st.loaded, now);  // what Discard goes back to
       keep();
     }
+    st.loaded.profile = now.profile;  // its name, or its DBC, can be another one by now
     return !!st.elsewhere && dirty() && !(await ask({
       title: 'Save over the other changes?',
       body: 'This profile was changed somewhere else (another phone or tab) while you were editing it. Saving puts your version in its place. '
@@ -710,7 +719,9 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
       st.busy = busy;
       renderSaveBar();
     },
-    isDirty: dirty,
+    isDirty: () => dirty() || !!st.work?.changed,
+    /** Whether a form is filled in that is not in the draft yet, so it is not kept. */
+    hasForm: () => !!st.work?.changed,
     discard,
     /** The mapping as it is edited now, or null when the profile is not read (yet). */
     mapping: () => st.draft?.mapping ?? null,

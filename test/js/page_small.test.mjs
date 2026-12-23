@@ -407,6 +407,20 @@ test('Network: search, pick a network and save it', async () => {
   await until(() => canRow('Home network') === 'Connected: Home');
 });
 
+test('Network: what was typed is not lost without a question', async () => {
+  await open(networkPage);
+  const home = card('Home network or hotspot');
+  press(home, 'Add a network');
+  assert.equal(await networkPage.canLeave(), true);
+  enter(control(home, 'Network name'), 'Home');
+  assert.equal(networkPage.isDirty(), true);
+  const leaving = networkPage.canLeave();
+  press(await bench.dialog(), 'Stay');
+  assert.equal(await leaving, false);
+  press(home, 'Cancel');
+  assert.equal(networkPage.isDirty(), false);
+});
+
 test('Network: the list of networks', async () => {
   dash.answers['GET /api/wifi'] = wifi(listOf('Home', 'Cafe', 'Garage'), onNetwork('Home'));
   dash.answers['PUT /api/wifi'] = { json: { ok: true } };

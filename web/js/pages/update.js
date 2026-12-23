@@ -46,6 +46,21 @@ const RESET_NAMES = {
   other: 'something else',
 };
 
+let writingNow = () => false;
+
+/** A backup is being put back, or firmware goes to the dashboard: a reload would stop it halfway. */
+export function isDirty() {
+  return writingNow();
+}
+
+export async function canLeave() {
+  if (!isDirty()) return true;
+  return ask({
+    title: 'Leave this tab?', body: 'The dashboard is not ready yet. It goes on while you look at another tab, but do not close or reload the page before it is done.',
+    ok: 'Leave', cancel: 'Stay',
+  });
+}
+
 export async function mount(view, ctx) {
   const { toast } = ctx;
   let state = null;
@@ -68,6 +83,7 @@ export async function mount(view, ctx) {
   const installHost = h('section', { class: 'card' });
   const deviceHost = h('details', { class: 'card' });
   const backup = createBackupCard({ ctx, onBusy: (busy) => setPhase(busy ? 'backup' : 'idle') });
+  writingNow = () => backup.puttingBack() || phase === 'uploading';
   const crash = createCrashCard({ ctx });
   replace(view, resultHost, crash.el, onlineHost, installHost, backup.el, deviceHost);
 

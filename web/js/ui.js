@@ -63,7 +63,7 @@ export function toast(message, kind = 'info', ms = 3500) {
 const touchScreen = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 // Whether the keyboard (or a list to pick from) opens when `el` gets the focus on a phone.
-function opensKeyboard(el) {
+export function opensKeyboard(el) {
   return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' ||
     (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'file', 'button'].includes(el.type)));
 }
@@ -124,17 +124,19 @@ function dialog(title, ...children) {
 }
 
 // A modal dialog. `content(done)` returns { body: [elements], focus() (puts the keyboard in it),
-// onKey(event) (optional) }. Resolves to what done() is called with; Escape or a tap beside the
-// dialog give `dismissed`. The focus goes back where it was (focusOn).
+// onKey(event) (optional) }. Resolves to what done() is called with; Escape, a tap beside the
+// dialog or another tab of the page (the phone's Back button) give `dismissed`. The focus goes back where it was (focusOn).
 export function modal(title, dismissed, content) {
   return new Promise((resolve) => {
     const before = document.activeElement;
     const done = (v) => {
       overlay.remove();
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('hashchange', leave);
       if (before && before.isConnected) focusOn(before);
       resolve(v);
     };
+    const leave = () => done(dismissed);
     const c = content(done);
     const onKey = (e) => {
       if (e.key === 'Escape') done(dismissed);
@@ -143,6 +145,7 @@ export function modal(title, dismissed, content) {
     const box = dialog(title, ...c.body);
     const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) done(dismissed); } }, box);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('hashchange', leave);
     document.body.append(overlay);
     c.focus();
     // Never left on a field behind the dialog, where a phone would keep its keyboard open.
@@ -199,18 +202,24 @@ export function askText({ title, label, value = '', ok = 'OK', hint = '', check 
 // The bar at the bottom of the window while a page has unsaved changes. update() shows or hides
 // it; remove() when the page goes.
 export function createSaveBar() {
-  const bar = h('div', { class: 'savebar', hidden: true });
+  // The buttons are made once: the tap on Save is what ends the typing in a field, and the change that this gives must not put
+  // another button under the finger.
+  let now = {};
+  const text = h('div', { class: 'grow' });
+  const discard = h('button', { onclick: () => now.onDiscard() }, 'Discard');
+  const save = h('button', { class: 'primary', onclick: () => now.onSave() }, 'Save');
+  const bar = h('div', { class: 'savebar', hidden: true }, text, discard, save);
   document.body.append(bar);
   return {
     // `text` ("Unsaved changes"); the buttons are off while `busy`; "Saving…" while `saving`.
-    update(show, { text, busy, saving, onDiscard, onSave }) {
+    update(show, options) {
       bar.hidden = !show;
       document.body.classList.toggle('has-savebar', show);
       if (!show) return;
-      replace(bar,
-        h('div', { class: 'grow' }, text),
-        h('button', { disabled: busy, onclick: onDiscard }, 'Discard'),
-        h('button', { class: 'primary', disabled: busy, onclick: onSave }, saving ? 'Saving…' : 'Save'));
+      now = options;
+      text.textContent = now.text;
+      save.textContent = now.saving ? 'Saving…' : 'Save';
+      discard.disabled = save.disabled = !!now.busy;
     },
     remove() {
       bar.remove();
@@ -218,6 +227,25 @@ export function createSaveBar() {
     },
   };
 }
+
+// A field for a number that can be refused. `set(text)` answers whether it took what was typed; when it did not, the field
+// says so with `allowed` ("a number", "0 to 60") and what still counts, and firstWrong() finds it. Returns { el, input }.
+export function numberField(value, label, set, { allowed = 'a number', ...props } = {}) {
+  const wrong = h('div', { class: 'small bad-text', role: 'alert', hidden: true });
+  const input = h('input', {
+    type: 'number', step: 'any', value: String(value), 'aria-label': label, ...props,
+    oninput: () => {
+      const ok = set(input.value);
+      input.setAttribute('aria-invalid', String(!ok));
+      wrong.hidden = ok;
+      if (!ok) wrong.textContent = `Not used yet: this has to be ${allowed}.`;
+    },
+  });
+  return { input, el: h('span', { class: 'number-field' }, input, wrong) };
+}
+
+// The first field under `root` with a number that was refused, or null.
+export const firstWrong = (root) => root.querySelector('input[aria-invalid="true"]');
 
 // Lets the user choose a file on the phone. Resolves to it, or to null when none was chosen.
 export function pickFile(accept) {

@@ -5,7 +5,7 @@
 import { frameKey, idText } from '../dbc/can_id.js';
 import { autoMap } from './automap.js';
 import { CHANNELS, channelById } from './channels.js';
-import { conversionFor } from './units.js';
+import { conversionFor, unitConversion } from './units.js';
 
 export const MAPPING_SCHEMA = 1;
 
@@ -42,7 +42,7 @@ const refsOf = (list) => (Array.isArray(list) ? list.filter(isRef) : []);
 export function normalizeMapping(m) {
   const out = emptyMapping();
   if (!m) return out;
-  out.channels = Object.fromEntries(Object.entries(m.channels || {}).filter(([, c]) => c === null || isRef(c)));
+  out.channels = Object.fromEntries(Object.entries(m.channels || {}).filter(([, c]) => c === null || isRef(c)).map(([ch, c]) => [ch, c && { ...c }]));
   out.overrides = refsOf(m.overrides).map((o) => ({ ...refOf(o), set: { ...(o.set || {}) } }));
   out.manual = refsOf(m.manual).map((s) => ({ ...refOf(s), dlc: s.dlc ?? 8, def: { ...s.def } }));
   out.snapshot = { ...(m.snapshot || {}) };
@@ -199,9 +199,26 @@ export function diffText(diff) {
 }
 
 /**
+ * How a signal that was chosen by hand for `channel` converts now that its unit went from `was` to `now`: { convert }, or
+ * null when the new unit does not go with the channel. `convert`: how it did, which can have been typed; that is kept as
+ * long as the unit means the same.
+ */
+function convertAfter(convert, was, now, channel) {
+  const about = (unit) => {
+    const c = unitConversion(unit, channel.quantity);
+    const { scale = 1, offset = 0 } = conversionFor(unit, channel) || {};
+    return { fits: c.ok && (c.note === '' || c.note === 'converted'), scale, offset };
+  };
+  const [a, b] = [about(was), about(now)];
+  if (a.fits === b.fits && a.scale === b.scale && a.offset === b.offset) return { convert };
+  return b.fits ? { convert: conversionFor(now, channel) } : null;
+}
+
+/**
  * Keeps the mapping when a new version of the DBC replaces the old one.
  *  - A mapped signal that still exists stays mapped; if it is defined differently than when
- *    it was mapped (snapshot), that is reported.
+ *    it was mapped (snapshot), that is reported. With another unit it converts from that, also when
+ *    its conversion was typed, which was for the old one.
  *  - A mapped signal that is gone: when exactly one message has a signal of that name, the
  *    mapping follows it ("moved"); otherwise an automatic mapping is made again, and a
  *    mapping made by hand stays as it is (the channel then shows "--").
@@ -223,6 +240,7 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
   const corrected = withCorrections(newSignals, mapping);
   // Whether the automatic mapping would choose this signal for the channel now, by itself.
   const stillClear = (ch, ref) => autoMap(corrected, { only: [ch] }).found.some((f) => sameRef(f, ref));
+  const oldUnit = (ref, snap) => overrideOf(mapping, ref)?.set.unit ?? snap.unit ?? '';
   const mapAgain = (ch, why) => {
     toRemap.set(ch, why);
     delete mapping.channels[ch];
@@ -248,6 +266,15 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
         }
         m.convert = conversionFor(effectiveSignal(newSignals, mapping, ref).sig.unit, channel);
         note = m.convert ? ` The value is now converted from ${m.convert.from}.` : '';
+      } else if (diff.some((d) => d.field === 'unit')) {
+        const before = JSON.stringify(m.convert ?? null);
+        const next = convertAfter(m.convert ?? null, oldUnit(ref, snap), effectiveSignal(newSignals, mapping, ref).sig.unit, channel);
+        if (!next) {
+          mapAgain(ch, `its signal ${ref.signal} is in another unit now, which does not go with it`);
+          continue;
+        }
+        m.convert = next.convert;
+        if (JSON.stringify(m.convert) !== before) note = m.convert ? ` The value is now converted from ${m.convert.from}.` : ' The value is not converted any more.';
       }
       if (diff.length) {
         changes.push({
@@ -264,9 +291,13 @@ export function updateMapping(oldMapping, newSignals, opts = {}) {
     }
     const to = elsewhere.length === 1 ? elsewhere[0] : null;
     const next = to && { msg: to.msg.id, ext: !!to.msg.ext, signal: ref.signal };
-    if (next && (!m.auto || stillClear(ch, next))) {
-      setChannel(mapping, newSignals, ch, next, { auto: !!m.auto, convert: m.convert });
-      const snap = oldMapping.snapshot?.[ch];
+    const snap = oldMapping.snapshot?.[ch];
+    // By hand: a correction stays with the message it was made for, so here the unit is that of the DBC.
+    const by = next && !m.auto && (snap ? convertAfter(m.convert ?? null, oldUnit(ref, snap), to.sig.unit || '', channel) : { convert: m.convert });
+    if (next && !m.auto && !by) {
+      mapAgain(ch, `its signal ${ref.signal} moved to ${to.msg.name} and is in another unit now, which does not go with it`);
+    } else if (next && (!m.auto || stillClear(ch, next))) {
+      setChannel(mapping, newSignals, ch, next, { auto: !!m.auto, convert: m.auto ? undefined : by.convert });
       const diff = snap ? snapshotDiff(snap, signalSnapshot(to.sig)) : [];
       changes.push({
         kind: 'moved', channel: ch,

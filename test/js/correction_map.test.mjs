@@ -185,6 +185,8 @@ test('a map from a log collects by the same rules', () => {
 test('a text from a DBC does not become a formula in a spreadsheet', () => {
   for (const text of ['=1+1', '+A1', '-2', '@SUM(A1)', '  =x', '\t=x', '\r\n=x', '＝1']) assert.match(safeCell(text), /^'/, JSON.stringify(text));
   assert.equal(safeCell('Oil\tpump\n=1'), 'Oil pump =1');
+  // Windows in Dutch and German separates on this one, also between quotes.
+  assert.equal(safeCell('CLT;=1+1;x'), 'CLT,=1+1,x');
   assert.equal(safeCell(undefined), '');
   assert.equal(numberCell(1.05), '1.05');
   assert.equal(numberCell(1.05, 3), '1.050');
