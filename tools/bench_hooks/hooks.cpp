@@ -1,0 +1,383 @@
+// For the bench only (hooks.h). What each command does is in tools/bench_hooks/README.md.
+#include "hooks.h"
+
+#include <Arduino.h>
+#include <esp_attr.h>
+#include <esp_heap_caps.h>
+#include <esp_rtc_time.h>
+#include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <lwip/sockets.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "app/app_state.h"
+#include "app/runtime.h"
+#include "net/wifi_manager.h"
+#include "storage/fs_util.h"
+#if __has_include("app/logs.h")
+#include "app/logs.h"
+#define BENCH_HAS_LOGS 1
+#endif
+
+namespace bench {
+
+std::atomic<bool> trialOn{false};
+std::string trial;
+std::atomic<size_t> taken{0};
+
+namespace {
+
+constexpr int kSide = 466;
+std::string buffer;  // `b+`, and the content of a request
+
+// --- times since the restart that `bboot` asked for ---------------------------------------------
+
+RTC_NOINIT_ATTR uint64_t rtcAskedUs;
+RTC_NOINIT_ATTR uint32_t rtcAsked;
+constexpr uint32_t kAsked = 0xBE4C4B00u;
+bool timed = false;
+uint64_t askedUs = 0;
+std::atomic<uint32_t> appMs{0}, stripMs{0}, pageMs{0}, valueMs{0};
+
+uint32_t sinceAsked() { return timed ? uint32_t((esp_rtc_get_time_us() - askedUs) / 1000) : millis(); }
+
+// --- the display task's rounds --------------------------------------------------------------------
+
+struct Rounds {
+    static constexpr size_t kBins = 400;  // of half a millisecond
+    uint32_t bins[kBins] = {};
+    uint32_t n = 0, longestUs = 0;
+    uint64_t sumUs = 0;
+    void add(uint32_t us) {
+        ++bins[std::min<size_t>(us / 500, kBins - 1)];
+        ++n;
+        sumUs += us;
+        longestUs = std::max(longestUs, us);
+    }
+    float share(float p) const {  // the time that this share of them stays below, in ms
+        uint32_t want = uint32_t(p * n), seen = 0;
+        for (size_t i = 0; i < kBins; ++i) {
+            seen += bins[i];
+            if (seen > want) return (i + 1) * 0.5f;
+        }
+        return 0;
+    }
+    uint32_t over(uint32_t us) const {
+        uint32_t c = 0;
+        for (size_t i = us / 500; i < kBins; ++i) c += bins[i];
+        return c;
+    }
+};
+Rounds took, apart;  // how long a round takes; from the start of one to that of the next
+uint32_t lastStartUs = 0;
+std::atomic<bool> roundsAsked{false}, clearRounds{false};
+Rounds tookCopy, apartCopy;
+
+// --- what the panel shows ------------------------------------------------------------------------------
+
+std::atomic<uint16_t*> shadow{nullptr};
+uint16_t* shot = nullptr;
+std::atomic<bool> wanted{false};
+
+int nibble(char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
+
+void out(const char* s, size_t n) {
+    while (n > 0) {
+        const size_t k = Serial.write(reinterpret_cast<const uint8_t*>(s), n);
+        s += k;
+        n -= k;
+        if (n > 0) delay(1);
+    }
+}
+
+// --- requests to the dashboard's own web server --------------------------------------------------------
+
+struct Answer {
+    std::string status;
+    size_t bytes = 0;
+    uint32_t ms = 0;
+};
+enum class Show { Nothing, Text, Hex };
+
+Answer request(const char* method, const char* path, Show show, size_t cutAt = 0, std::string* keep = nullptr) {
+    Answer a;
+    const uint32_t t0 = millis();
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(80);
+    to.sin_addr.s_addr = inet_addr("127.0.0.1");
+    timeval wait = {4, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+    if (connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof to) != 0) {
+        close(fd);
+        a.status = "no connection";
+        return a;
+    }
+    const bool content = !strcmp(method, "POST") || !strcmp(method, "PUT");
+    const std::string body = content ? buffer : std::string();
+    char head[400];
+    const int n = snprintf(head, sizeof head,
+                           "%s %s HTTP/1.1\r\nHost: 192.168.4.1\r\nContent-Type: application/json\r\nContent-Length: %u\r\n\r\n",
+                           method, path, unsigned(body.size()));
+    send(fd, head, n, 0);
+    const size_t whole = cutAt > 0 ? std::min(cutAt, body.size()) : body.size();
+    for (size_t at = 0; at < whole;) {
+        const int k = send(fd, body.data() + at, std::min<size_t>(whole - at, 4096), 0);
+        if (k <= 0) break;
+        at += size_t(k);
+    }
+    if (cutAt > 0) shutdown(fd, SHUT_WR);
+
+    static char* const data = static_cast<char*>(heap_caps_malloc(2048, MALLOC_CAP_SPIRAM));
+    static char* const line = static_cast<char*>(heap_caps_malloc(4097, MALLOC_CAP_SPIRAM));
+    std::string start, tail;
+    bool inBody = false, chunked = false;
+    long length = -1;
+    for (int k; (k = recv(fd, data, 2048, 0)) > 0;) {
+        const char* p = data;
+        size_t len = size_t(k);
+        if (!inBody) {
+            start.append(data, len);
+            const size_t end = start.find("\r\n\r\n");
+            if (end == std::string::npos) continue;
+            inBody = true;
+            const size_t cl = start.find("Content-Length: ");
+            if (cl != std::string::npos && cl < end) length = atol(start.c_str() + cl + 16);
+            chunked = length < 0;
+            a.status = start.substr(9, start.find('\r') - 9);
+            start.erase(0, end + 4);
+            p = start.data();
+            len = start.size();
+        }
+        a.bytes += len;
+        if (keep != nullptr) keep->append(p, len);
+        tail.append(p, len);
+        if (tail.size() > 7) tail.erase(0, tail.size() - 7);
+        if (show == Show::Text) out(p, len);
+        if (show == Show::Hex) {
+            for (size_t i = 0; i < len; ++i) sprintf(line + 2 * i, "%02x", uint8_t(p[i]));
+            out(line, 2 * len);
+            out("\n", 1);
+        }
+        if (chunked ? tail == "\r\n0\r\n\r\n" || tail == "0\r\n\r\n" : long(a.bytes) >= length) break;
+    }
+    close(fd);
+    a.ms = millis() - t0;
+    return a;
+}
+
+void tell(const Answer& a) {
+    Serial.printf("\n[end %s, %u bytes in %lu ms]\n", a.status.c_str(), unsigned(a.bytes), (unsigned long)a.ms);
+}
+
+// --- how busy the cores are ---------------------------------------------------------------------------------
+
+std::string lastLoad = "[load] none";  // for a script that had closed the port meanwhile
+
+void showLoad(uint32_t seconds) {
+    static std::vector<TaskStatus_t> before, after;
+    const auto take = [](std::vector<TaskStatus_t>& to) {
+        to.resize(uxTaskGetNumberOfTasks() + 4);
+        configRUN_TIME_COUNTER_TYPE total = 0;
+        to.resize(uxTaskGetSystemState(to.data(), to.size(), &total));
+        return total;
+    };
+    const auto t0 = take(before);
+    vTaskDelay(pdMS_TO_TICKS(seconds * 1000));
+    const auto t1 = take(after);
+    const float all = float(t1 - t0);
+    std::vector<std::pair<float, std::string>> share;
+    float idle[2] = {0, 0};
+    for (const TaskStatus_t& t : after) {
+        for (const TaskStatus_t& b : before) {
+            if (b.xHandle != t.xHandle) continue;
+            const float part = 100.0f * float(t.ulRunTimeCounter - b.ulRunTimeCounter) / all;
+            if (!strcmp(t.pcTaskName, "IDLE0")) idle[0] = part;
+            else if (!strcmp(t.pcTaskName, "IDLE1")) idle[1] = part;
+            else if (part >= 0.05f) share.push_back({part, t.pcTaskName});
+        }
+    }
+    std::sort(share.rbegin(), share.rend());
+    char part[64];
+    snprintf(part, sizeof part, "[load] core0 %.1f %% core1 %.1f %% busy; chip %.1f C;", 100 - idle[0], 100 - idle[1], temperatureRead());
+    lastLoad = part;
+    for (const auto& s : share) {
+        snprintf(part, sizeof part, " %s %.1f", s.second.c_str(), s.first);
+        lastLoad += part;
+    }
+    Serial.println(lastLoad.c_str());
+}
+
+void showRounds() {
+    roundsAsked.store(true);
+    for (int i = 0; i < 300 && roundsAsked.load(); ++i) delay(5);
+    const Rounds &t = tookCopy, &a = apartCopy;
+    if (a.n == 0) {
+        Serial.println("[rounds] none");
+        return;
+    }
+    Serial.printf("[rounds] n %lu rate %.2f took p50 %.1f p95 %.1f p99 %.1f max %.1f over33 %lu over25 %lu over20 %lu over16 %lu "
+                  "apart p1 %.1f p50 %.1f p95 %.1f p99 %.1f max %.1f\n",
+                  (unsigned long)a.n, 1e6 * a.n / double(a.sumUs), t.share(0.5f), t.share(0.95f), t.share(0.99f),
+                  t.longestUs / 1000.0, (unsigned long)t.over(33000), (unsigned long)t.over(25000), (unsigned long)t.over(20000),
+                  (unsigned long)t.over(16500), a.share(0.01f), a.share(0.5f), a.share(0.95f), a.share(0.99f), a.longestUs / 1000.0);
+}
+
+void showPanel() {
+    wanted.store(true);
+    for (int i = 0; i < 100 && wanted.load(); ++i) delay(10);
+    static char* const line = static_cast<char*>(heap_caps_malloc(kSide * 4 + 2, MALLOC_CAP_SPIRAM));
+    static const char* const digits = "0123456789abcdef";
+    for (int y = 0; y < kSide; ++y) {
+        char* o = line;
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(shot + y * kSide);
+        for (int i = 0; i < kSide * 2; ++i) {
+            *o++ = digits[p[i] >> 4];
+            *o++ = digits[p[i] & 15];
+        }
+        *o++ = '\n';
+        out(line, size_t(o - line));
+    }
+    Serial.println("[shot]");
+}
+
+}  // namespace
+
+void started() {
+    timed = esp_reset_reason() == ESP_RST_SW && rtcAsked == kAsked;
+    askedUs = rtcAskedUs;
+    rtcAsked = 0;
+    appMs.store(sinceAsked());
+}
+
+void strip(const uint16_t* px, int x, int y, int w, int h) {
+    if (stripMs.load(std::memory_order_relaxed) == 0) stripMs.store(sinceAsked());
+    uint16_t* const s = shadow.load(std::memory_order_relaxed);
+    if (s == nullptr) return;
+    for (int r = 0; r < h; ++r) {
+        if (y + r >= 0 && y + r < kSide && x >= 0 && x + w <= kSide) memcpy(s + (y + r) * kSide + x, px + r * w, size_t(w) * 2);
+    }
+}
+
+void flushed() {
+    if (pageMs.load(std::memory_order_relaxed) == 0) pageMs.store(sinceAsked());
+    if (valueMs.load(std::memory_order_relaxed) == 0) {
+        const uint32_t now = millis();
+        const auto rt = app::runtime();
+        for (size_t slot = 0; rt && slot < rt->profile.catalog.fromCan(); ++slot) {
+            if (app::values.read(slot, now, app::kStaleAfterMs).state != dash::ValueState::Fresh) continue;
+            valueMs.store(sinceAsked());
+            break;
+        }
+    }
+    if (!wanted.load(std::memory_order_relaxed) || shadow.load() == nullptr) return;
+    memcpy(shot, shadow.load(), kSide * kSide * 2);
+    wanted.store(false);
+}
+
+void updated(uint32_t startUs, uint32_t tookUs) {
+    if (clearRounds.exchange(false)) {
+        took = Rounds{};
+        apart = Rounds{};
+        lastStartUs = 0;
+    }
+    took.add(tookUs);
+    if (lastStartUs != 0) apart.add(startUs - lastStartUs);
+    lastStartUs = startUs;
+    if (!roundsAsked.load(std::memory_order_relaxed)) return;
+    tookCopy = took;
+    apartCopy = apart;
+    took = Rounds{};
+    apart = Rounds{};
+    roundsAsked.store(false);
+}
+
+bool command(const char* name, char* a1, char* a2) {
+    const auto is = [name](const char* word) { return strcmp(name, word) == 0; };
+    if (is("b+") && a1) {
+        for (const char* p = a1; p[0] && p[1]; p += 2) buffer.push_back(char(nibble(p[0]) << 4 | nibble(p[1])));
+        Serial.printf("ok %u\n", unsigned(buffer.size()));
+    } else if (is("bclear")) {
+        buffer.clear();
+        Serial.println("ok 0");
+    } else if (is("btrial")) {
+        trialOn.store(a1 && !strcmp(a1, "on"));
+        trial = buffer;
+        std::string err;
+        app::reloadRuntime(err);
+        clearRounds.store(true);
+        Serial.printf("trial %d %s\n", int(trialOn.load()), err.c_str());
+    } else if (is("bget") && a1) {
+        tell(request("GET", a1, Show::Text));
+    } else if (is("bhex") && a1) {
+        tell(request("GET", a1, Show::Hex));
+    } else if (is("btime") && a1) {
+        tell(request("GET", a1, Show::Nothing));
+    } else if (is("bdel") && a1) {
+        tell(request("DELETE", a1, Show::Text));
+    } else if (is("bpost") && a1) {
+        tell(request("POST", a1, Show::Text));
+    } else if (is("bput") && a1) {
+        tell(request("PUT", a1, Show::Text));
+    } else if (is("bcut") && a1 && a2) {
+        tell(request("PUT", a1, Show::Text, size_t(atoi(a2)) * 1024));
+    } else if (is("bkeep") && a1) {
+        std::string kept;
+        request("GET", a1, Show::Nothing, 0, &kept);
+        buffer.swap(kept);
+        Serial.printf("kept %u\n", unsigned(buffer.size()));
+    } else if (is("bfill") && a1) {
+        buffer.assign(size_t(atoi(a1)) * 1024, 'x');
+        Serial.printf("filled %u\n", unsigned(buffer.size()));
+    } else if (is("bloop") && a1 && a2) {
+        const uint32_t t0 = millis();
+        int n = 0;
+        size_t bytes = 0;
+        while (millis() - t0 < uint32_t(atoi(a2)) * 1000) {
+            bytes += request("GET", a1, Show::Nothing).bytes;
+            ++n;
+        }
+        Serial.printf("[loop %d requests, %u KB]\n", n, unsigned(bytes / 1024));
+    } else if (is("btake") && a1) {
+        taken.store(0);
+        const size_t f = storage::freeBytes(), k = size_t(std::max(0, atoi(a1))) * 1024;
+        taken.store(atoi(a1) < 0 || f < k ? 0 : f - k);
+        Serial.printf("free %u KB, really %u\n", unsigned(storage::freeBytes() / 1024), unsigned(f / 1024));
+    } else if (is("bload")) {
+        if (a1 && !strcmp(a1, "last")) Serial.println(lastLoad.c_str());
+        else showLoad(uint32_t(a1 ? std::max(1, atoi(a1)) : 5));
+    } else if (is("brounds")) {
+        showRounds();
+    } else if (is("bboot")) {
+        rtcAsked = kAsked;
+        rtcAskedUs = esp_rtc_get_time_us();
+        ESP.restart();
+    } else if (is("btimes")) {
+        Serial.printf("[times] app %lu first strip %lu page %lu values %lu ms since the %s\n", (unsigned long)appMs.load(),
+                      (unsigned long)stripMs.load(), (unsigned long)pageMs.load(), (unsigned long)valueMs.load(),
+                      timed ? "restart" : "start of the program");
+    } else if (is("bpage") && a1) {
+        // Opens the page on the home network with this password, as the Network tab does on the dashboard's own Wi-Fi.
+        const std::string json = std::string("{\"page\":{\"open\":true,\"password\":\"") + a1 + "\"}}";
+        std::string err;
+        Serial.printf("[page] %s\n", net::change(json.data(), json.size(), err) ? "open" : err.c_str());
+    } else if (is("bshadow")) {
+        if (shot == nullptr) {
+            shot = static_cast<uint16_t*>(heap_caps_calloc(kSide * kSide, 2, MALLOC_CAP_SPIRAM));
+            shadow.store(static_cast<uint16_t*>(heap_caps_calloc(kSide * kSide, 2, MALLOC_CAP_SPIRAM)));
+        }
+        Serial.println("ok");
+    } else if (is("bshot") && shot != nullptr) {
+        showPanel();
+    } else {
+        return false;
+    }
+    return true;
+}
+
+}  // namespace bench

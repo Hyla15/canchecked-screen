@@ -1,0 +1,23 @@
+// For the bench only, and never part of the firmware: tools/bench_hooks/apply.py copies this into a worktree
+// of its own and hooks it in there.
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace bench {
+
+// `btrial on`: the screen settings come from memory, and saving them does nothing.
+extern std::atomic<bool> trialOn;
+extern std::string trial;
+extern std::atomic<size_t> taken;  // `btake`: as if this much more of the storage was in use
+
+void started();                                                   // first thing in setup()
+void strip(const uint16_t* px, int x, int y, int w, int h);       // what goes to the panel
+void flushed();                                                   // a whole update of the page did
+void updated(uint32_t startUs, uint32_t tookUs);                  // the display task's round
+bool command(const char* name, char* a1, char* a2);
+
+}  // namespace bench

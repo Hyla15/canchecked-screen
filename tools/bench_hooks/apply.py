@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Hooks the bench's measuring and trial code into a worktree (tools/bench_hooks/README.md).
+
+    git worktree add --detach C:/repo/canchecked-bench HEAD
+    python tools/bench_hooks/apply.py C:/repo/canchecked-bench
+
+It changes sources there, so the worktree has to be a clean checkout and may not be this repository.
+"""
+
+import os
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    tree = os.path.abspath(sys.argv[1])
+    if os.path.normcase(tree) == os.path.normcase(ROOT):
+        sys.exit("Not in the repository itself: make a worktree for it.")
+
+    def sub(path, *pairs, include=True):
+        p = os.path.join(tree, path)
+        with open(p, encoding="utf-8", newline="") as f:
+            s = f.read().replace("\r\n", "\n")
+        for old, new in pairs:
+            if s.count(old) != 1:
+                sys.exit("%s: found %d times, not once: %s" % (path, s.count(old), old))
+            s = s.replace(old, new)
+        if include:
+            s = '#include "hooks.h"\n' + s
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            f.write(s)
+
+    for name in ("hooks.h", "hooks.cpp"):
+        shutil.copy(os.path.join(HERE, name), os.path.join(tree, "src", name))
+
+    sub("src/main.cpp", ("void setup() {\n", "void setup() {\n    bench::started();\n"))
+    sub("src/app/runtime.cpp",
+        ("    if (!storage::readFile(kScreenPath, text)) return dash::defaultScreenConfig();\n",
+         "    if (bench::trialOn.load()) text = bench::trial;\n"
+         "    else if (!storage::readFile(kScreenPath, text)) return dash::defaultScreenConfig();\n"),
+        ("bool writeScreen(const dash::ScreenConfig& cfg) {\n",
+         "bool writeScreen(const dash::ScreenConfig& cfg) {\n    if (bench::trialOn.load()) return true;\n"))
+    sub("src/display/display_driver.cpp",
+        ("void DisplayDriver::sendStrip(const Rect& area) {\n",
+         "void DisplayDriver::sendStrip(const Rect& area) {\n    bench::strip(strip(), area.x, area.y, area.w, area.h);\n"))
+    sub("src/display/layout_engine.cpp", ("    compositor_.flush();\n", "    compositor_.flush();\n    bench::flushed();\n"))
+    sub("src/tasks/display_task.cpp",
+        ("        const uint32_t took = micros() - t0;\n",
+         "        const uint32_t took = micros() - t0;\n        bench::updated(t0, took);\n"))
+    sub("src/tasks/console_task.cpp",
+        ("constexpr size_t kLineMax = 96;", "constexpr size_t kLineMax = 400;"),
+        ("    for (const auto& command : kCommands) {\n",
+         "    if (bench::command(name, a1, a2)) return;\n    for (const auto& command : kCommands) {\n"))
+    # The board's own requests (bget and so on), and nobody else's.
+    sub("src/web/server.cpp",
+        ("    return dash::onOwnWifi(ipv4Of(local), ipv4Of(peer));",
+         "    if (ipv4Of(peer) == 0x7F000001) return true;\n    return dash::onOwnWifi(ipv4Of(local), ipv4Of(peer));"))
+    sub("src/storage/fs_util.cpp",
+        ("    return total > used ? total - used : 0;",
+         "    const size_t free = total > used ? total - used : 0, less = bench::taken.load();\n"
+         "    return free > less ? free - less : 0;"))
+    print("hooks applied to " + tree)
+
+
+if __name__ == "__main__":
+    main()

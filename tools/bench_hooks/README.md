@@ -1,0 +1,29 @@
+# Bench hooks
+
+Measuring and trial code for the bench. It is **never part of the firmware**: `apply.py` puts it into a worktree of its
+own, and that build goes on the board for as long as the measurement takes.
+
+```
+git worktree add --detach C:/repo/canchecked-bench HEAD
+python tools/bench_hooks/apply.py C:/repo/canchecked-bench
+cd C:/repo/canchecked-bench && pio run -e dash -t upload --upload-port <the dashboard's port>
+```
+
+After that the console knows, besides its own commands:
+
+| Command | Effect |
+|---|---|
+| `bclear`, `b+ <hex>` | empties the buffer / adds bytes to it (at most 190 a line) |
+| `btrial on\|off` | the buffer is the display.json now; nothing of it is saved, also not from the web page |
+| `brounds` | the display task's updates since the last time: how many a second, how long they took, how far apart |
+| `bload <s>`, `bload last` | how busy both cores are, by task, and the chip's temperature / the last answer again |
+| `bboot`, `btimes` | restarts / the time from that restart to the first picture, page and values |
+| `bget`, `bhex`, `btime`, `bdel`, `bpost`, `bput <path>` | a request to the board's own web server, with the buffer as its content |
+| `bcut <path> <KB>` | a `PUT` that breaks off after so many KB of the buffer |
+| `bloop <path> <s>` | the same `GET` over and over |
+| `bkeep <path>`, `bfill <KB>` | an answer, or so many letters, into the buffer |
+| `btake <KB>\|-1` | the storage says it has only so much free / the truth again |
+| `bpage <password>` | opens the web page on the home network with this password (saved in wifi.json) |
+| `bshadow`, `bshot` | keeps a copy of what goes to the panel (slow) / gives it, as rows of hex |
+
+`tools/bench_speed.py` uses them to measure pages and the start.
