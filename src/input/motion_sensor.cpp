@@ -1,7 +1,8 @@
 #include "motion_sensor.h"
 
 #include <Arduino.h>
-#include <Wire.h>
+
+#include "app/i2c_bus.h"
 
 namespace motionsensor {
 namespace {
@@ -27,25 +28,9 @@ constexpr float kPerG = 8192;              // at this range
 
 uint8_t found = 0;
 
-bool readFrom(uint8_t at, uint8_t reg, uint8_t* out, uint8_t n) {
-    Wire.beginTransmission(at);
-    Wire.write(reg);
-    if (Wire.endTransmission(false) != 0) return false;
-    if (Wire.requestFrom(at, n) != n) return false;
-    for (uint8_t i = 0; i < n; ++i) out[i] = uint8_t(Wire.read());
-    return true;
-}
-
-bool write(uint8_t reg, uint8_t value) {
-    Wire.beginTransmission(found);
-    Wire.write(reg);
-    Wire.write(value);
-    return Wire.endTransmission() == 0;
-}
-
 bool set(uint8_t reg, uint8_t value) {
     uint8_t now = 0;
-    return write(reg, value) && readFrom(found, reg, &now, 1) && now == value;
+    return i2cbus::write(found, reg, value) && i2cbus::read(found, reg, &now, 1) && now == value;
 }
 
 }  // namespace
@@ -56,13 +41,13 @@ bool begin() {
     found = 0;
     for (const uint8_t at : kAddresses) {
         uint8_t who = 0;
-        if (readFrom(at, kRegWhoAmI, &who, 1) && who == kIsQmi8658) {
+        if (i2cbus::read(at, kRegWhoAmI, &who, 1) && who == kIsQmi8658) {
             found = at;
             break;
         }
     }
     if (found == 0) return false;
-    write(kRegReset, kResetNow);  // it may not acknowledge this
+    i2cbus::write(found, kRegReset, kResetNow);  // it may not acknowledge this
     delay(20);                    // it takes 15 ms at most
     if (!set(kRegCtrl1, kNextByItself) || !set(kRegCtrl2, kUpTo4gAt500Hz) || !set(kRegCtrl5, kFilterAccel) || !set(kRegCtrl7, kAccelOnly)) return false;
     delay(20);  // until its filter has settled
@@ -71,7 +56,7 @@ bool begin() {
 
 bool read(dash::Vec3& g) {
     uint8_t b[6];
-    if (!readFrom(found, kRegAccel, b, sizeof b)) return false;
+    if (!i2cbus::read(found, kRegAccel, b, sizeof b)) return false;
     const auto axis = [&](int i) { return float(int16_t(uint16_t(b[i] | (b[i + 1] << 8)))) / kPerG; };
     g = {axis(0), axis(2), axis(4)};
     return true;

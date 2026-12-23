@@ -1,6 +1,6 @@
 // Motion task: reads the board's acceleration sensor (input/motion_sensor) 100 times a second and makes
 // the G-forces of the car of it (dashcore/motion.h). It runs on core 0 beside the touch task, so the
-// CAN and the display task on core 1 never wait for it. A reading takes the I2C bus for a quarter of a
+// CAN and the display task on core 1 never wait for it. A reading takes the I2C bus for less than half a
 // millisecond, which the touch task and the clock share.
 //
 // Only the CAN task writes to app::values: this task leaves its newest reading in app::motion, which
@@ -121,7 +121,7 @@ void motionTask(void*) {
 void startMotion() {
     mutex = xSemaphoreCreateMutex();
     // 5 KB: a change of the settings copies them, and a log line is formatted (vsnprintf).
-    xTaskCreatePinnedToCore(motionTask, "motion", 5120, nullptr, kMotionPriority, nullptr, kMotionCore);
+    xTaskCreatePinnedToCore(motionTask, "motion", 4096, nullptr, kMotionPriority, nullptr, kMotionCore);
 }
 
 void motionSettingsChanged() { settingsChanged.store(true); }

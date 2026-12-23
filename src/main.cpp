@@ -11,6 +11,7 @@
 #include "app/app_state.h"
 #include "app/crash_report.h"
 #include "app/firmware_info.h"
+#include "app/i2c_bus.h"
 #include "app/runtime.h"
 #include "app/safe_mode.h"
 #include "app/short_starts.h"
@@ -121,6 +122,7 @@ void setup() {
     app::beginSafeMode();
     app::beginCrashReport();
     app::beginShortStarts();
+    if (!i2cbus::begin()) Serial.println("I2C:     the bus did not start; no touch, no RTC and no G-forces");
     wallclock::begin(cfg);
     loadProfile();
     ota::begin();

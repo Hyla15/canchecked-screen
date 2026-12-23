@@ -184,8 +184,8 @@ Driving (a passenger looks at the dashboard, not the driver):
 
 The G-meter (motion sensor):
 
-- [ ] Before the drive, at home: lay the dashboard on its back, then stand it upright. Console, `motion`: z about +1 g, then y
-      about +1 g. Otherwise `kOut` and `kPanelTop` are wrong (see [hardware.md](hardware.md)).
+- [ ] Before the drive, at home: lay the dashboard on its back, then stand it upright. Console, `motion`: z about -1 g, then y
+      about -1 g. Otherwise `kOut` and `kPanelTop` are wrong (see [hardware.md](hardware.md)).
 - [ ] Built in, on level ground, engine idling: "Level now…" on the Display tab. All three G-forces stay within 0.03 g.
 - [ ] While driving, "Level again…" says why it does not.
 - [ ] Brake gently in a straight line: the ball goes straight up. Not straight: set "Screen turned" until it does.
@@ -193,6 +193,8 @@ The G-meter (motion sensor):
 - [ ] A bad road, and the engine at 3000 RPM standing still: the ball stays calm. Choose Calm or Quick.
 - [ ] A click on the knob starts the most in each direction again.
 - [ ] Meanwhile: touch works, the clock runs, and the Live tab shows no missed frames.
+- [ ] Leave the screen alone for ten minutes, then swipe: the first swipe counts. Console, `touch`: no readings without an
+      answer, or hardly any.
 
 The graph:
 

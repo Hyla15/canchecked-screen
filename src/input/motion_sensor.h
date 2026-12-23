@@ -4,16 +4,16 @@
 
 #include "dashcore/motion.h"
 
-// The board's motion sensor: a QMI8658 (QST) on the board's I2C bus (GPIO47/48, shared with the touch
-// controller and the RTC; see docs/hardware.md). Only its accelerometer is used, up to 4 g. The bus is
-// started by wallclock::begin(); Arduino's Wire takes a lock for each transfer.
+// The board's motion sensor: a QMI8658 (QST) on the board's I2C bus (app/i2c_bus.h). Only its
+// accelerometer is used, up to 4 g.
 //
 // The sensor is read, not waited for: its interrupt line (GPIO8) is left alone.
 namespace motionsensor {
 
-// How it sits on the board: out of the screen, and to the top of the panel's own picture (rotation 0).
-constexpr dash::Vec3 kOut{0, 0, 1};
-constexpr dash::Vec3 kPanelTop{0, 1, 0};
+// How it sits on the board, measured: out of the screen, and to the top of the panel's own picture
+// (rotation 0). It is on the back.
+constexpr dash::Vec3 kOut{0, 0, -1};
+constexpr dash::Vec3 kPanelTop{0, -1, 0};
 
 // Looks for the sensor and sets it up; takes about 40 ms. False when there is none, or it does not do
 // what it is told.
