@@ -8,13 +8,16 @@
 // default, a number with its label in the middle, as the firmware writes them.
 
 import { frameKey } from '../dbc/can_id.js';
-import { ownNumber, shownDecimals } from '../profile/units.js';
+import { ownNumber } from '../profile/units.js';
 import { normalizeStyle } from './gauge.js';
 import { DEFAULT_LOOK } from './gauge_design.js';
 import { normalizeAlign } from './label_align.js';
-import { MOTION, ownEntry, unitChannel } from './own_values.js';
+import { MOTION } from './own_values.js';
 import { rulesWithPagesSwapped, rulesWithoutPage } from './page_rules.js';
 import { shownUnit } from './shown_unit.js';
+import { parseKey, valueDisplay } from './value_display.js';
+
+export { parseKey, valueDisplay };
 
 export const REFRESH_MS = [2000, 1000, 700, 500, 300, 200, 150, 100, 70, 50, 0];
 export const REFRESH_MAX = REFRESH_MS.length - 1;
@@ -256,36 +259,6 @@ function padKeys(keys, n) {
 // own_values.js.
 export function signalKey(id, ext, name) {
   return `${frameKey(id, ext)}:${name}`;
-}
-
-export function parseKey(key) {
-  const m = /^(x?)(\d+):(.+)$/.exec(key || '');
-  if (!m) return { kind: 'channel', id: key };
-  return { kind: 'signal', ext: m[1] === 'x', msg: Number(m[2]), name: m[3] };
-}
-
-// Label, unit and decimals of a value: the dashboard's defaults (catalog or channel list)
-// with the chosen unit and the overrides from the value list. `available`: the profile can decode it. `off`: it is
-// switched off in the value list, so no page shows it.
-export function valueDisplay(key, cfg, catalog) {
-  const entry = ownEntry(key, cfg, catalog) || catalog?.values?.find((v) => v.key === key);
-  const channel = catalog?.channels?.find((c) => c.id === key);
-  const parsed = parseKey(key);
-  const base = entry || channel || {
-    label: parsed.kind === 'signal' ? parsed.name : key, unit: '', decimals: 0,
-  };
-  const ov = cfg?.values?.find((v) => v.key === key) || {};
-  const chosen = shownUnit(key, cfg);
-  const unit = chosen ? chosen.text : (base.unit || '');
-  const decimals = chosen ? shownDecimals(unitChannel(key, cfg).id, chosen) : (base.decimals ?? 0);
-  return {
-    label: ov.label || base.label || key,
-    unit: ov.unit !== undefined ? ov.unit : unit,
-    decimals: Number.isFinite(ov.decimals) ? ov.decimals : decimals,
-    available: entry ? entry.available : (channel ? !!channel.mapped : false),
-    off: ov.enabled === false,
-    peak: ov.peak || '',
-  };
 }
 
 // The label above a number in a preview; the screen has the peak's number behind it.
