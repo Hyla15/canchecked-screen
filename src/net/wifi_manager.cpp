@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <esp_random.h>
 #include <freertos/FreeRTOS.h>
@@ -57,6 +58,7 @@ bool staAsked = false;      // somebody waits for the next try, so a phone on th
 uint32_t staTryStartMs = 0;
 uint32_t staNextTryMs = 0;
 uint8_t staLoginFailures = 0;  // failed logins in a row
+uint8_t staFailures = 0;       // tries of any kind that did not work, in a row
 std::string staProblem;
 uint32_t lastStatusMs = 0;
 
@@ -90,6 +92,10 @@ bool loginFailed(int reason) {
            reason == WIFI_REASON_HANDSHAKE_TIMEOUT;
 }
 
+bool notFound(int reason) {
+    return reason == WIFI_REASON_NO_AP_FOUND || reason == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY;
+}
+
 // `loginFailures`: failed logins in a row, this one included. Only a repeated one points
 // at the password.
 std::string reasonText(int reason, uint8_t loginFailures) {
@@ -98,13 +104,9 @@ std::string reasonText(int reason, uint8_t loginFailures) {
                    ? "The network refused the login " + std::to_string(loginFailures) + " times. Check the password."
                    : "The login to the network did not finish; trying again.";
     }
-    switch (reason) {
-        case WIFI_REASON_NO_AP_FOUND:
-        case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
-            return "Network not found. Is it switched on and in range?";
-        case 0: return "No answer from the network.";
-        default: return "Could not connect (reason " + std::to_string(reason) + ").";
-    }
+    if (notFound(reason)) return "Network not found. Is it switched on and in range?";
+    if (reason == 0) return "No answer from the network.";
+    return "Could not connect (reason " + std::to_string(reason) + ").";
 }
 
 unsigned phonesOnAp() { return apOn ? unsigned(WiFi.softAPgetStationNum()) : 0; }
@@ -136,12 +138,34 @@ bool saveSettings(const dash::WifiConfig& cfg) {
     return storage::writeFileAtomic(kPath, dash::serializeWifiConfig(cfg));
 }
 
+// The channel of the last network that was joined. The radio has one channel for both: an access point that starts on
+// another one has to move at the very moment the dashboard joins, and then the dashboard sometimes hears nothing of the
+// router any more (docs/hardening.md, finding 3). Kept in NVS, and only written when it changes.
+namespace last_channel {
+
+constexpr const char* kSpace = "net";
+constexpr const char* kKey = "channel";
+
+uint8_t load() {
+    Preferences p;
+    if (!p.begin(kSpace, true)) return 1;  // nothing was joined yet
+    return dash::ownWifiChannel(p.getUChar(kKey, 1));
+}
+
+void keep(uint8_t channel) {
+    Preferences p;
+    if (dash::ownWifiChannel(channel) != channel || load() == channel || !p.begin(kSpace, false)) return;
+    p.putUChar(kKey, channel);
+}
+
+}  // namespace last_channel
+
 void startAp(const dash::WifiConfig& cfg) {
     const IPAddress ip = apIp();
     // DHCP: leases from .2, and this address as DNS server, so phones ask us for every
     // name and the captive portal opens.
     WiFi.softAPConfig(ip, ip, IPAddress(255, 255, 255, 0), IPAddress(kApIp[0], kApIp[1], kApIp[2], 2), ip);
-    if (!WiFi.softAP(cfg.apSsid.c_str(), cfg.apPassword.c_str(), 1, 0, 4)) {
+    if (!WiFi.softAP(cfg.apSsid.c_str(), cfg.apPassword.c_str(), last_channel::load(), 0, 4)) {
         app::logf("[wifi] could not start the access point");
         return;
     }
@@ -218,6 +242,7 @@ void stopSta() {
     current = dash::WifiNetwork{};
     failedSsid.clear();
     staLoginFailures = 0;
+    staFailures = 0;
     staProblem.clear();
 }
 
@@ -264,15 +289,14 @@ void apply(const dash::WifiConfig& next, uint32_t now, bool first) {
     if (staChanged && applied.staEnabled) startSta(now);
 }
 
-// The network was not joined: say why, and try again later; `soon` for once more at once.
-void joinFailed(uint32_t now, const std::string& problem, bool soon) {
+// The network was not joined: say why, and try again in `againMs`.
+void joinFailed(uint32_t now, const std::string& problem, uint32_t againMs) {
     staProblem = problem;
     sta = StaState::Waiting;
     failedSsid = current.ssid;
-    staNextTryMs = now + dash::kJoinAgainMs;
-    if (soon) {
-        trySoon(now);
-    } else if (!wanted.empty()) {
+    staNextTryMs = now + againMs;
+    staAsked = againMs < dash::kJoinAgainMs;  // somebody still waits for those
+    if (!staAsked && !wanted.empty()) {
         wanted.clear();
         if (applied.networks.size() > 1) trySoon(now);  // on with the others
     }
@@ -280,9 +304,11 @@ void joinFailed(uint32_t now, const std::string& problem, bool soon) {
 }
 
 void joinFailed(uint32_t now, int reason) {
-    staLoginFailures = loginFailed(reason) ? uint8_t(staLoginFailures + 1) : 0;
-    // The first failed login once more: then it is clear whether it is the password.
-    joinFailed(now, reasonText(reason, staLoginFailures), staLoginFailures == 1);
+    staLoginFailures = loginFailed(reason) ? uint8_t(std::min(staLoginFailures + 1, 99)) : 0;
+    staFailures = uint8_t(std::min(staFailures + 1, 99));
+    // After the second failed login in a row it is clear that it is the password.
+    const bool quickly = !notFound(reason) && staLoginFailures < kLoginFailuresForPassword;
+    joinFailed(now, reasonText(reason, staLoginFailures), dash::joinAgainAfterMs(staFailures, quickly));
 }
 
 // The search is done: the strongest network that is on the list. None: one of them all the same,
@@ -305,15 +331,17 @@ void handleSta(uint32_t now) {
         staLoginFailures = 0;
         joinFailed(now, "This network uses the same addresses as the dashboard's own Wi-Fi (192.168.4.x), so the "
                         "dashboard cannot stay on it. Choose other addresses in the router.",
-                   false);
+                   dash::kJoinAgainMs);
     } else if (gotIp) {
         const std::string ip = WiFi.localIP().toString().c_str();
         sta = StaState::Connected;
         wanted.clear();
         failedSsid.clear();
         staLoginFailures = 0;
+        staFailures = 0;
         staProblem.clear();
         app::logf("[wifi] joined '%s' as %s", current.ssid.c_str(), ip.c_str());
+        last_channel::keep(uint8_t(WiFi.channel()));
     }
     if (evDisconnected.exchange(false)) {
         const int reason = evReason.load();
