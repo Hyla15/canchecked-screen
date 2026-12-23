@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <dashcore/decode_table.h>
+#include <dashcore/json_doc.h>
 #include <dashcore/json_number.h>
 #include <dashcore/json_scan.h>
 #include <dashcore/profile.h>
@@ -600,6 +601,71 @@ void test_scanner_limits_the_size_of_a_value() {
     MemorySource src(fits);
     JsonScanner sc(src, 8);
     TEST_ASSERT_TRUE(sc.captureValue(nullptr));
+
+    // A name as well: signals.json can be a string of 4 MB.
+    std::string name;
+    const std::string keys = "\"12345678\" \"123456789\"";
+    MemorySource names(keys);
+    JsonScanner nameScanner(names, 8);
+    TEST_ASSERT_TRUE(nameScanner.readString(name));
+    TEST_ASSERT_EQUAL_STRING("12345678", name.c_str());
+    TEST_ASSERT_FALSE(nameScanner.readString(name));
+    TEST_ASSERT_EQUAL_STRING("value too large", nameScanner.error().c_str());
+}
+
+void test_a_message_that_is_there_twice() {
+    std::string json = R"({"messages":[)";
+    for (int i = 0; i < 1000; ++i) {
+        json += R"({"id":1,"dlc":8,"signals":[{"name":"S","start":0,"len":8,"order":"intel","factor":)" + std::to_string(i + 1) + "}]},";
+    }
+    json.back() = ']';
+    json += '}';
+    MemorySource src(json);
+    std::vector<SignalDef> defs;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(loadSignals(src, {SignalRef{1, false, "S"}}, defs, err), err.c_str());
+    TEST_ASSERT_EQUAL(1, defs.size());
+    TEST_ASSERT_EQUAL_DOUBLE(1, defs[0].layout.factor);  // the first counts
+}
+
+// mapping.json with an object of `members` members, under names of their own.
+std::string mappingWith(int members) {
+    std::string json = R"({"schema":1,"later":{)";
+    for (int i = 0; i < members; ++i) json += "\"k" + std::to_string(i) + "\":{\"a:b\":'c:\\'d'},";
+    json.back() = '}';
+    return json + "}";
+}
+
+void test_an_object_with_thousands_of_members_is_refused() {
+    ProfileMapping map;
+    std::vector<std::string> warnings;
+    std::string err;
+    std::string json = mappingWith(300);
+    TEST_ASSERT_TRUE_MESSAGE(parseMapping(json.data(), json.size(), map, warnings, err), err.c_str());
+    json = mappingWith(301);
+    TEST_ASSERT_FALSE(parseMapping(json.data(), json.size(), map, warnings, err));
+    TEST_ASSERT_EQUAL_STRING("mapping.json: an object in it has more than 300 members", err.c_str());
+}
+
+void test_no_more_warnings_than_someone_reads() {
+    std::string json = R"({"overrides":[)";
+    for (int i = 0; i < 5000; ++i) json += "{},";
+    json.back() = ']';
+    json += '}';
+    ProfileMapping map;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseMapping(json.data(), json.size(), map, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(kMaxWarnings + 1, warnings.size());
+    TEST_ASSERT_EQUAL_STRING("mapping.json: override without a valid signal reference ignored", warnings[kMaxWarnings - 1].c_str());
+    TEST_ASSERT_EQUAL_STRING("There is more wrong than these.", warnings.back().c_str());
+
+    // And none that is a page long.
+    warnings.clear();
+    json = R"({"channels":{")" + std::string(5000, 'x') + R"(":{}}})";
+    TEST_ASSERT_TRUE_MESSAGE(parseMapping(json.data(), json.size(), map, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(1, warnings.size());
+    TEST_ASSERT_EQUAL(300, warnings[0].size());
 }
 
 void test_scanner_stops_when_an_element_is_refused() {
@@ -781,6 +847,14 @@ void test_profile_json_errors() {
     const std::string noName = R"({"id":"emu"})";
     TEST_ASSERT_TRUE(parseProfileMeta(noName.data(), noName.size(), meta, err));
     TEST_ASSERT_EQUAL_STRING("emu", meta.name.c_str());
+    // A "can" that is no object is replaced: what was chosen may not get lost.
+    for (const char* can : {"1", "\"auto\"", "[500000]", "null"}) {
+        const std::string odd = std::string(R"({"id":"emu","can":)") + can + "}";
+        TEST_ASSERT_TRUE_MESSAGE(updateProfileCan(odd, 250000, false, "", out, err), can);
+        TEST_ASSERT_TRUE_MESSAGE(parseProfileMeta(out.data(), out.size(), meta, err), err.c_str());
+        TEST_ASSERT_EQUAL_MESSAGE(250000, meta.bitrate, can);
+        TEST_ASSERT_FALSE_MESSAGE(meta.autoBitrate, can);
+    }
     // Without a time, updatedAt stays as it was.
     const std::string dated = R"({"id":"emu","updatedAt":"2026-01-01T00:00:00Z"})";
     TEST_ASSERT_TRUE(updateProfileCan(dated, 250000, true, nullptr, out, err));
@@ -811,6 +885,9 @@ int main(int, char**) {
     RUN_TEST(test_scanner_names_the_problem);
     RUN_TEST(test_scanner_escapes);
     RUN_TEST(test_scanner_limits_the_size_of_a_value);
+    RUN_TEST(test_a_message_that_is_there_twice);
+    RUN_TEST(test_an_object_with_thousands_of_members_is_refused);
+    RUN_TEST(test_no_more_warnings_than_someone_reads);
     RUN_TEST(test_scanner_stops_when_an_element_is_refused);
     RUN_TEST(test_signals_json_errors_name_the_signal);
     RUN_TEST(test_float_signals);

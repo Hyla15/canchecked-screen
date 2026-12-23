@@ -32,10 +32,30 @@ std::string colorText(uint32_t rgb) {
     return s;
 }
 
+// The most that a scale, a line or a setting can be, as in tidyGradient(). Of far more nothing is left once it is written
+// back or shown in another unit: a float does not hold it.
+constexpr double kMostNumber = 1e9;
+
+// A number that a person chose, or `fallback` for what is none.
+float readFloat(JsonVariantConst v, float fallback) {
+    const double d = jsonNumber(v, NAN);
+    return std::fabs(d) <= kMostNumber ? float(d) : fallback;
+}
+
 // The whole number nearest to `v`, within `lo` to `hi`.
 long clampRound(double v, double lo, double hi) { return std::lround(std::fmax(lo, std::fmin(hi, v))); }
 
+// What a page keeps: more than any layout has slots or settings, and more layouts than there are.
 constexpr size_t kMaxSlotChoices = 16;
+constexpr size_t kMaxSettings = 32;
+constexpr size_t kMaxSavedLayouts = 16;
+
+// A label or a unit of a person's own.
+std::string readLabel(JsonVariantConst v) {
+    std::string text = v | "";
+    cutUtf8(text, kMaxLabelText);
+    return text;
+}
 
 // A list with a choice for each slot of a layout ("styles", "labelAligns"), by name. A choice
 // this firmware does not know (a newer one's) is the default, the first of the enum; the defaults
@@ -68,15 +88,17 @@ void readLayoutState(JsonObjectConst o, LayoutState& out) {
     if (a.is<JsonArrayConst>()) {
         out.autoAssign = false;
         for (JsonVariantConst k : a.as<JsonArrayConst>()) {
+            if (out.assign.size() >= kMaxSlotChoices) break;
             out.assign.push_back(k.is<const char*>() ? k.as<const char*>() : "");
         }
     }
     for (JsonPairConst kv : o["settings"].as<JsonObjectConst>()) {
+        if (out.settings.items().size() >= kMaxSettings) break;
         JsonVariantConst v = kv.value();
         if (v.is<bool>()) {
             out.settings.set(kv.key().c_str(), v.as<bool>() ? 1.0 : 0.0);
-        } else if (v.is<double>()) {
-            out.settings.set(kv.key().c_str(), jsonNumber(v, 0));
+        } else if (const double d = jsonNumber(v, NAN); std::fabs(d) <= kMostNumber) {
+            out.settings.set(kv.key().c_str(), d);
         }
     }
     readSlotChoices(o["styles"], widgetStyleFromName, out.styles);
@@ -92,12 +114,9 @@ bool jsonFlag(JsonVariantConst v, bool fallback) {
 
 // One end of a gauge scale: a finite number, or unset.
 void readGaugeEnd(JsonVariantConst v, bool& has, float& out) {
-    has = false;
-    if (!v.is<double>()) return;
-    const double d = jsonNumber(v, 0);
-    if (!std::isfinite(d) || std::fabs(d) > 1e9) return;
-    out = float(d);
-    has = true;
+    const float f = readFloat(v, NAN);
+    has = !std::isnan(f);
+    if (has) out = f;
 }
 
 // A unit to show values of the kind `q` in; Own, with a warning, for what is not one.
@@ -105,7 +124,7 @@ ShownUnit readShownUnit(JsonVariantConst v, Quantity q, const std::string& where
     if (v.isNull()) return ShownUnit::Own;
     ShownUnit u = ShownUnit::Own;
     if (shownUnitFromName(v.as<const char*>(), u) && shownUnitInfo(u)->quantity == q) return u;
-    warnings.push_back("display.json: " + where + " is not a unit for this");
+    addWarning(warnings, "display.json: " + where + " is not a unit for this");
     return ShownUnit::Own;
 }
 
@@ -122,7 +141,7 @@ void readDifferences(JsonArrayConst a, std::vector<Difference>& out, std::vector
         };
         const bool known = std::any_of(out.begin(), out.end(), [&](const Difference& had) { return had.id == id; });
         if (id < 1 || id > kMaxDifferences || known || !fromCan(d.a) || !fromCan(d.b)) {
-            warnings.push_back("display.json: a difference needs an \"id\" of its own from 1 to " + std::to_string(kMaxDifferences) +
+            addWarning(warnings, "display.json: a difference needs an \"id\" of its own from 1 to " + std::to_string(kMaxDifferences) +
                                ", and an \"a\" and \"b\" from the CAN bus; ignored");
             continue;
         }
@@ -174,7 +193,7 @@ void readTheme(JsonObjectConst o, Theme& out, const std::string& where, std::vec
                   {"unit", &out.unit},             {"bar", &out.bar},     {"needle", &out.needle}};
     for (const auto& c : colors) {
         JsonVariantConst v = o[c.key];
-        if (!v.isNull() && !parseHexColor(v.as<const char*>(), *c.dst)) warnings.push_back(where + "." + c.key + " is not #RRGGBB");
+        if (!v.isNull() && !parseHexColor(v.as<const char*>(), *c.dst)) addWarning(warnings, where + "." + c.key + " is not #RRGGBB");
     }
 }
 
@@ -196,13 +215,13 @@ void readPageRules(JsonArrayConst list, size_t pages, std::vector<PageRule>& out
         AlertCondition when;
         const double page = jsonNumber(o["page"], -1);
         if (out.size() == kMaxPageRules) {
-            warnings.push_back("display.json: more than " + std::to_string(kMaxPageRules) + " pageRules; the rest is left out");
+            addWarning(warnings, "display.json: more than " + std::to_string(kMaxPageRules) + " pageRules; the rest is left out");
             return;
         }
         if (!readCondition(o, when)) {
-            warnings.push_back(where + " is not complete; it is left out");
+            addWarning(warnings, where + " is not complete; it is left out");
         } else if (!(page >= 0 && page < double(pages)) || page != std::floor(page)) {
-            warnings.push_back(where + " shows a page that is not there; it is left out");
+            addWarning(warnings, where + " shows a page that is not there; it is left out");
         } else {
             PageRule r;
             r.key = when.key;
@@ -223,24 +242,24 @@ void readColdEngine(JsonObjectConst o, ColdEngineConfig& out, std::vector<std::s
     out.key = o["key"] | kColdKeyDefault;
     ValueSource probe;
     if (!out.key.empty() && !ValueSource::fromKey(out.key, probe)) {
-        warnings.push_back("display.json: coldEngine.key '" + out.key + "' is no value; it is off");
+        addWarning(warnings, "display.json: coldEngine.key '" + out.key + "' is no value; it is off");
         out.key.clear();
     }
     const double below = jsonNumber(o["below"], kColdBelowDefault);
     if (std::fabs(below) <= kColdMostBelow) {
         out.below = float(below);
     } else {
-        warnings.push_back("display.json: coldEngine.below is no usable limit; it is off");
+        addWarning(warnings, "display.json: coldEngine.below is no usable limit; it is off");
         out.enabled = false;
     }
     if (out.key.empty()) out.enabled = false;
     const double rpm = jsonNumber(o["rpm"], kColdRpmDefault);
     out.rpm = int(clampRound(rpm, kShiftRpmMin, kShiftRpmMax));
     if (!(rpm >= kShiftRpmMin && rpm <= kShiftRpmMax)) {
-        warnings.push_back("display.json: coldEngine.rpm must be " + std::to_string(kShiftRpmMin) + " to " + std::to_string(kShiftRpmMax));
+        addWarning(warnings, "display.json: coldEngine.rpm must be " + std::to_string(kShiftRpmMin) + " to " + std::to_string(kShiftRpmMax));
     }
     if (!o["color"].isNull() && !parseHexColor(o["color"].as<const char*>(), out.color)) {
-        warnings.push_back("display.json: coldEngine.color is not #RRGGBB");
+        addWarning(warnings, "display.json: coldEngine.color is not #RRGGBB");
     }
 }
 
@@ -252,10 +271,10 @@ void readLog(JsonObjectConst o, LogConfig& out, std::vector<std::string>& warnin
     out.touch = jsonFlag(o["touch"], standard.touch);
     const double minutes = jsonNumber(o["minutes"], standard.minutes);
     if (minutes == 5 || minutes == 15 || minutes == 30) out.minutes = uint8_t(minutes);
-    else warnings.push_back("display.json: log.minutes must be 5, 15 or 30");
+    else addWarning(warnings, "display.json: log.minutes must be 5, 15 or 30");
     const auto whole = [&](const char* name, uint8_t most, uint8_t& to) {
         const double v = jsonNumber(o[name], to);
-        if (!(v >= 1 && v <= most)) warnings.push_back(std::string("display.json: log.") + name + " must be 1 to " + std::to_string(most));
+        if (!(v >= 1 && v <= most)) addWarning(warnings, std::string("display.json: log.") + name + " must be 1 to " + std::to_string(most));
         to = uint8_t(clampRound(v, 1, most));
     };
     whole("rate", LogConfig::kMostRate, out.rate);
@@ -264,9 +283,9 @@ void readLog(JsonObjectConst o, LogConfig& out, std::vector<std::string>& warnin
         const std::string key = v | "";
         ValueSource probe;
         if (!ValueSource::fromKey(key, probe)) {
-            warnings.push_back("display.json: log.values has '" + key + "', which is no value; it is left out");
+            addWarning(warnings, "display.json: log.values has '" + key + "', which is no value; it is left out");
         } else if (out.values.size() >= kMaxLogValues) {
-            warnings.push_back("display.json: a log has at most " + std::to_string(kMaxLogValues) + " values, the rest is left out");
+            addWarning(warnings, "display.json: a log has at most " + std::to_string(kMaxLogValues) + " values, the rest is left out");
             break;
         } else if (std::find(out.values.begin(), out.values.end(), key) == out.values.end()) {
             out.values.push_back(key);
@@ -281,11 +300,11 @@ void readGradient(JsonObjectConst o, const std::string& key, ValueGradient& out,
     for (JsonVariantConst v : o["points"].as<JsonArrayConst>()) {
         GradientPoint p;
         if (!v["at"].is<double>() || !parseHexColor(v["color"].as<const char*>(), p.color)) continue;
-        p.at = float(jsonNumber(v["at"], NAN));
+        p.at = readFloat(v["at"], NAN);
         out.points.push_back(p);
     }
     tidyGradient(out);
-    if (out.empty()) warnings.push_back("display.json: the gradient of " + key + " needs two points or more, each with a colour; it has none now");
+    if (out.empty()) addWarning(warnings, "display.json: the gradient of " + key + " needs two points or more, each with a colour; it has none now");
 }
 
 void writeGradient(JsonObject o, const ValueGradient& g) {
@@ -378,11 +397,11 @@ void readParts(JsonArrayConst a, CustomItem& item) {
         const size_t i = item.parts.size();
         GaugePart part;
         if (i > 0) part.key = o["key"] | "";
-        part.label = o["label"] | "";
+        part.label = readLabel(o["label"]);
         uint32_t rgb;
         if (parseHexColor(o["color"].as<const char*>(), rgb) && rgb != designValueColor(item.look.design, i)) part.color = rgb;
-        part.gaugeMin = float(jsonNumber(o["gaugeMin"], NAN));
-        part.gaugeMax = float(jsonNumber(o["gaugeMax"], NAN));
+        part.gaugeMin = readFloat(o["gaugeMin"], NAN);
+        part.gaugeMax = readFloat(o["gaugeMax"], NAN);
         item.parts.push_back(part);
     }
     while (!item.parts.empty() && item.parts.back() == GaugePart{}) item.parts.pop_back();
@@ -412,14 +431,14 @@ void readBackground(JsonObjectConst o, PageBackground& out, const std::string& w
     if (o.isNull()) return;
     const char* type = o["type"] | "theme";
     if (!backgroundTypeFromName(type, out.type)) {
-        warnings.push_back("display.json: " + where + ": unknown background \"" + type + "\"");
+        addWarning(warnings, "display.json: " + where + ": unknown background \"" + type + "\"");
     }
     out.file = readFileId(o["file"]);
     const double darken = jsonNumber(o["darken"], 0);
     out.darken = uint8_t(clampRound(darken, 0, kMaxDarken));
     const char* animal = o["animal"] | "";
     if (animal[0] && !animalFromName(animal, out.animal)) {
-        warnings.push_back(std::string("display.json: ") + where + ": unknown animal \"" + animal + "\"");
+        addWarning(warnings, std::string("display.json: ") + where + ": unknown animal \"" + animal + "\"");
     }
     const double size = jsonNumber(o["animalSize"], kCritterDefaultSize);
     out.animalSize = uint8_t(clampRound(size, 1, kCritterSizes));
@@ -446,10 +465,10 @@ void readGraph(JsonObjectConst o, GraphOptions& out) {
     const GraphOptions d;
     out.seconds = uint8_t(clampRound(jsonNumber(o["seconds"], d.seconds), d.kMinSeconds, d.kMaxSeconds));
     out.wide = jsonFlag(o["wide"], d.wide);
-    out.min = float(jsonNumber(o["min"], NAN));
-    out.max = float(jsonNumber(o["max"], NAN));
+    out.min = readFloat(o["min"], NAN);
+    out.max = readFloat(o["max"], NAN);
     if (out.min >= out.max) out.min = out.max = NAN;  // no scale
-    out.helpAt = float(jsonNumber(o["helpAt"], NAN));
+    out.helpAt = readFloat(o["helpAt"], NAN);
     out.helpKey = o["helpKey"] | "";
 }
 
@@ -460,7 +479,7 @@ bool readMapAxis(JsonObjectConst o, MapAxis& out) {
     std::vector<float> points;
     for (JsonVariantConst p : o["points"].as<JsonArrayConst>()) {
         if (points.size() > kMaxMapPoints) break;
-        points.push_back(float(jsonNumber(p, NAN)));
+        points.push_back(readFloat(p, NAN));
     }
     const bool valid = validMapPoints(points);
     out.points = valid ? points : defaultMapPoints(out.key);
@@ -471,22 +490,22 @@ std::shared_ptr<const MapOptions> readMap(JsonObjectConst o, const std::string& 
     auto out = std::make_shared<MapOptions>();
     MapMeasures& m = out->measures;
     const bool across = readMapAxis(o["across"], m.across), up = readMapAxis(o["up"], m.up);
-    if (!across || !up) warnings.push_back("display.json: " + where + ": the points of a map were not 4 to 16 rising numbers; the standard ones are used");
+    if (!across || !up) addWarning(warnings, "display.json: " + where + ": the points of a map were not 4 to 16 rising numbers; the standard ones are used");
     m.measured = o["measured"] | m.measured.c_str();
     m.target = o["target"] | m.target.c_str();
-    m.targetAt = float(jsonNumber(o["targetAt"], NAN));
+    m.targetAt = readFloat(o["targetAt"], NAN);
     if (!(m.targetAt > 0)) m.targetAt = NAN;
     m.trim = o["trim"] | "";
     trimFormFromName(o["trimForm"].as<const char*>(), m.trimForm);
 
     MapRules& r = out->rules;
     r.stayMs = uint16_t(clampRound(jsonNumber(o["stayMs"], r.stayMs), 0, r.kMostStayMs));
-    r.low = float(jsonNumber(o["low"], NAN));
-    r.high = float(jsonNumber(o["high"], NAN));
+    r.low = readFloat(o["low"], NAN);
+    r.high = readFloat(o["high"], NAN);
     if (r.low >= r.high) r.low = r.high = NAN;
     r.warm = jsonFlag(o["warm"], r.warm);
     r.warmKey = o["warmKey"] | r.warmKey.c_str();
-    r.warmFrom = float(jsonNumber(o["warmFrom"], r.warmFrom));
+    r.warmFrom = readFloat(o["warmFrom"], r.warmFrom);
 
     MapView& v = out->view;
     mapShowsFromName(o["shows"].as<const char*>(), v.shows);
@@ -494,7 +513,7 @@ std::shared_ptr<const MapOptions> readMap(JsonObjectConst o, const std::string& 
     mapNumbersFromName(o["numbers"].as<const char*>(), v.numbers);
     v.bigNumber = jsonFlag(o["bigNumber"], v.bigNumber);
     v.span = float(std::fmax(v.kMinSpan, std::fmin(v.kMaxSpan, jsonNumber(o["span"], v.span))));
-    v.goodAt = float(jsonNumber(o["goodAt"], NAN));
+    v.goodAt = readFloat(o["goodAt"], NAN);
     if (!(v.goodAt > 0)) v.goodAt = NAN;
     v.wide = jsonFlag(o["wide"], v.wide);
     return out;
@@ -597,9 +616,9 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
                 item.hasLook = true;
                 readLook(it["look"].as<JsonObjectConst>(), item.look);
             }
-            item.zoneLow = float(jsonNumber(it["zoneLow"], NAN));
-            item.zoneHigh = float(jsonNumber(it["zoneHigh"], NAN));
-            item.middle = float(jsonNumber(it["middle"], NAN));
+            item.zoneLow = readFloat(it["zoneLow"], NAN);
+            item.zoneHigh = readFloat(it["zoneHigh"], NAN);
+            item.middle = readFloat(it["middle"], NAN);
             readParts(it["parts"].as<JsonArrayConst>(), item);
         } else if (item.type == CustomItemType::Line) {
             parseHexColor(it["color"].as<const char*>(), item.color);
@@ -621,8 +640,8 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         item.rect = Rect{coord("x"), coord("y"), coord("w"), coord("h")};
         item.big = jsonFlag(it["big"], false);
         item.bar = jsonFlag(it["bar"], false);
-        item.barMin = float(jsonNumber(it["barMin"], 0));
-        item.barMax = float(jsonNumber(it["barMax"], 7500));
+        item.barMin = readFloat(it["barMin"], 0);
+        item.barMax = readFloat(it["barMax"], 7500);
         const bool line = item.type == CustomItemType::Line;
         if (line) item.rect = lineRect(item.rect);
         const bool tooSmall = line ? std::max(item.rect.w, item.rect.h) < kCustomMinSide
@@ -641,7 +660,7 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         }
         if (sofar >= customItemLimit(item.type)) {
             if (!full) {
-                warnings.push_back("display.json: " + where + " has more than " + std::to_string(customItemLimit(item.type)) + " " +
+                addWarning(warnings, "display.json: " + where + " has more than " + std::to_string(customItemLimit(item.type)) + " " +
                                    (sharesItemLimit(item.type) ? "item" : customItemTypeName(item.type)) + "s, the rest is ignored");
             }
             full = true;
@@ -651,7 +670,7 @@ void readCustomLayout(JsonObjectConst o, CustomLayout& out, const std::string& w
         out.items.push_back(item);
     }
     if (dropped > 0) {
-        warnings.push_back("display.json: " + where + ": " + std::to_string(dropped) +
+        addWarning(warnings, "display.json: " + where + ": " + std::to_string(dropped) +
                            " item(s) ignored (unknown, empty, too small, or a second status line, clock or G-meter)");
     }
 }
@@ -900,35 +919,39 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     if (root["values"].is<JsonArrayConst>()) {
         cfg.values.clear();
         for (JsonObjectConst o : root["values"].as<JsonArrayConst>()) {
+            if (cfg.values.size() >= kMaxScreenValues) {
+                addWarning(warnings, "display.json: more than " + std::to_string(kMaxScreenValues) + " values, the rest is ignored");
+                break;
+            }
             ScreenValue v;
             v.key = o["key"] | "";
             ValueSource probe;
             if (!ValueSource::fromKey(v.key, probe)) {
-                warnings.push_back("display.json: unknown value '" + v.key + "' ignored");
+                addWarning(warnings, "display.json: unknown value '" + v.key + "' ignored");
                 continue;
             }
             v.enabled = o["enabled"] | true;
             v.autoPlace = o["auto"] | true;
-            v.label = o["label"] | "";
-            v.unit = o["unit"] | "";
+            v.label = readLabel(o["label"]);
+            v.unit = readLabel(o["unit"]);
             if (!o["showIn"].isNull()) {
                 v.showIn = readShownUnit(o["showIn"], quantityOf(v.key, cfg.differences), "the unit of " + v.key, warnings);
             }
             int d = o["decimals"] | -1;
             v.decimals = int8_t(d < -1 ? -1 : (d > 6 ? 6 : d));
             if (!o["peak"].isNull() && !enumFromName(o["peak"].as<const char*>(), peakName, 1, size_t(PeakKind::Min) + 1, v.peak)) {
-                warnings.push_back("display.json: the peak of " + v.key + " must be \"max\" or \"min\"");
+                addWarning(warnings, "display.json: the peak of " + v.key + " must be \"max\" or \"min\"");
             }
             readGaugeEnd(o["gaugeMin"], v.hasGaugeMin, v.gaugeMin);
             readGaugeEnd(o["gaugeMax"], v.hasGaugeMax, v.gaugeMax);
             if (v.hasGaugeMin && v.hasGaugeMax && !(v.gaugeMin < v.gaugeMax)) {
-                warnings.push_back("display.json: the gauge scale of " + v.key + " must end above its start; the default applies");
+                addWarning(warnings, "display.json: the gauge scale of " + v.key + " must end above its start; the default applies");
                 v.hasGaugeMin = v.hasGaugeMax = false;
             }
             readGradient(o["gradient"].as<JsonObjectConst>(), v.key, v.gradient, warnings);
             for (JsonObjectConst a : o["alerts"].as<JsonArrayConst>()) {
                 if (v.alerts.size() >= kMaxAlertsPerValue) {
-                    warnings.push_back("display.json: " + v.key + " has more than " +
+                    addWarning(warnings, "display.json: " + v.key + " has more than " +
                                        std::to_string(kMaxAlertsPerValue) + " alerts, the rest is ignored");
                     break;
                 }
@@ -941,7 +964,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                                            ? (a["bit"].is<int>() && a["bit"].as<int>() >= 0 && a["bit"].as<int>() <= 31)
                                            : a["limit"].is<float>();
                 if (!hasTarget || !alertStyleFromName(a["style"] | "", r.style)) {
-                    warnings.push_back("display.json: an alert of " + v.key + " is incomplete and ignored");
+                    addWarning(warnings, "display.json: an alert of " + v.key + " is incomplete and ignored");
                     continue;
                 }
                 if (r.when == AlertWhen::Bit) {
@@ -953,11 +976,11 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 r.text = a["text"] | "";
                 cutUtf8(r.text, kMaxAlertText);
                 if (!a["color"].isNull() && !parseHexColor(a["color"].as<const char*>(), r.color)) {
-                    warnings.push_back("display.json: an alert colour of " + v.key + " is not #RRGGBB");
+                    addWarning(warnings, "display.json: an alert colour of " + v.key + " is not #RRGGBB");
                 }
                 // Rather an alert too often than one that never comes.
                 if (!a["if"].isNull() && !readCondition(a["if"], r.onlyIf)) {
-                    warnings.push_back("display.json: the condition of an alert of " + v.key +
+                    addWarning(warnings, "display.json: the condition of an alert of " + v.key +
                                        " is not complete; the alert works without it");
                 }
                 r.forMs = readMs(a["forMs"], kMaxAlertForMs);
@@ -974,7 +997,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         cfg.pages.clear();
         for (JsonObjectConst o : root["pages"].as<JsonArrayConst>()) {
             if (cfg.pages.size() >= kMaxPages) {
-                warnings.push_back("display.json: more than " + std::to_string(kMaxPages) +
+                addWarning(warnings, "display.json: more than " + std::to_string(kMaxPages) +
                                    " pages, the rest is ignored");
                 break;
             }
@@ -984,6 +1007,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
             readLayoutState(o, p);
             for (JsonPairConst kv : o["saved"].as<JsonObjectConst>()) {
                 if (kv.key() == p.layout.c_str() || !kv.value().is<JsonObjectConst>()) continue;
+                if (p.saved.size() >= kMaxSavedLayouts) break;
                 LayoutState st;
                 st.layout = kv.key().c_str();
                 readLayoutState(kv.value().as<JsonObjectConst>(), st);
@@ -1018,7 +1042,7 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                 maps.push_back(item.map->measures);
                 return false;
             }
-            warnings.push_back("display.json: page " + std::to_string(i + 1) + ": a map is ignored, there are already " + std::to_string(kMaxMaps) + " different ones");
+            addWarning(warnings, "display.json: page " + std::to_string(i + 1) + ": a map is ignored, there are already " + std::to_string(kMaxMaps) + " different ones");
             return true;
         }), items.end());
     }
@@ -1036,17 +1060,17 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
         const double rpm = jsonNumber(shift["rpm"], kShiftRpmDefault);
         const double clamped = std::fmax(kShiftRpmMin, std::fmin(kShiftRpmMax, rpm));
         if (clamped != rpm) {
-            warnings.push_back("display.json: shiftLight.rpm must be " + std::to_string(kShiftRpmMin) + " to " +
+            addWarning(warnings, "display.json: shiftLight.rpm must be " + std::to_string(kShiftRpmMin) + " to " +
                                std::to_string(kShiftRpmMax));
         }
         cfg.shiftLight.rpm = int(std::lround(clamped));
         const char* shape = shift["shape"] | shiftShapeName(ShiftShape::Top);
         const char* style = shift["style"] | shiftStyleName(ShiftStyle::Dots);
         if (!shiftShapeFromName(shape, cfg.shiftLight.shape)) {
-            warnings.push_back(std::string("display.json: unknown shiftLight.shape \"") + shape + "\"");
+            addWarning(warnings, std::string("display.json: unknown shiftLight.shape \"") + shape + "\"");
         }
         if (!shiftStyleFromName(style, cfg.shiftLight.style)) {
-            warnings.push_back(std::string("display.json: unknown shiftLight.style \"") + style + "\"");
+            addWarning(warnings, std::string("display.json: unknown shiftLight.style \"") + style + "\"");
         }
     }
 
@@ -1056,12 +1080,12 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
     if (!startup.isNull()) {
         const char* name = startup["animation"] | "raccoon";
         if (!startupAnimationFromName(name, cfg.startup.animation)) {
-            warnings.push_back(std::string("display.json: unknown startup animation \"") + name + "\"");
+            addWarning(warnings, std::string("display.json: unknown startup animation \"") + name + "\"");
         }
         const double s = jsonNumber(startup["seconds"], kStartupSecondsDefault);
         const double clamped = std::fmax(kStartupSecondsMin, std::fmin(kStartupSecondsMax, s));
         if (clamped != s) {
-            warnings.push_back("display.json: startup.seconds must be " + std::to_string(kStartupSecondsMin) + " to " +
+            addWarning(warnings, "display.json: startup.seconds must be " + std::to_string(kStartupSecondsMin) + " to " +
                                std::to_string(kStartupSecondsMax));
         }
         cfg.startup.seconds = uint8_t(std::lround(clamped));

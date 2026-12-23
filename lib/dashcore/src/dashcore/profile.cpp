@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "json_doc.h"
@@ -147,6 +148,7 @@ bool updateProfileCan(const std::string& profileJson, uint32_t bitrate, bool aut
     }
     JsonDocument doc;
     if (!parseJsonObject(doc, profileJson.data(), profileJson.size(), "profile.json", err)) return false;
+    if (!doc["can"].is<JsonObject>()) doc["can"].to<JsonObject>();  // into anything else nothing is written
     doc["can"]["bitrate"] = bitrate;
     doc["can"]["bitrateMode"] = autoBitrate ? "auto" : "fixed";
     if (updatedAtIso != nullptr && *updatedAtIso) doc["updatedAt"] = updatedAtIso;
@@ -166,7 +168,7 @@ bool parseMapping(const char* json, size_t len, ProfileMapping& out,
     for (JsonPairConst kv : root["channels"].as<JsonObjectConst>()) {
         Channel ch;
         if (!channelFromId(kv.key().c_str(), ch)) {
-            warnings.push_back(std::string("mapping.json: unknown channel '") + kv.key().c_str() +
+            addWarning(warnings, std::string("mapping.json: unknown channel '") + kv.key().c_str() +
                                "' ignored");
             continue;
         }
@@ -174,7 +176,7 @@ bool parseMapping(const char* json, size_t len, ProfileMapping& out,
         if (m.isNull()) continue;  // explicitly unmapped
         ChannelMapping& cm = out.channels[size_t(ch)];
         if (!parseRef(m, cm.ref)) {
-            warnings.push_back(std::string("mapping.json: channel '") + kv.key().c_str() +
+            addWarning(warnings, std::string("mapping.json: channel '") + kv.key().c_str() +
                                "' has no valid signal reference");
             continue;
         }
@@ -189,7 +191,7 @@ bool parseMapping(const char* json, size_t len, ProfileMapping& out,
     for (JsonObjectConst o : root["overrides"].as<JsonArrayConst>()) {
         SignalOverride ov;
         if (!parseRef(o, ov.ref)) {
-            warnings.push_back("mapping.json: override without a valid signal reference ignored");
+            addWarning(warnings, "mapping.json: override without a valid signal reference ignored");
             continue;
         }
         JsonObjectConst set = o["set"];
@@ -231,7 +233,7 @@ bool parseMapping(const char* json, size_t len, ProfileMapping& out,
                 ov.ext = ext;
                 ov.fields |= SignalOverride::kMessage;
             } else {
-                warnings.push_back("mapping.json: override of " + ov.ref.signal +
+                addWarning(warnings, "mapping.json: override of " + ov.ref.signal +
                                    ": invalid message identifier ignored");
             }
         }
@@ -242,7 +244,7 @@ bool parseMapping(const char* json, size_t len, ProfileMapping& out,
         SignalDef def;
         std::string why;
         if (!parseRef(o, def.ref) || !parseLayout(o["def"], def.layout, why)) {
-            warnings.push_back("mapping.json: manual signal ignored: " +
+            addWarning(warnings, "mapping.json: manual signal ignored: " +
                                (why.empty() ? std::string("no valid signal reference") : why));
             continue;
         }
@@ -303,6 +305,8 @@ bool loadSignals(ByteSource& signalsJson, const std::vector<SignalRef>& wanted,
 
         for (const SignalRef& ref : wanted) {
             if (ref.key() != key) continue;
+            // The first counts, also of a message that is there twice.
+            if (std::any_of(found.begin(), found.end(), [&](const SignalDef& d) { return d.ref == ref; })) continue;
             for (JsonObjectConst s : sigs) {
                 const char* name = s["name"];
                 if (name == nullptr || ref.signal != name) continue;

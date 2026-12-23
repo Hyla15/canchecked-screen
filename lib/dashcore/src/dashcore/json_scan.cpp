@@ -58,6 +58,7 @@ bool JsonScanner::readString(std::string& out) {
         int c = rawGet();
         if (c < 0) return fail("unterminated string");
         if (c == '"') return true;
+        if (out.size() >= maxValueSize_) return fail("value too large");
         if (c == '\\') {
             int n = rawGet();
             if (n < 0) return fail("unterminated string");

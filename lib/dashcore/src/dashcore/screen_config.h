@@ -205,6 +205,7 @@ constexpr uint8_t kRefreshDefault = 5;
 uint32_t refreshIntervalMs(uint8_t level);
 
 constexpr size_t kMaxPages = 8;
+constexpr size_t kMaxScreenValues = 256;  // in the list; four times what can be decoded at once
 
 struct ScreenConfig {
     std::vector<ScreenValue> values;

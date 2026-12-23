@@ -1976,6 +1976,77 @@ void test_switch_layout_replaces_an_old_copy() {
     TEST_ASSERT_TRUE(page.autoAssign);  // big1small4 starts afresh
 }
 
+// A number that is too large for a float is none: it became infinite, and was written back as null.
+void test_numbers_that_are_too_large() {
+    const std::string json =
+        R"({"values":[{"key":"clt","gaugeMin":-1e999,"gaugeMax":1e30,"gradient":{"points":[{"at":0,"color":"#000000"},
+             {"at":1e39,"color":"#FFFFFF"},{"at":1e9,"color":"#FF0000"}]}}],
+            "pages":[{"layout":"grid6","settings":{"a":1e999,"b":3}},
+                     {"layout":"custom","custom":{"w":466,"h":466,"items":[
+              {"type":"value","key":"clt","x":60,"y":80,"w":346,"h":150,"bar":true,"barMin":-1e999,"barMax":1e39,"middle":1e300,"zoneHigh":90}]}}]})";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(json.data(), json.size(), cfg, warnings, err), err.c_str());
+    TEST_ASSERT_FALSE(cfg.values[0].hasGaugeMin || cfg.values[0].hasGaugeMax);
+    TEST_ASSERT_EQUAL(2, cfg.values[0].gradient.points.size());
+    TEST_ASSERT_EQUAL_FLOAT(1e9f, cfg.values[0].gradient.points[1].at);
+    TEST_ASSERT_FALSE(cfg.pages[0].settings.has("a"));
+    TEST_ASSERT_EQUAL_DOUBLE(3, cfg.pages[0].settings.get("b", 0));
+    const CustomItem& item = cfg.pages[1].custom.items.at(0);
+    TEST_ASSERT_EQUAL_FLOAT(0, item.barMin);
+    TEST_ASSERT_EQUAL_FLOAT(7500, item.barMax);
+    TEST_ASSERT_TRUE(std::isnan(item.middle));
+    TEST_ASSERT_EQUAL_FLOAT(90, item.zoneHigh);
+    TEST_ASSERT_EQUAL(std::string::npos, serializeScreenConfig(cfg).find("null"));
+}
+
+// The file can be 96 KB: a few letters in it may not become megabytes that stay in memory.
+void test_a_display_json_asks_for_no_more_than_there_can_be() {
+    const auto many = [](int count, const std::string& what) {
+        std::string list;
+        for (int i = 0; i < count; ++i) list += what + ",";
+        list.pop_back();
+        return list;
+    };
+    const std::string name(4000, 'x');
+    std::string settings, saved;
+    for (int i = 0; i < 100; ++i) {
+        settings += "\"s" + std::to_string(i) + "\":1,";
+        saved += "\"layout" + std::to_string(i) + "\":{\"assign\":[" + many(40, "0") + "]},";
+    }
+    settings.pop_back();
+    saved.pop_back();
+    const std::string json = "{\"values\":[{\"key\":\"rpm\",\"label\":\"" + name + "é\",\"unit\":\"" + name + "\"}," + many(400, "{\"key\":\"1:a\"}") +
+                             "],\"pages\":[{\"layout\":\"grid6\",\"assign\":[" + many(1000, "\"rpm\"") + "],\"settings\":{" + settings +
+                             "},\"saved\":{" + saved + "}}]}";
+    ScreenConfig cfg;
+    std::vector<std::string> warnings;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(parseScreenConfig(json.data(), json.size(), cfg, warnings, err), err.c_str());
+    TEST_ASSERT_EQUAL(kMaxScreenValues, cfg.values.size());
+    TEST_ASSERT_EQUAL(kMaxLabelText, cfg.values[0].label.size());
+    TEST_ASSERT_EQUAL(kMaxLabelText, cfg.values[0].unit.size());
+    TEST_ASSERT_EQUAL(16, cfg.pages[0].assign.size());
+    TEST_ASSERT_EQUAL(32, cfg.pages[0].settings.items().size());
+    TEST_ASSERT_EQUAL(16, cfg.pages[0].saved.size());
+    TEST_ASSERT_EQUAL(16, cfg.pages[0].saved[0].assign.size());
+    TEST_ASSERT_EQUAL(1, warnings.size());
+    TEST_ASSERT_EQUAL_STRING("display.json: more than 256 values, the rest is ignored", warnings[0].c_str());
+
+    // The name of a signal is its label.
+    ProfileMapping map;
+    const std::string signals = "{\"messages\":[{\"id\":1,\"signals\":[{\"name\":\"" + name + "\",\"start\":0,\"len\":8,\"order\":\"intel\",\"unit\":\"" + name + "\"}]}]}";
+    MemorySource src(signals);
+    ValueSource wanted;
+    TEST_ASSERT_TRUE(ValueSource::fromKey("1:" + name, wanted));
+    ProfileRuntime rt;
+    TEST_ASSERT_TRUE_MESSAGE(buildRuntime(map, src, {wanted}, 64, rt, err), err.c_str());
+    TEST_ASSERT_TRUE(rt.catalog[0].available);
+    TEST_ASSERT_EQUAL(kMaxLabelText, rt.catalog[0].label.size());
+    TEST_ASSERT_EQUAL(kMaxLabelText, rt.catalog[0].unit.size());
+}
+
 void test_screen_config_errors() {
     ScreenConfig cfg;
     cfg.refresh = 9;
@@ -2166,6 +2237,8 @@ int main(int, char**) {
     RUN_TEST(test_layout_lookup);
     RUN_TEST(test_layout_settings);
     RUN_TEST(test_switch_layout_replaces_an_old_copy);
+    RUN_TEST(test_numbers_that_are_too_large);
+    RUN_TEST(test_a_display_json_asks_for_no_more_than_there_can_be);
     RUN_TEST(test_screen_config_errors);
     RUN_TEST(test_names_round_trip);
     RUN_TEST(test_alert_text_of_a_milder_rule);

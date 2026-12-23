@@ -4,6 +4,8 @@
 #include <cstdlib>
 
 #include "gauge.h"
+#include "json_doc.h"
+#include "text_util.h"
 #include "units.h"
 
 namespace dash {
@@ -101,7 +103,7 @@ bool buildRuntime(const ProfileMapping& mapping, ByteSource& signalsJson,
         entries.push_back(e);
     }
     if (entries.size() > capacity) {
-        out.warnings.push_back("Too many values: " + std::to_string(entries.size()) +
+        addWarning(out.warnings, "Too many values: " + std::to_string(entries.size()) +
                                ", only the first " + std::to_string(capacity) + " are decoded.");
         entries.resize(capacity);
     }
@@ -149,6 +151,7 @@ bool buildRuntime(const ProfileMapping& mapping, ByteSource& signalsJson,
             describeChannel(e, e.source.channel);
         } else {
             e.label = e.source.ref.signal;
+            cutUtf8(e.label, kMaxLabelText);
         }
 
         if (def == nullptr) {
@@ -158,7 +161,7 @@ bool buildRuntime(const ProfileMapping& mapping, ByteSource& signalsJson,
                 std::string what = e.source.kind == ValueSource::Kind::Channel
                                        ? std::string("Channel ") + channelInfo(e.source.channel).id
                                        : std::string("Value ") + e.source.key();
-                out.warnings.push_back(what + ": signal " + r->signal + " not found in message " +
+                addWarning(out.warnings, what + ": signal " + r->signal + " not found in message " +
                                        std::to_string(r->msg) + (r->ext ? " (extended)" : "") +
                                        ".");
             }
@@ -170,7 +173,7 @@ bool buildRuntime(const ProfileMapping& mapping, ByteSource& signalsJson,
             if (ov.ref == eff.ref) applyOverride(eff, ov);
         }
         if (requiredBits(eff.layout) == 0) {
-            out.warnings.push_back("Value " + e.source.key() + ": signal " + eff.ref.signal +
+            addWarning(out.warnings, "Value " + e.source.key() + ": signal " + eff.ref.signal +
                                    " does not fit in 8 bytes.");
             continue;
         }
@@ -180,6 +183,7 @@ bool buildRuntime(const ProfileMapping& mapping, ByteSource& signalsJson,
             conv = mapping[e.source.channel].convert;
         } else {
             e.unit = displayUnit(eff.unit);
+            cutUtf8(e.unit, kMaxLabelText);
             e.decimals = decimalsForFactor(eff.layout.factor);
         }
         out.table.add(eff, conv, uint16_t(slot));
@@ -250,7 +254,7 @@ void addOwnValues(ValueCatalog& catalog, const std::vector<Difference>& differen
             e.available = a.available && b.available;
             if (e.available && !sameKind(a, b)) {
                 e.available = false;
-                warnings.push_back("Value " + e.source.key() + ": " + d.a + " and " + d.b +
+                addWarning(warnings, "Value " + e.source.key() + ": " + d.a + " and " + d.b +
                                    " are not the same kind of value, so there is no difference to show.");
             }
         }
