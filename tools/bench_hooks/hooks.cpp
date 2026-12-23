@@ -461,6 +461,23 @@ bool command(const char* name, char* a1, char* a2) {
         const size_t f = storage::freeBytes(), k = size_t(std::max(0, atoi(a1))) * 1024;
         taken.store(atoi(a1) < 0 || f < k ? 0 : f - k);
         Serial.printf("free %u KB, really %u\n", unsigned(storage::freeBytes() / 1024), unsigned(f / 1024));
+    } else if (is("bspoil") && a1) {
+        const std::string path = a1, kept = path + ".kept";
+        std::string whole;
+        if (storage::readFile(kept.c_str(), whole)) {
+            const bool ok = storage::writeFileAtomic(path.c_str(), whole) && storage::removeFile(kept.c_str());
+            Serial.printf("[spoil] %s\n", ok ? "back as it was" : "NOT put back");
+        } else if (storage::readFile(path.c_str(), whole) && storage::writeFileAtomic(kept.c_str(), whole)) {
+            const bool ok = storage::writeFileAtomic(path.c_str(), whole.substr(0, whole.size() / 2));
+            Serial.printf("[spoil] %s: %u of %u bytes left\n", ok ? "done" : "FAILED", unsigned(whole.size() / 2), unsigned(whole.size()));
+        } else {
+            Serial.println("[spoil] no such file");
+        }
+    } else if (is("brecord") && a1) {
+        logs::record(!strcmp(a1, "on"));
+        Serial.printf("[record] %s\n", logs::recording() ? "on" : "off");
+    } else if (is("bsize") && a1) {
+        Serial.printf("[size] %ld\n", long(storage::storedSize(a1)));
     } else if (is("bsay") && a1) {
         saying.store(!strcmp(a1, "on"));
         Preferences p;

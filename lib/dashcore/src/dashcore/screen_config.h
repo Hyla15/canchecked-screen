@@ -259,4 +259,13 @@ bool parseScreenConfig(const char* json, size_t len, ScreenConfig& out,
                        std::vector<std::string>& warnings, std::string& err);
 std::string serializeScreenConfig(const ScreenConfig& cfg);
 
+// The settings to use, from what was found of display.json: whether there is one, and what is in it (nullptr: it could not
+// be read). One that is there but cannot be used gives the standard screen with `unread`: the user's alerts are off then, which
+// the screen has to say, and nothing may be written over the file but what the user saves.
+struct FoundScreen {
+    ScreenConfig config;
+    bool unread = false;
+};
+FoundScreen screenFromFile(bool there, const std::string* text, std::vector<std::string>& warnings);
+
 }  // namespace dash

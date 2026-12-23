@@ -16,6 +16,7 @@
 #include "dashcore/ap_timer.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/request_guard.h"
+#include "dashcore/retry.h"
 #include "dashcore/wifi_join.h"
 #include "page_password.h"
 #include "storage/fs_util.h"
@@ -45,6 +46,7 @@ std::string joinRequest;  // join(), until the net task has it
 dash::WifiConfig applied;  // what the radio uses
 bool started = false;
 bool apOn = false;
+dash::Retry apRetry;  // of an access point that did not start
 bool dnsOn = false;
 bool mdnsOn = false;
 DNSServer dns;
@@ -166,9 +168,11 @@ void startAp(const dash::WifiConfig& cfg) {
     // name and the captive portal opens.
     WiFi.softAPConfig(ip, ip, IPAddress(255, 255, 255, 0), IPAddress(kApIp[0], kApIp[1], kApIp[2], 2), ip);
     if (!WiFi.softAP(cfg.apSsid.c_str(), cfg.apPassword.c_str(), last_channel::load(), 0, 4)) {
-        app::logf("[wifi] could not start the access point");
+        apRetry.failed(millis());
+        if (apRetry.worthALine()) app::logf("[wifi] could not start the access point; trying again");
         return;
     }
+    apRetry.started();
     apOn = true;
     evPhoneJoined.store(false);  // that was with the old settings
     if (!dnsOn) {
@@ -324,7 +328,9 @@ void joinStrongest(const std::vector<ScanEntry>& found, uint32_t now) {
 void handleSta(uint32_t now) {
     if (!applied.staEnabled) return;
 
-    const bool gotIp = evGotIp.exchange(false) && sta == StaState::Connecting;
+    // Also while it waits or searches: Arduino makes a try of its own after the first one that failed since the start
+    // (STA.cpp), also without setAutoReconnect. And an address can change while it is connected.
+    const bool gotIp = evGotIp.exchange(false) && sta != StaState::Off;
     if (gotIp && dash::overlapsOwnWifi(asNumber(WiFi.localIP()), asNumber(WiFi.subnetMask()))) {
         // Its devices could not be told from phones on the own Wi-Fi, which need no password.
         WiFi.disconnect(false, false);
@@ -334,16 +340,17 @@ void handleSta(uint32_t now) {
                    dash::kJoinAgainMs);
     } else if (gotIp) {
         const std::string ip = WiFi.localIP().toString().c_str();
+        app::logf("[wifi] %s '%s' as %s", sta == StaState::Connected ? "still on" : "joined", current.ssid.c_str(), ip.c_str());
         sta = StaState::Connected;
         wanted.clear();
         failedSsid.clear();
         staLoginFailures = 0;
         staFailures = 0;
         staProblem.clear();
-        app::logf("[wifi] joined '%s' as %s", current.ssid.c_str(), ip.c_str());
         last_channel::keep(uint8_t(WiFi.channel()));
     }
-    if (evDisconnected.exchange(false)) {
+    // Both at once: which of them was the last?
+    if (evDisconnected.exchange(false) && !(gotIp && WiFi.isConnected())) {
         const int reason = evReason.load();
         if (sta == StaState::Connected) {
             app::logf("[wifi] lost '%s' (reason %d)", current.ssid.c_str(), reason);
@@ -548,6 +555,7 @@ void loop(uint32_t now) {
     if (passwordRequested.exchange(false)) makeNewPassword();
     if (evPhoneJoined.exchange(false) && applied.apPasswordNew && phonesOnAp() > 0) passwordUsed();
     handleSta(now);
+    if (!apOn && apRetry.failing() && apRetry.attemptDue(now)) startAp(applied);
     handleApTimeout(now);
     handleScan(now);
     if (dash::msElapsed(now, lastStatusMs, kStatusPeriodMs)) {

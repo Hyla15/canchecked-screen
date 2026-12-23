@@ -84,6 +84,12 @@ inline bool writeFileAtomic(const char* path, const std::string& s) {
     return writeFileAtomic(path, reinterpret_cast<const uint8_t*>(s.data()), s.size());
 }
 
+// Whether there is such a file, also when it cannot be opened or read: LittleFS.exists() says no then.
+bool isThere(const char* path);
+
+// The size of a file as it is stored, or -1 when there is none: a full storage can show only once a file is closed.
+int32_t storedSize(const char* path);
+
 // Deletes a file. True if it is gone (also when it did not exist). Waits up to a second for a task
 // that reads it.
 bool removeFile(const char* path);
@@ -108,8 +114,8 @@ size_t totalBytes();
 size_t freeBytes();
 // The bytes in use and free to show to somebody, without that wait: as they were after the last change, but for what the
 // logs wrote in the last minute.
-size_t usedToShow();
-size_t freeToShow();
+size_t usedToShow(uint32_t knownForMs = 60 * 1000);
+size_t freeToShow(uint32_t knownForMs = 60 * 1000);
 // Something was stored or removed without the functions of this file: usedToShow() adds up again.
 void contentsChanged();
 

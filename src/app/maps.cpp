@@ -94,13 +94,18 @@ void load() {
 void makePlace(const std::string& id) {
     std::vector<std::string> ids = storedIds();
     if (std::find(ids.begin(), ids.end(), id) != ids.end() || ids.size() < kMostFiles) return;
-    const app::Lock lock(mutex);
-    for (const std::string& old : ids) {
-        if (std::any_of(entries.begin(), entries.end(), [&](const auto& e) { return e->id == old; })) continue;
-        app::logf("[map] %s removed: no page has it any more", pathOf(old).c_str());
-        storage::removeFile(pathOf(old).c_str());
-        return;
+    std::string gone;
+    {
+        const app::Lock lock(mutex);
+        for (const std::string& old : ids) {
+            if (std::any_of(entries.begin(), entries.end(), [&](const auto& e) { return e->id == old; })) continue;
+            gone = old;
+            break;
+        }
     }
+    if (gone.empty()) return;
+    app::logf("[map] %s removed: no page has it any more", pathOf(gone).c_str());
+    storage::removeFile(pathOf(gone).c_str());  // without the lock, as the screen looks at the maps in every update
 }
 
 // Saves one map that is due; `all`: whether or not its time has come. False when there was none.

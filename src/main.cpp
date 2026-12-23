@@ -126,12 +126,13 @@ void setup() {
         while (!Serial && !dash::msElapsed(millis(), t0, 1500)) delay(10);
     }
 
-    storage::begin();
+    app::countCrashes();  // before anything is opened or read: that can be what crashes
+    storage::begin(app::safeStage() == dash::SafeStage::NoStorage);
     DeviceConfig cfg;
     config::load(cfg);
     app::init(cfg);
     // Where uploads of up to 2 MB land; the profiles clean up after themselves. Nothing saves yet.
-    if (storage::ready()) {
+    if (storage::ready() && !app::safeMode()) {
         for (const char* dir : {"/config", backdrop::kDir, maps::kDir}) storage::removeTemporaryFiles(dir);
     }
     input::init();

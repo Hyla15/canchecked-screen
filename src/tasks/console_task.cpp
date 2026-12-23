@@ -361,7 +361,12 @@ void changeScreen(Fn fn) {
         Serial.println("Safe mode: change the screen on the web page (it edits your stored settings), or restart.");
         return;
     }
-    dash::ScreenConfig cfg = app::runtime()->screen;
+    const auto rt = app::runtime();
+    if (rt->screenUnread) {
+        Serial.println("Your screen settings cannot be read, and this would be saved over them. Restart, or put a backup back on the web page.");
+        return;
+    }
+    dash::ScreenConfig cfg = rt->screen;
     fn(cfg);
     std::string err;
     if (app::saveScreen(cfg, err)) {
@@ -556,6 +561,7 @@ bool cmdPage(char* number, char*) {
     }
     Serial.println(!app::showPage(uint8_t(n - 1)) ? "Busy, try again."
                    : app::safeMode()              ? "Shown (safe mode: not saved)."
+                   : app::runtime()->screenUnread ? "Shown (not saved: your screen settings cannot be read)."
                                                   : "Shown (saved in a moment).");
     return true;
 }

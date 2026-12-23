@@ -628,6 +628,8 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
   neither: no values, "Safe mode: no values" in a red strip. Three, as for the first step, so a crash
   that has nothing to do with it gets the same chance. That count too is in RTC memory and starts
   again after a restart, a power-off or five minutes without a crash, so there is no endless loop.
+- **Or opening the storage does (2026-12-23).** The crashes are counted before it is opened, and after another three it stays
+  closed: the dashboard acts as with a storage that does not open, and erases nothing.
 - **Never another profile, also outside safe mode:** a stored profile that cannot be read gives its own
   built-in copy, and without one no values and a message on the screen and the web page. The same for
   a damaged profile list that no longer says which profile was in use: it used to become the ME442.

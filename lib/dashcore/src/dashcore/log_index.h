@@ -75,6 +75,9 @@ public:
     // Whether one of them has to go: they take more than `mostBytes`, or there are too many.
     bool tooMuchKept(size_t mostBytes) const { return keptCount() > kMostKept || keptBytes() > mostBytes; }
     size_t allBytes() const;
+    // How many bytes come free at most when logs make way for what is written now: those of the automatic ones, and with
+    // `keptToo` those of all. Never the last file of the drive of now.
+    size_t bytesToGive(uint32_t running, bool keptToo) const;
 
     // After a start: gives the logs without an end that of their drive (Drive::endMs), and an automatic one the last `windowMs`
     // of it. Returns them as they were, and are now.
@@ -92,8 +95,8 @@ public:
 
     // The files that no log needs, without the last one of the drive of now, which is being written.
     std::vector<LogSegment> unused(uint32_t running, uint32_t windowMs) const;
-    // Takes out the drives of which nothing is left.
-    void dropEmptyDrives(uint32_t running);
+    // Takes out the drives of which nothing is left, and the logs of them; returns those.
+    std::vector<LogEntry> dropEmptyDrives(uint32_t running);
 
 private:
     bool needs(const LogEntry& e, size_t segment, uint32_t running, uint32_t windowMs) const;

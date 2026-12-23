@@ -7,7 +7,10 @@ Cases: builtin (each built-in profile that the user did not change: removed, put
 the largest one and broken ones), startup (the uploaded startup picture, put back at the end), profile (the largest one that
 is allowed, and broken ones), screen (display.json with everything in it, and broken ones), count (the free room while the screen
 reads the picture of its page and the web page asks for the list), full (pictures until nothing fits,
-with what makes way for them, and what is said).
+with what makes way for them, and what is said), tight (a storage so full that the logs cannot make enough room: they stay, and the
+screen goes on), unread (a display.json of which half is gone: said on the screen, and never written over by itself), early (a
+recording of a few seconds right after the start; a page chosen right before a restart). The last three need tools/bench_hooks, and
+the last two and `tight` the simulator with `scenario drive`.
 
 What was there is there again at the end. The page has to be open for this PC: firmware with tools/bench_hooks and `bopen`,
 or its password in DASH_PASSWORD. Make a backup of the whole flash first.
@@ -23,7 +26,7 @@ import time
 import urllib.error
 
 import bench
-from bench import report
+from bench import num, report
 from bench_power import PROFILE, ROOT, Bench, animation
 
 FILES = ("profile.json", "signals.json", "mapping.json", "source.dbc")
@@ -234,7 +237,133 @@ def case_full(b):
     report({str(f["id"]) for f in d.get("/api/background")["files"]} == taken, "store: only the pictures of before are left")
 
 
-CASES = {"builtin": case_builtin, "picture": case_picture, "startup": case_startup, "profile": case_profile, "screen": case_screen, "count": case_count, "full": case_full}
+def console(b, *lines, timeout=20.0):
+    con = bench.Console(b.port, "dashboard")
+    try:
+        return "".join(con.cmd(line, timeout=timeout) for line in lines)
+    finally:
+        con.close()
+
+
+def restart(b):
+    """Restarts as the web page does, and waits for the page."""
+    b.dash.call("POST", "/api/restart")
+    time.sleep(1.5)
+    return b.back()[1]
+
+
+def until(what, seconds, every=1.0):
+    t0 = time.time()
+    while time.time() - t0 < seconds:
+        got = what()
+        if got:
+            return got
+        time.sleep(every)
+    return what()
+
+
+def with_values(b):
+    """The profile of the ECU that the simulator plays, as without values nothing is logged."""
+    b.dash.call("POST", "/api/profiles/active", {"id": "me442"})
+    if not until(lambda: b.dash.get("/api/logs")["running"], 30):
+        sys.exit("Nothing is logged: let the simulator play the ME442 with `scenario drive`.")
+
+
+def case_tight(b):
+    d, mine = b.dash, []
+    try:
+        with_values(b)
+        time.sleep(70)  # a log that counts
+        restart(b)
+        until(lambda: d.get("/api/logs")["running"], 30)
+        taken = {str(f["id"]) for f in d.get("/api/background")["files"]}
+        for place in (str(i) for i in range(32, 0, -1) if str(i) not in taken):
+            room = d.get("/api/background")["free"] - d.get("/api/logs")["all"]
+            want = min(MOST, room - 700 * 1024)
+            if want < 200 * 1024:
+                break
+            # As large as is wanted: a frame of noise takes about as many bytes as it has pixels.
+            data = animation(int(place), 300, max(1, want // 40000))
+            while len(data) > want:
+                data = animation(int(place), 300, max(1, len(data) // 40000 - 1))
+            code, text = refused(d, "PUT", "/api/background/" + place, data, 180)
+            if code != 200:
+                print("      stopped at %d KB: %s" % (len(data) // 1024, text))
+                break
+            mine.append(place)
+        restart(b)
+        before = d.get("/api/logs")
+        print("      %d KB free besides %d logs of %d KB" % ((d.get("/api/background")["free"] - before["all"]) // 1024, len(before["logs"]), before["all"] // 1024))
+        full = until(lambda: d.get("/api/logs")["full"], 40)
+        console(b, "brounds")
+        time.sleep(40)
+        rounds = console(b, "brounds")
+        after = d.get("/api/logs")
+        report(bool(full) and {g["id"] for g in before["logs"]} <= {g["id"] for g in after["logs"]}, "store: no room for a log: it says so, and the %d there are stay" % len(before["logs"]))
+        print("      the screen meanwhile: %s" % " ".join(rounds.split()))
+    finally:
+        for place in mine:
+            d.call("DELETE", "/api/background/" + place)
+    report(until(lambda: not d.get("/api/logs")["full"] and d.get("/api/logs")["running"], 40), "store: with room again, the logs go on by themselves")
+    d.call("POST", "/api/profiles/active", {"id": b.active})
+
+
+def case_unread(b):
+    d, path = b.dash, "/config/display.json"
+    d.call("PUT", "/api/screen", b.screen)
+    pages = len(b.screen["pages"])
+    said = console(b, "bspoil " + path)
+    half = num(r"(\d+) of \d+ bytes left", said)
+    if not half:
+        return report(False, "store: the file could not be spoiled (%s)" % said.strip())
+    try:
+        restart(b)
+        now = d.get("/api/screen")
+        report(any("WITHOUT your alerts" in w for w in now["warnings"]), "store: half a display.json is said on the web page: %s" % (now["warnings"] or "nothing"))
+        d.call("POST", "/api/page", {"index": 1})
+        time.sleep(4)
+        restart(b)
+        size = num(r"\[size\] (-?\d+)", console(b, "bsize " + path))
+        report(size == half, "store: another page and two restarts do not write over it (%s bytes, it had %d)" % (size, half))
+        console(b, "bspoil " + path)
+        restart(b)
+        now = d.get("/api/screen")
+        report(now["config"] == b.screen and not any("WITHOUT" in w for w in now["warnings"]), "store: with the file back, all %d pages are there again" % pages)
+    finally:
+        d.call("PUT", "/api/screen", b.screen)
+
+
+def case_early(b):
+    d = b.dash
+    try:
+        with_values(b)
+        other = (b.screen.get("activePage", 0) + 1) % len(b.screen["pages"])
+        d.call("POST", "/api/page", {"index": other})
+        restart(b)  # at once
+        report(d.get("/api/screen")["config"].get("activePage", 0) == other, "store: a page chosen right before a restart is the page after it")
+        before = {g["id"] for g in d.get("/api/logs")["logs"]}
+        d.call("POST", "/api/restart")
+        time.sleep(1.5)
+        con = bench.Console(b.port, "dashboard")
+        con.cmd("brecord on")
+        time.sleep(2.5)
+        con.cmd("brecord off")
+        up = num(r"Uptime:\s+([\d.]+) s", con.cmd("status"), None, float)
+        con.close()
+        b.back()
+        time.sleep(12)
+        new = [g for g in d.get("/api/logs")["logs"] if g["id"] not in before and g["kind"] == "recorded"]
+        length = (new[0]["to"] - new[0]["from"]) / 1000 if new else 0
+        report(len(new) == 1 and 1.5 <= length <= 3.5, "store: recorded for 2.5 s and stopped %s s after the start: a log of %.1f s" % (up, length))
+        for g in new:
+            d.call("DELETE", "/api/logs/%d" % g["id"])
+    finally:
+        d.call("POST", "/api/page", {"index": b.screen.get("activePage", 0)})
+        d.call("POST", "/api/profiles/active", {"id": b.active})
+
+
+CASES = {"builtin": case_builtin, "picture": case_picture, "startup": case_startup, "profile": case_profile, "screen": case_screen, "count": case_count, "full": case_full,
+         "tight": case_tight, "unread": case_unread, "early": case_early}
 
 
 def main():
@@ -245,7 +374,7 @@ def main():
     args = p.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     b = Bench(args)
-    for name in args.cases or CASES:
+    for name in args.cases or [c for c in CASES if c not in ("tight", "unread", "early")]:
         CASES[name](b)
     sys.exit(1 if bench.FAILURES else 0)
 

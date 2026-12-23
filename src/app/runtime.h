@@ -22,6 +22,7 @@ struct Runtime {
     std::string profileProblem;    // why, or why there is none: a whole sentence
     std::string notice;            // for the screen, on every page: short; "" when all is well
     std::vector<std::string> screenWarnings;
+    bool screenUnread = false;     // display.json is there but cannot be used: only what the user saves goes over it
     // Changes only when the value slots get a new meaning (profile or value list reloaded).
     // A screen change that keeps the slots (page, labels, colours) keeps this number, so
     // the CAN task does not clear the values.

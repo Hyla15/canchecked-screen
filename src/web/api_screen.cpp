@@ -386,52 +386,28 @@ esp_err_t getDevice(httpd_req_t* req) {
     return sendJson(req, doc);
 }
 
+// All of it is checked before any of it is used.
 esp_err_t putDevice(httpd_req_t* req) {
     JsonDocument body;
     if (!readJson(req, body)) return ESP_OK;
-    if (!body["brightness"].isNull()) {
-        const int b = body["brightness"] | -1;
-        if (b < 0 || b > 255) return sendError(req, "400 Bad Request", "Brightness is 0 to 255.");
-        const uint8_t level = uint8_t(b);
-        app::requests.brightness.store(level);
-        // Slider moves arrive in quick steps: save once it has stopped.
-        app::updateConfigLater([&](DeviceConfig& c) { c.display.brightness = level; });
-    }
-    if (!body["rotation"].isNull()) {
-        const int r = body["rotation"] | -1;
-        if (r < 0 || r > 3) return sendError(req, "400 Bad Request", "Rotation is 0 to 3 quarter turns.");
-        const uint8_t quarter = uint8_t(r);
-        if (!app::updateConfig([&](DeviceConfig& c) { c.display.rotation = quarter; })) {
-            return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
-        }
-        app::requests.rotation.store(int8_t(quarter));
-        tasks::motionSettingsChanged();
-    }
-    if (!body["touch"].isNull()) {
-        if (!body["touch"].is<bool>()) return sendError(req, "400 Bad Request", "Touch is true or false.");
-        const bool on = body["touch"].as<bool>();
-        if (!app::updateConfig([&](DeviceConfig& c) { c.display.touch = on; })) {
-            return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
-        }
-    }
-    if (!body["hot"].isNull()) {
-        const JsonVariantConst h = body["hot"];
-        dash::HotConfig next = app::getConfig().display.hot;
-        next.limitC = h["limitC"] | next.limitC;
-        next.enabled = h["dim"] | next.enabled;
+    const JsonVariantConst brightness = body["brightness"], rotation = body["rotation"], touch = body["touch"], h = body["hot"], m = body["motion"];
+    const DeviceConfig now = app::getConfig();
+    const int level = brightness | -1, quarters = rotation | -1;
+    if (!brightness.isNull() && (level < 0 || level > 255)) return sendError(req, "400 Bad Request", "Brightness is 0 to 255.");
+    if (!rotation.isNull() && (quarters < 0 || quarters > 3)) return sendError(req, "400 Bad Request", "Rotation is 0 to 3 quarter turns.");
+    if (!touch.isNull() && !touch.is<bool>()) return sendError(req, "400 Bad Request", "Touch is true or false.");
+    dash::HotConfig hot = now.display.hot;
+    if (!h.isNull()) {
+        hot.limitC = h["limitC"] | hot.limitC;
+        hot.enabled = h["dim"] | hot.enabled;
         if ((!h["dim"].isNull() && !h["dim"].is<bool>()) || (!h["limitC"].isNull() && !h["limitC"].is<int>()) ||
-            next.limitC < dash::HotConfig::kMinC || next.limitC > dash::HotConfig::kMaxC) {
+            hot.limitC < dash::HotConfig::kMinC || hot.limitC > dash::HotConfig::kMaxC) {
             return sendError(req, "400 Bad Request", "Dimming when hot: dim is true or false, limitC 50 to 100.");
         }
-        if (!app::updateConfig([&](DeviceConfig& c) { c.display.hot = next; })) {
-            return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
-        }
-        app::requests.hotSettings.store(true);
     }
-    if (!body["motion"].isNull()) {
-        const JsonVariantConst m = body["motion"];
-        MotionConfig next = app::getConfig().motion;
-        if (!m["filter"].isNull() && !dash::motionFilterFromName(m["filter"].as<const char*>(), next.filter)) {
+    MotionConfig motion = now.motion;
+    if (!m.isNull()) {
+        if (!m["filter"].isNull() && !dash::motionFilterFromName(m["filter"].as<const char*>(), motion.filter)) {
             return sendError(req, "400 Bad Request", "The filter is calm or quick.");
         }
         if (!m["turn"].isNull()) {
@@ -439,14 +415,29 @@ esp_err_t putDevice(httpd_req_t* req) {
             if (turn < -dash::kMaxMotionTurn || turn > dash::kMaxMotionTurn) {
                 return sendError(req, "400 Bad Request", "The screen is turned -180 to 180 degrees.");
             }
-            next.turn = int16_t(turn);
+            motion.turn = int16_t(turn);
         }
+    }
+
+    if (!brightness.isNull()) {
+        app::requests.brightness.store(uint8_t(level));
+        // Slider moves arrive in quick steps: save once it has stopped.
+        app::updateConfigLater([&](DeviceConfig& c) { c.display.brightness = uint8_t(level); });
+    }
+    if (!rotation.isNull() || !touch.isNull() || !h.isNull() || !m.isNull()) {
         const bool saved = app::updateConfig([&](DeviceConfig& c) {
-            c.motion.filter = next.filter;
-            c.motion.turn = next.turn;
+            if (!rotation.isNull()) c.display.rotation = uint8_t(quarters);
+            if (!touch.isNull()) c.display.touch = touch.as<bool>();
+            if (!h.isNull()) c.display.hot = hot;
+            if (!m.isNull()) {
+                c.motion.filter = motion.filter;
+                c.motion.turn = motion.turn;
+            }
         });
-        tasks::motionSettingsChanged();
-        if (!saved) return sendError(req, "500 Internal Server Error", "The setting could not be saved.");
+        if (!rotation.isNull()) app::requests.rotation.store(int8_t(quarters));
+        if (!h.isNull()) app::requests.hotSettings.store(true);
+        if (!rotation.isNull() || !m.isNull()) tasks::motionSettingsChanged();
+        if (!saved) return sendError(req, "500 Internal Server Error", "The setting is used now, but could not be saved. Try again in a moment.");
     }
     JsonDocument doc;
     doc["ok"] = true;

@@ -71,6 +71,11 @@ stays at an older commit until the end: bring it along with `git merge --ff-only
 - `malloc()` takes from PSRAM what is larger than 512 bytes, instead of 4096. What the drawing uses in every update asks for internal RAM by name (`psram::NotInPsram`).
 - When another phone or tab saved something in the meantime, Save does not go on without a choice of whose changes to keep.
 - The sniffer keeps 384 IDs apart instead of 96. The memory for it (22 KB) is PSRAM.
+- After an error on the bus the dashboard only listens for 2, 10, 30, 60 s and then 5 minutes (docs/roadmap.md); that stays. On a bus with only the ECU and the dashboard, nobody
+  acknowledges the ECU meanwhile, so it repeats one old frame and the values show "--". After trouble of a second or longer the values are then back later than the 2 s that were
+  asked for: 2.3, 9.6 or 30.8 s, by calculation. Short trouble does not bring this about, and with a third node on the bus it is 0.2 s. To put to the user.
+- A repeat of the frame right before it, within 3 ms and while only listening, is not taken as a new value (finding 24).
+- A number that cannot be used stays in its field with what it has to be, and Save refuses until it is right (finding 28). It used to be left out.
 
 ## Findings
 
@@ -115,21 +120,22 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 34 | Web page | medium | The phone's Back button leaves a question open over another tab, where it can still be answered | fixed: the question closes as with Cancel; the test fails without it |
 | 35 | Web page | low | A half filled-in form (a signal of your own, a network) disappears without a question when another tab is opened | fixed: it is asked about, and a signal that was left open comes back as it was; tests fail without it |
 | 36 | Web page | low | When the browser cannot keep a draft (storage blocked or full), changes on Display are lost on a change of tab without a question | fixed: then it asks before the tab is left; the test fails without it |
-| 37 | Web server | low | `PUT /api/device` stores the first settings of a request that it then refuses for a later one | to do |
+| 37 | Web server | low | `PUT /api/device` stores the first settings of a request that it then refuses for a later one | fixed: every field is checked first; the mock server does the same. A test looks at every handler for it, and fails on the old one |
 | 38 | CAN | low | A false "signal lost" for a moment when the screen itself stood still for over half a second just while the ECU starts again | fixed: after an update that came late, every signal gets its turn first; the test fails without it |
 | 39 | Screen | low | A needle can step back for one update after a late one | fixed: how long a step takes is decided once for each reading; the test fails without it |
 | 40 | CAN | low | A value that last came in 49.7 days ago counts as new again for a minute | fixed: a value of 24 days ago is forgotten; the test fails without it |
 | 41 | Screen | low | "Display hot, screen dimmed" also shows when the chosen brightness is already so low that nothing is dimmed | fixed: only when it is darker than what was chosen; the test fails without it |
-| 42 | Storage | high | A display.json that is there but cannot be read (a bad block, a file that does not open) becomes the standard screen without the user's alerts, and nothing on the screen says so. The next change of page writes that standard screen over the file | to do |
-| 43 | Logs | medium | With less than 1.06 MB free besides the logs (five or six large GIFs), all logs are deleted at the start of a drive although that does not make enough room, nothing is logged, and the storage is counted every 4 s for the whole drive, each time a pause of the screen | to do |
-| 44 | Network | low | Arduino makes a try of its own to join the home network after the first failure. When that one works, the dashboard does not know it: the page says there is no network, and 20 s later the connection is dropped and made again | to do |
-| 45 | Storage | low | Saving the screen settings does not let logs make way when there is no room | to do |
-| 46 | Network | low | The own Wi-Fi and the web server are started once; when that fails there is no page until the next start | to do |
-| 47 | Logs | low | A recording that is started and stopped within the first 8 s is lost, and one that never got data leaves an empty file behind | to do |
-| 48 | Storage | low | device.json: a save that fails is not tried again, and two tasks that save at the same time can leave the older one | to do |
-| 49 | Screen | low | Removing the map of the longest ago, when a ninth is kept, holds the lock that the display needs | to do |
-| 50 | Screen | low | A page that was chosen less than 2 s before a restart from the web page is forgotten | to do |
-| 51 | Storage | low | A file of a profile is not checked after it was closed, although a full storage can show only then | to do |
+| 42 | Storage | high | A display.json that is there but cannot be read (a bad block, a file that does not open) becomes the standard screen without the user's alerts, and nothing on the screen says so. The next change of page writes that standard screen over the file | fixed: it is tried three times, then "Settings error: no alerts" stands on the screen and the file stays as it is until the user saves; `readFile` also refuses a part of a file. Unit test; still to be tried on the board |
+| 43 | Logs | medium | With less than 1.06 MB free besides the logs (five or six large GIFs), all logs are deleted at the start of a drive although that does not make enough room, nothing is logged, and the storage is counted every 4 s for the whole drive, each time a pause of the screen | fixed: a log only goes when that makes enough room, and a full storage is counted again after a change or 10 minutes. Unit test of what the logs can give; still to be tried on the board |
+| 44 | Network | low | Arduino makes a try of its own to join the home network after the first failure. When that one works, the dashboard does not know it: the page says there is no network, and 20 s later the connection is dropped and made again | fixed: an address that arrives while the dashboard waits or searches counts too. Not seen on the board yet (`tools/bench_net.py`) |
+| 45 | Storage | low | Saving the screen settings does not let logs make way when there is no room | fixed: when the save fails for lack of room, a log makes way and it is saved again; the page says which |
+| 46 | Network | low | The own Wi-Fi and the web server are started once; when that fails there is no page until the next start | fixed: both are tried again, after 1, 2 and 4 s and then every 10 s. That a start fails could not be brought about here |
+| 47 | Logs | low | A recording that is started and stopped within the first 8 s is lost, and one that never got data leaves an empty file behind | fixed: a recording that is over before the first write gets its log with it, one without anything of the ECU goes, and so do files that nothing needs. Unit test of the last; still to be tried on the board |
+| 48 | Storage | low | device.json: a save that fails is not tried again, and two tasks that save at the same time can leave the older one | fixed: one save at a time, each of the newest settings, and again after 30 s when it failed |
+| 49 | Screen | low | Removing the map of the longest ago, when a ninth is kept, holds the lock that the display needs | fixed: the file is removed after the lock was let go |
+| 50 | Screen | low | A page that was chosen less than 2 s before a restart from the web page is forgotten | fixed: the page is written before the restart; still to be tried on the board |
+| 51 | Storage | low | A file of a profile is not checked after it was closed, although a full storage can show only then | fixed: the size in the storage is compared with what was sent |
+| 52 | Start | low | Crashes are only counted after the storage was opened and its settings were read. When that is what crashes, safe mode never comes and the dashboard goes on restarting. Found by reading, not seen | fixed: counted first; after nine in a row the storage stays closed, as when it does not open. Unit test; still to be tried on the board (`test crash`, nine times) |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -278,6 +284,9 @@ That file has the user's instructions, so it is not changed in this round. What 
   the page is opened.
 - `tools/web_page.py` and `tools/web_page.mjs` are a pair (what index.html lists, the version in the addresses). A new tab needs `load: () => import('./pages/<id>.js')` in `app.js`.
 - "A `malloc` of over 4096 bytes comes from PSRAM": over 512 bytes now (`src/main.cpp`), and `psram::NotInPsram` for what has to stay in internal RAM.
+- Building blocks that came: `repeat_filter.h`, `storage_count.h` (with `storage::OpenFile`: a file that is read for longer is opened with it, or the free room is counted wrong),
+  `frame_pace.h`, `value_glide.h`, `hot_dimmer.h`; for the web page `numberField` and `firstWrong` in `ui.js`.
+- `tools/bench_store.py`, `bench_power.py`, `bench_web.py`, `bench_drive.py` and `bench_net.py` next to `tools/bench.py` (what each does is at its top), and `tools/bench_hooks` for a measuring build.
 - The rules of the automatic mapping: `dbc/signal_names.js`, `dbc/signal_choice.js`, with `test/js/dbc_corpus.mjs` as the list of files and right answers.
 
 ## Left for the user

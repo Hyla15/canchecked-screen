@@ -6,8 +6,10 @@
 
 #include "app/app_state.h"
 #include "app/lock.h"
+#include "app/logs.h"
 #include "app/safe_mode.h"
 #include "dashcore/ms_time.h"
+#include "dashcore/upload_room.h"
 #include "storage/fs_start.h"
 #include "storage/fs_util.h"
 #include "storage/profile_store.h"
@@ -45,27 +47,30 @@ void publish(std::shared_ptr<const Runtime> rt) {
     generation.fetch_add(1);
 }
 
-dash::ScreenConfig loadScreen(std::vector<std::string>& warnings) {
+dash::FoundScreen loadScreen(std::vector<std::string>& warnings) {
+    constexpr int kTries = 3;  // it can be for a moment: no memory, or too many files open
     std::string text;
-    if (!storage::readFile(kScreenPath, text)) return dash::defaultScreenConfig();
-    dash::ScreenConfig cfg;
-    std::string err;
-    if (!dash::parseScreenConfig(text.data(), text.size(), cfg, warnings, err)) {
-        warnings.push_back(err + "; using the default screen");
-        return dash::defaultScreenConfig();
+    bool read = false, there = true;
+    for (int i = 0; i < kTries && !read && there; ++i) {
+        if (i > 0) delay(50);
+        read = storage::readFile(kScreenPath, text);
+        there = read || storage::isThere(kScreenPath);
     }
-    return cfg;
+    return dash::screenFromFile(there, read ? &text : nullptr, warnings);
 }
 
 void reloadLocked() {
     auto rt = std::make_shared<Runtime>();
     const dash::SafeStage safe = safeStage();
-    if (safe == dash::SafeStage::NoValues) {
+    if (safe >= dash::SafeStage::NoValues) {
         rt->screen = dash::defaultScreenConfig();
         rt->profileProblem = "Safe mode: the profile is not read, because the dashboard kept crashing.";
         rt->notice = "Safe mode: no values";
     } else {
-        rt->screen = loadScreen(rt->screenWarnings);
+        dash::FoundScreen found = loadScreen(rt->screenWarnings);
+        rt->screen = std::move(found.config);
+        rt->screenUnread = found.unread;
+        if (found.unread) rt->notice = "Settings error: no alerts";
         if (safe != dash::SafeStage::Off) rt->screen = dash::safeScreenConfig(rt->screen);
         if (!profiles::loadActive(rt->screen.sources(), kSlotCount, rt->profile, rt->profileFromSeed, rt->profileProblem)) {
             rt->profile = dash::ProfileRuntime{};
@@ -129,15 +134,21 @@ bool changeProfiles(const std::function<bool(std::string& err)>& change, bool re
 
 bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std::string>* warnings) {
     const Lock lock(reloadMutex());
-    const bool ok = writeScreen(cfg);
+    std::vector<uint32_t> gone;
+    bool ok = writeScreen(cfg);
     if (!ok) {
-        err = "The screen settings could not be saved (/config/display.json).";
-    } else {
+        // Looking how much room there is takes long, so only now: a log makes way for it.
+        const size_t needed = dash::serializeScreenConfig(cfg).size() + storage::kSpareBytes;
+        const bool room = logs::makeRoom(needed, gone);
+        ok = room && writeScreen(cfg);
+        if (!ok) err = dash::joined(room ? "The screen settings could not be saved (/config/display.json)." : storage::noRoomMessage(), dash::logsGoneText(gone));
+    }
+    if (ok) {
         pagePending.store(false);  // the active page is in the file now
         const bool wasSafe = safeMode();
         leaveSafeMode();
         const std::shared_ptr<const Runtime> cur = runtime();
-        if (!wasSafe && cur && cur->screen.sameSources(cfg)) {
+        if (!wasSafe && cur && !cur->screenUnread && cur->screen.sameSources(cfg)) {
             // Same values to decode: keep the profile and the value slots.
             auto rt = std::make_shared<Runtime>(*cur);
             rt->screen = cfg;
@@ -150,6 +161,7 @@ bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std
     if (ok && warnings) {
         const std::shared_ptr<const Runtime> rt = runtime();
         *warnings = rt->screenWarnings;
+        if (!gone.empty()) warnings->push_back(dash::logsGoneText(gone));
         if (!rt->hasProfile()) warnings->push_back(rt->profileProblem);
         warnings->insert(warnings->end(), rt->profile.warnings.begin(), rt->profile.warnings.end());
     }
@@ -203,7 +215,7 @@ void flushPendingSaves(uint32_t nowMs) {
     if (!lock) return;  // busy: next time
     if (pagePending.exchange(false)) {
         const std::shared_ptr<const Runtime> rt = runtime();
-        if (rt && !writeScreen(rt->screen)) logf("[screen] could not save the active page");
+        if (rt && !rt->screenUnread && !writeScreen(rt->screen)) logf("[screen] could not save the active page");
     }
 }
 

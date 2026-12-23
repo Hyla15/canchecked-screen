@@ -9,8 +9,9 @@
 // (which one was in use is not known) and only listens on the CAN bus.
 namespace storage {
 
-// Once, before anything is read. A new board gets its storage formatted (dash::storageStart).
-dash::StorageStart begin();
+// Once, before anything is read. A new board gets its storage formatted (dash::storageStart). `leaveClosed`: as if it does not
+// open, because the dashboard kept crashing (dash::SafeStage::NoStorage).
+dash::StorageStart begin(bool leaveClosed);
 
 // What begin() found.
 dash::StorageStart started();

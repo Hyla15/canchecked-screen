@@ -65,10 +65,10 @@ bool testFails() {
 
 }  // namespace
 
-dash::StorageStart begin() {
+dash::StorageStart begin(bool leaveClosed) {
     dash::StorageSigns signs;
     signs.openedBefore = openedBefore();
-    if (testFails()) {
+    if (testFails() || leaveClosed) {
         found = dash::StorageStart::Damaged;
         return found;
     }

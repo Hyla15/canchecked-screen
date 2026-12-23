@@ -268,7 +268,9 @@ header (J1 on the schematic), outer row, at the bottom:
   again after two quiet seconds (at most 0.5 % errors), but not before 2 s, and the next times 10, 30, 60 s
   and 5 minutes; ten minutes without trouble start that again.
   - The price, with only the ECU and the dashboard on the bus: nobody acknowledges, the ECU reports CAN
-    errors and keeps repeating the same frames, so other values can stop (and give their alarm).
+    errors and keeps repeating the same frame. A frame that is the same as the one right before it is not
+    taken for a new value then (`dash::RepeatFilter`), so no value stays on the screen as if it were of now:
+    they show "--" until the dashboard acknowledges again.
 - **Bit timing:** 20 time quanta per bit, sample point 80 %, SJW 3, at every bitrate
   (`dash::standardBitTiming`). The ESP-IDF 5.5 default at 125k/250k (sample point 85 %,
   SJW 1) gave bus errors in about 0.3 % of the frames on the bench; see

@@ -32,14 +32,23 @@ void test_three_more_give_no_values() {
         n = after(ResetCause::Crash, n);
         TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::Standard);
     }
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 3; ++i) {
         n = after(ResetCause::Crash, n);
         TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::NoValues);
         n = after(ResetCause::Brownout, n);  // starting the engine is no way out
         TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::NoValues);
     }
     TEST_ASSERT_TRUE(CrashGuard::stage(after(ResetCause::Software, n)) == SafeStage::Off);
-    TEST_ASSERT_TRUE(CrashGuard::stage(0xFFFFu) == SafeStage::NoValues);
+}
+
+// Or opening the storage does: then that stays closed.
+void test_three_more_leave_the_storage_closed() {
+    uint32_t n = 8;
+    TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::NoValues);
+    n = after(ResetCause::Crash, n);
+    TEST_ASSERT_TRUE(CrashGuard::stage(n) == SafeStage::NoStorage);
+    TEST_ASSERT_TRUE(CrashGuard::stage(0xFFFFu) == SafeStage::NoStorage);
+    TEST_ASSERT_TRUE(CrashGuard::stage(after(ResetCause::PowerOn, n)) == SafeStage::Off);
 }
 
 void test_a_brownout_neither_counts_nor_clears() {
@@ -77,6 +86,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_three_crashes_in_a_row_give_safe_mode);
     RUN_TEST(test_three_more_give_no_values);
+    RUN_TEST(test_three_more_leave_the_storage_closed);
     RUN_TEST(test_a_brownout_neither_counts_nor_clears);
     RUN_TEST(test_a_restart_or_reset_pin_starts_again);
     RUN_TEST(test_a_crash_after_power_on_counts_one);

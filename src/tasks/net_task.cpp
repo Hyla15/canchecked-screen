@@ -13,6 +13,7 @@
 #include "app/short_starts.h"
 #include "clock/wallclock.h"
 #include "dashcore/ms_time.h"
+#include "dashcore/retry.h"
 #include "net/wifi_manager.h"
 #include "ota/online_update.h"
 #include "ota/ota.h"
@@ -26,12 +27,19 @@ constexpr uint32_t kLoopMs = 20;
 
 void netTask(void*) {
     net::begin();
-    if (!web::start()) app::logf("[web] no web interface; the dashboard itself keeps running");
+    dash::Retry webRetry;
+    const auto startWeb = [&webRetry] {
+        if (web::start()) return webRetry.started();
+        webRetry.failed(millis());
+        if (webRetry.worthALine()) app::logf("[web] no web interface yet; the dashboard itself keeps running");
+    };
+    startWeb();
 
     TickType_t last = xTaskGetTickCount();
     for (;;) {
         const uint32_t now = millis();
         net::loop(now);
+        if (webRetry.failing() && webRetry.attemptDue(now)) startWeb();
         web::tick(now);
         app::flushPendingSaves(now);
         app::ownHeatTick(now);
@@ -44,7 +52,7 @@ void netTask(void*) {
 
         const uint32_t restartAt = app::requests.restartAtMs.load();
         if (restartAt != 0 && dash::msReached(now, restartAt)) {
-            app::flushConfig(now + 60000);  // write anything still waiting
+            app::flushPendingSaves(now + 60000);  // write anything still waiting
             maps::saveAll();
             logs::finish();
             app::logf("[system] restarting");

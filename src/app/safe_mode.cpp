@@ -46,17 +46,21 @@ dash::ResetCause resetCause() {
     }
 }
 
-void beginSafeMode() {
+void countCrashes() {
     reason = esp_reset_reason();
     crashes = dash::CrashGuard::countAfterReset(resetCause(), rtcCrashes.valid(), rtcCrashes.count);
     rtcCrashes.set(crashes);
     stage.store(dash::CrashGuard::stage(crashes));
+}
+
+void beginSafeMode() {
     if (safeMode()) {
         logf("[safe mode] %lu crashes in a row (the last: %s): %s; no setting is written. Save a change on "
              "the web page or restart to leave it.",
              (unsigned long)crashes, crashName(reason),
-             safeStage() == dash::SafeStage::NoValues ? "NO VALUES and no alerts, the profile and the settings are not read"
-                                                      : "standard screen, with your profile and alerts");
+             safeStage() == dash::SafeStage::Standard   ? "standard screen, with your profile and alerts"
+             : safeStage() == dash::SafeStage::NoValues ? "NO VALUES and no alerts, the profile and the settings are not read"
+                                                        : "NO VALUES and no alerts, the storage is not opened");
     } else if (crashes > 0) {
         logf("[safe mode] %lu crash%s in a row; safe mode after %lu", (unsigned long)crashes, crashes == 1 ? "" : "es",
              (unsigned long)dash::CrashGuard::kSafeModeAfter);

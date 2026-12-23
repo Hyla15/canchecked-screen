@@ -196,7 +196,7 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `test canfail <n>` | test: the next n CAN starts fail, to see the retries (status "CAN fault") |
 | `test displayfail <n>` | test: restart, then the first n starts of the screen fail, to see the retries |
 | `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
-| `test crash` | test: crash now; three in a row start safe mode, six start without values |
+| `test crash` | test: crash now; three in a row start safe mode, six start without values, nine leave the storage closed |
 | `test readfail` | test: the next piece of a page background that is read fails, as when its file is gone; what it shows stays, still |
 | `test nostorage` | test: restart as if the storage cannot be opened, once; your settings stay |
 
@@ -217,7 +217,8 @@ starts with the standard screen: your own profile, your values with their alerts
 of your screen settings. It writes neither those nor your profiles (the console's `layout` and
 `shift` refuse) and skips the automatic update check. The status line shows "SAFE" and the web page
 a banner. When it crashes three more times like that, it can be the profile or an alert that does it:
-then it starts without reading them, so without values and alerts, and says so in a red strip. It
+then it starts without reading them, so without values and alerts, and says so in a red strip. After
+another three it leaves the storage closed too ("Storage error: no values"; nothing is erased). It
 never takes the profile of another ECU instead. Your settings are all kept: save a change on the web
 page, or restart, to leave safe mode.
 

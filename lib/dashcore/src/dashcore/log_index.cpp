@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 namespace dash {
 namespace {
@@ -174,6 +175,17 @@ size_t LogIndex::allBytes() const {
     return sum;
 }
 
+size_t LogIndex::bytesToGive(uint32_t running, bool keptToo) const {
+    size_t sum = 0;
+    for (size_t i = 0; i < segments_.size(); ++i) {
+        const bool lastOfNow = segments_[i].drive == running && (i + 1 == segments_.size() || segments_[i + 1].drive != running);
+        if (lastOfNow) continue;
+        if (!keptToo && std::any_of(entries_.begin(), entries_.end(), [&](const LogEntry& e) { return e.kept() && needs(e, i, running, 0); })) continue;
+        sum += segments_[i].bytes;
+    }
+    return sum;
+}
+
 std::vector<std::pair<LogEntry, LogEntry>> LogIndex::endOld(uint32_t windowMs) {
     std::vector<std::pair<LogEntry, LogEntry>> out;
     for (LogEntry& e : entries_) {
@@ -230,14 +242,17 @@ std::vector<LogSegment> LogIndex::unused(uint32_t running, uint32_t windowMs) co
     return out;
 }
 
-void LogIndex::dropEmptyDrives(uint32_t running) {
+std::vector<LogEntry> LogIndex::dropEmptyDrives(uint32_t running) {
+    std::vector<LogEntry> out;
     for (size_t i = drives_.size(); i-- > 0;) {
         const uint32_t id = drives_[i].id;
         const bool used = id == running || std::any_of(segments_.begin(), segments_.end(), [&](const LogSegment& s) { return s.drive == id; });
         if (used) continue;
         drives_.erase(drives_.begin() + ptrdiff_t(i));
+        std::copy_if(entries_.begin(), entries_.end(), std::back_inserter(out), [&](const LogEntry& e) { return e.drive == id; });
         entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const LogEntry& e) { return e.drive == id; }), entries_.end());
     }
+    return out;
 }
 
 }  // namespace dash

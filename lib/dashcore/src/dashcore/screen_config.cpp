@@ -1282,4 +1282,18 @@ std::string serializeScreenConfig(const ScreenConfig& cfg) {
     return out;
 }
 
+FoundScreen screenFromFile(bool there, const std::string* text, std::vector<std::string>& warnings) {
+    FoundScreen found;
+    std::string err = "The file cannot be read";
+    if (there && text != nullptr && parseScreenConfig(text->data(), text->size(), found.config, warnings, err)) return found;
+    found.config = defaultScreenConfig();
+    found.unread = there;
+    if (there) {
+        warnings.push_back("Your screen settings cannot be used (/config/display.json: " + err +
+                           "). The dashboard shows the standard pages, WITHOUT your alerts. The file stays as it is until you save: "
+                           "restart the dashboard, or put a backup back.");
+    }
+    return found;
+}
+
 }  // namespace dash

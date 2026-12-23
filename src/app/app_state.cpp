@@ -20,6 +20,8 @@ SemaphoreHandle_t configMutex = nullptr;
 std::atomic<bool> configDirty{false};
 std::atomic<uint32_t> configChangedMs{0};
 constexpr uint32_t kConfigQuietMs = 2000;
+constexpr uint32_t kSaveAgainMs = 28000;  // and kConfigQuietMs, after a save that did not work
+SemaphoreHandle_t saveMutex = nullptr;    // of device.json; taken before the other one
 QueueHandle_t logLineQueue = nullptr;
 constexpr UBaseType_t kRawLogQueueLength = 512;
 constexpr UBaseType_t kLogLineQueueLength = 32;
@@ -43,11 +45,12 @@ bool readFresh(int slot, uint32_t nowMs, float& value) {
 void init(const DeviceConfig& initial) {
     sharedConfig = initial;
     configMutex = xSemaphoreCreateMutex();
+    saveMutex = xSemaphoreCreateMutex();
     statsMutex = xSemaphoreCreateMutex();
     // Of 5 KB each, and only for tasks: in PSRAM. Internal RAM is what Wi-Fi and the stacks need.
     rawLogQueue = xQueueCreateWithCaps(kRawLogQueueLength, sizeof(dash::CanFrame), MALLOC_CAP_SPIRAM);
     logLineQueue = xQueueCreateWithCaps(kLogLineQueueLength, sizeof(LogLine), MALLOC_CAP_SPIRAM);
-    configASSERT(configMutex && statsMutex && rawLogQueue && logLineQueue);
+    configASSERT(configMutex && saveMutex && statsMutex && rawLogQueue && logLineQueue);
 }
 
 void logf(const char* fmt, ...) {
@@ -73,15 +76,31 @@ DeviceConfig getConfig() {
     return sharedConfig;
 }
 
-bool updateConfig(const std::function<void(DeviceConfig&)>& change) {
+namespace {
+
+// One save at a time, each of the settings as they are at that moment: so the last one that is written is never an older one.
+bool saveConfig() {
+    const Lock one(saveMutex);
     DeviceConfig copy;
     {
         const Lock lock(configMutex);
-        change(sharedConfig);
         copy = sharedConfig;
         configDirty.store(false);  // the copy includes earlier changes that waited
     }
-    return config::save(copy);
+    if (config::save(copy)) return true;
+    configChangedMs.store(millis() + kSaveAgainMs);  // later than now: it waits that much longer (ms_time.h)
+    configDirty.store(true);
+    return false;
+}
+
+}  // namespace
+
+bool updateConfig(const std::function<void(DeviceConfig&)>& change) {
+    {
+        const Lock lock(configMutex);
+        change(sharedConfig);
+    }
+    return saveConfig();
 }
 
 void updateConfigLater(const std::function<void(DeviceConfig&)>& change) {
@@ -95,8 +114,7 @@ void updateConfigLater(const std::function<void(DeviceConfig&)>& change) {
 
 void flushConfig(uint32_t nowMs) {
     if (!configDirty.load() || !dash::msElapsed(nowMs, configChangedMs.load(), kConfigQuietMs)) return;
-    configDirty.store(false);
-    if (!config::save(getConfig())) logf("[config] could not save device.json");
+    if (!saveConfig()) logf("[config] could not save device.json; trying again later");
 }
 
 void requestRestart(uint32_t delayMs) {

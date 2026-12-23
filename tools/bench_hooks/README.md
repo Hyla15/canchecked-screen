@@ -26,6 +26,9 @@ After that the console knows, besides its own commands:
 | `bcut <path> <KB>` | a `PUT` that breaks off after so many KB of the buffer |
 | `bloop <path> <s>` | the same `GET` over and over |
 | `bkeep <path>`, `bfill <KB>` | an answer, or so many letters, into the buffer |
+| `bspoil <path>` | leaves half of a stored file, as a bad block can / the second time: puts it back as it was |
+| `brecord on\|off` | starts and stops a recording, as a finger on the screen does |
+| `bsize <path>` | how many bytes a stored file has (-1: there is none) |
 | `btake <KB>\|-1` | the storage says it has only so much free / the truth again |
 | `bpage <password>` | opens the web page on the home network with this password (saved in wifi.json) |
 | `bopen <address>`, `bopen off` | the web page is open for that PC as it is on the dashboard's own Wi-Fi, also after a restart / for nobody: always do this at the end |

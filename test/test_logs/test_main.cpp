@@ -460,6 +460,18 @@ void test_files_are_shared_and_count_once() {
     TEST_ASSERT_EQUAL(2, index.unused(0, 15 * kMinute).size());
 }
 
+// What making way can give at most: when that is not enough, no log has to go for nothing.
+void test_how_much_the_logs_can_give() {
+    LogIndex index = indexOf({{"1-1-a-0-90000.log", 0}, {"1-0.seg", 1000},                                    // automatic, of an older drive
+                              {"2-2-r-0-90000.log", 0}, {"2-0.seg", 200},                                     // recorded
+                              {"3-3-a-0-0.log", 0}, {"4-3-s-0-50000.log", 0}, {"3-0.seg", 30}, {"3-60000.seg", 4}, {"3-120000.seg", 5}});  // of now
+    index.drive(3).endMs = 150000;
+    TEST_ASSERT_EQUAL(1004, index.bytesToGive(3, false));  // not what was recorded or saved, nor the file that is written now
+    TEST_ASSERT_EQUAL(1234, index.bytesToGive(3, true));
+    TEST_ASSERT_EQUAL(1239, index.bytesToGive(0, true));   // nothing is written now: all of it
+    TEST_ASSERT_EQUAL(0, LogIndex().bytesToGive(1, true));
+}
+
 void test_a_recording_that_goes_on_keeps_its_files() {
     LogIndex index = indexOf({{"2-1-r-150000-0.log", 0}, {"1-0.seg", 1}, {"1-100000.seg", 1}, {"1-200000.seg", 1}, {"1-9000000.seg", 1}});
     index.drive(1).endMs = 9000000;
@@ -473,7 +485,9 @@ void test_a_recording_that_goes_on_keeps_its_files() {
 void test_what_is_left_of_a_drive_without_files_goes() {
     LogIndex index = indexOf({{"1-1-a-0-90000.log", 0}, {"1-0.seg", 1}, {"2-2-a-0-90000.log", 0}});
     index.drive(3);
-    index.dropEmptyDrives(3);
+    // Their files are still in the folder: whoever asks has to remove those.
+    const std::vector<LogEntry> gone = index.dropEmptyDrives(3);
+    EXPECT_IDS(gone, 2);
     EXPECT_IDS(index.entries(), 1);
     TEST_ASSERT_NOT_NULL(index.findDrive(1));
     TEST_ASSERT_TRUE(index.findDrive(2) == nullptr);
@@ -711,6 +725,7 @@ int main(int, char**) {
     RUN_TEST(test_a_log_without_an_end_gets_that_of_its_drive);
     RUN_TEST(test_the_last_minutes_move_along);
     RUN_TEST(test_files_are_shared_and_count_once);
+    RUN_TEST(test_how_much_the_logs_can_give);
     RUN_TEST(test_a_recording_that_goes_on_keeps_its_files);
     RUN_TEST(test_what_is_left_of_a_drive_without_files_goes);
     RUN_TEST(test_a_full_buffer_says_what_it_missed);

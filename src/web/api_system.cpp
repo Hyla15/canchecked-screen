@@ -85,7 +85,7 @@ esp_err_t getInfo(httpd_req_t* req) {
     dev["safeMode"] = app::safeMode();
     if (app::safeMode()) {
         dev["safeReason"] = app::safeModeReason();
-        dev["safeNoValues"] = app::safeStage() == dash::SafeStage::NoValues;
+        dev["safeNoValues"] = app::safeStage() >= dash::SafeStage::NoValues;
     }
     dev["crashReport"] = !app::crashReport().text.empty();
     dev["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);

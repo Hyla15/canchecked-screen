@@ -995,25 +995,24 @@ const routes = {
   'GET /api/device': () => state.device,
   'PUT /api/device': async (req) => {
     const b = await json(req);
-    if (b.brightness !== undefined) state.device.brightness = b.brightness;
-    if (b.rotation !== undefined) state.device.rotation = b.rotation;
-    if (b.touch !== undefined && b.touch !== null) {
-      if (typeof b.touch !== 'boolean') return [400, { ok: false, error: 'Touch is true or false.' }];
-      state.device.touch = b.touch;
+    const now = state.device;
+    const { brightness = now.brightness, rotation = now.rotation } = b;
+    const touch = b.touch ?? now.touch;
+    const { dim = now.hot.dim, limitC = now.hot.limitC } = b.hot ?? {};
+    const { filter = now.motion.filter, turn = now.motion.turn } = b.motion ?? {};
+    const refuse = (error) => [400, { ok: false, error }];
+    // All of it is checked before any of it is used, as the dashboard does.
+    if (!Number.isInteger(brightness) || brightness < 0 || brightness > 255) return refuse('Brightness is 0 to 255.');
+    if (!Number.isInteger(rotation) || rotation < 0 || rotation > 3) return refuse('Rotation is 0 to 3 quarter turns.');
+    if (typeof touch !== 'boolean') return refuse('Touch is true or false.');
+    if (typeof dim !== 'boolean' || !Number.isInteger(limitC) || limitC < HOT.min || limitC > HOT.max) {
+      return refuse('Dimming when hot: dim is true or false, limitC 50 to 100.');
     }
-    if (b.hot) {
-      const { dim = state.device.hot.dim, limitC = state.device.hot.limitC } = b.hot;
-      if (typeof dim !== 'boolean' || !Number.isInteger(limitC) || limitC < HOT.min || limitC > HOT.max) {
-        return [400, { ok: false, error: 'Dimming when hot: dim is true or false, limitC 50 to 100.' }];
-      }
-      Object.assign(state.device.hot, { dim, limitC });
-    }
-    if (b.motion) {
-      const { filter = state.device.motion.filter, turn = state.device.motion.turn } = b.motion;
-      if (!FILTERS.some((f) => f.value === filter)) return [400, { ok: false, error: 'The filter is calm or quick.' }];
-      if (!Number.isInteger(turn) || Math.abs(turn) > MAX_TURN) return [400, { ok: false, error: 'The screen is turned -180 to 180 degrees.' }];
-      Object.assign(state.device.motion, { filter, turn });
-    }
+    if (!FILTERS.some((f) => f.value === filter)) return refuse('The filter is calm or quick.');
+    if (!Number.isInteger(turn) || Math.abs(turn) > MAX_TURN) return refuse('The screen is turned -180 to 180 degrees.');
+    Object.assign(now, { brightness, rotation, touch });
+    Object.assign(now.hot, { dim, limitC });
+    Object.assign(now.motion, { filter, turn });
     return { ok: true, ...state.device };
   },
   'POST /api/device/level': () => {

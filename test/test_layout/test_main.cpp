@@ -2181,6 +2181,27 @@ void test_split_into_nothing() {
     TEST_ASSERT_EQUAL(0, splitRows(Rect{0, 0, 100, 100}, -1, 4).size());
 }
 
+// A display.json that is there but cannot be used: the user's alerts are off, which has to be said, and nothing may be saved over it.
+void test_a_screen_file_that_cannot_be_used_is_no_missing_one() {
+    std::vector<std::string> warnings;
+    TEST_ASSERT_FALSE(screenFromFile(false, nullptr, warnings).unread);  // a new dashboard
+    TEST_ASSERT_TRUE(warnings.empty());
+
+    const std::string good = serializeScreenConfig(defaultScreenConfig());
+    TEST_ASSERT_FALSE(screenFromFile(true, &good, warnings).unread);
+    TEST_ASSERT_TRUE(warnings.empty());
+
+    const std::string half = good.substr(0, good.size() / 2), nothing;
+    for (const std::string* text : {static_cast<const std::string*>(nullptr), &half, &nothing}) {
+        warnings.clear();
+        const FoundScreen found = screenFromFile(true, text, warnings);
+        TEST_ASSERT_TRUE(found.unread);
+        TEST_ASSERT_EQUAL_STRING(good.c_str(), serializeScreenConfig(found.config).c_str());
+        TEST_ASSERT_EQUAL(1, warnings.size());
+        TEST_ASSERT_TRUE(warnings[0].find("WITHOUT your alerts") != std::string::npos);
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_registry_has_both_layouts);
@@ -2245,5 +2266,6 @@ int main(int, char**) {
     RUN_TEST(test_custom_item_too_small_for_the_screen);
     RUN_TEST(test_colours_must_be_rrggbb);
     RUN_TEST(test_split_into_nothing);
+    RUN_TEST(test_a_screen_file_that_cannot_be_used_is_no_missing_one);
     return UNITY_END();
 }

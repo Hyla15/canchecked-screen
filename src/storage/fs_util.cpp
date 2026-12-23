@@ -1,9 +1,11 @@
 #include "fs_util.h"
 
 #include <LittleFS.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <utility>
 
 #include "app/app_state.h"
@@ -90,7 +92,8 @@ bool readFile(const char* path, std::string& out) {
     File f = LittleFS.open(path, "r");
     if (!f || f.isDirectory()) return false;
     out.clear();
-    out.reserve(f.size());
+    const size_t size = f.size();
+    out.reserve(size);
     char buf[512];
     for (;;) {
         size_t n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof buf);
@@ -98,7 +101,7 @@ bool readFile(const char* path, std::string& out) {
         out.append(buf, n);
     }
     f.close();
-    return true;
+    return out.size() == size;  // a part of it is not the file
 }
 
 size_t pieceUntil(uint32_t untilUs) {
@@ -225,14 +228,18 @@ private:
     std::string path_;
 };
 
-// The size of a file as it is stored, or -1 when there is none.
+}  // namespace
+
+bool isThere(const char* path) {
+    struct stat info = {};
+    return ::stat((std::string(LittleFS.mountpoint()) + path).c_str(), &info) == 0 || errno != ENOENT;
+}
+
 int32_t storedSize(const char* path) {
     if (!LittleFS.exists(path)) return -1;
     File f = LittleFS.open(path, "r");
     return f ? int32_t(f.size()) : -1;
 }
-
-}  // namespace
 
 bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
     const FileTurn turn(path);
@@ -337,19 +344,18 @@ size_t freeBytes() {
     return total > used ? total - used : 0;
 }
 
-size_t usedToShow() {
-    constexpr uint32_t kKnownForMs = 60000;
+size_t usedToShow(uint32_t knownForMs) {
     {
         const app::Lock lock(countMutex());
         size_t used = 0;
-        if (knownUse.known(millis(), kKnownForMs, used)) return used;
+        if (knownUse.known(millis(), knownForMs, used)) return used;
     }
     return countUsed();
 }
 
-size_t freeToShow() {
+size_t freeToShow(uint32_t knownForMs) {
     const size_t total = totalBytes();
-    return total - std::min(total, usedToShow());
+    return total - std::min(total, usedToShow(knownForMs));
 }
 
 void contentsChanged() {

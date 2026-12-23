@@ -9,6 +9,7 @@ import { test } from 'node:test';
 
 import { root } from '../../tools/cli.mjs';
 import { WITH_CONTENT } from '../../tools/mock_access.mjs';
+import { startDashboard } from './mock_dashboard.mjs';
 
 const read = (path) => readFileSync(join(root, path), 'utf8').replace(/\r/g, '');
 const FILES = [...readdirSync(join(root, 'src/web')).filter((f) => f.endsWith('.cpp')).map((f) => `src/web/${f}`), 'src/ota/ota.cpp'];
@@ -59,4 +60,38 @@ test('the content is only read where it is compared with the code', () => {
 test('the mock server has the same list', () => {
   const firmware = Object.entries(routes()).filter(([, r]) => r.content).map(([route]) => route);
   assert.deepEqual([...WITH_CONTENT].sort(), firmware.sort());
+});
+
+// A request that is refused for one of its fields has changed nothing (docs/web-api.md, Security).
+test('a handler has checked all of a request before it uses any of it', () => {
+  const CHANGES = /\b(requests\.\w+\.store|updateConfig(Later)?|saveScreen|changeProfiles|writeFileAtomic|removeFile|request[A-Z]\w+)\(/;
+  let some = 0;
+  for (const [name, body] of Object.entries(handlers())) {
+    const first = body.search(CHANGES);
+    const refusals = body.lastIndexOf('"400 Bad Request"');
+    if (first < 0 || refusals < 0) continue;
+    some += 1;
+    // What the change itself refuses comes after it, and says so with `err`.
+    const after = [...body.slice(first).matchAll(/"400 Bad Request", ([^)]*)\)/g)].map((m) => m[1]).filter((text) => text !== 'err');
+    assert.deepEqual(after, [], name);
+  }
+  assert.ok(some >= 5, `${some} handlers were looked at`);
+});
+
+test('the mock server changes nothing for a request that it refuses', async () => {
+  const dash = await startDashboard();
+  try {
+    const call = async (method, body) => {
+      const res = await dash.real(`${dash.base}/api/device`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return { status: res.status, json: await res.json() };
+    };
+    const { json: before } = await call('GET');
+    for (const wrong of [{ touch: 'yes' }, { hot: { limitC: 5 } }, { motion: { turn: 999 } }, { rotation: 9 }, { brightness: 300 }]) {
+      assert.equal((await call('PUT', { brightness: 12, rotation: 2, ...wrong })).status, 400, JSON.stringify(wrong));
+      assert.deepEqual((await call('GET')).json, before, JSON.stringify(wrong));
+    }
+    assert.equal((await call('PUT', { brightness: 12, rotation: 2 })).json.brightness, 12);
+  } finally {
+    dash.stop();
+  }
 });

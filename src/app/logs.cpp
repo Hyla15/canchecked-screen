@@ -70,6 +70,8 @@ bool loaded = false;
 uint32_t drive = 0;       // of now; 0: nothing was written yet
 bool driveIsLog = false;  // a log has had the number of the drive
 uint32_t recordingId = 0;
+uint32_t recordFrom = 0;  // of a recording that waits for the first piece of the drive; 0: none
+std::vector<std::pair<uint32_t, uint32_t>> early;  // and of those that were stopped before that came: from and until when
 dash::LogConfig config;
 bool full = false;
 std::vector<uint32_t> removedForRoom;
@@ -169,6 +171,12 @@ void load() {
         }
         closedir(d);
     }
+    // One that the power took away right after it was made.
+    auto& stored = index.segments();
+    for (const dash::LogSegment& s : stored) {
+        if (s.bytes == 0) erase(dash::logName(s));
+    }
+    stored.erase(std::remove_if(stored.begin(), stored.end(), [](const dash::LogSegment& s) { return s.bytes == 0; }), stored.end());
     index.sort();
     const auto& segments = index.segments();
     for (size_t i = 0; i < segments.size(); ++i) {
@@ -192,7 +200,7 @@ void tidy(size_t most) {
         roomLeft += s.bytes;
     }
     const uint32_t last = index.last();
-    index.dropEmptyDrives(drive);
+    for (const dash::LogEntry& e : index.dropEmptyDrives(drive)) erase(dash::logName(e));
     // The numbers go on, also when the log with the highest one is gone.
     if (last == index.lastNoted) return;
     const uint32_t before = std::exchange(index.lastNoted, last);
@@ -263,14 +271,21 @@ void keepLimit(uint32_t newest) {
 // Room for the next piece, with the reserve still free after it. False: there is none. The last minutes never cost a log
 // that somebody recorded or saved; then they are fewer minutes.
 bool roomToWrite() {
+    constexpr size_t kWanted = kReserveBytes + kSegmentBytes;
+    constexpr uint32_t kFullForMs = 10 * 60 * 1000;
     if (!lookAtRoom.exchange(false) && roomLeft > int64_t(kPieceBytes)) return true;
-    freeNow = storage::freeBytes();
+    // Counting is a pause of the screen. This comes every few seconds while it is full: then only after something was stored
+    // or removed.
+    freeNow = full ? storage::freeToShow(kFullForMs) : storage::freeBytes();
     const auto less = [] {
         const auto& all = index.entries();
         const auto mine = std::find_if(all.begin(), all.end(), [](const dash::LogEntry& e) { return e.drive == drive && !e.kept() && e.toMs == 0; });
         return giveWay(recordingId != 0) || (mine != all.end() && shorten(mine->id)) || shorten(recordingId);
     };
-    while (freeNow < kReserveBytes + kSegmentBytes && less()) tidy(SIZE_MAX);
+    // When it is something else that takes the room, no log has to go for nothing.
+    if (freeNow + index.bytesToGive(drive, recordingId != 0) >= kWanted) {
+        while (freeNow < kWanted && less()) tidy(SIZE_MAX);
+    }
     roomLeft = int64_t(freeNow) - int64_t(kReserveBytes);
     full = roomLeft <= int64_t(kPieceBytes);
     if (full) lookAtRoom.store(true);
@@ -339,13 +354,14 @@ void openLogs(uint32_t fromMs) {
         index.drive(drive).endMs = fromMs;
         index.sort();
     }
-    const auto add = [&](dash::LogEntry::Kind kind, uint32_t from) {
+    const auto add = [&](dash::LogEntry::Kind kind, uint32_t from, uint32_t to = 0) {
         dash::LogEntry e;
         e.id = driveIsLog ? index.nextNumber() : drive;  // the first one has the number of the drive
         driveIsLog = true;
         e.drive = drive;
         e.kind = kind;
         e.fromMs = from;
+        e.toMs = to;
         create(dash::logName(e));
         index.entries().push_back(e);
         index.sort();
@@ -354,6 +370,9 @@ void openLogs(uint32_t fromMs) {
     const auto& entries = index.entries();
     const bool automatic = std::any_of(entries.begin(), entries.end(), [](const dash::LogEntry& e) { return e.drive == drive && !e.kept() && e.toMs == 0; });
     if (config.automatic && !automatic) add(dash::LogEntry::Kind::Automatic, fromMs);
+    for (const auto& r : std::exchange(early, {})) {
+        if (r.second > fromMs) add(dash::LogEntry::Kind::Recorded, std::max(fromMs, r.first), r.second);
+    }
     if (recordOn.load() && recordingId == 0) recordingId = add(dash::LogEntry::Kind::Recorded, std::max(fromMs, recordWishMs.load()));
 }
 
@@ -449,11 +468,19 @@ void takeWishes() {
     if (const int8_t wish = recordWish.exchange(-1); wish >= 0) {
         const app::Lock files(fileMutex);
         const app::Lock lock(stateMutex);
-        if (wish == 1 && drive != 0) openLogs(recordWishMs.load());
+        const uint32_t ms = recordWishMs.load();
+        if (wish == 1 && drive != 0) openLogs(ms);
+        if (wish == 1) recordFrom = ms;
         if (wish == 0 && recordingId != 0) {
-            endLog(recordingId, recordWishMs.load());
+            const dash::LogEntry* const e = index.find(recordingId);
+            // Without anything from the ECU since it began there is nothing in it.
+            if (e != nullptr && int32_t(lastSampleMs.load() - e->fromMs) < 0) forget(*e);
+            else endLog(recordingId, ms);
             recordingId = 0;
+        } else if (wish == 0 && drive == 0 && recordFrom != 0 && early.size() < kMostNoted) {
+            early.emplace_back(recordFrom, std::max(ms, recordFrom + 1));
         }
+        if (wish == 0) recordFrom = 0;
         app::logf("[log] recording %s", wish == 1 ? "starts" : "stops");
     }
     const auto rt = app::runtime();

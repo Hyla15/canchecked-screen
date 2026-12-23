@@ -157,6 +157,10 @@ esp_err_t putFile(httpd_req_t* req) {
         got += size_t(n);
     }
     f.close();
+    if (storage::storedSize(part.c_str()) != int32_t(len)) {
+        LittleFS.remove(part.c_str());
+        return sendError(req, "507 Insufficient Storage", dash::joined("Writing failed: the dashboard's storage is full.", dash::logsGoneText(gone)));
+    }
     if (!LittleFS.rename(part.c_str(), path.c_str())) {
         LittleFS.remove(part.c_str());
         return sendError(req, "500 Internal Server Error", dash::joined("Cannot write " + path + ".", dash::logsGoneText(gone)));

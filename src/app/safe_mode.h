@@ -14,8 +14,10 @@ namespace app {
 // Why the dashboard last started.
 dash::ResetCause resetCause();
 
-// setup(), before the profile is loaded: counts this start from the reset reason and the
+// setup(), before anything is opened: counts this start from the reset reason and the
 // record in RTC memory.
+void countCrashes();
+// setup(), before the profile is loaded: says on the console what that means.
 void beginSafeMode();
 
 dash::SafeStage safeStage();
