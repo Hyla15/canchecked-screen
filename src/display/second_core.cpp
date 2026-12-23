@@ -5,7 +5,7 @@
 
 void SecondCore::begin() {
     if (task_ != nullptr) return;
-    if (xTaskCreatePinnedToCore(run, "draw_help", 3072, this, tasks::kDrawHelpPriority, &task_, tasks::kDrawHelpCore) != pdPASS) {
+    if (xTaskCreatePinnedToCore(run, "draw_help", 4096, this, tasks::kDrawHelpPriority, &task_, tasks::kDrawHelpCore) != pdPASS) {
         task_ = nullptr;
         app::logf("[display] no memory for help from the other core");
     }

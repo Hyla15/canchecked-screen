@@ -149,7 +149,7 @@ void printStats() {
     }
     // The least stack each task has had free since the start: a task near 0 needs more.
     Serial.print("Stacks:   least free bytes:");
-    for (const char* name : {"can", "display", "net", "httpd", "touch", "motion", "console", "serial_log", "update"}) {
+    for (const char* name : {"can", "display", "draw_help", "net", "httpd", "touch", "motion", "console", "serial_log", "update"}) {
         const TaskHandle_t t = xTaskGetHandle(name);
         if (t != nullptr) Serial.printf(" %s %u", name, unsigned(uxTaskGetStackHighWaterMark(t)));
     }
