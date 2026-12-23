@@ -324,13 +324,13 @@ void showPanel() {
 
 }  // namespace
 
-bool openFor(uint32_t peer) {
+bool openFor(uint32_t peer) {  // 0: for anybody at all?
     static const bool read = [] {
         Preferences p;
         if (p.begin("bench", true)) openTo.store(p.getUInt("open", 0));
         return true;
     }();
-    return read && peer != 0 && peer == openTo.load();
+    return read && openTo.load() != 0 && (peer == 0 || peer == openTo.load());
 }
 
 bool simProfile() { return simBoot || trialOn.load(); }

@@ -62,7 +62,10 @@ def main():
     # The board's own requests (bget and so on), and those of the PC that `bopen` names.
     sub("src/web/server.cpp",
         ("    return dash::onOwnWifi(ipv4Of(local), ipv4Of(peer));",
-         "    if (ipv4Of(peer) == 0x7F000001 || bench::openFor(ipv4Of(peer))) return true;\n    return dash::onOwnWifi(ipv4Of(local), ipv4Of(peer));"))
+         "    if (ipv4Of(peer) == 0x7F000001 || bench::openFor(ipv4Of(peer))) return true;\n    return dash::onOwnWifi(ipv4Of(local), ipv4Of(peer));"),
+        # That PC reaches it at its address on the home network, which is no name of the own Wi-Fi.
+        ("    return onOwnWifi(req) && !dash::isOwnHost(", "    return onOwnWifi(req) && !bench::openFor(0) && !dash::isOwnHost("),
+        ("    r.host = header(req, \"Host\");\n", "    r.host = bench::openFor(0) ? \"192.168.4.1\" : header(req, \"Host\");\n"))
     sub("src/storage/fs_util.cpp",
         ("    return total > used ? total - used : 0;",
          "    const size_t free = total > used ? total - used : 0, less = bench::taken.load();\n"
