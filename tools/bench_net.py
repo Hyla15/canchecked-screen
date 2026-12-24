@@ -52,14 +52,28 @@ class Net:
         return text + "failed: no answer"
 
     def router(self, name=A, key=KEY, channel=6, n=50):
+        """Starts a network, also when there was one. The time from which it can be joined."""
+        t = time.time()
         text = self.tell("ap %s %s %d %d" % (name, key, channel, n))
         if not text.endswith("ok"):
             sys.exit("The other board does not start a network: " + text)
-        return time.time()
+        return t
 
     def off(self):
+        t = time.time()  # the dashboard can notice before the other board has answered
         self.tell("ap off")
-        return time.time()
+        return t
+
+    def cut(self):
+        """The power of the router goes for a moment: no goodbye."""
+        self.other.rts = True
+        time.sleep(0.1)
+        self.other.rts = False
+        for _ in range(20):
+            time.sleep(0.2)
+            if self.tell("status", 0.3).endswith("ok"):
+                return
+        sys.exit("The other board does not come back after a reset")
 
     def put(self, path, cfg, method="bput"):
         """A request that the dashboard does to itself: this PC cannot reach it."""
@@ -149,11 +163,16 @@ def case_again(n):
     """The router starts again at once, on the same channel: its beacons hardly stop, so the radio does not always notice."""
     if begin(n) is None:
         return report(False, "net: again: not joined at all")
-    took = []
-    for i in range(n.count):
-        time.sleep((0, 3, 8, 25, 70)[i % 5])  # after it joined
-        took.append(n.joined(n.router(), 100))
-    times(took, 90, "the router starts again at once: joined again")
+    for what, before in (("starts again at once", lambda: None), ("is without power for a second", n.cut)):
+        took = []
+        for i in range(n.count):
+            time.sleep((0, 3, 8, 25, 61)[i % 5])  # after it joined
+            t = time.time()
+            before()
+            n.router()
+            took.append(n.joined(t, 100))
+            print("      %s, %s s after it joined: %s" % (what, (0, 3, 8, 25, 61)[i % 5], secs(took[-1])))
+        times(took, 75, "the router %s: joined again" % what)
 
 
 def case_password(n):
@@ -263,6 +282,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("cases", nargs="*", help=", ".join(CASES))
     p.add_argument("--count", type=int, default=5)
+    p.add_argument("--log", help="a file for all that the dashboard says")
     p.add_argument("--dash")
     p.add_argument("--sim")
     args = p.parse_args()
@@ -275,6 +295,9 @@ def main():
         n.tell("ap off")
         n.tell("sta off")
         n.dash.stop = True
+        if args.log:
+            with open(args.log, "w", encoding="utf-8") as f:
+                f.writelines("%s.%03d %s\n" % (time.strftime("%H:%M:%S", time.localtime(at)), at % 1 * 1000, text) for at, text in n.dash.said)
     sys.exit(1 if bench.FAILURES else 0)
 
 

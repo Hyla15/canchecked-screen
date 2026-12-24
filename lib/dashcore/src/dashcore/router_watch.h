@@ -1,22 +1,23 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
-#include <utility>
 
 #include "ms_time.h"
 
 // Whether the router of a network that was joined still knows the dashboard. A router that starts again at once goes on sending
 // its beacons, so the radio notices nothing: the dashboard says "connected" and nobody can reach it. Whatever comes in from that
 // network shows that the connection works. When nothing did for a while, the dashboard asks for the address of the router (ARP),
-// which every router answers.
+// which every router answers. When joining again brings nothing in either, the next time comes later and later.
 namespace dash {
 
 class RouterWatch {
 public:
     static constexpr uint32_t kFirstMs = 3000;   // after joining
-    static constexpr uint32_t kEveryMs = 60000;  // after something came in
+    static constexpr uint32_t kEveryMs = 20000;  // after something came in
     static constexpr uint32_t kAgainMs = 1000;   // while nothing does
     static constexpr uint8_t kMostTries = 10;
+    static constexpr uint8_t kMostInVain = 7;    // 20 s doubled so often, less one: 21 minutes
 
     enum class Do : uint8_t {
         Nothing,
@@ -29,7 +30,7 @@ public:
         lastMs_ = nowMs;
         received_ = received;
         tries_ = 0;
-        waitMs_ = kFirstMs;
+        waitMs_ = inVain_ == 0 ? kFirstMs : kEveryMs << (inVain_ - 1);
     }
 
     // What to do now.
@@ -39,7 +40,7 @@ public:
             lastMs_ = nowMs;
             tries_ = 0;
             waitMs_ = kEveryMs;
-            worthIt_ = true;
+            inVain_ = 0;
             return Do::Nothing;
         }
         if (!msElapsed(nowMs, lastMs_, tries_ == 0 ? waitMs_ : kAgainMs)) return Do::Nothing;
@@ -49,8 +50,8 @@ public:
             return Do::Ask;
         }
         tries_ = 0;
-        waitMs_ = kEveryMs;
-        return std::exchange(worthIt_, false) ? Do::Lost : Do::Nothing;
+        inVain_ = std::min<uint8_t>(inVain_ + 1, kMostInVain);
+        return Do::Lost;
     }
 
 private:
@@ -58,7 +59,7 @@ private:
     uint32_t received_ = 0;
     uint32_t waitMs_ = kFirstMs;
     uint8_t tries_ = 0;
-    bool worthIt_ = true;  // joining again can help: not when that was done and nothing came in after it either
+    uint8_t inVain_ = 0;  // so often lost in a row, with nothing that came in after joining
 };
 
 }  // namespace dash
