@@ -29,6 +29,7 @@ struct Entry {
     double x = NAN, y = NAN;
     bool loaded = false;  // until then nothing is collected
     bool leaving = false;  // no page has it any more: saved for the last time
+    uint8_t failed = 0;    // times that the last save did not work
     bool unread = false;   // its file is there but cannot be read: never written over
     std::string problem;
     uint32_t saved = 0;   // changes() of the map that is in the file
@@ -38,6 +39,8 @@ struct Entry {
 SemaphoreHandle_t mutex = nullptr;      // of `entries`
 SemaphoreHandle_t fileMutex = nullptr;  // of the files; taken before the other one
 std::vector<std::unique_ptr<Entry>> entries;
+
+constexpr uint8_t kMostFailed = 5;
 
 std::string pathOf(const std::string& id) { return std::string(kDir) + "/" + id + ".map"; }
 
@@ -146,7 +149,9 @@ bool saveOne(uint32_t nowMs, bool all) {
     if (!ok) app::logf("[map] %s could not be saved", pathOf(id).c_str());
     const app::Lock lock(mutex);
     for (const auto& e : entries) {
-        if (e->id == id && (ok || e->leaving)) e->saved = changes;
+        if (e->id != id) continue;
+        if (ok) e->saved = changes;
+        else if (e->leaving && ++e->failed >= kMostFailed) e->saved = changes;  // no page has it any more: not for ever
     }
     return true;
 }

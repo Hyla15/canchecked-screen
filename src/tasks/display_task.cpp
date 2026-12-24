@@ -81,6 +81,16 @@ struct {
     uint32_t count = 0;  // since the start
 } hand;
 
+// The page that was swiped to. While the settings are written (up to a second) it cannot be shown yet: the screen goes on, and
+// tries again after every update.
+dash::PageWish pageWish;
+
+void showWishedPage(uint32_t nowMs) {
+    if (!pageWish.waits()) return;
+    if (app::showPage(pageWish.page(), 0)) pageWish.shown();
+    else if (pageWish.tooLate(nowMs)) app::logf("[display] page change not possible right now");
+}
+
 void handleNav(dash::NavAction a, Brightness& brightness, LayoutEngine& screen) {
     switch (a) {
         case dash::NavAction::Left:
@@ -88,8 +98,9 @@ void handleNav(dash::NavAction a, Brightness& brightness, LayoutEngine& screen) 
             const auto rt = app::runtime();
             if (!rt) return;
             const uint8_t count = uint8_t(rt->screen.pages.size());
-            const uint8_t next = dash::pageAfter(a, app::shownPage(*rt), count);
-            if (!app::showPage(next)) app::logf("[display] page change not possible right now");
+            const uint8_t from = pageWish.waits() ? pageWish.page() : app::shownPage(*rt);
+            pageWish.ask(dash::pageAfter(a, from, count), millis());
+            showWishedPage(millis());
             break;
         }
         case dash::NavAction::Up: changeBrightness(brightness, kBrightnessStep); break;
@@ -218,6 +229,7 @@ void displayTask(void*) {
         for (int i = 0; i < 8 && input::poll(a); ++i) {
             if (!wifi.dismiss()) handleNav(a, brightness, screen);
         }
+        showWishedPage(millis());
         keepMark(millis());
         brightness.update(display, millis());
 

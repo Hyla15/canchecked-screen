@@ -123,9 +123,46 @@ void test_the_start_after_it_cannot_change_something() {
     }
 }
 
+// A look at the storage can fail for a moment, or for a whole start (no memory, too many files open). That is no storage without
+// profiles: nothing is made again or removed because of it, and the start after it has everything as it was.
+void test_looks_that_fail_lose_no_profile() {
+    for (const long looks : {1L, 2L, 5L, 100000L}) {
+        for (long after = 0; after < 60; ++after) {
+            board::storage = board::Storage{};
+            std::string log, err;
+            profiles::ensureSeeded(log);
+            profiles::CommitResult result;
+            for (const char* id : {"mine", "me442"}) {
+                upload(id, 7);
+                TEST_ASSERT_TRUE(profiles::commit(id, {std::begin(kFiles), std::end(kFiles)}, result, err));
+            }
+            TEST_ASSERT_TRUE(profiles::setActive("mine", err));
+            const auto before = board::storage.files;
+            const std::string what = std::to_string(looks) + " looks from number " + std::to_string(after) + " on";
+
+            board::storage.blindAfter = after;
+            board::storage.blindFor = looks;
+            profiles::ensureSeeded(log);
+            board::storage.blindAfter = -1;
+            profiles::ensureSeeded(log);
+            profiles::Index index;
+            TEST_ASSERT_TRUE_MESSAGE(profiles::readIndex(index, err), what.c_str());
+            TEST_ASSERT_EQUAL_STRING_MESSAGE("mine", index.active.c_str(), what.c_str());
+            TEST_ASSERT_EQUAL_MESSAGE(3, index.profiles.size(), what.c_str());
+            for (const char* id : {"mine", "me442"}) {
+                for (const char* file : kFiles) {
+                    const std::string path = profiles::filePath(id, file);
+                    TEST_ASSERT_TRUE_MESSAGE(before.at(path) == board::storage.files[path], (what + ": " + path).c_str());
+                }
+            }
+        }
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_the_power_goes_at_any_moment);
     RUN_TEST(test_the_start_after_it_cannot_change_something);
+    RUN_TEST(test_looks_that_fail_lose_no_profile);
     return UNITY_END();
 }

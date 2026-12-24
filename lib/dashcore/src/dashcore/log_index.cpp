@@ -186,6 +186,16 @@ size_t LogIndex::bytesToGive(uint32_t running, bool keptToo) const {
     return sum;
 }
 
+std::vector<const LogSegment*> LogIndex::lastOfOpenDrives() const {
+    std::vector<const LogSegment*> out;
+    for (size_t i = 0; i < segments_.size(); ++i) {
+        if (i + 1 < segments_.size() && segments_[i + 1].drive == segments_[i].drive) continue;
+        const bool open = std::any_of(entries_.begin(), entries_.end(), [&](const LogEntry& e) { return e.drive == segments_[i].drive && e.toMs == 0; });
+        if (open) out.push_back(&segments_[i]);
+    }
+    return out;
+}
+
 std::vector<std::pair<LogEntry, LogEntry>> LogIndex::endOld(uint32_t windowMs) {
     std::vector<std::pair<LogEntry, LogEntry>> out;
     for (LogEntry& e : entries_) {

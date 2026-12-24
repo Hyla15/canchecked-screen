@@ -926,6 +926,24 @@ void test_nav_actions_and_pages() {
     TEST_ASSERT_EQUAL(0, pageAfter(NavAction::Left, 5, 0));
 }
 
+// A swipe while the settings are written waits, and the next one counts on from it.
+void test_a_swipe_waits_until_the_page_can_be_shown() {
+    PageWish wish;
+    TEST_ASSERT_FALSE(wish.waits() || wish.tooLate(100000));
+    const uint32_t t = 0xFFFFFF00u;  // also when the clock begins again
+    wish.ask(2, t);
+    TEST_ASSERT_TRUE(wish.waits() && wish.page() == 2);
+    TEST_ASSERT_FALSE(wish.tooLate(t + 1000));
+    wish.ask(pageAfter(NavAction::Right, wish.page(), 5), t + 1000);
+    TEST_ASSERT_EQUAL(3, wish.page());
+    TEST_ASSERT_FALSE(wish.tooLate(t + 1000 + PageWish::kWaitMs - 1));
+    TEST_ASSERT_TRUE(wish.tooLate(t + 1000 + PageWish::kWaitMs));
+    TEST_ASSERT_FALSE(wish.waits() || wish.tooLate(t + 9000));
+    wish.ask(1, t);
+    wish.shown();
+    TEST_ASSERT_FALSE(wish.waits());
+}
+
 // The corners of a round screen are left out; every pixel inside the circle is kept.
 void test_visible_part() {
     const Viewport round(466, 466, true);
@@ -2242,6 +2260,7 @@ int main(int, char**) {
     RUN_TEST(test_custom_assign_leaves_out_a_value_that_is_off);
     RUN_TEST(test_refresh_levels_and_colors);
     RUN_TEST(test_nav_actions_and_pages);
+    RUN_TEST(test_a_swipe_waits_until_the_page_can_be_shown);
     RUN_TEST(test_alert_rules_round_trip_and_tolerance);
     RUN_TEST(test_alert_evaluator);
     RUN_TEST(test_alert_with_a_condition);

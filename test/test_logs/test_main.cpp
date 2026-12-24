@@ -440,6 +440,60 @@ void test_the_last_minutes_move_along() {
     }
 }
 
+// The dashboard has power for 49.7 days without a stop, and millis() begins at 0 again. src/app/logs.cpp ends the drive there
+// (logTimeBeganAgain) and begins another; without that the file that is written counts as one that nobody needs, and is taken
+// away while it is open.
+void test_the_clock_begins_again_in_the_middle_of_a_drive() {
+    LogIndex index;
+    uint32_t now = 0xFFFFFFFFu - 60 * kMinute, last = 0, drive = 0, writes = 0;
+    const auto begin = [&](uint32_t from) {
+        drive = index.nextNumber();
+        index.drive(drive).endMs = from;
+        index.entries().push_back(LogEntry{drive, drive, Kind::Automatic, from, 0});
+        index.sort();
+    };
+    begin(now);
+    for (int minute = 0; minute < 120; ++minute, now += kMinute) {
+        if (logTimeBeganAgain(last, now)) {
+            for (const auto& change : index.endOld(15 * kMinute)) {
+                TEST_ASSERT_TRUE(change.second.toMs == last && change.second.fromMs == last - 15 * kMinute);
+            }
+            begin(now);
+        }
+        last = now;
+        index.segments().push_back(LogSegment{drive, now, 1000});
+        index.sort();
+        ++writes;
+        index.drive(drive).endMs = std::max(index.drive(drive).endMs, now);
+        for (const LogSegment& s : index.unused(drive, 15 * kMinute)) {
+            TEST_ASSERT_FALSE_MESSAGE(s.drive == drive && s.fromMs == now, "the file that is being written");
+            auto& all = index.segments();
+            all.erase(std::remove_if(all.begin(), all.end(), [&](const LogSegment& o) { return o.drive == s.drive && o.fromMs == s.fromMs; }), all.end());
+        }
+    }
+    TEST_ASSERT_EQUAL(120, writes);
+    TEST_ASSERT_EQUAL(2, index.entries().size());
+    for (const LogEntry& e : index.entries()) {
+        uint32_t from = 0, to = 0;
+        index.span(e, drive, 15 * kMinute, from, to);
+        TEST_ASSERT_EQUAL(15 * kMinute, to - from);
+        const auto files = std::count_if(index.segments().begin(), index.segments().end(), [&](const LogSegment& s) { return s.drive == e.drive; });
+        TEST_ASSERT_TRUE(files >= 15 && files <= 18);
+    }
+}
+
+void test_the_last_file_of_every_open_drive() {
+    LogIndex index;
+    index.entries().push_back(LogEntry{1, 1, Kind::Saved, 0, 5000});
+    index.entries().push_back(LogEntry{2, 2, Kind::Automatic, 0, 0});
+    index.entries().push_back(LogEntry{3, 3, Kind::Recorded, 0, 0});
+    for (const auto& s : {LogSegment{1, 0, 9}, LogSegment{2, 0, 9}, LogSegment{2, 700, 9}, LogSegment{3, 100, 9}}) index.segments().push_back(s);
+    index.sort();
+    const auto last = index.lastOfOpenDrives();
+    TEST_ASSERT_EQUAL(2, last.size());
+    TEST_ASSERT_TRUE(last[0]->drive == 2 && last[0]->fromMs == 700 && last[1]->drive == 3 && last[1]->fromMs == 100);
+}
+
 void test_files_are_shared_and_count_once() {
     LogIndex index = indexOf({{"1-1-a-0-0.log", 0}, {"2-1-r-0-250000.log", 0}, {"3-1-s-150000-300000.log", 0},
                               {"1-0.seg", 1000}, {"1-100000.seg", 1000}, {"1-200000.seg", 1000}, {"1-300000.seg", 1000}, {"1-400000.seg", 50}});
@@ -724,6 +778,8 @@ int main(int, char**) {
     RUN_TEST(test_a_short_drive_goes_and_costs_no_other);
     RUN_TEST(test_a_log_without_an_end_gets_that_of_its_drive);
     RUN_TEST(test_the_last_minutes_move_along);
+    RUN_TEST(test_the_clock_begins_again_in_the_middle_of_a_drive);
+    RUN_TEST(test_the_last_file_of_every_open_drive);
     RUN_TEST(test_files_are_shared_and_count_once);
     RUN_TEST(test_how_much_the_logs_can_give);
     RUN_TEST(test_a_recording_that_goes_on_keeps_its_files);

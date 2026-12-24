@@ -58,7 +58,7 @@ bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std
 // Shows page `index` at once, because someone chose it (any task): it wins from the rules that apply
 // now. The choice is written to LittleFS a moment later by flushPendingSaves(), so a knob that
 // turns through the pages does not wear the flash.
-bool showPage(uint8_t index);
+bool showPage(uint8_t index, uint32_t waitMs = 100);
 
 // The page on the screen: the chosen one (screen.activePage), or that of the rule that applies
 // (screen.pageRules). Only the display task says which rule that is, -1: none. That is written nowhere, so

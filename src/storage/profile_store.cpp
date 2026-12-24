@@ -1,5 +1,6 @@
 #include "profile_store.h"
 
+#include <Arduino.h>
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 
@@ -409,12 +410,24 @@ void addNewSeeds(Index& idx, std::string& log) {
     if (!writeOffered(offered)) log += "; cannot write builtins.json";
 }
 
+// What is in /profiles, or nothing at all while that cannot be said for sure: a look that fails for a moment sees none, or some.
+bool surelyListed(std::vector<std::string>& out) {
+    constexpr int kTimesTheSame = 3;
+    for (int i = 0; i < kTimesTheSame; ++i) {
+        if (i > 0) delay(50);
+        std::vector<std::string> now = storage::listDir(kRoot);
+        if (i > 0 && now != out) return false;
+        out = std::move(now);
+    }
+    return !out.empty() || !storage::isThere(kRoot) || LittleFS.exists(kRoot);
+}
+
 // The list again from what is in /profiles, for one that is gone or damaged (`text`: what is left of
 // it). Without this the Profiles tab has nothing to show, and recover() would see every profile as
 // one that does not belong there. False when there are none.
-bool rebuildIndex(const std::string& text, Index& idx) {
+bool rebuildIndex(const std::string& text, const std::vector<std::string>& dirs, Index& idx) {
     idx = Index{};
-    for (const std::string& dir : storage::listDir(kRoot)) {
+    for (const std::string& dir : dirs) {
         const std::string id = baseName(dir);
         if (!validId(id)) continue;
         // Of an upload that did not finish there are only staged files.
@@ -448,15 +461,16 @@ bool ensureSeeded(std::string& log) {
     std::string err;
     Index idx;
     int schema = 0;
-    bool readable = false;
-    if (!LittleFS.exists(kIndexPath)) {
-        err = "The profile list (index.json) is missing.";
-    } else if (!storage::readFile(kIndexPath, text)) {
-        err = "The profile list (index.json) cannot be read.";
-    } else {
-        readable = dash::parseProfileIndex(text, idx, schema, err);
+    std::vector<std::string> dirs;
+    const storage::Found found = storage::readOwnFile(kIndexPath, text);
+    if (found == storage::Found::No) err = "The profile list (index.json) is missing.";
+    const bool readable = found == storage::Found::Yes && dash::parseProfileIndex(text, idx, schema, err);
+    // Whatever is made or removed below comes from this list, so without it everything stays as it is until the next start.
+    if (found == storage::Found::Unread || (!readable && !surelyListed(dirs))) {
+        log = "the profiles cannot be read now: nothing is changed";
+        return true;
     }
-    if (!readable && rebuildIndex(text, idx)) {
+    if (!readable && rebuildIndex(text, dirs, idx)) {
         log = err + " Made again from the profiles that are there";
         if (!writeIndex(idx)) {
             log += "; cannot write index.json";
@@ -502,7 +516,7 @@ bool ensureSeeded(std::string& log) {
 
 bool readIndex(Index& out, std::string& err) {
     std::string text;
-    if (!storage::readFile(kIndexPath, text)) {
+    if (storage::readOwnFile(kIndexPath, text) != storage::Found::Yes) {
         err = storage::ready() ? "The profile list (/profiles/index.json) is missing." : storage::kNotOpen;
         return false;
     }

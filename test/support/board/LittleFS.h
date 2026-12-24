@@ -19,10 +19,19 @@ struct Storage {
     size_t free = 5000000;
     long cutAfter = -1;     // the power goes at this change from now
     long refuseAfter = -1;  // this one does not work, once
+    long blindAfter = -1;   // from this look on nothing can be read
+    long blindFor = 0;      // for so many looks
 
     bool change() {
         if (cutAfter >= 0 && cutAfter-- == 0) throw PowerCut{};
         return !(refuseAfter >= 0 && refuseAfter-- == 0);
+    }
+    bool look() {
+        if (blindAfter < 0) return true;
+        if (blindAfter > 0) return --blindAfter, true;
+        if (blindFor-- > 0) return false;
+        blindAfter = -1;
+        return true;
     }
 };
 inline Storage storage;
@@ -56,10 +65,12 @@ private:
 class LittleFSFS {
 public:
     File open(const char* path, const char*) {
+        if (!board::storage.look()) return File();
         if (board::storage.dirs.count(path)) return File(path, true);
         return board::storage.files.count(path) ? File(path, false) : File();
     }
-    bool exists(const char* path) { return board::storage.files.count(path) > 0 || board::storage.dirs.count(path) > 0; }
+    bool exists(const char* path) { return board::storage.look() && there(path); }
+    bool there(const char* path) { return board::storage.files.count(path) > 0 || board::storage.dirs.count(path) > 0; }
     bool remove(const char* path) { return board::storage.files.count(path) && board::storage.change() && board::storage.files.erase(path); }
     bool rename(const char* from, const char* to) {
         auto& files = board::storage.files;

@@ -156,6 +156,14 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 75 | Web page | low | Logs: a setting that was not saved kept looking saved | fixed: it goes back |
 | 76 | Web page | low | Live: the last numbers stayed as they were when the connection was gone, and looked like those of now | fixed: dimmed until it is back |
 | 77 | Updates | low | A file that is refused on its first piece (for another board, too large): the server reads the rest before it answers anybody else, up to a minute and a half, and the reason can get lost. The page checks a file before it sends it, so nobody meets this there | left: it is how the web server of ESP-IDF ends a request |
+| 78 | Logs | medium, only on power that never goes off | When millis() begins again (49.7 days without a stop) the file that is written counted as one that nobody needs: the log stood still at the last minutes before that moment, and a recording ended there (played with the real `LogIndex`) | fixed: the drive ends there and another one begins; a recording goes on in a log of its own. Test in `test/test_logs` |
+| 79 | Storage | high, very rare | A read that fails for a moment while the list of profiles is looked at during the start: a good list was made again without the profile in use, and with a second failure the user's own profiles were removed at the start after it (played on the storage in memory) | fixed: tried three times, and while it cannot be read nothing is made or removed at that start. `test_looks_that_fail_lose_no_profile`: 240 starts with looks that fail; it fails on the code of before |
+| 80 | Screen | low | A swipe during the moment that the chosen page is saved (0.2 s with many pages) made the screen wait for 0.1 s and was then dropped (read in the code) | fixed: the screen goes on and shows the page as soon as it can, for 3 s at most (`dash::PageWish`, unit test) |
+| 81 | Logs | medium, very rare | A folder, a size or a last block that cannot be read for a moment counted as "not there": a kept log could be removed, or get too early an end | fixed: then nothing is tidied up and it is read again at the next write. The file that names a log is made again when that failed. Read in the code; such failures cannot be brought about here |
+| 82 | CAN | low | Another profile is chosen while the bitrate is being searched: for at most 3.5 s a value of the new profile could show a G-force | fixed: the own values wait until the CAN task has the new profile. Read in the code |
+| 83 | Maps, logs | low | A map that no page has any more was given up when its last save failed once; marks made while nothing can be written kept taking memory | fixed: five tries; no more marks above 3 KB |
+| 84 | CAN | low, known | Erasing a block of the flash for a log stops both cores for some 30 ms, and then the messages of that moment are lost: on a full bus of 500 kbit/s 0.3 %, once or twice in 18 s; with the logs off 0 of 154,820. The console calls that "0 dropped", as it only counts its own queue | left: no value misses more than one or two of its updates, and nothing on the screen or in an alert shows it. An interrupt that goes on meanwhile needs other libraries under Arduino: not right before the first drive |
+| 85 | Storage | low, very rare | A device.json that can be read but is no JSON is written over by the next save, with the standard pins | left: what is in it cannot be used, and otherwise there would be no way to save the pins again |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -295,6 +303,7 @@ of 2356 messages (3141 KB, 53 s) all come back byte for byte. Eleven broken file
 With the storage full, two logs made way for a picture and the settings could still be saved.
 
 Dimming when hot (`test heat`, on the board): 95 °C with the switch off changes nothing; with it on the screen dims, stays so at 77 °C, and the chosen brightness stays what it was.
+Back at 70 °C it is as bright as chosen again after 89 s, and it stays so.
 
 The power that goes at any moment (`tools/bench_power.py --count 210`, seed 203943717, 23 December): 210 resets at random moments while a display.json, device.json, the chosen page, a
 picture, the startup animation, a profile or a log was written. Nothing was damaged and the dashboard always started; 69 times the new version was there, otherwise the old one. The page

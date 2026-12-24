@@ -10,6 +10,7 @@ namespace storage {
 dash::StorageStart started() { return dash::StorageStart{}; }
 
 bool readFile(const char* path, std::string& out) {
+    if (!board::storage.look()) return false;
     const auto it = board::storage.files.find(path);
     if (it == board::storage.files.end()) return false;
     out = it->second;
@@ -28,7 +29,16 @@ bool writeFileAtomic(const char* path, const uint8_t* data, size_t len) {
     return LittleFS.rename(part.c_str(), path);
 }
 
-bool isThere(const char* path) { return LittleFS.exists(path); }
+bool isThere(const char* path) { return !board::storage.look() || LittleFS.there(path); }  // when in doubt it is there
+
+Found readOwnFile(const char* path, std::string& out) {
+    for (int i = 0; i < 3; ++i) {
+        if (readFile(path, out)) return Found::Yes;
+        if (!isThere(path)) return Found::No;
+    }
+    out.clear();
+    return Found::Unread;
+}
 int32_t storedSize(const char* path) { return board::storage.files.count(path) ? int32_t(board::storage.files[path].size()) : -1; }
 bool removeFile(const char* path) { return !board::storage.files.count(path) || LittleFS.remove(path); }
 
@@ -46,6 +56,7 @@ bool makeDirs(const char* path) {
 
 std::vector<std::string> listDir(const char* path) {
     std::vector<std::string> out;
+    if (!board::storage.look()) return out;
     const std::string prefix = std::string(path) + "/";
     const auto add = [&](const std::string& p) {
         if (p.size() > prefix.size() && p.compare(0, prefix.size(), prefix) == 0 && p.find('/', prefix.size()) == std::string::npos) out.push_back(p);

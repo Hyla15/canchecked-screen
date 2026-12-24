@@ -1268,8 +1268,7 @@ BUSES = {"others": ("ack off", "resend off"), "alone": ("ack on", "resend on"), 
 
 
 def needs_auto(bench):
-    got = bench.dash.get("/api/profiles")
-    if not next(p for p in got["profiles"] if p["id"] == got["active"])["autoBitrate"]:
+    if "auto-detect at start" not in bench.dcmd("config") + bench.dcmd("profile"):
         sys.exit("The active profile has a fixed bitrate: choose one that finds it by itself (console: bitrate auto).")
 
 
@@ -1324,6 +1323,7 @@ def cmd_full(bench, args):
     automatic bitrate: it gets a fixed one meanwhile."""
     needs_auto(bench)
     before = bench.sim_status()
+    screen = bench.dash.get("/api/screen")["config"]
     reads = ["/api/frames", "/api/info", "/api/screen", "/", "/api/catalog", "/api/logs"]
     halt = threading.Event()
 
@@ -1334,6 +1334,12 @@ def cmd_full(bench, args):
             except OSError:
                 pass
             k += 1
+
+    def logs(on):
+        now = json.loads(json.dumps(screen))
+        now["log"] = {**(now.get("log") or {}), "auto": on}
+        bench.dash.call("PUT", "/api/screen", now)
+        time.sleep(6)  # the last piece of the log, and the settings themselves
 
     def counted(seconds):
         """(sent, received, dropped, the seconds it took) of a stretch that begins and ends with a silent bus."""
@@ -1363,8 +1369,9 @@ def cmd_full(bench, args):
             until_frames(bench, 20, rate)
             time.sleep(3)  # it acknowledges by now
             bench.sim("crowd %d" % args.ids)
-            for what in ("alone", "two browsers reading"):
-                threads = [threading.Thread(target=read, args=(k,), daemon=True) for k in (0, 3)] if what != "alone" else []
+            for what in ("alone", "two browsers reading", "with a log of the drive"):
+                threads = [threading.Thread(target=read, args=(k,), daemon=True) for k in (0, 3)] if "reading" in what else []
+                logs(what.startswith("with"))
                 halt.clear()
                 for t in threads:
                     t.start()
@@ -1372,13 +1379,16 @@ def cmd_full(bench, args):
                 halt.set()
                 for t in threads:
                     t.join(20)
-                report(sent > 0 and got == sent, "full: %d kbit/s, %d IDs, %s: %d messages a second; %d sent, %d arrived (%d missing, %d dropped by the driver)" % (
+                # Erasing a block of the flash for a log stops both cores for some 30 ms: that is known (docs/roadmap.md).
+                most = sent // 100 if what.startswith("with") else 0
+                report(sent > 0 and 0 <= sent - got <= most, "full: %d kbit/s, %d IDs, %s: %d messages a second; %d sent, %d arrived (%d missing, %d dropped by the driver)" % (
                     rate, args.ids, what, sent / took, sent, got, sent - got, dropped))
             bench.sim("crowd off")
             bench.dcmd("bitrate auto")
     finally:
         halt.set()
         bench.dcmd("bitrate auto")
+        bench.dash.call("PUT", "/api/screen", screen)
         for line in ("crowd off", "bitrate %d" % before["kbps"], "start"):
             bench.sim(line)
 

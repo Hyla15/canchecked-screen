@@ -36,6 +36,10 @@ std::string logName(const LogEntry& e);
 std::string logName(const LogSegment& s);
 std::string logLastName(uint32_t number);
 
+// millis() begins at 0 again after 49.7 days. The files have their names and their order from it, so a drive that goes on over
+// that moment ends there, and what follows is a new one. `lastMs`: of what was logged last (0: nothing yet).
+inline bool logTimeBeganAgain(uint32_t lastMs, uint32_t ms) { return ms < lastMs; }
+
 class LogIndex {
 public:
     static constexpr size_t kDrives = 3;              // whose last minutes are kept
@@ -92,6 +96,9 @@ public:
     // The automatic log that goes first, not that of `running`.
     const LogEntry* oldestAutomatic(uint32_t running) const;
     void remove(uint32_t id);
+
+    // Of every drive with a log that is still open, its last file: how far that goes is how far the drive went. Sorted before.
+    std::vector<const LogSegment*> lastOfOpenDrives() const;
 
     // The files that no log needs, without the last one of the drive of now, which is being written.
     std::vector<LogSegment> unused(uint32_t running, uint32_t windowMs) const;

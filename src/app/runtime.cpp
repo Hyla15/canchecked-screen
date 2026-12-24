@@ -162,9 +162,8 @@ bool saveScreen(const dash::ScreenConfig& cfg, std::string& err, std::vector<std
     return ok;
 }
 
-bool showPage(uint8_t index) {
-    // The display task calls this; do not let it wait long behind a profile reload.
-    const Lock lock(reloadMutex(), pdMS_TO_TICKS(100));
+bool showPage(uint8_t index, uint32_t waitMs) {
+    const Lock lock(reloadMutex(), pdMS_TO_TICKS(waitMs));
     if (!lock) return false;
     bool ok = false;
     const std::shared_ptr<const Runtime> cur = runtime();

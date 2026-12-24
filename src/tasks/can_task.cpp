@@ -67,11 +67,19 @@ void updateOwnValues() {
     ownValues.update(app::values, millis(), app::kStaleAfterMs);
 }
 
-// The same, and the rest of what this task has to do meanwhile.
+uint32_t ownGeneration = 0;  // the profile whose places `ownValues` writes to
+
+void configureOwnValues(const app::Runtime& rt) {
+    ownValues.configure(rt.profile.catalog);
+    ownGeneration = rt.profileGeneration;
+}
+
+// The same, and the rest of what this task has to do meanwhile. Once another profile was chosen its places are of other values, for the
+// display too: then nothing until this task takes that profile, right after the detection.
 void whileDetecting() {
     watchdog::feed();
     app::status.canBeat.beat(millis());
-    updateOwnValues();
+    if (const auto rt = app::runtime(); rt && rt->profileGeneration == ownGeneration) updateOwnValues();
 }
 
 struct BusControl {
@@ -377,7 +385,7 @@ void canTask(void*) {
 
     RuntimePtr rt = app::runtime();
     uint32_t gen = app::runtimeGeneration();
-    ownValues.configure(rt->profile.catalog);
+    configureOwnValues(*rt);
     BusControl bc(rt->profile.meta);
     watchdog::watchThisTask("CAN");
     startBus(d, bc, /*allowAuto=*/true);
@@ -398,7 +406,7 @@ void canTask(void*) {
             RuntimePtr next = app::runtime();
             if (next->profileGeneration != rt->profileGeneration) {
                 app::values.clearAll();
-                ownValues.configure(next->profile.catalog);
+                configureOwnValues(*next);
                 const dash::ProfileMeta& m = next->profile.meta;
                 if (m.bitrate != bc.bitrate || m.autoBitrate != bc.autoBitrate) restart = true;
             }

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -132,16 +133,16 @@ void closeOut() {
     outBytes = 0;
 }
 
-// The last moment that a file has something of.
-uint32_t endOf(const dash::LogSegment& s) {
+// The last moment that a file has something of. False when it cannot be read.
+bool endOf(const dash::LogSegment& s, uint32_t& end) {
     constexpr size_t kTail = 8 * 1024;  // several blocks
     File f = LittleFS.open(pathOf(dash::logName(s)).c_str(), "r");
-    uint32_t end = s.fromMs;
-    if (!f) return end;
+    end = s.fromMs;
+    if (!f) return false;
     const size_t size = f.size();
     for (size_t part = std::min(size, kTail);; part = size) {
         const auto data = psram::alloc<uint8_t>(std::max<size_t>(1, part));
-        if (!data || !f.seek(size - part) || f.read(data.get(), part) != part) return end;
+        if (!data || !f.seek(size - part) || f.read(data.get(), part) != part) return false;
         dash::LogBlocks blocks(data.get(), part);
         dash::LogBlocks::View b;
         bool any = false;
@@ -150,27 +151,50 @@ uint32_t endOf(const dash::LogSegment& s) {
             end = std::max(end, to);
             any = true;
         }
-        if (any || part == size) return end;
+        if (any || part == size) return true;
     }
 }
 
 // Reads what is in the folder. Files are looked up by the C library: Arduino's own way opens every one, at 16 ms.
-// Both mutexes.
+// Both mutexes. What cannot be read for a moment is no log that is gone: then nothing is `loaded`, nothing is tidied up, and it
+// is tried again at the next write. What cannot be read ten times never can.
 void load() {
+    static uint8_t tries = 0;
     if (loaded) return;
-    loaded = true;
+    const bool any = ++tries >= 10;
+    index = dash::LogIndex{};
     storage::makeDirs(kDir);
     const std::string dir = std::string(LittleFS.mountpoint()) + kDir;
-    if (DIR* const d = opendir(dir.c_str())) {
-        while (const dirent* const e = readdir(d)) {
-            const std::string name = e->d_name;
-            struct stat info = {};
-            const bool sized = name.size() > 4 && name.compare(name.size() - 4, 4, ".seg") == 0;
-            if (sized && stat((dir + "/" + name).c_str(), &info) != 0) continue;
-            index.add(name, uint32_t(info.st_size));
+    DIR* const d = opendir(dir.c_str());
+    bool all = d != nullptr;
+    while (d != nullptr) {
+        errno = 0;
+        const dirent* const e = readdir(d);
+        if (e == nullptr) {
+            all = all && errno == 0;
+            break;
         }
-        closedir(d);
+        const std::string name = e->d_name;
+        struct stat info = {};
+        const bool sized = name.size() > 4 && name.compare(name.size() - 4, 4, ".seg") == 0;
+        if (sized && stat((dir + "/" + name).c_str(), &info) != 0) all = false;
+        else index.add(name, uint32_t(info.st_size));
     }
+    if (d != nullptr) closedir(d);
+    index.sort();
+    std::vector<uint32_t> ends;
+    for (const dash::LogSegment* const s : index.lastOfOpenDrives()) {
+        ends.push_back(0);
+        all = endOf(*s, ends.back()) && all;
+    }
+    if (!all && !any) {
+        index = dash::LogIndex{};
+        app::logf("[log] the logs cannot be read now; trying again");
+        return;
+    }
+    loaded = true;
+    size_t n = 0;
+    for (const dash::LogSegment* const s : index.lastOfOpenDrives()) index.drive(s->drive).endMs = ends[n++];
     // One that the power took away right after it was made.
     auto& stored = index.segments();
     for (const dash::LogSegment& s : stored) {
@@ -178,13 +202,6 @@ void load() {
     }
     stored.erase(std::remove_if(stored.begin(), stored.end(), [](const dash::LogSegment& s) { return s.bytes == 0; }), stored.end());
     index.sort();
-    const auto& segments = index.segments();
-    for (size_t i = 0; i < segments.size(); ++i) {
-        const bool last = i + 1 == segments.size() || segments[i + 1].drive != segments[i].drive;
-        const auto& entries = index.entries();
-        const bool open = std::any_of(entries.begin(), entries.end(), [&](const dash::LogEntry& e) { return e.drive == segments[i].drive && e.toMs == 0; });
-        if (last && open) index.drive(segments[i].drive).endMs = endOf(segments[i]);
-    }
     for (const auto& change : index.endOld(config.windowMs())) rename(dash::logName(change.first), dash::logName(change.second));
     freeNow = storage::freeBytes();
 }
@@ -316,7 +333,7 @@ std::shared_ptr<const dash::LogPlan> planOf(uint32_t number) {
 
 void encode(const dash::LogSample& s) {
     if (s.plan == 0) {
-        encoder.gap(s.ms, s.toMs);
+        if (!dash::logTimeBeganAgain(s.ms, s.toMs)) encoder.gap(s.ms, s.toMs);  // otherwise the drive ends with it
         const app::Lock lock(stateMutex);
         lostMs += s.toMs - s.ms;
         return;
@@ -337,6 +354,7 @@ void encode(const dash::LogSample& s) {
 void takeMarks() {
     Mark m;
     while (xQueueReceive(marks, &m, 0) == pdTRUE) {
+        if (encoder.size() > 4 * kEnoughBytes) continue;  // nothing can be written now
         if (newFile) {
             if (!plan) continue;  // nothing was ever written
             encoder.head(plan->head);
@@ -357,12 +375,13 @@ void openLogs(uint32_t fromMs) {
     const auto add = [&](dash::LogEntry::Kind kind, uint32_t from, uint32_t to = 0) {
         dash::LogEntry e;
         e.id = driveIsLog ? index.nextNumber() : drive;  // the first one has the number of the drive
-        driveIsLog = true;
         e.drive = drive;
         e.kind = kind;
         e.fromMs = from;
         e.toMs = to;
-        create(dash::logName(e));
+        // Without its file the next start would take the whole drive for one that nobody wants: tried again at the next write.
+        if (!create(dash::logName(e))) return uint32_t(0);
+        driveIsLog = true;
         index.entries().push_back(e);
         index.sort();
         return e.id;
@@ -371,7 +390,7 @@ void openLogs(uint32_t fromMs) {
     const bool automatic = std::any_of(entries.begin(), entries.end(), [](const dash::LogEntry& e) { return e.drive == drive && !e.kept() && e.toMs == 0; });
     if (config.automatic && !automatic) add(dash::LogEntry::Kind::Automatic, fromMs);
     for (const auto& r : std::exchange(early, {})) {
-        if (r.second > fromMs) add(dash::LogEntry::Kind::Recorded, std::max(fromMs, r.first), r.second);
+        if (r.second > fromMs && add(dash::LogEntry::Kind::Recorded, std::max(fromMs, r.first), r.second) == 0) early.push_back(r);
     }
     if (recordOn.load() && recordingId == 0) recordingId = add(dash::LogEntry::Kind::Recorded, std::max(fromMs, recordWishMs.load()));
 }
@@ -407,6 +426,7 @@ bool write() {
     {
         const app::Lock lock(stateMutex);
         load();
+        if (!loaded) return false;
         openLogs(bytesFrom);
         if (!roomToWrite()) return false;
         if (outPath.empty()) {
@@ -503,6 +523,25 @@ void takeWishes() {
     }
 }
 
+// The time began again: what is there of this drive is a drive that is over, and what comes now is another one. A recording goes
+// on in a log of its own.
+void endDrive() {
+    const app::Lock files(fileMutex);
+    const app::Lock lock(stateMutex);
+    closeOut();
+    newFile = true;
+    lastMs = 0;
+    if (!loaded || drive == 0) return;
+    for (const auto& change : index.endOld(config.windowMs())) rename(dash::logName(change.first), dash::logName(change.second));
+    drive = 0;
+    driveIsLog = false;
+    recordingId = 0;
+    recordWishMs.store(0);
+    recordFrom = recordOn.load() ? 1 : 0;
+    early.clear();
+    app::logf("[log] the clock of the dashboard began again: a new drive");
+}
+
 bool stuck = false;  // the last write did not work
 
 void step(uint32_t nowMs) {
@@ -510,6 +549,13 @@ void step(uint32_t nowMs) {
     for (int i = 0; i < 64 && !stuck; ++i) {
         const dash::LogSample* const s = ring->front();
         if (s == nullptr) break;
+        if (dash::logTimeBeganAgain(lastMs, s->ms)) {
+            if (encoder.size() > 0 && !write()) {
+                stuck = true;
+                break;
+            }
+            endDrive();
+        }
         encode(*s);
         ring->pop();
         if (encoder.size() >= kEnoughBytes) break;
