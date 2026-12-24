@@ -6,8 +6,8 @@
 import { api, repeat, upload } from '../api.js';
 import { checkFirmware, compareVersions } from '../model/firmware.js';
 import { parseMarkdown } from '../model/markdown.js';
-import { ask, fmtBytes, fmtDuration, h, kvRows, replace } from '../ui.js';
-import { createBackupCard } from './backup_card.js';
+import { ask, fmtBytes, fmtDuration, h, kvRows, readFile, replace } from '../ui.js';
+import { createBackupCard, puttingBack } from './backup_card.js';
 import { createCrashCard } from './crash_card.js';
 import { NOT_BACK, createFirmwareProgress } from './firmware_progress.js';
 
@@ -46,11 +46,11 @@ const RESET_NAMES = {
   other: 'something else',
 };
 
-let writingNow = () => false;
+let sendingFirmware = false;  // also while another tab is open
 
 /** A backup is being put back, or firmware goes to the dashboard: a reload would stop it halfway. */
 export function isDirty() {
-  return writingNow();
+  return puttingBack() || sendingFirmware;
 }
 
 export async function canLeave() {
@@ -85,7 +85,6 @@ export async function mount(view, ctx) {
   const deviceHost = h('details', { class: 'card' });
   const deviceRows = h('dl', { class: 'kv small' });
   const backup = createBackupCard({ ctx, onBusy: (busy) => setPhase(busy ? 'backup' : 'idle') });
-  writingNow = () => backup.puttingBack() || phase === 'uploading';
   const crash = createCrashCard({ ctx });
   replace(view, resultHost, crash.el, onlineHost, installHost, backup.el, deviceHost);
 
@@ -96,6 +95,8 @@ export async function mount(view, ctx) {
     onlineHost.inert = installHost.inert = deviceHost.inert = p === 'backup';
     backup.el.inert = p !== 'idle' && p !== 'backup';
   }
+
+  if (backup.busy()) setPhase('backup');  // it began before another tab was opened
 
   async function refresh() {
     try {
@@ -117,11 +118,12 @@ export async function mount(view, ctx) {
       drawn[name] = now;
       return !same;
     };
+    if (phase === 'idle') backup.el.inert = !!state.uploading;  // the dashboard restarts after that
     if (differs('result', [rest, phase])) renderResult();
     const o = state.online || {};
     if (phase === 'idle' && (o.state === 'downloading' || o.state === 'installed') && o.latest) {
       followDownload(o.latest.version);  // opened or reloaded while it downloads
-    } else if (phase === 'idle') {
+    } else if (phase === 'idle' || phase === 'backup') {
       if (differs('install', [rest, releaseRepo()])) renderInstall();
       if (differs('online', { ...online, version: state.version, checkedAgoS: Number.isFinite(online?.checkedAgoS) && ago(online.checkedAgoS) })) renderOnline();
     }
@@ -350,8 +352,12 @@ export async function mount(view, ctx) {
     if (state.maxBytes && file.size > state.maxBytes) {
       check = { ok: false, error: `The file is ${fmtBytes(file.size)}; the dashboard has room for ${fmtBytes(state.maxBytes)}.` };
     } else {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      check = checkFirmware(bytes, { chipId: state.chipId, app: state.app, hw: state.hw });
+      try {
+        const bytes = new Uint8Array(await readFile(file));
+        check = checkFirmware(bytes, { chipId: state.chipId, app: state.app, hw: state.hw });
+      } catch (e) {
+        check = { ok: false, error: e.message };
+      }
     }
     chosen = { file, check };
     renderInstall();
@@ -386,6 +392,7 @@ export async function mount(view, ctx) {
     const sending = (p) => card.show(p, p < 1 ? `Sending… ${Math.round(p * 100)}%` : 'Checking and installing…');
     sending(0);
     let res;
+    sendingFirmware = true;
     try {
       res = await upload('/api/update', chosen.file, sending);
     } catch (e) {
@@ -394,6 +401,8 @@ export async function mount(view, ctx) {
       toast(`Not installed: ${e.message}`, 'bad', 8000);
       renderInstall();
       return;
+    } finally {
+      sendingFirmware = false;
     }
     chosen = null;
     const { version, restartInMs } = res || {};
@@ -511,6 +520,7 @@ export async function mount(view, ctx) {
     gone = true;
     timer();
     stopFast();
+    backup.destroy();
     if (card) card.stop();
   };
 }

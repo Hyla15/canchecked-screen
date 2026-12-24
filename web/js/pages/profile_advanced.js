@@ -72,6 +72,14 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
     st.pickKey = '';
   }
 
+  // Changes of the profile in use that were kept (Leave, or a reload) and not read again yet.
+  const waits = () => !st.loaded && !!st.entry && loadDraft(DRAFT_KEY)?.id === st.entry.id;
+
+  // The changes of the profile in use go; those of another one stay, for when that one is used again.
+  function forget() {
+    if (st.entry && loadDraft(DRAFT_KEY)?.id === st.entry.id) clearDraft(DRAFT_KEY);
+  }
+
   function keep() {
     if (dirty()) saveDraft(DRAFT_KEY, { id: st.loaded.id, base: canonical(baseDraft()), draft: st.draft });
     else if (loadDraft(DRAFT_KEY)?.id === st.loaded.id) clearDraft(DRAFT_KEY);
@@ -613,7 +621,8 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
       if (canonical(st.draft.can) !== canonical(st.loaded.baseCan)) {
         files['profile.json'] = { ...st.loaded.profile, can: st.draft.can, updatedAt: nowIso() };
       }
-      const res = await storeProfile(st.loaded.id, files);
+      const { id } = st.loaded;
+      const res = await storeProfile(id, files);
       const { mapping } = st.draft;
       clearDraft(DRAFT_KEY);
       st.loaded = null;
@@ -622,6 +631,8 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
       await catalog.get(true).catch(() => null);
       const notes = [...(res.warnings || [])];
       if (res.loaded && res.loaded.problem) notes.push(res.loaded.problem);
+      const used = !res.loaded?.id || res.loaded.id === id;
+      if (!used) notes.push('The dashboard uses another profile now, so its values stay as they are.');
       toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The dashboard uses it now.', notes.length ? 'info' : 'ok', notes.length ? 9000 : 3000);
       if (onSaved) onSaved(mapping);
       await load();
@@ -659,7 +670,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
   }
 
   function discard() {
-    clearDraft(DRAFT_KEY);
+    forget();
     st.elsewhere = false;
     if (st.loaded) st.draft = clone(baseDraft());
     closeAll();
@@ -707,9 +718,12 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
 
   return {
     setProfile(entry) {
-      const changed = !st.entry || !entry || st.entry.id !== entry.id;
+      const other = !st.entry || !entry || st.entry.id !== entry.id;
+      // Another phone gave it a new DBC, for example.
+      const newer = !!st.loaded && !!entry && (entry.updatedAt || '') !== (st.loaded.profile.updatedAt || '') && !dirty() && !st.work?.changed;
       st.entry = entry;
-      if (changed) closeAll({ unload: true });
+      if (other || newer) closeAll({ unload: true });
+      if (waits()) host.open = true;  // unsaved changes are never out of sight
       if (entry && host.open && !st.loaded) load();
       else render();
     },
@@ -718,7 +732,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
       st.busy = busy;
       renderSaveBar();
     },
-    isDirty: () => dirty() || !!st.work?.changed,
+    isDirty: () => dirty() || !!st.work?.changed || waits(),
     /** Whether a form is filled in that is not in the draft yet, so it is not kept. */
     hasForm: () => !!st.work?.changed,
     discard,
@@ -733,7 +747,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
     },
     // The profile's files changed on the dashboard (a new DBC): drop the draft, read again.
     reload() {
-      clearDraft(DRAFT_KEY);
+      forget();
       closeAll({ unload: true });
       if (st.entry && host.open) load();
       else render();

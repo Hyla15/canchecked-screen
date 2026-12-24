@@ -7,6 +7,7 @@ import { api, screenToChange } from '../api.js';
 import { idText } from '../dbc/can_id.js';
 import { lineList } from '../dbc/parser.js';
 import { usedKeys } from '../model/own_values.js';
+import { draftWithValues } from '../model/screen.js';
 import { summarize } from '../profile/automap.js';
 import { toJsonText } from '../profile/build.js';
 import { channelById } from '../profile/channels.js';
@@ -18,11 +19,14 @@ import {
   readDbc, readExport, uniqueName, VALID_ID,
 } from '../profile/files.js';
 import { emptyMapping, mappedChannels, updateMapping } from '../profile/mapping.js';
-import { ask, askText, fmtBytes, fmtValue, h, pickFile, replace, rowButton, saveFile } from '../ui.js';
+import { DISPLAY_DRAFT, loadDraft, saveDraft } from '../store.js';
+import { ask, askText, fmtBytes, fmtValue, h, pickFile, readFile, replace, rowButton, saveFile } from '../ui.js';
 import { createAdvanced } from './profile_advanced.js';
 import { channelTitle, signalChoice } from './signal_choice.js';
 
 let advancedNow = null;
+let mounted = null;  // the tab that is open: { take(result), openAdvanced(), use(profile) }
+let left = null;     // the result of what ended while another tab was open: for when this one opens again
 
 export function isDirty() {
   return !!advancedNow && advancedNow.isDirty();
@@ -39,14 +43,16 @@ export async function canLeave() {
 }
 
 export async function mount(view, ctx) {
-  const { catalog, toast } = ctx;
+  const { catalog, live, toast } = ctx;
   const st = {
     list: null,       // GET /api/profiles
     open: null,       // id of the profile whose actions are shown
     busy: '',         // what is going on (an upload); buttons are off meanwhile
     result: null,     // what the last action did: { title, kind, lines, lists (null: left out), actions }, and
-                      // for the active profile `doubts`: what the automatic mapping leaves to the user
+                      // for the active profile (`of`: its id) `doubts`: what the automatic mapping leaves to the user
   };
+
+  let gone = false;   // another tab is open: what still goes on here changes nothing of what is there by then
 
   const busyHost = h('div');
   const resultHost = h('div');
@@ -68,6 +74,9 @@ export async function mount(view, ctx) {
 
   async function refreshList() {
     st.list = await listProfiles();
+    if (gone) return;
+    // Another phone chose another profile: the answers would go to that one.
+    if (st.result?.doubts?.length && st.result.of !== st.list.active) st.result = { ...st.result, doubts: [] };
     renderAll();
     advanced.setProfile(st.list.profiles.find((p) => p.active) || null);
   }
@@ -84,6 +93,12 @@ export async function mount(view, ctx) {
     } finally {
       st.busy = '';
       renderAll();
+      if (gone && st.result !== result && st.result) {
+        toast(`${st.result.title}. More about it is on the Profiles tab.`, st.result.doubts?.length ? 'info' : 'ok', 9000);
+        if (mounted) mounted.take(st.result);
+        else left = st.result;
+        return;
+      }
       // The result is at the top of the page, and the button that led to it is not.
       if (st.result !== result && st.result?.doubts?.length) resultHost.querySelector('.result').scrollIntoView({ behavior: 'smooth' });
     }
@@ -111,6 +126,11 @@ export async function mount(view, ctx) {
       if (!add.length) return [];
       config.values.push(...add.map((key) => ({ key })));
       await api('PUT', '/api/screen', JSON.stringify(config));
+      // Unsaved changes on the Display tab get them too: this is no change of somebody else.
+      if (loadDraft(DISPLAY_DRAFT)) {
+        const draft = draftWithValues(loadDraft(DISPLAY_DRAFT), (await api('GET', '/api/screen')).config, add);
+        if (draft) saveDraft(DISPLAY_DRAFT, draft);
+      }
       return [`Added to the screen's value list: ${add.map((c) => channelById(c).label).join(', ')}.`];
     } catch (e) {
       return [];  // the value list stays as it was
@@ -150,8 +170,8 @@ export async function mount(view, ctx) {
   async function pickDbc() {
     const file = await pickFile('.dbc,.DBC');
     if (!file) return null;
-    const bytes = new Uint8Array(await file.arrayBuffer());
     try {
+      const bytes = new Uint8Array(await readFile(file));
       return { file, bytes, parsed: readDbc(bytes) };
     } catch (e) {
       toast(e.message, 'bad', 7000);
@@ -179,10 +199,10 @@ export async function mount(view, ctx) {
       progress('Mapping the signals…');
       const { id, auto, mapping, files } = await newProfileFiles({ name, fileName: file.name, bytes, parsed, frames, taken: await idsNow() });
       const res = await storeProfile(id, files, { activate: true, onProgress: progress });
-      advanced.discard();
+      if (!gone) advanced.discard();
       const added = await addToScreen(mappedChannels(mapping));
       await freshCatalog();
-      st.result = newProfileResult(name, auto, parsed, [...added, ...loadedLines(res)]);
+      st.result = { ...newProfileResult(name, auto, parsed, [...added, ...loadedLines(res)]), of: id };
       await refreshList();
     });
   }
@@ -221,7 +241,7 @@ export async function mount(view, ctx) {
       title: `"${name}" is active`, kind: auto.found.length && !auto.busMismatch && !auto.doubts.length ? 'ok' : 'warn', lines, lists, doubts: auto.doubts,
       actions: [
         { label: 'Live values', onclick: () => ctx.navigate('live') },
-        { label: 'Advanced', onclick: () => { advHost.open = true; advHost.scrollIntoView({ behavior: 'smooth' }); } },
+        { label: 'Advanced', onclick: () => mounted?.openAdvanced() },
       ],
     };
   }
@@ -250,7 +270,7 @@ export async function mount(view, ctx) {
         'source.dbc': bytes, 'signals.json': parsed.signals, 'mapping.json': mapping, 'profile.json': updated,
       }, { onProgress: progress });
       if (p.active) {
-        advanced.reload();
+        if (!gone) advanced.reload();
         await freshCatalog();
       }
       const serious = changes.filter((c) => c.kind !== 'new');
@@ -258,6 +278,7 @@ export async function mount(view, ctx) {
       st.result = {
         title: `"${profile.name}" has the new DBC`, kind: serious.length || doubts.length ? 'warn' : 'ok',
         doubts: p.active ? doubts : [],
+        of: p.id,
         lines: [
           changes.length ? `${changes.length} thing${changes.length === 1 ? '' : 's'} to know:` : 'Every signal the profile uses is the same as before. Your mapping and corrections are kept.',
           skippedText(parsed.dbc),
@@ -288,7 +309,7 @@ export async function mount(view, ctx) {
       const res = await storeProfile(id, {
         'signals.json': emptySignals(), 'mapping.json': emptyMapping(), 'profile.json': profile,
       }, { activate: true, onProgress: progress });
-      advanced.discard();
+      if (!gone) advanced.discard();
       await freshCatalog();
       st.result = {
         title: `"${name}" is active`, kind: 'ok',
@@ -305,7 +326,7 @@ export async function mount(view, ctx) {
     if (!file) return;
     let data;
     try {
-      data = readExport(await file.text());
+      data = readExport(await readFile(file, 'text'));
     } catch (e) {
       toast(e.message, 'bad', 7000);
       return;
@@ -325,7 +346,7 @@ export async function mount(view, ctx) {
           ...((res && res.warnings) || []),
         ],
         lists: [fileNotes(data.warnings)],
-        actions: [{ label: 'Use this profile', primary: true, onclick: () => use({ id, name }) }],
+        actions: [{ label: 'Use this profile', primary: true, onclick: () => mounted?.use({ id, name }) }],
       };
       await refreshList();
     });
@@ -335,7 +356,7 @@ export async function mount(view, ctx) {
     if (isDirty() && !(await askToSwitch())) return;
     await run(`Switching to "${p.name}"…`, async () => {
       const res = await activateProfile(p.id);
-      advanced.discard();
+      if (!gone) advanced.discard();
       await freshCatalog();
       st.result = null;
       const notes = loadedLines(res);
@@ -391,7 +412,7 @@ export async function mount(view, ctx) {
         title: `"${b.name}" is in the list`, kind: 'ok',
         lines: ['The built-in profile is back, as the firmware has it. The dashboard keeps using the profile it has now.', ...loadedLines(res)],
         lists: [],
-        actions: [{ label: 'Use this profile', primary: true, onclick: () => use(b) }],
+        actions: [{ label: 'Use this profile', primary: true, onclick: () => mounted?.use(b) }],
       };
       await refreshList();
     });
@@ -499,10 +520,45 @@ export async function mount(view, ctx) {
   // ---- start -------------------------------------------------------------------------
 
   replace(listHost, h('p', { class: 'muted' }, 'Loading the profiles…'));
-  await refreshList();
-
-  return () => {
-    advanced.destroy();
-    advancedNow = null;
+  const me = {
+    take(result) {
+      st.result = result;
+      refreshList().catch(() => renderResult());
+    },
+    openAdvanced() {
+      advHost.open = true;
+      advHost.scrollIntoView({ behavior: 'smooth' });
+    },
+    use,
   };
+  mounted = me;
+  st.result = left;
+  left = null;
+
+  // Another phone, or something that went on after this tab was left, changed the profile in use. Not while a signal is being
+  // filled in: that form would be gone.
+  let pg = null;
+  let following = false;
+  const off = live.on((msg) => {
+    if (msg.t !== 'live' || msg.pg === pg) return;
+    if (pg === null) pg = msg.pg;
+    if (msg.pg === pg || st.busy || following || advanced.hasForm()) return;
+    following = true;
+    refreshList().then(() => { pg = msg.pg; }).catch(() => {}).finally(() => { following = false; });
+  });
+
+  const leave = () => {
+    gone = true;
+    off();
+    advanced.destroy();
+    if (mounted === me) mounted = null;  // another one can be open by now
+    if (advancedNow === advanced) advancedNow = null;
+  };
+  try {
+    await refreshList();
+  } catch (e) {
+    leave();
+    throw e;
+  }
+  return leave;
 }

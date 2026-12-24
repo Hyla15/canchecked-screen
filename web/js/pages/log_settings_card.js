@@ -5,10 +5,8 @@ import { api, screenToChange } from '../api.js';
 import { LOG_MB, LOG_MINUTES, LOG_RATE, MAX_LOG_VALUES, draftWithLog, logKeys, logOf, setLog } from '../model/log_settings.js';
 import { MOTION, catalogEntry, differenceKey, differencesOf } from '../model/own_values.js';
 import { valueDisplay } from '../model/screen.js';
-import { loadDraft, saveDraft } from '../store.js';
+import { DISPLAY_DRAFT, loadDraft, saveDraft } from '../store.js';
 import { field, h, replace, segmented, switchRow } from '../ui.js';
-
-export const DISPLAY_DRAFT = 'display';
 
 /** `saved(config, gen)`: display.json as it is now. */
 export function createLogSettingsCard({ toast, saved }) {

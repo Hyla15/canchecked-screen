@@ -247,6 +247,13 @@ export function numberField(value, label, set, { allowed = 'a number', ...props 
 // The first field under `root` with a number that was refused, or null.
 export const firstWrong = (root) => root.querySelector('input[aria-invalid="true"]');
 
+/** Brings a field into view with the cursor in it, also when the card that it is in is closed. */
+export function showField(el) {
+  for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
+  el.scrollIntoView({ block: 'center' });
+  focusOn(el);
+}
+
 // Lets the user choose a file on the phone. Resolves to it, or to null when none was chosen.
 export function pickFile(accept) {
   return new Promise((resolve) => {
@@ -257,6 +264,16 @@ export function pickFile(accept) {
     document.body.append(input);
     input.click();
   });
+}
+
+/** What is in a file that the user chose: `as` 'arrayBuffer' or 'text'. The browser's own words when that fails (a file that is
+ *  only in the cloud, on a phone without internet) do not say what to do. */
+export async function readFile(file, as = 'arrayBuffer') {
+  try {
+    return await file[as]();
+  } catch (e) {
+    throw new Error('This file could not be read. Is it in the cloud? Save it on this phone or computer itself first, then choose it again.');
+  }
 }
 
 // Gives the user `text` (JSON) as a download with this `name`.

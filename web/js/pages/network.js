@@ -53,7 +53,7 @@ export async function mount(view, ctx) {
   const statusHost = h('section', { class: 'card' });
   const listHost = h('div', { class: 'stack' });
   const addHost = h('div');
-  const addBtn = h('button', { class: 'small', onclick: () => openForm() }, 'Add a network');
+  const addBtn = h('button', { class: 'small', hidden: true, onclick: () => openForm() }, 'Add a network');
   const fullNote = h('p', { class: 'small muted' }, 'Three networks are saved. Remove one to add another.');
   const ownOnlyNote = h('p', { class: 'small muted' });
   const homeHost = h('section', { class: 'card stack' }, listHost, addBtn, fullNote, ownOnlyNote, addHost);

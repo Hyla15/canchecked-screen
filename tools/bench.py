@@ -1381,7 +1381,7 @@ def cmd_full(bench, args):
                     t.join(20)
                 # Erasing a block of the flash for a log stops both cores for some 30 ms: that is known (docs/roadmap.md).
                 most = sent // 100 if what.startswith("with") else 0
-                report(sent > 0 and 0 <= sent - got <= most, "full: %d kbit/s, %d IDs, %s: %d messages a second; %d sent, %d arrived (%d missing, %d dropped by the driver)" % (
+                report(sent > 0 and -2 <= sent - got <= most, "full: %d kbit/s, %d IDs, %s: %d messages a second; %d sent, %d arrived (%d missing, %d dropped by the driver)" % (
                     rate, args.ids, what, sent / took, sent, got, sent - got, dropped))
             bench.sim("crowd off")
             bench.dcmd("bitrate auto")

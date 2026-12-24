@@ -6,34 +6,39 @@ import { backgroundFiles, backupFileName, makeBackup, readBackup } from '../prof
 import { toJsonText } from '../profile/build.js';
 import { activateProfile, exportOf, listProfiles, loadedLines, storeProfile } from '../profile/device.js';
 import { exportedFiles, nowIso } from '../profile/files.js';
-import { ask, h, pickFile, replace, saveFile } from '../ui.js';
+import { ask, h, pickFile, readFile, replace, saveFile } from '../ui.js';
 
 const quoted = (names) => names.map((n) => `"${n}"`).join(', ');
 
-/** `onBusy(busy)`: a backup is being made or put back (`puttingBack()`), so nothing else may start meanwhile. */
+// What is going on, and what putting a backup back did: { kind, title, lines }. Not of one card: it goes on while another tab is
+// open, and the card that is made when this tab opens again shows it.
+const job = { busy: '', writing: false, result: null };
+let shown = null;  // the card that is open: { el, render, onBusy }
+
+/** A backup is being put back: a reload would stop it halfway. */
+export const puttingBack = () => job.writing;
+
+/** `onBusy(busy)`: a backup is being made or put back, so nothing else may start meanwhile. `busy()`: whether that is so now. */
 export function createBackupCard({ ctx, onBusy = () => {} }) {
   const { catalog, toast } = ctx;
   const el = h('section', { class: 'card' });
-  let busy = '';      // what is going on
-  let writing = false;
-  let result = null;  // what putting a backup back did: { kind, title, lines }
 
   function progress(text) {
-    busy = text;
-    render();
+    job.busy = text;
+    shown?.render();
   }
 
   async function run(text, fn) {
-    if (busy) return;
-    result = null;
-    onBusy(true);
+    if (job.busy) return;
+    job.result = null;
+    shown?.onBusy(true);
     progress(text);
     try {
       await fn();
     } catch (e) {
       toast(e.message || String(e), 'bad', 8000);
     } finally {
-      onBusy(false);
+      shown?.onBusy(false);
       progress('');
     }
   }
@@ -118,7 +123,7 @@ export function createBackupCard({ ctx, onBusy = () => {} }) {
     let backup;
     let list;
     try {
-      backup = readBackup(await file.text());
+      backup = readBackup(await readFile(file, 'text'));
       list = await listProfiles();
       // The dashboard's own check of the screen settings, which saves nothing.
       await api('POST', '/api/preview?page=0', backup.screen);
@@ -127,7 +132,7 @@ export function createBackupCard({ ctx, onBusy = () => {} }) {
       return;
     }
     if (!(await question(backup, list))) return;
-    writing = true;
+    job.writing = true;
     await run('Putting the backup back…', async () => {
       const notes = [];
       let step = '';
@@ -148,7 +153,7 @@ export function createBackupCard({ ctx, onBusy = () => {} }) {
         step = 'the brightness and the rotation';
         await api('PUT', '/api/device', backup.device);
       } catch (e) {
-        result = {
+        job.result = {
           kind: 'bad', title: `Stopped at ${step}`,
           lines: [e.message, 'What came before it is back already; the rest is as it was. Put the same backup back again to finish it.'],
         };
@@ -157,18 +162,20 @@ export function createBackupCard({ ctx, onBusy = () => {} }) {
         await catalog.get(true).catch(() => null);  // without an answer the next page asks
       }
       const pictures = await missingPictures(backup.screen).catch(() => []);
-      result = {
+      job.result = {
         kind: pictures.length ? 'warn' : 'ok', title: 'The backup is back',
         lines: [...pictures, ...new Set(notes)],
       };
     });
-    writing = false;
-    if (!el.isConnected && result) toast([result.title, ...result.lines].join('. ').replace(/\.\./g, '.'), result.kind === 'bad' ? 'bad' : 'info', 12000);
+    job.writing = false;
+    const { result } = job;
+    if (!shown && result) toast([result.title, ...result.lines].join('. ').replace(/\.\./g, '.'), result.kind === 'bad' ? 'bad' : 'info', 12000);
   }
 
   // ---- drawing -----------------------------------------------------------------------
 
   function render() {
+    const { busy, result } = job;
     replace(el, h('div', { class: 'stack' },
       h('h2', null, 'Backup'),
       h('p', { class: 'small muted' }, 'Your pages, values, alerts, brightness and all profiles in one file. Not in it: the Wi-Fi settings, and your pictures and GIFs.'),
@@ -181,5 +188,14 @@ export function createBackupCard({ ctx, onBusy = () => {} }) {
   }
 
   render();
-  return { el, render, puttingBack: () => writing };
+  const card = { el, render, onBusy, busy: () => !!job.busy };
+  shown = card;
+  return {
+    ...card,
+    destroy() {
+      if (shown !== card) return;  // another one is open by now
+      shown = null;
+      if (!job.busy) job.result = null;  // it was seen
+    },
+  };
 }

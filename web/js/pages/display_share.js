@@ -12,7 +12,7 @@ import { shownNumber } from '../profile/units.js';
 import { shownUnit } from '../model/shown_unit.js';
 import { fromCan } from '../model/own_values.js';
 import { rulesOfPage } from '../model/page_rules.js';
-import { field, fmtBytes, h, modal, pickFile, replace, saveFile, switchRow } from '../ui.js';
+import { field, fmtBytes, h, modal, pickFile, readFile, replace, saveFile, switchRow } from '../ui.js';
 
 // Saves page `index` of the draft as a file.
 export async function savePage({ st, toast, screenInfo }, index) {
@@ -53,7 +53,7 @@ export async function openPageFile({ st, toast, screenInfo, taken }) {
   let there;
   try {
     if (picked.size > MAX_PAGE_FILE_BYTES) throw new Error('This file is too large to be a page.');
-    file = readPageFile(await picked.text(), { layouts: (st.layouts?.layouts || []).map((l) => l.id), screen: screenInfo() });
+    file = readPageFile(await readFile(picked, 'text'), { layouts: (st.layouts?.layouts || []).map((l) => l.id), screen: screenInfo() });
     st.signals ||= await loadProfileSignals(st.cat).catch(() => null);  // without a profile there are none
     there = file.pictures.size ? await api('GET', '/api/background') : { files: [], free: 0 };
     plan = planPage(file, st.draft, knownBy(st));

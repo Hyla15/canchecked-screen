@@ -6,7 +6,7 @@ import { LOG_KINDS, MAX_LOG_BYTES, readLog } from '../model/log_file.js';
 import { logOf } from '../model/log_settings.js';
 import { asLogged, logCsv } from '../model/log_use.js';
 import { clockText, logFileName, logTitle } from '../model/log_view.js';
-import { ask, fmtBytes, h, modal, pickFile, replace, saveFile } from '../ui.js';
+import { ask, fmtBytes, h, modal, pickFile, readFile, replace, saveFile } from '../ui.js';
 
 const EVERY_MS = 3000;
 const KIND_NAMES = { automatic: 'Automatic', recorded: 'Recorded', saved: 'Saved' };
@@ -105,7 +105,13 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
       toast('This file is too large to be a log.', 'bad');
       return;
     }
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bytes;
+    try {
+      bytes = new Uint8Array(await readFile(file));
+    } catch (e) {
+      toast(e.message, 'bad', 8000);
+      return;
+    }
     await show(bytes, () => ({ bytes, name: file.name.replace(/\.[^.]*$/, ''), title: file.name }));
   }
 

@@ -172,6 +172,18 @@ export function removePage(cfg, index) {
   return true;
 }
 
+/** The unsaved draft of the Display tab (`stored`: { base, draft }) with the entries of `keys` that the value list on the dashboard
+ *  (`saved`: display.json) just got from another tab; null without a draft. */
+export function draftWithValues(stored, saved, keys) {
+  if (!stored?.draft || !stored.base) return null;
+  const next = structuredClone(stored);
+  for (const cfg of [next.base, next.draft]) {
+    const have = new Set(cfg.values.map((v) => v.key));
+    cfg.values.push(...structuredClone(saved.values.filter((v) => keys.includes(v.key) && !have.has(v.key))));
+  }
+  return next;
+}
+
 // Moves page `index` one place up (dir -1) or down (+1); the shown page stays the same page.
 export function movePage(cfg, index, dir) {
   const to = index + dir;

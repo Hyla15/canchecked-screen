@@ -7,12 +7,14 @@ export const MAX_GIF_SIDE = 4096;
 export const MAX_GIF_FRAMES = 1000;
 export const MAX_GIF_PIXELS = 64e6;  // all frames kept together: about 256 MB of RGBA at most
 
+export const MAX_GIF_WORK = 1e9;     // pixels read and kept in all: a small file can say that it has 1000 frames of 4096 x 4096
+
 // bytes: the file. Returns { width, height, frames: [{ rgba, delayMs }], every }, where rgba is a
 // Uint8ClampedArray of width * height * 4 (alpha 0 where nothing was drawn). A GIF with more
 // pixels than `maxPixels` keeps one in `every` frames (1: all), each shown that much longer.
 // Stops once the frames so far last `maxMs`. Throws on a file that is not a GIF, is broken or
 // is too large.
-export function decodeGif(bytes, { maxMs = Infinity, maxPixels = MAX_GIF_PIXELS } = {}) {
+export function decodeGif(bytes, { maxMs = Infinity, maxPixels = MAX_GIF_PIXELS, maxWork = MAX_GIF_WORK } = {}) {
   const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let at = 0;
   const need = (n) => {
@@ -71,6 +73,7 @@ export function decodeGif(bytes, { maxMs = Infinity, maxPixels = MAX_GIF_PIXELS 
   let frames = [];
   let every = 1;
   let count = 0;  // frames read
+  let work = 0;   // see MAX_GIF_WORK
   let control = { disposal: 0, delay: 0, transparent: -1 };
   let dispose = null;  // what to do before the next frame
   let lasts = 0;       // ms, the frames so far
@@ -101,6 +104,8 @@ export function decodeGif(bytes, { maxMs = Infinity, maxPixels = MAX_GIF_PIXELS 
     if (!colors) throw new Error('The GIF has no colours.');
     const minCode = u8();
     if (minCode < 2 || minCode > 11) throw new Error('The GIF is broken.');
+    work += w * h + width * height;
+    if (work > maxWork) throw new Error('This GIF is too large: it has too many frames for its size. Make it smaller first; the screen itself is 466 pixels wide.');
     const indices = lzw(subBlocks(), minCode, w * h);
 
     if (dispose) dispose();

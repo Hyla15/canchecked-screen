@@ -7,7 +7,7 @@
 // gauges' designs too.
 
 import { api } from '../api.js';
-import { clearDraft, loadDraft, saveDraft } from '../store.js';
+import { DISPLAY_DRAFT, clearDraft, loadDraft, saveDraft } from '../store.js';
 import { CUSTOM_ID, emptyCustom, fromPreview, fullScreenGauge, itemSummary } from '../model/custom_layout.js';
 import { createLayoutEditor } from './layout_editor.js';
 import { gaugeSvg } from './gauge_svg.js';
@@ -27,7 +27,7 @@ import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
 import { pageRulesOf, rulesOfPage } from '../model/page_rules.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
-import { ask, createSaveBar, debounce, field, firstWrong, focusOn, h, opensKeyboard, replace, segmented, svg, switchRow } from '../ui.js';
+import { ask, createSaveBar, debounce, field, firstWrong, h, opensKeyboard, replace, segmented, showField, svg, switchRow } from '../ui.js';
 import {
   MAX_PAGES, addPage, canonical, clone, commonAlign, commonStyle, movePage, removePage, sameConfig, setAllAligns, setAllStyles,
   setAuto, setSlot, setSlotAlign, setSlotStyle, slotAlign, slotLabel, slotStyle, switchLayout, lookOf, themeOf, unofferedLabel, valueDisplay,
@@ -42,7 +42,6 @@ import { createStartupCard } from './display_startup.js';
 import { createUnitsCard } from './display_units.js';
 import { createValuesCard } from './display_values.js';
 
-const DRAFT_KEY = 'display';
 // The page-wide choice above the slots: one style for all of them.
 const PAGE_STYLES = [
   { value: 'number', label: 'Numbers' }, { value: 'gauge', label: 'Gauges' }, { value: 'both', label: 'Both' },
@@ -73,6 +72,7 @@ export async function mount(view, ctx) {
     preview: null,    // POST /api/preview of the selected page
     device: null,     // GET /api/device
     conflict: null,   // display.json changed elsewhere while there are edits
+    uploadPage: null, // the page of the draft that gets the picture that is on its way
     openValue: null,  // key of the value whose editor is open
     bgPage: 0,        // the page whose background "Background and colours" shows
     opened: [],       // pictures on the dashboard that came with a page opened in this draft
@@ -93,7 +93,7 @@ export async function mount(view, ctx) {
   const conflictHost = h('div');
   const pagesHost = h('section', { class: 'card' });
   const editorHost = h('section', { class: 'card' });
-  const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, saveBase, latest, schedulePreview: () => schedulePreview() };
+  const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, saveBase, latest, hold, schedulePreview: () => schedulePreview() };
   const valuesCard = createValuesCard(shared);
   const rulesCard = createRulesCard(shared);
   const unitsCard = createUnitsCard(shared);
@@ -120,9 +120,9 @@ export async function mount(view, ctx) {
 
   // Takes the dashboard's display.json. With a draft from before a reload, keeps the draft.
   function adoptServer(screen, first) {
-    let stored = first ? loadDraft(DRAFT_KEY) : null;
+    let stored = first ? loadDraft(DISPLAY_DRAFT) : null;
     if (stored?.draft && sameConfig(stored.draft, screen.config)) {  // saved, although the answer did not come any more
-      clearDraft(DRAFT_KEY);
+      clearDraft(DISPLAY_DRAFT);
       stored = null;
     }
     const prevBase = st.base;
@@ -132,13 +132,13 @@ export async function mount(view, ctx) {
       st.draft = stored.draft;
       st.selected = stored.selected || 0;
       st.opened = stored.opened || [];
-      if (!sameIgnoringPage(stored.base, screen.config)) st.conflict = 'changed';
+      if (stored.conflict || !sameIgnoringPage(stored.base, screen.config)) st.conflict = 'changed';
       else if (stored.draft.activePage === stored.base.activePage) st.draft.activePage = screen.config.activePage;
     } else if (!st.draft || !dirtyAgainst(prevBase)) {
-      st.draft = clone(screen.config);
+      newDraft(screen.config);
     } else if (sameConfig(st.draft, screen.config)) {  // a save of which the answer did not come
       st.conflict = null;
-      clearDraft(DRAFT_KEY);
+      clearDraft(DISPLAY_DRAFT);
       toast('Your last changes were saved after all.', 'ok', 5000);
     } else if (sameIgnoringPage(prevBase, screen.config)) {
       // Only the shown page changed (knob, Live page): follow it unless the draft changed it.
@@ -151,6 +151,17 @@ export async function mount(view, ctx) {
       toast(`The dashboard noted: ${screen.warnings.join(' ')}`, 'info', 6000);
     }
   }
+
+  // The draft starts again as `config`. The page that a picture is on its way to is another object then.
+  function newDraft(config) {
+    const at = st.draft ? st.draft.pages.indexOf(st.uploadPage) : -1;
+    st.draft = clone(config);
+    st.uploadPage = st.draft.pages[at] ?? null;
+  }
+
+  const keepDraft = () => {
+    kept = saveDraft(DISPLAY_DRAFT, { base: st.base, draft: st.draft, selected: st.selected, opened: st.opened, conflict: st.conflict });
+  };
 
   function dirtyAgainst(base) {
     return base && st.draft && !sameConfig(st.draft, base);
@@ -170,7 +181,7 @@ export async function mount(view, ctx) {
     pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false, rules = false,
   } = {}) {
     if (gone) return;
-    kept = saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected, opened: st.opened });
+    keepDraft();
     keepPlace(() => {
       if (pages) renderPages();
       if (editor) renderEditor();
@@ -233,8 +244,7 @@ export async function mount(view, ctx) {
     const wrong = firstWrong(view);
     if (wrong) {
       toast(`Not saved: "${wrong.getAttribute('aria-label')}" has something in it that cannot be used.`, 'bad', 8000);
-      wrong.scrollIntoView({ block: 'center' });
-      focusOn(wrong);
+      showField(wrong);
       return;
     }
     lock(true);
@@ -246,22 +256,28 @@ export async function mount(view, ctx) {
       if (!restarted) return;
       const body = clone(st.draft);
       if (activePage !== undefined) body.activePage = activePage;
+      // An upload that is ready while this goes on changes the draft: that is not saved, so it stays.
+      const allSaved = () => {
+        st.draft.activePage = body.activePage;
+        return canonical(st.draft) === canonical(body);
+      };
       const res = await api('PUT', '/api/screen', JSON.stringify(body));
       try {
         // A page that is asked for wins from the rules; one that is only saved does not.
         if (activePage !== undefined) await api('POST', '/api/page', { index: activePage });
-        await takeSaved(true);
+        await takeSaved(allSaved);
       } catch (e) {
         // It is saved. How the dashboard wrote it comes with the next look (followServer).
         st.base = body;
-        st.draft = clone(body);
         st.conflict = null;
-        clearDraft(DRAFT_KEY);
+        if (allSaved()) clearDraft(DISPLAY_DRAFT);
+        else keepDraft();
       }
       st.opened = [];
       // What does not fit any more. When it stays, it only takes some room (Logs tab).
       for (const id of restarted) await api('DELETE', `/api/maps/${id}`).catch(() => {});
       const notes = (res.warnings || []).filter(Boolean);
+      if (dirty()) notes.push('What was uploaded meanwhile is not on the screen yet: save once more.');
       toast(notes.length ? `Saved. Note: ${notes.join(' ')}` : 'Saved. The screen shows it now.', 'ok', notes.length ? 7000 : 3000);
     } catch (e) {
       toast(`Not saved: ${e.message}`, 'bad', 6000);
@@ -303,12 +319,26 @@ export async function mount(view, ctx) {
   }
 
   // No edits while saving: the page takes over what was saved, and they would be gone.
+  let locks = 0;
   function lock(on) {
-    st.saving = on;
-    view.inert = on;
+    locks += on ? 1 : -1;
+    st.saving = locks > 0;
+    if (!gone) view.inert = st.saving;
   }
 
-  // Takes the saved display.json as the dashboard has it now. `asDraft`: the draft becomes it
+  // The same around something else that no save may come in between of.
+  async function hold(fn) {
+    lock(true);
+    renderSaveBar();
+    try {
+      return await fn();
+    } finally {
+      lock(false);
+      if (!gone) renderSaveBar();
+    }
+  }
+
+  // Takes the saved display.json as the dashboard has it now. `asDraft()`: whether the draft becomes it
   // too (after a save, or "Use theirs"); otherwise the draft stays and overwrites it at the next
   // save ("Keep mine").
   async function takeSaved(asDraft) {
@@ -316,9 +346,11 @@ export async function mount(view, ctx) {
     st.base = screen.config;
     st.gen = screen.gen;
     st.conflict = null;
-    if (asDraft) {
-      st.draft = clone(screen.config);
-      clearDraft(DRAFT_KEY);
+    if (asDraft()) {
+      newDraft(screen.config);
+      clearDraft(DISPLAY_DRAFT);
+    } else if (!gone) {
+      keepDraft();
     }
   }
 
@@ -331,8 +363,9 @@ export async function mount(view, ctx) {
     try {
       await api('PUT', '/api/screen', JSON.stringify(config));
       try {
-        await takeSaved(false);
+        await takeSaved(() => false);
         st.conflict = conflict;  // that question is still open
+        if (!gone) keepDraft();
       } catch (e) {
         st.base = config;  // how the dashboard wrote it comes with the next look (followServer)
       }
@@ -344,9 +377,9 @@ export async function mount(view, ctx) {
   async function discard() {
     const ok = await ask({ title: 'Discard your changes?', body: 'The screen keeps the settings it has now.', ok: 'Discard', danger: true });
     if (!ok) return;
-    st.draft = clone(st.base);
+    newDraft(st.base);
     st.conflict = null;
-    clearDraft(DRAFT_KEY);
+    clearDraft(DISPLAY_DRAFT);
     st.selected = Math.min(st.selected, st.draft.pages.length - 1);
     renderAll();
     schedulePreview();
@@ -372,8 +405,10 @@ export async function mount(view, ctx) {
     st.bgPage = opened.index;
     st.preview = null;
     st.opened = [...st.opened, ...opened.files];
+    changed({ values: true, look: true });  // first: so it is kept when another tab opens now
     for (const id of opened.files) await lookCard.pictures.uploaded(id);
-    changed({ values: true, look: true });
+    if (gone) return;
+    if (opened.files.length) changed({ look: true });
     toast(`Page ${opened.index + 1} is the page from the file. Save to keep it.`, 'ok', 5000);
   }
 
@@ -400,7 +435,7 @@ export async function mount(view, ctx) {
   let checking = null;  // a promise, while it asks
   let waiting = false;  // it did not follow, as somebody was busy
   const typing = () => opensKeyboard(document.activeElement) && view.contains(document.activeElement);
-  const busy = () => typing() || !!document.querySelector('.overlay');
+  const busy = () => typing() || !!editor?.dragging() || !!document.querySelector('.overlay');
   function followServer(pg) {
     if (st.gen === null || st.saving || (waiting && busy())) return checking;
     waiting = false;
@@ -677,7 +712,7 @@ export async function mount(view, ctx) {
 
   async function resolve(useTheirs) {
     try {
-      await takeSaved(useTheirs);
+      await takeSaved(() => useTheirs);
     } catch (e) {
       toast(e.message, 'bad');
       return;
@@ -992,6 +1027,6 @@ export async function mount(view, ctx) {
     document.removeEventListener('visibilitychange', onVisible);
     saveBar.remove();
     view.inert = false;
-    dirtyNow = () => false;
+    if (dirtyNow === dirty) dirtyNow = () => false;  // another one can be open by now
   };
 }

@@ -51,7 +51,7 @@ const THEME_FIELDS = [
 // A stored background file is a GIF when it has more than one frame, else a picture.
 const kindOf = (f) => (f.frames > 1 ? 'gif' : 'picture');
 
-export function createLookCard({ st, changed, keepPlace, toast, screenInfo, saveBase, latest }) {
+export function createLookCard({ st, changed, keepPlace, toast, screenInfo, saveBase, latest, hold }) {
   const el = h('details', { class: 'card' });
 
   const backdrops = new Map();  // page index -> its background in the previews
@@ -371,12 +371,13 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
   // Deletes stored file `f` from the dashboard. Pages that show it get their colour at once, in
   // the saved settings too: the dashboard never points at a file that is gone, and its place is
   // free for the next upload. Other unsaved changes stay in the draft.
+  function fileOf(page) {
+    const b = normalizeBackground(page.background);
+    return usesFile(b) ? b.file : 0;
+  }
+
   async function removeBackground(f) {
     const d = st.draft;
-    const fileOf = (page) => {
-      const b = normalizeBackground(page.background);
-      return usesFile(b) ? b.file : 0;
-    };
     const pages = d.pages.map((p, j) => j).filter((j) => fileOf(d.pages[j]) === f.id);
     const n = pages.length;
     const placed = dropPicture(clone(d), f.id);
@@ -391,7 +392,10 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
       ok: 'Remove',
       danger: true,
     });
-    if (!yes) return;
+    if (yes) await hold(() => removeNow(f));
+  }
+
+  async function removeNow(f) {
     await latest();  // what is saved below has everything that another phone saved
     try {
       await api('DELETE', `/api/background/${f.id}`);
@@ -461,6 +465,7 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
   };
 
   async function uploadBackground(index) {
+    st.uploadPage = st.draft.pages[index];  // it can be moved or deleted before the upload is done
     await loadBgFiles(true);  // another phone may have taken a place
     if (bgFiles.error) {
       bgPick.fail('The pictures on the dashboard could not be listed, so there is no telling which place is free. Try again.');
@@ -478,7 +483,12 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
       toast('The upload is done. Choose the picture on the Display tab, under "Background and colours".', 'ok', 8000);
       return;
     }
-    chooseBackground(index, { type, file: id });
+    const page = st.draft.pages.indexOf(st.uploadPage);
+    if (page < 0) {
+      toast('The upload is done, but its page is gone. Choose the picture for another page, under "Background and colours".', 'ok', 8000);
+      return;
+    }
+    chooseBackground(page, { type, file: id });
     toast('Uploaded. Save to show it on the screen.', 'ok');
   }
 

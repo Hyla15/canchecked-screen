@@ -6,7 +6,7 @@ import { upload } from '../api.js';
 import { decodeAnimation } from '../model/boot_anim.js';
 import { decodeGif } from '../model/gif.js';
 import { FITS, MAX_UPLOAD_BYTES, buildStartupAnimation } from '../model/startup_upload.js';
-import { h, segmented } from '../ui.js';
+import { h, readFile, segmented } from '../ui.js';
 import { frameCanvas } from './background_view.js';
 
 // Sizes of uploads in whole KB, so they compare with the limit (MAX_UPLOAD_BYTES) at a glance.
@@ -27,7 +27,7 @@ export function builtSummary(b, screen) {
 // Reads the chosen file: a GIF by our own reader (its frames for at most `gifMs`; 0: the first
 // one), anything else by the browser (one picture), at most twice the screen size.
 export async function readPicture(file, screen, gifMs) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  const bytes = new Uint8Array(await readFile(file));
   if (bytes.length >= 6 && String.fromCharCode(...bytes.subarray(0, 3)) === 'GIF') {
     return decodeGif(bytes, { maxMs: gifMs || 1 });
   }

@@ -1,6 +1,8 @@
 // Unsaved edits survive a reload or a lost connection (sessionStorage: per tab, gone when
 // the tab is closed).
 
+export const DISPLAY_DRAFT = 'display';  // of the Display tab; Logs and Profiles change it along with what they save
+
 export function loadDraft(key) {
   try {
     const text = sessionStorage.getItem(`draft.${key}`);
