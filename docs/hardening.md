@@ -20,7 +20,7 @@ and how that was tested, the choices made without the user, and where the work s
 | 6. Security | readers fuzzed, every address read, findings 17 and 96; done but for the last look |
 | 7. Dimming when hot | done and tried with `test heat`, the return after cooling too |
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
-| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 64, round 3 65 to 97 (two of them high for the web page, one high but very rare for the storage), all repaired or left on purpose; a fourth round is busy. The run of 12 hours (`tools/bench_long.py`) still to do |
+| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), all repaired or left on purpose; a fourth round is busy. The run of 12 hours (`tools/bench_long.py`) still to do |
 
 **Next steps** (2026-12-24, night):
 

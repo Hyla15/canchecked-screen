@@ -121,6 +121,7 @@ node tools/mock_server.mjs 8470 --elsewhere # ... as a device on another network
 node tools/mock_server.mjs 8472 --replay=drive.mxlog --speed=4 # ... playing a log that you downloaded (docs/simulator.md, for the simulator)
 node tools/page_speed.mjs       # how long the page takes to open, in a real Chrome at the speed of the dashboard
 node tools/page_update.mjs      # what an open page does when the dashboard gets other software, in a real Chrome
+node tools/page_back.mjs        # a backup and a page as a file, there and back, in a real Chrome (--url: on a real dashboard)
 node tools/make_profile.mjs     # regenerate the built-in profiles in profiles/ from their DBCs
 node tools/make_sim_ecus.mjs    # regenerate the simulator's ECU tables (src/sim/generated/) from the DBCs
 node tools/make_boot_animals.mjs   # regenerate the startup animations in assets/boot/
@@ -198,6 +199,7 @@ PlatformIO fails on esptool's output and the upload hangs.
 | `test hang can\|display` | test: that task stops; the task watchdog restarts the dashboard after 10 s |
 | `test crash` | test: crash now; three in a row start safe mode, six start without values, nine leave the storage closed |
 | `test readfail` | test: the next piece of a page background that is read fails, as when its file is gone; what it shows stays, still |
+| `test heat <C>\|off` | test: as if the display itself were so warm, to see "Dim the screen when the display gets too hot" at work |
 | `test nostorage` | test: restart as if the storage cannot be opened, once; your settings stay |
 
 When the CAN controller does not start, the dashboard shows "CAN fault" and tries again
