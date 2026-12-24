@@ -23,6 +23,8 @@ Commands (each prints PASS or FAIL lines and exits 1 when something failed):
     canlimit               CAN starts that keep failing: one restart after 30 s, the next after 10 min
     recover                the bus goes silent, is disturbed or gets another bitrate, or the dashboard restarts, over and
                            over: how soon frames come in again (needs a profile that finds its bitrate itself)
+    full                   a bus that is as full as it can be, at every bitrate: does every message arrive, also while
+                           two browsers read (needs a profile that finds its bitrate itself)
     repeats                an ECU that is alone with the dashboard, after trouble: it repeats one old frame while nobody
                            acknowledges, and that old value may not stay on the screen
     all                    compare, edges, flags, skip and noise for the ECU on the bus
@@ -1279,6 +1281,62 @@ def cmd_recover(bench, args):
     print("frames dropped in the dashboard: %d" % after["drops"])
 
 
+def cmd_full(bench, args):
+    """What the simulator sent and what the dashboard received, counted while the bus stands still."""
+    before = bench.sim_status()
+    reads = ["/api/frames", "/api/info", "/api/screen", "/", "/api/catalog", "/api/logs"]
+    halt = threading.Event()
+
+    def read(k):
+        while not halt.is_set():
+            try:
+                bench.dash.raw("GET", reads[k % len(reads)])
+            except OSError:
+                pass
+            k += 1
+
+    def counted(seconds):
+        """(sent, received, dropped, the seconds it took) of a stretch that begins and ends with a silent bus."""
+        bench.sim("stop")
+        time.sleep(0.3)
+        s0, d0, t0 = bench.sim_status(), bench.dash_stats(), time.time()
+        bench.sim("start", quiet=0.05)
+        time.sleep(seconds)
+        bench.sim("stop", quiet=0.05)
+        took = time.time() - t0
+        time.sleep(0.3)
+        s1, d1 = bench.sim_status(), bench.dash_stats()
+        bench.sim("start")
+        return s1["sent"] - s0["sent"], d1["rx"] - d0["rx"], d1["drops"] - d0["drops"], took
+
+    try:
+        for rate in args.rates:
+            bench.sim("bitrate %d" % rate)
+            bench.sim("start")
+            found = until_frames(bench, 20, rate)
+            report(found is not None and found < 5, "full: %d kbit/s found within %s" % (rate, "never" if found is None else "%.1f s" % found))
+            if found is None:
+                continue
+            time.sleep(3)  # it acknowledges by now
+            bench.sim("crowd %d" % args.ids)
+            for what in ("alone", "two browsers reading"):
+                threads = [threading.Thread(target=read, args=(k,), daemon=True) for k in (0, 3)] if what != "alone" else []
+                halt.clear()
+                for t in threads:
+                    t.start()
+                sent, got, dropped, took = counted(args.seconds)
+                halt.set()
+                for t in threads:
+                    t.join(20)
+                report(sent > 0 and got == sent, "full: %d kbit/s, %d IDs, %s: %d messages a second; %d sent, %d arrived (%d missing, %d dropped by the driver)" % (
+                    rate, args.ids, what, sent / took, sent, got, sent - got, dropped))
+            bench.sim("crowd off")
+    finally:
+        halt.set()
+        for line in ("crowd off", "bitrate %d" % before["kbps"], "start"):
+            bench.sim(line)
+
+
 def cmd_repeats(bench, args):
     """The value changes while the ECU can only repeat an old frame: nothing, or the new value, but never the old one."""
     old, limit = 1000, 1.0  # a second is what the display gives a value before it is of the past
@@ -1370,6 +1428,10 @@ def main():
     rc.add_argument("--kinds", type=names(TROUBLES), default=list(TROUBLES))
     rc.add_argument("--buses", type=names(BUSES), default=list(BUSES))
     rc.add_argument("--seed", type=int, default=1)
+    fu = sub.add_parser("full")
+    fu.add_argument("--rates", type=lambda t: [int(x) for x in t.split(",")], default=[125, 250, 500, 1000])
+    fu.add_argument("--ids", type=int, default=300)
+    fu.add_argument("--seconds", type=float, default=12.0)
     rp = sub.add_parser("repeats")
     rp.add_argument("--count", type=int, default=4, help="after the fifth time in ten minutes the dashboard listens for 5 minutes")
     rp.add_argument("--jam", type=int, default=3000, help="ms of trouble each time (at most 5000)")
@@ -1383,7 +1445,7 @@ def main():
     try:
         {"status": cmd_status, "errors": cmd_errors, "compare": cmd_compare, "edges": cmd_edges, "flags": cmd_flags,
          "skip": cmd_skip, "noise": cmd_noise, "bitrate": cmd_bitrate, "boot": cmd_boot, "soak": cmd_soak,
-         "stress": cmd_stress, "canlimit": cmd_canlimit, "recover": cmd_recover, "repeats": cmd_repeats, "all": cmd_all}[args.cmd](bench, args)
+         "stress": cmd_stress, "canlimit": cmd_canlimit, "recover": cmd_recover, "full": cmd_full, "repeats": cmd_repeats, "all": cmd_all}[args.cmd](bench, args)
     finally:
         bench.close()
     if FAILURES:
