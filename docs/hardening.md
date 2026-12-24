@@ -191,7 +191,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 111 | Web page | medium, rare | CAN tab: when the corrections did not arrive once, values were shown without them; when the signals did not, every ID was "unknown". Neither was said. And the names of an old profile stayed when another phone chose another one | fixed: "This page could not load", with "Try again", and the names follow. `page_small.test.mjs`, `device.test.mjs` |
 | 112 | Web page | low | "Save as a file" and "Download…" showed nothing while the file was fetched, and a second tap fetched it again | fixed. `page_logs_list.test.mjs`, `page_share.test.mjs` |
 | 113 | Web page | low | Undo after "Make this the default look" left the other pages with the new look | fixed. `page_layout_editor.test.mjs`, `page_display.test.mjs` |
-| 114 | Web page | low | The Back of a phone left the Logs tab when a log was open; a very long name in the log of somebody else made the page scroll sideways; the maps were asked for while a log was shown | fixed. `page_logs_list.test.mjs` |
+| 114 | Web page | low | The Back of a phone left the Logs tab when a log was open; a very long name of a value or a mark in the log of somebody else made the page scroll sideways; the maps were asked for while a log was shown | fixed. `page_logs_list.test.mjs` |
 | 115 | Web page | low | Network: what was typed while a form was saved was gone, and two taps sent it twice. Advanced saved without the number that it had refused | fixed. `page_small.test.mjs`, `page_profiles.test.mjs` |
 
 ### 1. The right bitrate is rejected for a few error frames

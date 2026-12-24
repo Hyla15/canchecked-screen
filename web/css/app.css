@@ -514,7 +514,7 @@ ul.facts .badge { margin-left: 4px; }
 .check input { flex: none; }
 .check > span { overflow-wrap: anywhere; min-width: 0; }
 .log-title { margin: 0; overflow-wrap: anywhere; min-width: 0; }
-.log-chart { touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: crosshair; margin-top: 12px; }
+.log-chart { overflow-x: clip; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: crosshair; margin-top: 12px; }
 .log-chart svg { display: block; overflow: visible; }
 .log-grid { stroke: var(--border); stroke-width: 1; opacity: 0.6; }
 .log-lane { stroke: var(--border); stroke-width: 1; }
@@ -536,6 +536,7 @@ ul.facts .badge { margin-left: 4px; }
 .log-row > .grow { min-width: 0; overflow-wrap: anywhere; }
 .log-key { width: 14px; height: 3px; border-radius: 2px; flex: none; }
 .log-marks { display: flex; flex-wrap: wrap; gap: 8px; }
+.log-marks button { max-width: 100%; overflow-wrap: anywhere; }
 .log-marks .alarm { border-color: var(--danger); }
 
 /* A phone with everything set large: what stands beside each other goes below each other where it has to. */

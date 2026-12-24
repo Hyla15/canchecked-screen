@@ -210,6 +210,8 @@ airtime):
 - `gen` changes whenever the running configuration changes (screen saved, page switched,
   profile reloaded); `pg` only when the profile changes, so the value list must be fetched
   again.
+  Both begin at a random number at every start, so the same number means the same settings, also to a page that stayed open
+  while the dashboard restarted.
 
 The page reconnects by itself: 0.5 s, 1 s, 2 s, then every 4 s, and at once when the phone
 screen turns on again. Eight seconds without a message count as a lost connection (on a weak
