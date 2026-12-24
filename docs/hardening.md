@@ -12,7 +12,7 @@ and how that was tested, the choices made without the user, and where the work s
 | Part | State |
 |---|---|
 | 0. Baseline | done for a13c8b7 and main; the whole of it again at the end |
-| 1. CAN, automatic mapping, sniffer | done: the sniffer open for an hour (309 IDs, nothing wrong, after finding 125), the mapping, the user's drives (36, all right), every value of the ME442, the Haltech and the EMU Black, every bitrate up to a full bus, trouble on the bus 156 times |
+| 1. CAN, automatic mapping, sniffer | done: the sniffer open for an hour (309 IDs, nothing wrong, after finding 125), the mapping, the user's drives (36, and 24 more with noise while starting; all right), every value of the ME442, the Haltech and the EMU Black, every bitrate up to a full bus, trouble on the bus 156 times |
 | 2. Storing, loading, updating | done but for the empty board, which comes last: storing and reading back, 210 resets while writing, crashes in a row, logs, updates by file and from GitHub |
 | 3. Network | done: findings 2, 3, 16, 17, 44, 53, 55 and 126 fixed; every case with the simulator's board as router and phone (`tools/bench_net.py`) all right, but for the redirect of a phone's own check, to be looked at with the empty board |
 | 4. Updates of the screen a second | done: a pace per page and needles that glide, measured against main |
@@ -28,8 +28,9 @@ and how that was tested, the choices made without the user, and where the work s
 2. Done with the firmware of cf21a6b: all cases of `tools/bench_net.py`, `buffer` and `full` once more, and the storage of the backup and the simulator are back. The sniffer was open for an hour:
    309 IDs, 0 wrong, slowest answer 88 ms, 3390 -> 3462 KB. **The board has a measuring firmware.** One thing is left of the networks: whether Android's own check gets the redirect to the page. The measuring build answers to every
    name while `bopen` is on; `bench_net.py phone` switches that off now. Do it with the empty board.
-3. The first long run found finding 131 after an hour and ten minutes (a false alarm; the rest was right). Repaired, and seen on the board: 5 of 5 times wrong before, 0 of 5 now. Now 24 drives
-   (`tools/bench_drive.py`, also with noise while starting), and then the twelve hours again from the beginning: `day9.sh`, results in `res/long12.txt` and `res/open12.txt`.
+3. The first long run found finding 131 after an hour and ten minutes (a false alarm; the rest was right). Repaired, and seen on the board: 5 of 5 times wrong before, 0 of 5 now. 24 drives
+   after it (`tools/bench_drive.py`, also with noise while starting) were all right. Running since 18:56: the twelve hours again from the beginning, until about 07:00 on 25 December (`day9.sh`, results
+   in `res/long12.txt` and `res/open12.txt`).
    All right on the real board before: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
 4. The 15 tests of findings 116 to 124 pass, and all fail on the page of before (2094b6d). Done as well: `tools/page_layout.mjs` (all tabs and windows, some 4,200 views) and `tools/page_work.mjs` on the last web page, in three browsers.
 5. The empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, written, not run yet), the whole baseline again, and everything put back.
