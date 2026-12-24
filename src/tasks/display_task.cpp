@@ -45,7 +45,8 @@ RTC_NOINIT_ATTR dash::RtcCount rtcFailStarts;
 // The panel's brightness: what was chosen, or less while the dashboard is hot. Only what was chosen is ever saved.
 class Brightness {
 public:
-    explicit Brightness(const DisplayConfig& cfg) : chosen_(cfg.brightness), sent_(cfg.brightness), hot_(cfg.hot) {}
+    // `sent`: what the panel has. It started a while ago, and something else can be chosen by now.
+    Brightness(const DisplayConfig& cfg, uint8_t sent) : chosen_(cfg.brightness), sent_(sent), hot_(cfg.hot) {}
     void choose(uint8_t level) { chosen_ = level; }
     void update(DisplayDriver& display, uint32_t nowMs) {
         if (app::requests.hotSettings.exchange(false)) hot_ = app::getConfig().display.hot;
@@ -208,7 +209,7 @@ void displayTask(void*) {
     if (app::offersNewPassword()) wifi.offerNewPassword();
     bool wifiShown = false;
 
-    Brightness brightness(app::getConfig().display);
+    Brightness brightness(app::getConfig().display, cfg.brightness);
     dash::FramePace pace;
     pace.begin(millis());
     uint32_t pages = screen.pagesShown();

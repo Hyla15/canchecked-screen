@@ -175,6 +175,12 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 95 | Web page | low | Save refused a wrong number in a card that was closed, and left it closed; an item that was dragged jumped back when the screen changed page; two quick visits to a tab switched off its question; "Add a network" before the first answer gave an error | fixed, all four |
 | 96 | Security | low | A GIF of 23 KB that says it has 1000 frames of 4096 x 4096 kept the page busy for 85 s on this PC | fixed: refused after some 5 s, with the reason |
 | 97 | Web page | low | With a DBC near the limit of the page (7,900 signals) a tap in Advanced takes 0.5 to 2.2 s on a slow phone; the DBCs of ECUs that exist take 0.05 to 0.13 s | left |
+| 98 | Wi-Fi | medium, very rare | A wifi.json that is there but cannot be used (damaged, or written by newer firmware before going back to an older one) counted as none: new settings went over it, and the home networks and passwords were gone | fixed: the file stays until the user saves something, and the dashboard says a new password at every start meanwhile. Read in the code; the parsing was tried on the PC |
+| 99 | Storage | low, very rare | A profile was read once: when that failed for a moment, the built-in copy came instead of the user's own version, and only the web page said so | fixed: tried three times, and the screen says "Profile error: built-in copy". `test_the_profile_in_use_is_tried_more_than_once` |
+| 100 | Storage | low, very rare | Power gone in the middle of storing a profile, and at the start after it a read that fails for a moment: half of the old and half of the new profile stayed | fixed: what cannot be read is left for the next start, and a file is replaced in one step. `test_a_commit_that_stopped_and_looks_that_fail` (4800 starts) |
+| 101 | Storage | low, very rare | With the list of profiles gone and one file of a built-in profile missing, all files of that profile were written again, also the mapping that the user had changed | fixed: only what is missing. `test_a_list_that_is_made_again_keeps_changes` |
+| 102 | Logs | low, very rare | A file of a log that cannot be read ten times in a row could take the other parts of that drive with it, also when it was kept | fixed: it stays in the list; without the folder nothing is decided. Read in the code |
+| 103 | Screen | low | A brightness that was chosen while the startup animation played was not sent to the panel | fixed. Read in the code |
 
 ### 1. The right bitrate is rejected for a few error frames
 

@@ -93,7 +93,8 @@ bool writeSeedFile(const std::string& path, const seed::File& f) {
     return text.size() == f.file.size && storage::writeFileAtomic(path.c_str(), reinterpret_cast<const uint8_t*>(text.data()), text.size());
 }
 
-bool writeSeed(const seed::Profile& p, std::string& err) {
+// `missingOnly`: the files that are there stay, as they can have changes of the user.
+bool writeSeed(const seed::Profile& p, std::string& err, bool missingOnly = false) {
     const std::string dir = dirOf(p.id);
     if (!storage::makeDirs(dir.c_str())) {
         err = "Cannot create " + dir + ".";
@@ -101,6 +102,7 @@ bool writeSeed(const seed::Profile& p, std::string& err) {
     }
     for (size_t i = 0; i < p.fileCount; ++i) {
         const std::string path = filePath(p.id, p.files[i].name);
+        if (missingOnly && storage::isThere(path.c_str())) continue;
         if (!writeSeedFile(path, p.files[i])) {
             err = "Cannot write " + path + ".";
             return false;
@@ -161,7 +163,16 @@ bool build(const char* profileJson, size_t profileLen, const char* mappingJson, 
     return true;
 }
 
-bool readJournal(const std::string& id, std::vector<std::string>& files);
+storage::Found readJournal(const std::string& id, std::vector<std::string>& files);
+
+// A file to read, tried as often as storage::readOwnFile does.
+File openOwnFile(const std::string& path) {
+    for (int i = 0; i < 3 && storage::isThere(path.c_str()); ++i) {
+        if (i > 0) delay(50);
+        if (File f = LittleFS.open(path.c_str(), "r")) return f;
+    }
+    return File();
+}
 
 // The profile `id` from its files on LittleFS.
 bool loadStored(const std::string& id, const std::vector<dash::ValueSource>& extra, size_t capacity,
@@ -169,18 +180,19 @@ bool loadStored(const std::string& id, const std::vector<dash::ValueSource>& ext
     // A commit that stopped halfway, which in safe mode nothing finishes (ensureSeeded): the files it
     // did not rename yet are read where they are, or the profile would be half old and half new.
     std::vector<std::string> renaming;
-    readJournal(id, renaming);
+    if (readJournal(id, renaming) == storage::Found::Unread) {
+        problem = "Profile '" + id + "' cannot be read now. Restart the dashboard.";
+        return false;
+    }
     const auto pathOf = [&](const char* file) {
         const std::string staged = stagedPath(id, file);
-        return contains(renaming, file) && exists(staged) ? staged : filePath(id, file);
+        return contains(renaming, file) && storage::isThere(staged.c_str()) ? staged : filePath(id, file);
     };
     std::string profileJson;
     std::string mappingJson;
-    const std::string signalsPath = pathOf("signals.json");
-    File signals;
-    if (LittleFS.exists(signalsPath.c_str())) signals = LittleFS.open(signalsPath.c_str(), "r");
-    if (!storage::readFile(pathOf("profile.json").c_str(), profileJson) ||
-        !storage::readFile(pathOf("mapping.json").c_str(), mappingJson) || !signals) {
+    File signals = openOwnFile(pathOf("signals.json"));
+    if (storage::readOwnFile(pathOf("profile.json").c_str(), profileJson) != storage::Found::Yes ||
+        storage::readOwnFile(pathOf("mapping.json").c_str(), mappingJson) != storage::Found::Yes || !signals) {
         problem = "Files of profile '" + id + "' are missing.";
         return false;
     }
@@ -262,11 +274,9 @@ bool applyStaged(const std::string& id, const std::vector<std::string>& files, s
     for (const std::string& f : files) {
         const std::string final = filePath(id, f);
         const std::string staged = stagedPath(id, f);
-        if (!exists(staged)) continue;
-        if (exists(final) && !LittleFS.remove(final.c_str())) {
-            err = "Cannot replace " + final + ".";
-            return false;
-        }
+        if (!storage::isThere(staged.c_str())) continue;  // it was renamed already
+        // Over the old file, in one step (storage::writeFileAtomic): removing that first would lose it when the staged one turns
+        // out not to be there.
         if (!LittleFS.rename(staged.c_str(), final.c_str())) {
             err = "Cannot rename " + staged + ".";
             return false;
@@ -295,17 +305,19 @@ bool writeJournal(const std::string& id, const std::vector<std::string>& files) 
     return storage::writeFileAtomic(filePath(id, kJournal).c_str(), text);
 }
 
-bool readJournal(const std::string& id, std::vector<std::string>& files) {
+// The files that a commit was renaming when it stopped. One that is no JSON counts as none: it is written whole or not at all.
+storage::Found readJournal(const std::string& id, std::vector<std::string>& files) {
     std::string text;
-    if (!storage::readFile(filePath(id, kJournal).c_str(), text)) return false;
+    const storage::Found found = storage::readOwnFile(filePath(id, kJournal).c_str(), text);
+    if (found != storage::Found::Yes) return found;
     JsonDocument doc;
-    if (deserializeJson(doc, text)) return false;
+    if (deserializeJson(doc, text)) return storage::Found::No;
     files.clear();
     for (JsonVariantConst v : doc["files"].as<JsonArrayConst>()) {
         const std::string f = v | "";
         if (dash::isProfileFileName(f)) files.push_back(f);
     }
-    return true;
+    return storage::Found::Yes;
 }
 
 // Adds the profile to the index, or updates its name. Leaves `active` alone.
@@ -329,13 +341,20 @@ void recover(Index& idx, std::string& log) {
         bool known = inIndex(idx, id);
 
         std::vector<std::string> files;
-        if (validId(id) && readJournal(id, files)) {
+        const storage::Found journal = validId(id) ? readJournal(id, files) : storage::Found::No;
+        if (journal == storage::Found::Unread) {
+            log += "; profile '" + id + "' cannot be read now: left for the next start";
+            continue;
+        }
+        if (journal == storage::Found::Yes) {
             std::string err;
             if (applyStaged(id, files, err)) {
                 // The commit may have stopped before the index got the profile or its new name.
                 dash::ProfileMeta meta;
                 std::string text;
-                if (storage::readFile(filePath(id, "profile.json").c_str(), text) &&
+                const storage::Found named = storage::readOwnFile(filePath(id, "profile.json").c_str(), text);
+                if (named == storage::Found::Unread) continue;  // the journal stays: the next start goes on with it
+                if (named == storage::Found::Yes &&
                     dash::parseProfileMeta(text.data(), text.size(), meta, err) && meta.id == id) {
                     const auto entry = findEntry(idx, id);
                     if (entry == idx.profiles.end() || entry->name != meta.name) {
@@ -437,15 +456,13 @@ bool rebuildIndex(const std::string& text, const std::vector<std::string>& dirs,
         }
         if (!stored) continue;
         // A seed that was being written when the power went.
-        const seed::Profile* p = findSeed(id);
-        bool whole = true;
-        for (size_t i = 0; p != nullptr && i < p->fileCount; ++i) whole = whole && exists(filePath(id, p->files[i].name));
+        const seed::Profile* const p = findSeed(id);
         std::string err;
-        if (!whole) writeSeed(*p, err);  // when that fails the Profiles tab says what is missing
+        if (p != nullptr) writeSeed(*p, err, /*missingOnly=*/true);  // when that fails the Profiles tab says what is missing
 
         dash::ProfileMeta meta;
         std::string json;
-        const bool named = storage::readFile(filePath(id, "profile.json").c_str(), json) &&
+        const bool named = storage::readOwnFile(filePath(id, "profile.json").c_str(), json) == storage::Found::Yes &&
                            dash::parseProfileMeta(json.data(), json.size(), meta, err) && !meta.name.empty();
         idx.profiles.push_back({id, named ? meta.name : id});
     }

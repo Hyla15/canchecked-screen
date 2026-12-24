@@ -157,11 +157,12 @@ bool endOf(const dash::LogSegment& s, uint32_t& end) {
 
 // Reads what is in the folder. Files are looked up by the C library: Arduino's own way opens every one, at 16 ms.
 // Both mutexes. What cannot be read for a moment is no log that is gone: then nothing is `loaded`, nothing is tidied up, and it
-// is tried again at the next write. What cannot be read ten times never can.
+// is tried again at the next write. A file that cannot be read ten times never can; without the folder there are no logs at all.
 void load() {
     static uint8_t tries = 0;
     if (loaded) return;
-    const bool any = ++tries >= 10;
+    if (tries < 10) ++tries;
+    const bool any = tries == 10;
     index = dash::LogIndex{};
     storage::makeDirs(kDir);
     const std::string dir = std::string(LittleFS.mountpoint()) + kDir;
@@ -177,8 +178,9 @@ void load() {
         const std::string name = e->d_name;
         struct stat info = {};
         const bool sized = name.size() > 4 && name.compare(name.size() - 4, 4, ".seg") == 0;
-        if (sized && stat((dir + "/" + name).c_str(), &info) != 0) all = false;
-        else index.add(name, uint32_t(info.st_size));
+        const bool known = !sized || stat((dir + "/" + name).c_str(), &info) == 0;
+        all = all && known;
+        index.add(name, known ? uint32_t(info.st_size) : 1);  // not 0, that is one to remove
     }
     if (d != nullptr) closedir(d);
     index.sort();
@@ -187,9 +189,9 @@ void load() {
         ends.push_back(0);
         all = endOf(*s, ends.back()) && all;
     }
-    if (!all && !any) {
+    if (d == nullptr || (!all && !any)) {
         index = dash::LogIndex{};
-        app::logf("[log] the logs cannot be read now; trying again");
+        if (!any) app::logf("[log] the logs cannot be read now; trying again");
         return;
     }
     loaded = true;

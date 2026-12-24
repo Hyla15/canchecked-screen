@@ -63,6 +63,7 @@ bool load(DeviceConfig& cfg) {
     if (found == storage::Found::No) return true;  // first start: defaults
     unread = found == storage::Found::Unread;
     if (unread) {
+        cfg.can.listenOnly = true;  // as above
         log_e("device.json cannot be read: the standard settings until the next start, and the file stays as it is");
         return false;
     }

@@ -73,6 +73,8 @@ void reloadLocked() {
     }
     dash::addOwnValues(rt->profile.catalog, rt->screen.differences, rt->profile.warnings);
     if (!storage::ready()) rt->notice = "Storage error: no values";
+    // The values of it can be others than the user made them.
+    if (rt->profileFromSeed && rt->notice.empty()) rt->notice = "Profile error: built-in copy";
     rt->profileGeneration = ++profileGeneration;
     if (const std::shared_ptr<const Runtime> cur = runtime()) rt->pageChoice = cur->pageChoice;
 

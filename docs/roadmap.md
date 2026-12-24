@@ -633,7 +633,7 @@ must be able to trust the alarms, and the dashboard never disturbs the ECU.
 - **Or opening the storage does (2026-12-23).** The crashes are counted before it is opened, and after another three it stays
   closed: the dashboard acts as with a storage that does not open, and erases nothing.
 - **Never another profile, also outside safe mode:** a stored profile that cannot be read gives its own
-  built-in copy, and without one no values and a message on the screen and the web page. The same for
+  built-in copy (the screen says so too since 2026-12-24), and without one no values and a message on the screen and the web page. The same for
   a damaged profile list that no longer says which profile was in use: it used to become the ME442.
 - **Safe mode still writes nothing.** So a profile whose upload was cut off halfway is not finished
   then; it is read from the files where they are.

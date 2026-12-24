@@ -159,10 +159,83 @@ void test_looks_that_fail_lose_no_profile() {
     }
 }
 
+// The same at the start after the power went in the middle of a commit: the profile is the old one or the new one, also when what
+// was left of the commit could not be read for a moment.
+void test_a_commit_that_stopped_and_looks_that_fail() {
+    int stopped = 0;
+    for (long cut = 0; cut < 40; ++cut) {
+        for (long after = 0; after < 40; ++after) {
+            for (const long looks : {1L, 4L, 100000L}) {
+                board::storage = board::Storage{};
+                std::string log, err;
+                profiles::ensureSeeded(log);
+                profiles::CommitResult result;
+                const std::string id = cut % 2 ? "mine" : "me442";
+                upload(id, 1);
+                TEST_ASSERT_TRUE(profiles::commit(id, {std::begin(kFiles), std::end(kFiles)}, result, err));
+                upload(id, 2);
+                board::storage.cutAfter = cut / 2;
+                try {
+                    profiles::commit(id, {std::begin(kFiles), std::end(kFiles)}, result, err);
+                } catch (const board::PowerCut&) {
+                    ++stopped;
+                }
+                board::storage.cutAfter = -1;
+                board::storage.blindAfter = after;
+                board::storage.blindFor = looks;
+                profiles::ensureSeeded(log);
+                board::storage.blindAfter = -1;
+                profiles::ensureSeeded(log);
+                const std::string what = id + ", cut at " + std::to_string(cut / 2) + ", " + std::to_string(looks) + " looks from number " + std::to_string(after) + " on";
+                const int v = versionOf(id, "profile.json");
+                TEST_ASSERT_TRUE_MESSAGE(v == 1 || v == 2, what.c_str());
+                for (const char* file : kFiles) TEST_ASSERT_EQUAL_MESSAGE(v, versionOf(id, file), (what + ": " + file).c_str());
+            }
+        }
+    }
+    TEST_ASSERT_GREATER_THAN(1000, stopped);
+}
+
+// Without its list, and with one file of a built-in profile gone: that file comes back, and what the user changed in the others stays.
+void test_a_list_that_is_made_again_keeps_changes() {
+    std::string log, err;
+    profiles::ensureSeeded(log);
+    const std::string mapping = profiles::filePath("me442", "mapping.json"), signals = profiles::filePath("me442", "signals.json");
+    const std::string signalsBefore = board::storage.files[signals];
+    board::storage.files[mapping] = content("me442", "mapping.json", 5);
+    board::storage.files.erase(signals);
+    board::storage.files.erase("/profiles/index.json");
+    profiles::ensureSeeded(log);
+    TEST_ASSERT_EQUAL(5, versionOf("me442", "mapping.json"));
+    TEST_ASSERT_TRUE(board::storage.files[signals] == signalsBefore);
+}
+
+// A look that fails once does not give the built-in copy instead of the user's own version.
+void test_the_profile_in_use_is_tried_more_than_once() {
+    std::string log, err;
+    profiles::ensureSeeded(log);
+    profiles::CommitResult result;
+    upload("me442", 3);
+    TEST_ASSERT_TRUE(profiles::commit("me442", {std::begin(kFiles), std::end(kFiles)}, result, err));
+    TEST_ASSERT_TRUE(profiles::setActive("me442", err));
+    for (long after = 0; after < 20; ++after) {
+        board::storage.blindAfter = after;
+        board::storage.blindFor = 1;
+        dash::ProfileRuntime runtime;
+        bool fromSeed = false;
+        TEST_ASSERT_TRUE_MESSAGE(profiles::loadActive({}, 64, runtime, fromSeed, err), err.c_str());
+        TEST_ASSERT_FALSE_MESSAGE(fromSeed, ("a look that failed: number " + std::to_string(after)).c_str());
+        board::storage.blindAfter = -1;
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_the_power_goes_at_any_moment);
     RUN_TEST(test_the_start_after_it_cannot_change_something);
     RUN_TEST(test_looks_that_fail_lose_no_profile);
+    RUN_TEST(test_a_commit_that_stopped_and_looks_that_fail);
+    RUN_TEST(test_a_list_that_is_made_again_keeps_changes);
+    RUN_TEST(test_the_profile_in_use_is_tried_more_than_once);
     return UNITY_END();
 }

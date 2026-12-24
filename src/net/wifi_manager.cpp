@@ -126,7 +126,9 @@ void onEvent(arduino_event_id_t event, arduino_event_info_t info) {
     }
 }
 
-std::atomic<bool> unread{false};  // the user's settings are there: the ones made up for this start do not go over them
+// The user's settings are there, but cannot be read or used (they can be of newer firmware): the ones made up for this start do
+// not go over them. What the user saves does.
+std::atomic<bool> unread{false};
 
 // The saved settings; those of a first start when there are none, or when they cannot be read.
 dash::WifiConfig loadSettings() {
@@ -136,14 +138,17 @@ dash::WifiConfig loadSettings() {
     unread.store(found == storage::Found::Unread);
     if (found == storage::Found::Unread) app::logf("[wifi] wifi.json cannot be read: new settings until the next start, and the file stays as it is");
     if (found == storage::Found::Yes && !dash::parseWifiConfig(text.data(), text.size(), cfg, err)) {
-        app::logf("[wifi] %s; starting with new settings", err.c_str());
+        unread.store(true);
+        app::logf("[wifi] %s; new settings until something is saved, and the file stays as it is", err.c_str());
         return dash::WifiConfig{};
     }
     return cfg;
 }
 
 bool saveSettings(const dash::WifiConfig& cfg) {
-    return storage::writeFileAtomic(kPath, dash::serializeWifiConfig(cfg));
+    if (!storage::writeFileAtomic(kPath, dash::serializeWifiConfig(cfg))) return false;
+    unread.store(false);
+    return true;
 }
 
 // What the dashboard saves without being asked.
