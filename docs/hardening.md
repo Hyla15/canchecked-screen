@@ -12,7 +12,7 @@ and how that was tested, the choices made without the user, and where the work s
 | Part | State |
 |---|---|
 | 0. Baseline | done for a13c8b7 and main; the whole of it again at the end |
-| 1. CAN, automatic mapping, sniffer | done but for the sniffer that is open for an hour, once more after finding 125: the mapping, the user's drives (36, all right), every value of the ME442, the Haltech and the EMU Black, every bitrate up to a full bus, trouble on the bus 156 times |
+| 1. CAN, automatic mapping, sniffer | done: the sniffer open for an hour (309 IDs, nothing wrong, after finding 125), the mapping, the user's drives (36, all right), every value of the ME442, the Haltech and the EMU Black, every bitrate up to a full bus, trouble on the bus 156 times |
 | 2. Storing, loading, updating | done but for the empty board, which comes last: storing and reading back, 210 resets while writing, crashes in a row, logs, updates by file and from GitHub |
 | 3. Network | done: findings 2, 3, 16, 17, 44, 53, 55 and 126 fixed; every case with the simulator's board as router and phone (`tools/bench_net.py`) all right, but for the redirect of a phone's own check, to be looked at with the empty board |
 | 4. Updates of the screen a second | done: a pace per page and needles that glide, measured against main |
@@ -22,13 +22,13 @@ and how that was tested, the choices made without the user, and where the work s
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
 | 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
 
-**Next steps** (2026-12-24, 16:20):
+**Next steps** (2026-12-24, 17:15):
 
 1. Done: `bench.py buffer` and `bench.py full` with the first repair of finding 125, all right (0 wrong frames in 5,400 interrupts that were held up, and on a full bus of 125 to 1000 kbit/s).
-2. Done with the firmware of cf21a6b: all cases of `tools/bench_net.py`, `buffer` and `full` once more, and the storage of the backup and the simulator are back. The sniffer is open for an hour, until 17:10
-   (`.pio/hardening/res/sniffer2.txt`). **The board has a measuring firmware.** One thing is left of the networks: whether Android's own check gets the redirect to the page. The measuring build answers to every
+2. Done with the firmware of cf21a6b: all cases of `tools/bench_net.py`, `buffer` and `full` once more, and the storage of the backup and the simulator are back. The sniffer was open for an hour:
+   309 IDs, 0 wrong, slowest answer 88 ms, 3390 -> 3462 KB. **The board has a measuring firmware.** One thing is left of the networks: whether Android's own check gets the redirect to the page. The measuring build answers to every
    name while `bopen` is on; `bench_net.py phone` switches that off now. Do it with the empty board.
-3. After it `day9.sh` starts by itself: `tools/bench_long.py --hours 12` with the web page open next to it, results in `res/long12.txt` and `res/open12.txt`. When 1 or 2 find something: stop it, repair, start again.
+3. Running since 17:11 (`day9.sh`), until about 05:15 on 25 December: `tools/bench_long.py --hours 12` with the web page open next to it, results in `res/long12.txt` and `res/open12.txt`. When it finds something: repair, start again.
    All right on the real board before: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
 4. The 15 tests of findings 116 to 124 pass, and all fail on the page of before (2094b6d). Done as well: `tools/page_layout.mjs` (all tabs and windows, some 4,200 views) and `tools/page_work.mjs` on the last web page, in three browsers.
 5. The empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, written, not run yet), the whole baseline again, and everything put back.
