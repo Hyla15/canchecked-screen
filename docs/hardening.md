@@ -314,6 +314,16 @@ the starter turns nothing, messages away for 0.1 to 1.5 s, or the dashboard that
 Logs compared with what the simulator sent (`tools/bench_logs.py`): 40 steps of 5 values and 0 samples wrong, a sample every 50 ms (59 at most) and no holes; starting, stopping, marking,
 saving and removing in every order, a restart in the middle, drives of a few seconds, and 60 saved logs (50 stay, the last ones): all as it should be.
 
+Updates over Wi-Fi (`tools/bench_ota.py`, 24 December, files made from the firmware itself): refused with a reason and without a change were an empty file, text, half a file, all
+but the last byte, one for another app, without the marker and for another chip. Broken off at 0, 2, 50, 97 and 99.99 %: nothing changed, and the next update could begin. 2590 KB
+went in 23 s, and the new firmware's page answered 9.1 s later; going back to the version before works; a reset while it is on trial, a firmware that crashes at the start (20 s) and one
+that starts without a web page (73 s) all go back by themselves, and the page says so. 15 resets at random moments during an update: it always started, 3 times with the new firmware.
+All settings, profiles and pictures were the same after each of these.
+
+When things go wrong with the storage (`tools/bench_store.py tight reserve unread early`): with 100 KB free no log is lost and the page says why nothing is written; after a large picture
+during a drive the logs count on the room that is really there (2058 of 2060 KB); half a display.json is said on the page, nothing is written over it by a page switch and two restarts,
+and with the file back all 6 pages are there again; a page chosen right before a restart is the page after it, and a recording stopped 7 s after the start is there whole.
+
 The console says `i2c_master_transmit_receive failed: ... ESP_ERR_INVALID_STATE` about once a minute. That is no fault: the touch controller is put to sleep and woken every 60 s on
 purpose (`touchpanel::nap`), it is asked until it does not answer any more, and Arduino writes a line for every transfer without an answer.
 
