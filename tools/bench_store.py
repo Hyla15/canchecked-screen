@@ -326,7 +326,7 @@ def case_reserve(b):
         d.raw("PUT", "/api/background/32", picture, 120)
         time.sleep(10)
         logs, free = d.get("/api/logs"), d.get("/api/background")["free"]
-        thinks = logs["free"] - logs["all"]
+        thinks = logs["most"] + 1024 * 1024 - logs["all"]  # that is what they keep free
         report(abs(thinks - free) < 150 * 1024, "store: after a picture of %d KB %d KB is free, and the logs count on %d KB" % (len(picture) // 1024, free // 1024, thinks // 1024))
     finally:
         console(b, "btake -1")

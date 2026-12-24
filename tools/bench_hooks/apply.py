@@ -46,10 +46,10 @@ def main():
         if "heap_caps_malloc_extmem_enable(512)" in f.read():  # not in the firmware of before
             sub("src/main.cpp", ("heap_caps_malloc_extmem_enable(512)", "heap_caps_malloc_extmem_enable(bench::extmem(512))"), include=False)
     with open(os.path.join(tree, "src/app/runtime.cpp"), encoding="utf-8") as f:
-        now = "        read = storage::readFile(kScreenPath, text);\n" in f.read()  # or the firmware of before
+        now = "storage::readOwnFile(kScreenPath, text);\n" in f.read()  # or the firmware of before
     sub("src/app/runtime.cpp",
-        ("        read = storage::readFile(kScreenPath, text);\n",
-         "        read = bench::trialOn.load() ? (text = bench::trial, true) : storage::readFile(kScreenPath, text);\n") if now else
+        ("    const storage::Found found = storage::readOwnFile(kScreenPath, text);\n",
+         "    const storage::Found found = bench::trialOn.load() ? (text = bench::trial, storage::Found::Yes) : storage::readOwnFile(kScreenPath, text);\n") if now else
         ("    if (!storage::readFile(kScreenPath, text)) return dash::defaultScreenConfig();\n",
          "    if (bench::trialOn.load()) text = bench::trial;\n"
          "    else if (!storage::readFile(kScreenPath, text)) return dash::defaultScreenConfig();\n"),
