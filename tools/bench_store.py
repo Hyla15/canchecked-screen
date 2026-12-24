@@ -275,40 +275,31 @@ def with_values(b):
 
 
 def case_tight(b):
-    d, mine = b.dash, []
+    """The storage says that hardly anything is free (`btake`): less than the logs could make by going."""
+    d = b.dash
     try:
         with_values(b)
-        time.sleep(70)  # a log that counts
-        restart(b)
-        until(lambda: d.get("/api/logs")["running"], 30)
-        taken = {str(f["id"]) for f in d.get("/api/background")["files"]}
-        for place in (str(i) for i in range(32, 0, -1) if str(i) not in taken):
-            room = d.get("/api/background")["free"] - d.get("/api/logs")["all"]
-            want = min(MOST, room - 700 * 1024)
-            if want < 200 * 1024:
-                break
-            # As large as is wanted: a frame of noise takes about as many bytes as it has pixels.
-            data = animation(int(place), 300, max(1, want // 40000))
-            while len(data) > want:
-                data = animation(int(place), 300, max(1, len(data) // 40000 - 1))
-            code, text = refused(d, "PUT", "/api/background/" + place, data, 180)
-            if code != 200:
-                print("      stopped at %d KB: %s" % (len(data) // 1024, text))
-                break
-            mine.append(place)
-        restart(b)
+        time.sleep(20)
+        auto = [g for g in d.get("/api/logs")["logs"] if g.get("running") and g["kind"] == "automatic"]
+        for g in auto:  # one that counts, and one that somebody saved
+            d.call("POST", "/api/logs/%d/save" % g["id"])
+        time.sleep(6)
         before = d.get("/api/logs")
-        print("      %d KB free besides %d logs of %d KB" % ((d.get("/api/background")["free"] - before["all"]) // 1024, len(before["logs"]), before["all"] // 1024))
+        console(b, "btake 100")
         full = until(lambda: d.get("/api/logs")["full"], 40)
-        console(b, "brounds")
-        time.sleep(40)
-        rounds = console(b, "brounds")
+        console(b, "brounds", quiet=2.0)
+        time.sleep(30)
+        rounds = re.search(r"\[rounds\].*", console(b, "brounds", quiet=2.0))
         after = d.get("/api/logs")
-        report(bool(full) and {g["id"] for g in before["logs"]} <= {g["id"] for g in after["logs"]}, "store: no room for a log: it says so, and the %d there are stay" % len(before["logs"]))
-        print("      the screen meanwhile: %s" % " ".join(rounds.split()))
+        report(bool(full) and len(before["logs"]) >= 2 and {g["id"] for g in before["logs"]} <= {g["id"] for g in after["logs"]},
+               "store: no room for a log: it says so, and the %d there are (%d KB) stay" % (len(before["logs"]), before["all"] // 1024))
+        print("      the screen meanwhile: %s" % (rounds.group(0) if rounds else "?"))
     finally:
-        for place in mine:
-            d.call("DELETE", "/api/background/" + place)
+        console(b, "btake -1")
+    # Without another change it looks again after ten minutes; a log that goes is a change.
+    gone = [g for g in d.get("/api/logs")["logs"] if g["kind"] == "saved"][:1]
+    for g in gone:
+        d.call("DELETE", "/api/logs/%d" % g["id"])
     report(until(lambda: not d.get("/api/logs")["full"] and d.get("/api/logs")["running"], 40), "store: with room again, the logs go on by themselves")
     d.call("POST", "/api/profiles/active", {"id": b.active})
 
