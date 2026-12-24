@@ -48,6 +48,17 @@ export function extractBits(data, dlc, sig) {
 }
 
 /**
+ * Whether a frame of `message` has this signal: a multiplexed one only when the switch has its value. That value is compared
+ * with the bits as they are, as on the dashboard (decode_table.cpp): without sign, factor or offset.
+ */
+export function isSelected(data, dlc, message, sig) {
+  if (sig.mux?.switch === undefined || sig.mux.switch === null) return true;
+  const sw = message.signals.find((s) => s.name === sig.mux.switch);
+  const bits = sw ? extractBits(data, dlc, sw) : null;
+  return bits !== null && Number(bits) === sig.mux.value;
+}
+
+/**
  * Decodes the physical value (raw * factor + offset). Returns null when the signal does
  * not fit in the frame, or when the float in it is not a number or infinite. Min/max are not applied: "[0|0]" means "not specified".
  * @param {Uint8Array|number[]} data

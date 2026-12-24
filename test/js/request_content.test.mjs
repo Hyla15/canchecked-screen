@@ -57,6 +57,20 @@ test('the content is only read where it is compared with the code', () => {
   }
 });
 
+// Storing takes seconds, and the logs go on meanwhile: they have to count again once it is there (docs/hardening.md, finding 57).
+test('whoever makes the logs give room lets them count again afterwards', () => {
+  let found = 0;
+  for (const file of FILES) {
+    const text = read(file);
+    const at = text.indexOf('logs::makeRoom(');
+    if (at < 0) continue;
+    found++;
+    const declared = text.indexOf('const logs::RoomChanges changes;');
+    assert.ok(declared >= 0 && declared < at, file);
+  }
+  assert.equal(found, 2);
+});
+
 test('the mock server has the same list', () => {
   const firmware = Object.entries(routes()).filter(([, r]) => r.content).map(([route]) => route);
   assert.deepEqual([...WITH_CONTENT].sort(), firmware.sort());

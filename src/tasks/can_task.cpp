@@ -169,6 +169,7 @@ void detectBitrate(CanDriver& d, BusControl& bc, const CanConfig& cfg) {
         app::logf("[can] detected %lu kbit/s%s", (unsigned long)(bc.rate / 1000),
                   r.noisy ? ", with errors between the frames" : "");
     } else if (r.silent) {
+        if (r.bitrate != bc.rate) bc.guard.unknown(millis());
         bc.rate = r.bitrate;  // the first error sends it on to the next one (guardBus)
     } else if (say) {
         app::logf("[can] no clean frames at any bitrate; listening at %lu kbit/s", (unsigned long)(bc.rate / 1000));

@@ -14,6 +14,11 @@ namespace storage {
 // Reads a whole (small) file. Returns false if it does not exist or cannot be read.
 bool readFile(const char* path, std::string& out);
 
+// The same for a file without which something of the user's would be written over: it can fail for a moment (no memory, or too
+// many files open), so it is tried three times.
+enum class Found : uint8_t { No, Yes, Unread };  // Unread: it is there, but cannot be read
+Found readOwnFile(const char* path, std::string& out);
+
 // A file that is open for reading. For every file of more than a few KB that stays open for a while, or that can be open
 // in two tasks at once: freeBytes() has to know of those (dash::OpenReads).
 class OpenFile {

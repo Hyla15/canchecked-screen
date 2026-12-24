@@ -20,7 +20,6 @@ SemaphoreHandle_t configMutex = nullptr;
 std::atomic<bool> configDirty{false};
 std::atomic<uint32_t> configChangedMs{0};  // or when saving did not work
 constexpr uint32_t kConfigQuietMs = 2000;
-constexpr uint32_t kSaveAgainMs = 30000;  // after a save that did not work
 std::atomic<uint32_t> configWaitMs{kConfigQuietMs};
 SemaphoreHandle_t saveMutex = nullptr;    // of device.json; taken before the other one
 QueueHandle_t logLineQueue = nullptr;

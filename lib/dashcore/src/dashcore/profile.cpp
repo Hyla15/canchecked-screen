@@ -324,6 +324,7 @@ bool loadSignals(ByteSource& signalsJson, const std::vector<SignalRef>& wanted,
                 if (sw != nullptr) {
                     def.muxed = true;
                     def.muxValue = mux["value"] | 0u;
+                    def.muxSignal = sw;
                     bool haveMuxer = false;
                     for (JsonObjectConst ms : sigs) {
                         const char* mn = ms["name"];

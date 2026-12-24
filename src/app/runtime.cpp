@@ -48,15 +48,9 @@ void publish(std::shared_ptr<const Runtime> rt) {
 }
 
 dash::FoundScreen loadScreen(std::vector<std::string>& warnings) {
-    constexpr int kTries = 3;  // it can be for a moment: no memory, or too many files open
     std::string text;
-    bool read = false, there = true;
-    for (int i = 0; i < kTries && !read && there; ++i) {
-        if (i > 0) delay(50);
-        read = storage::readFile(kScreenPath, text);
-        there = read || storage::isThere(kScreenPath);
-    }
-    return dash::screenFromFile(there, read ? &text : nullptr, warnings);
+    const storage::Found found = storage::readOwnFile(kScreenPath, text);
+    return dash::screenFromFile(found != storage::Found::No, found == storage::Found::Yes ? &text : nullptr, warnings);
 }
 
 void reloadLocked() {
@@ -215,7 +209,11 @@ void flushPendingSaves(uint32_t nowMs) {
     if (!lock) return;  // busy: next time
     if (pagePending.exchange(false)) {
         const std::shared_ptr<const Runtime> rt = runtime();
-        if (rt && !rt->screenUnread && !writeScreen(rt->screen)) logf("[screen] could not save the active page");
+        if (rt && !rt->screenUnread && !writeScreen(rt->screen)) {
+            logf("[screen] could not save the active page; trying again later");
+            pageChangedMs.store(nowMs + kSaveAgainMs);
+            pagePending.store(true);
+        }
     }
 }
 

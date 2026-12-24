@@ -69,6 +69,10 @@ public:
     // The bitrate detection found clean frames, at another bitrate than the one in use or the same.
     void detected(uint32_t nowMs, bool otherBitrate);
 
+    // The detection heard nothing and stopped at another bitrate than the one in use: whether it is right is not known, so
+    // first a quiet second again.
+    void unknown(uint32_t nowMs);
+
     // Do not acknowledge: before the first quiet second, and in trouble.
     bool listening() const { return mode_ != Mode::Normal; }
     bool trouble() const { return mode_ == Mode::Trouble; }

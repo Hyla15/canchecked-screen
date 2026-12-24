@@ -8,9 +8,9 @@ the largest one and broken ones), startup (the uploaded startup picture, put bac
 is allowed, and broken ones), screen (display.json with everything in it, and broken ones), count (the free room while the screen
 reads the picture of its page and the web page asks for the list), full (pictures until nothing fits,
 with what makes way for them, and what is said), tight (a storage so full that the logs cannot make enough room: they stay, and the
-screen goes on), unread (a display.json of which half is gone: said on the screen, and never written over by itself), early (a
-recording of a few seconds right after the start; a page chosen right before a restart). The last three need tools/bench_hooks, and
-the last two and `tight` the simulator with `scenario drive`.
+screen goes on), reserve (a large picture while a drive is logged: the logs know what is left), unread (a display.json of which half is gone: said on the screen, and never written over by itself), early (a
+recording of a few seconds right after the start; a page chosen right before a restart). The last four need tools/bench_hooks and
+the simulator with `scenario drive`.
 
 What was there is there again at the end. The page has to be open for this PC: firmware with tools/bench_hooks and `bopen`,
 or its password in DASH_PASSWORD. Make a backup of the whole flash first.
@@ -242,10 +242,19 @@ def case_full(b):
 
 
 def console(b, *lines, timeout=20.0, quiet=0.3):
+    """The answers with everything in them: Console.cmd leaves out lines that begin with "[", and those of the hooks do."""
     con = bench.Console(b.port, "dashboard")
     con.cmd("log off", quiet=0.1)  # on again after every restart
     try:
-        return "".join(con.cmd(line, timeout=timeout, quiet=quiet) for line in lines)
+        text = b""
+        for line in lines:
+            con.ser.write((line + "\n").encode())
+            end = last = time.time()
+            while time.time() < end + timeout and time.time() - last < quiet + 0.3:
+                more = con.ser.read(4096)
+                if more:
+                    text, last = text + more, time.time()
+        return text.decode("utf-8", "replace").replace("\r", "")
     finally:
         con.close()
 
@@ -286,6 +295,7 @@ def case_tight(b):
         time.sleep(6)
         before = d.get("/api/logs")
         console(b, "btake 100")
+        d.raw("PUT", "/api/background/32", animation(1, 8, 1))  # something is stored: the logs count again
         full = until(lambda: d.get("/api/logs")["full"], 40)
         console(b, "brounds", quiet=2.0)
         time.sleep(30)
@@ -296,12 +306,32 @@ def case_tight(b):
         print("      the screen meanwhile: %s" % (rounds.group(0) if rounds else "?"))
     finally:
         console(b, "btake -1")
-    # Without another change it looks again after ten minutes; a log that goes is a change.
-    gone = [g for g in d.get("/api/logs")["logs"] if g["kind"] == "saved"][:1]
-    for g in gone:
+    # Without another change it looks again after ten minutes.
+    d.call("DELETE", "/api/background/32")
+    for g in [g for g in d.get("/api/logs")["logs"] if g["kind"] == "saved"][:1]:
         d.call("DELETE", "/api/logs/%d" % g["id"])
     report(until(lambda: not d.get("/api/logs")["full"] and d.get("/api/logs")["running"], 40), "store: with room again, the logs go on by themselves")
     d.call("POST", "/api/profiles/active", {"id": b.active})
+
+
+def case_reserve(b):
+    """While a drive is logged a large picture comes: do the logs know afterwards what is left? They count when it begins, and the
+    count can come when half of it is there."""
+    d = b.dash
+    try:
+        with_values(b)
+        time.sleep(8)
+        console(b, "btake 2700")
+        picture = animation(2, 300, 18)
+        d.raw("PUT", "/api/background/32", picture, 120)
+        time.sleep(10)
+        logs, free = d.get("/api/logs"), d.get("/api/background")["free"]
+        thinks = logs["free"] - logs["all"]
+        report(abs(thinks - free) < 150 * 1024, "store: after a picture of %d KB %d KB is free, and the logs count on %d KB" % (len(picture) // 1024, free // 1024, thinks // 1024))
+    finally:
+        console(b, "btake -1")
+        d.call("DELETE", "/api/background/32")
+        d.call("POST", "/api/profiles/active", {"id": b.active})
 
 
 def case_unread(b):
@@ -339,8 +369,9 @@ def case_early(b):
         report(d.get("/api/screen")["config"].get("activePage", 0) == other, "store: a page chosen right before a restart is the page after it")
         before = {g["id"] for g in d.get("/api/logs")["logs"]}
         d.call("POST", "/api/restart")
-        time.sleep(1.5)
         con = bench.Console(b.port, "dashboard")
+        while num(r"Uptime:\s+([\d.]+) s", con.cmd("stats"), 99.0, float) > 5:  # it goes on for a moment before it restarts
+            time.sleep(0.1)
         con.cmd("brecord on")
         time.sleep(3.8)
         con.cmd("brecord off")  # before anything was written: this log is easily forgotten
@@ -367,7 +398,7 @@ def case_early(b):
 
 
 CASES = {"builtin": case_builtin, "picture": case_picture, "startup": case_startup, "profile": case_profile, "screen": case_screen, "count": case_count, "full": case_full,
-         "tight": case_tight, "unread": case_unread, "early": case_early}
+         "tight": case_tight, "reserve": case_reserve, "unread": case_unread, "early": case_early}
 
 
 def main():
@@ -378,7 +409,7 @@ def main():
     args = p.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     b = Bench(args)
-    for name in args.cases or [c for c in CASES if c not in ("tight", "unread", "early")]:
+    for name in args.cases or [c for c in CASES if c not in ("tight", "reserve", "unread", "early")]:
         CASES[name](b)
     sys.exit(1 if bench.FAILURES else 0)
 

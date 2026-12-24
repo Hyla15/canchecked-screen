@@ -18,7 +18,7 @@ struct ScreenConfig;
 struct ProfileRuntime;
 
 struct LogConfig {
-    static constexpr uint8_t kMostRate = 20, kMostMB = 8;
+    static constexpr uint8_t kMostRate = 20, kMostMB = 8, kMostMinutes = 30;
 
     bool automatic = true;            // JSON "auto": keeps the last minutes of every drive
     uint8_t minutes = 15;             // 5, 15 or 30

@@ -171,6 +171,12 @@ bool buildRuntime(const ProfileMapping& mapping, ByteSource& signalsJson,
         SignalDef eff = *def;
         for (const SignalOverride& ov : mapping.overrides) {
             if (ov.ref == eff.ref) applyOverride(eff, ov);
+            if (eff.muxed && ov.ref == SignalRef{eff.ref.msg, eff.ref.ext, eff.muxSignal}) {  // what the switch is has a correction
+                SignalDef muxer;
+                muxer.layout = eff.muxLayout;
+                applyOverride(muxer, ov);
+                eff.muxLayout = muxer.layout;
+            }
         }
         if (requiredBits(eff.layout) == 0) {
             addWarning(out.warnings, "Value " + e.source.key() + ": signal " + eff.ref.signal +

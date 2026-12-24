@@ -78,6 +78,23 @@ void test_a_wrong_bitrate_is_seen_in_a_second() {
     TEST_ASSERT_EQUAL(int(Change::None), int(d.started().second(19, 0)));
 }
 
+// The voltage dips right after the bitrate was found: the detection starts again, hears nothing and stops at another bitrate.
+// Acknowledging there would answer every frame of the ECU with an error frame.
+void test_another_bitrate_on_a_silent_bus_listens_first() {
+    Bus b;
+    b.started();
+    TEST_ASSERT_FALSE(b.guard.listening());
+    b.guard.unknown(b.t);
+    TEST_ASSERT_TRUE(b.guard.listening());
+    TEST_ASSERT_FALSE(b.guard.trouble());
+    TEST_ASSERT_EQUAL(int(Change::Checked), int(b.second(0)));
+
+    Bus c;  // in trouble it stays so, with its wait
+    c.second(20, 0);
+    c.guard.unknown(c.t);
+    TEST_ASSERT_TRUE(c.guard.trouble());
+}
+
 void test_the_second_without_a_good_frame_starts_at_the_last_one() {
     Bus b;
     b.started();
@@ -240,6 +257,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_it_listens_until_the_first_quiet_second);
     RUN_TEST(test_a_wrong_bitrate_is_seen_in_a_second);
+    RUN_TEST(test_another_bitrate_on_a_silent_bus_listens_first);
     RUN_TEST(test_the_second_without_a_good_frame_starts_at_the_last_one);
     RUN_TEST(test_a_line_that_moves_without_a_frame_or_an_error);
     RUN_TEST(test_errors_between_good_frames_make_it_listen_too);

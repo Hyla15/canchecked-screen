@@ -45,6 +45,10 @@ export function createBackupCard({ ctx, onBusy = () => {} }) {
       const [info, screen, device, list] = await Promise.all([
         api('GET', '/api/info'), api('GET', '/api/screen'), api('GET', '/api/device'), listProfiles(),
       ]);
+      // What the dashboard shows then are the standard pages, not those of the user.
+      if (info.device.screenUnread) {
+        throw new Error('No backup: the dashboard cannot read your pages and alerts now. Restart it first.');
+      }
       // A profile that cannot be read has nothing to save, and would make the whole file useless.
       const good = list.profiles.filter((p) => !p.problem);
       const damaged = list.profiles.filter((p) => p.problem);

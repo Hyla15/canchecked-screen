@@ -7,9 +7,23 @@ import { readFileSync } from 'node:fs';
 import { frameKey, idText, parseCanId } from '../../web/js/dbc/can_id.js';
 import { decodeFrame, numText } from '../../web/js/pages/can.js';
 import { hexToBytes } from '../../web/js/dbc/decode.js';
+import { decodeFromFrame } from '../../web/js/profile/automap.js';
 
 const signals = JSON.parse(readFileSync(new URL('../../profiles/me442/signals.json', import.meta.url), 'utf8'));
 const message = (id) => signals.messages.find((m) => m.id === id);
+
+// The same cases as on the dashboard (test/test_profile): the switch is compared with its bits, without sign, factor or offset.
+test('the switch of a multiplexed signal', () => {
+  const mux = { name: 'Mode', start: 0, len: 8, order: 'intel', signed: true, type: 'int', factor: 0.5, offset: 3, unit: '', mux: { role: 'multiplexor' } };
+  const a = { name: 'A', start: 16, len: 8, order: 'intel', signed: false, type: 'int', factor: 1, offset: 0, unit: '', mux: { switch: 'Mode', value: 200 } };
+  const m = { id: 5, name: 'Mx', dlc: 8, signals: [mux, a] };
+  const shown = (hex) => decodeFrame(m, hexToBytes(hex), 4).find((r) => r.name === 'A')?.value;
+  const mapped = (hex) => decodeFromFrame(m, a, { bytes: hexToBytes(hex), dlc: 4 });
+  for (const read of [shown, mapped]) {
+    assert.equal(read('C8 07 2A 00'), 42);
+    assert.ok(read('07 C8 2A 00') == null);
+  }
+});
 
 test('ID text', () => {
   assert.equal(idText(0x300, false), '0x300');

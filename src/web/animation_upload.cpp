@@ -33,6 +33,7 @@ bool storeAnimation(httpd_req_t* req, const char* path, const char* what, const 
         return false;
     }
     // Now that it is whole and good: only from here on it may cost a log.
+    const logs::RoomChanges changes;
     std::vector<uint32_t> gone;
     if (!logs::makeRoom(len + storage::kSpareBytes, gone)) {
         sendError(req, "507 Insufficient Storage", dash::joined(storage::noRoomMessage(), dash::logsGoneText(gone)));

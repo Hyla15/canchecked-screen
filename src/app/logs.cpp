@@ -782,6 +782,8 @@ bool makeRoom(size_t bytes, std::vector<uint32_t>& gone) {
     return storage::freeBytes() >= bytes;
 }
 
+RoomChanges::~RoomChanges() { lookAtRoom.store(true); }
+
 size_t bytesToGive() {
     if (off.load()) return 0;
     const app::Lock files(fileMutex);

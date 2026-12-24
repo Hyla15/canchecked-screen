@@ -97,10 +97,11 @@ export const CHANNELS = [
     id: 'batt', label: 'Batt', unit: 'V', quantity: 'voltage', decimals: 1, min: 6, max: 18, needs: 12, most: 60,
     name: 'battery voltage',
     aliases: ['batt', 'vbat', 'batteryvoltage', 'battvolt', 'battvoltage', 'vbatt', 'batvolt',
-      'ubat', 'ubatt', 'supplyvoltage', 'ecubatteryvoltage', 'batvoltage', 'batteryvolts', 'systemvoltage', 'ecuvoltage',
+      'ubat', 'ubatt', 'ecusupplyvoltage', 'ecubatteryvoltage', 'batvoltage', 'batteryvolts', 'systemvoltage', 'ecuvoltage',
       'batteriespannung', 'bordspannung', 'bordnetzspannung', 'tensionbatterie', 'voltajebateria', 'tensionbateria',
       'tensionebatteria', 'accuspanning', 'boordspanning', 'tensaobateria', 'batterispanning'],
     weak: ['battery', 'bat', 'batterie', 'bateria', 'batteria', 'accu'],
+    ask: { supplyvoltage: 'A supply voltage can be that of the car, or the 5 V of the sensors' },
   },
   {
     id: 'ign_adv', label: 'Ign', unit: '°', quantity: 'angle', decimals: 1, min: -30, max: 60, needs: 15,

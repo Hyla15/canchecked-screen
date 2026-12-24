@@ -2196,7 +2196,14 @@ void test_a_screen_file_that_cannot_be_used_is_no_missing_one() {
         warnings.clear();
         const FoundScreen found = screenFromFile(true, text, warnings);
         TEST_ASSERT_TRUE(found.unread);
-        TEST_ASSERT_EQUAL_STRING(good.c_str(), serializeScreenConfig(found.config).c_str());
+        TEST_ASSERT_EQUAL_STRING(good.c_str(), [&] {
+            ScreenConfig c = found.config;
+            // How much the logs may take is not known: no log of the user goes for the standard limits.
+            TEST_ASSERT_EQUAL(LogConfig::kMostMB, c.log.maxMB);
+            TEST_ASSERT_EQUAL(30, c.log.minutes);
+            c.log = LogConfig{};
+            return serializeScreenConfig(c);
+        }().c_str());
         TEST_ASSERT_EQUAL(1, warnings.size());
         TEST_ASSERT_TRUE(warnings[0].find("WITHOUT your alerts") != std::string::npos);
     }

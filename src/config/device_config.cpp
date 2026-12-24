@@ -48,6 +48,8 @@ bool panelTypeFromName(const char* name, PanelType& out) {
 
 namespace config {
 
+static bool unread = false;  // the user's file is there: never the standard settings over it
+
 bool load(DeviceConfig& cfg) {
     cfg = DeviceConfig{};
     if (!storage::ready()) {
@@ -56,12 +58,17 @@ bool load(DeviceConfig& cfg) {
         return false;
     }
     if (!LittleFS.exists(kConfigDir)) LittleFS.mkdir(kConfigDir);
-    File f = LittleFS.open(kDevicePath, "r");
-    if (!f) return true;  // first start: defaults
+    std::string text;
+    const storage::Found found = storage::readOwnFile(kDevicePath, text);
+    if (found == storage::Found::No) return true;  // first start: defaults
+    unread = found == storage::Found::Unread;
+    if (unread) {
+        log_e("device.json cannot be read: the standard settings until the next start, and the file stays as it is");
+        return false;
+    }
 
     JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, f);
-    f.close();
+    DeserializationError err = deserializeJson(doc, text);
     if (err) {
         log_w("device.json unreadable (%s), using defaults", err.c_str());
         return false;
@@ -122,7 +129,7 @@ bool load(DeviceConfig& cfg) {
 }
 
 bool save(const DeviceConfig& cfg) {
-    if (!storage::ready()) return false;
+    if (!storage::ready() || unread) return false;
 
     JsonDocument doc;
     doc["schema"] = DeviceConfig::kSchema;

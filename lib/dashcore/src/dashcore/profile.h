@@ -44,6 +44,7 @@ struct SignalDef {
     bool muxed = false;
     uint32_t muxValue = 0;
     SignalLayout muxLayout;
+    std::string muxSignal;  // its name, in the same message
     // An override can move the signal to another CAN message; `ref` stays its name.
     bool moved = false;
     uint32_t movedMsg = 0;

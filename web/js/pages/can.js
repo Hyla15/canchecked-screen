@@ -4,7 +4,7 @@
 
 import { api } from '../api.js';
 import { frameKey, idText } from '../dbc/can_id.js';
-import { decodeSignal, extractBits, hexToBytes } from '../dbc/decode.js';
+import { decodeSignal, extractBits, hexToBytes, isSelected } from '../dbc/decode.js';
 import { bitNames } from '../model/screen.js';
 import { loadSignals } from '../model/signals.js';
 import { h, kvRows, replace, switchRow } from '../ui.js';
@@ -25,10 +25,7 @@ export function decodeFrame(message, bytes, dlc) {
   if (!message) return [];
   const out = [];
   for (const sig of message.signals || []) {
-    if (sig.mux && sig.mux.switch !== undefined) {
-      const sw = message.signals.find((s) => s.name === sig.mux.switch);
-      if (!sw || decodeSignal(bytes, dlc, sw) !== sig.mux.value) continue;
-    }
+    if (!isSelected(bytes, dlc, message, sig)) continue;
     const value = decodeSignal(bytes, dlc, sig);
     if (value === null) {
       if (extractBits(bytes, dlc, sig) !== null) out.push({ name: sig.name, value, unit: sig.unit || '', text: '' });

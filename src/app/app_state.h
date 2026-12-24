@@ -33,6 +33,7 @@ constexpr size_t kSlotCount = 64;
 // How long a value stays valid without a new frame before the screen shows "--" (a slow
 // message gets more: dash::ValueTable::read).
 constexpr uint32_t kStaleAfterMs = 500;
+constexpr uint32_t kSaveAgainMs = 30000;  // after a save of the settings that did not work
 
 // Errors: too many, so it only listens (dash::BusGuard). Failed: the controller did not start; the
 // CAN task tries again (dash::CanRetry).

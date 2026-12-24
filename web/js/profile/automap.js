@@ -14,7 +14,7 @@
 // docs/profile-schema.md has the list of doubts.
 
 import { frameKey } from '../dbc/can_id.js';
-import { bitPositions, decodeSignal, hexToBytes } from '../dbc/decode.js';
+import { bitPositions, decodeSignal, hexToBytes, isSelected } from '../dbc/decode.js';
 import { CHANNELS } from './channels.js';
 import { commonWords, doubtfulMessage, nameWords, readName } from './signal_names.js';
 import { conversionFor, otherZero, unitConversion } from './units.js';
@@ -42,10 +42,7 @@ export function looksLikeInput(messageName) {
  */
 export function decodeFromFrame(message, sig, frame) {
   if (!frame) return null;
-  if (sig.mux && sig.mux.switch !== undefined && sig.mux.switch !== null) {
-    const sw = message.signals.find((s) => s.name === sig.mux.switch);
-    if (!sw || decodeSignal(frame.bytes, frame.dlc, sw) !== sig.mux.value) return null;
-  }
+  if (!isSelected(frame.bytes, frame.dlc, message, sig)) return null;
   return decodeSignal(frame.bytes, frame.dlc, sig);
 }
 

@@ -217,6 +217,16 @@ test('a damaged profile is left out, unless it is the one in use', async () => {
   assert.equal(saved.length, 1);
 });
 
+test('no backup of the standard pages, while the dashboard cannot read those of the user', async () => {
+  const info = await call('GET', '/api/info');
+  await bench.open(update);
+  const before = saved.length;
+  dash.answers['GET /api/info'] = { json: { ...info, device: { ...info.device, screenUnread: true } } };
+  press(card(), 'Save a backup');
+  await bench.toasted('No backup: the dashboard cannot read your pages and alerts now.');
+  assert.equal(saved.length, before);
+});
+
 test('no update while a backup is put back, and the other way round', async () => {
   await bench.open(update);
   const [, , online, install, backup, device] = bench.view.children;

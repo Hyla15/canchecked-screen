@@ -132,6 +132,7 @@ esp_err_t putFile(httpd_req_t* req) {
     File f = LittleFS.open(part.c_str(), "w");
     if (!f) return sendError(req, "500 Internal Server Error", "Cannot write " + path + ".");
 
+    const logs::RoomChanges changes;
     // It is only whole when it is in the storage: so a log makes way for the piece that comes next, not for all of it.
     std::vector<uint32_t> gone;
     dash::PieceRoom room(len, storage::freeBytes(), storage::kSpareBytes);

@@ -1289,6 +1289,9 @@ FoundScreen screenFromFile(bool there, const std::string* text, std::vector<std:
     found.config = defaultScreenConfig();
     found.unread = there;
     if (there) {
+        // How much of the logs may stay is not known either: under the standard limits what somebody recorded would go.
+        found.config.log.maxMB = LogConfig::kMostMB;
+        found.config.log.minutes = LogConfig::kMostMinutes;
         warnings.push_back("Your screen settings cannot be used (/config/display.json: " + err +
                            "). The dashboard shows the standard pages, WITHOUT your alerts. The file stays as it is until you save: "
                            "restart the dashboard, or put a backup back.");

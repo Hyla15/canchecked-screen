@@ -346,7 +346,9 @@ void recover(Index& idx, std::string& log) {
                 journals.push_back(filePath(id, kJournal));
                 log += "; finished the interrupted update of profile '" + id + "'";
             } else {
+                // Half of it is the new profile now. What is staged and the journal stay: the next start goes on with it.
                 log += "; profile '" + id + "': " + err;
+                continue;
             }
         }
         if (!known) {

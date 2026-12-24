@@ -278,6 +278,26 @@ void test_multiplexed_signals() {
     TEST_ASSERT_EQUAL(0, rt.table.decode(makeFrame(419360254 & 0x7FF, false, "00 64"), values, 30));
 }
 
+// The switch is compared as its bits are, and a correction of where it is counts for the signals that hang on it. The same
+// cases for the web page: test/js/can.test.mjs.
+void test_the_switch_of_a_multiplexed_signal() {
+    const std::string scaled = R"({"schema":1,"messages":[{"id":5,"name":"Mx","dlc":8,"signals":[
+      {"name":"Mode","start":0,"len":8,"order":"intel","signed":true,"type":"int","factor":0.5,"offset":3,"unit":"","mux":{"role":"multiplexor"}},
+      {"name":"A","start":16,"len":8,"order":"intel","signed":false,"type":"int","factor":1,"offset":0,"unit":"","mux":{"switch":"Mode","value":200}}]}]})";
+    const ValueSource a = ValueSource::ofSignal(SignalRef{5, false, "A"});
+    ProfileRuntime rt;
+    buildFrom(R"({"schema":1,"channels":{}})", scaled, {a}, rt);
+    ValueTable values(2);
+    TEST_ASSERT_EQUAL(1, rt.table.decode(makeFrame(5, false, "C8 07 2A 00"), values, 10));  // 0xC8 is 200, or -56 with its sign
+    assertClose(42, values.read(0, 10, 500).value, "A");
+    TEST_ASSERT_EQUAL(0, rt.table.decode(makeFrame(5, false, "07 C8 2A 00"), values, 20));
+
+    ProfileRuntime moved;
+    buildFrom(R"({"schema":1,"channels":{},"overrides":[{"msg":5,"signal":"Mode","set":{"start":8,"factor":2}}]})", scaled, {a}, moved);
+    TEST_ASSERT_EQUAL(0, moved.table.decode(makeFrame(5, false, "C8 07 2A 00"), values, 30));
+    TEST_ASSERT_EQUAL(1, moved.table.decode(makeFrame(5, false, "07 C8 2A 00"), values, 40));
+}
+
 void test_overrides_and_conversion() {
     // CLT with its factor overridden to 0.2 and converted to °F.
     const std::string mapping = R"({"schema":1,
@@ -870,6 +890,7 @@ int main(int, char**) {
     RUN_TEST(test_me442_runtime);
     RUN_TEST(test_shared_me442_frame_vectors);
     RUN_TEST(test_multiplexed_signals);
+    RUN_TEST(test_the_switch_of_a_multiplexed_signal);
     RUN_TEST(test_overrides_and_conversion);
     RUN_TEST(test_override_moves_signal_to_another_message);
     RUN_TEST(test_lambda_target_channel);

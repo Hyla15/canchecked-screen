@@ -29,6 +29,7 @@ struct Entry {
     double x = NAN, y = NAN;
     bool loaded = false;  // until then nothing is collected
     bool leaving = false;  // no page has it any more: saved for the last time
+    bool unread = false;   // its file is there but cannot be read: never written over
     std::string problem;
     uint32_t saved = 0;   // changes() of the map that is in the file
     uint32_t savedMs = 0;
@@ -75,13 +76,17 @@ void load() {
     }
     const app::Lock files(fileMutex);
     std::string bytes;
-    const bool there = storage::readFile(pathOf(id).c_str(), bytes);
+    const storage::Found found = storage::readOwnFile(pathOf(id).c_str(), bytes);
     const app::Lock lock(mutex);
     for (const auto& e : entries) {
         if (e->id != id || e->loaded) continue;
         e->loaded = true;
         std::string err;
-        if (there && !dash::decodeMap(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), e->map, err)) {
+        e->unread = found == storage::Found::Unread;
+        if (e->unread) {
+            e->problem = "it cannot be read";
+            app::logf("[map] %s cannot be read; it stays as it is, and what is collected now is not kept", pathOf(id).c_str());
+        } else if (found == storage::Found::Yes && !dash::decodeMap(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), e->map, err)) {
             e->problem = err;
             app::logf("[map] %s: %s; it starts empty", pathOf(id).c_str(), err.c_str());
         }
@@ -118,7 +123,7 @@ bool saveOne(uint32_t nowMs, bool all) {
         const app::Lock lock(mutex);
         for (auto it = entries.begin(); it != entries.end();) {
             Entry& e = **it;
-            const bool isNew = e.loaded && e.map.changes() != e.saved;
+            const bool isNew = e.loaded && !e.unread && e.map.changes() != e.saved;
             if (e.leaving && !isNew) {
                 it = entries.erase(it);
                 continue;
@@ -267,6 +272,7 @@ bool clear(const std::string& id) {
             if (e->id != id) continue;
             e->map.clear();
             e->loaded = true;
+            e->unread = false;
             e->problem.clear();
             e->saved = e->map.changes();
         }

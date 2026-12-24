@@ -264,7 +264,6 @@ bool Installer::begin(size_t size) {
                     "The file is larger than the update space (" + std::to_string(part_->size / 1024) + " KB).");
     }
     checker_.reset(new dash::FirmwareChecker(dashboardChecker()));
-    setOther("");  // it is being written over
     // Sequential writes: the slot is erased sector by sector as data arrives, so nothing
     // stalls for seconds on one big erase.
     const esp_err_t err = esp_ota_begin(part_, OTA_WITH_SEQUENTIAL_WRITES, &handle_);
@@ -282,6 +281,7 @@ bool Installer::begin(size_t size) {
 bool Installer::write(const uint8_t* data, size_t len) {
     if (!open_) return false;
     if (!checker_->feed(data, len)) return fail("400 Bad Request", checker_->error());
+    if (written_ == 0) setOther("");  // it is being written over, now that the beginning is right
     const esp_err_t err = esp_ota_write(handle_, data, len);
     if (err != ESP_OK) return fail("500 Internal Server Error", std::string("Writing the update failed: ") + esp_err_to_name(err));
     written_ += len;

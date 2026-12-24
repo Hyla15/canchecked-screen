@@ -80,6 +80,14 @@ bool canMakeRoom(size_t bytes);
 // that have to have made way. When it would not fit without any log either, they all stay. `gone` gets the numbers of those
 // that went: whoever says that nothing was changed has to name them.
 bool makeRoom(size_t bytes, std::vector<uint32_t>& gone);
+// While something large is stored: the logs count the free room again once it is there, or is gone again. makeRoom() lets them
+// count as well, but that can come halfway, and then the rest of the file still looks like room for a log.
+struct RoomChanges {
+    RoomChanges() = default;
+    ~RoomChanges();
+    RoomChanges(const RoomChanges&) = delete;
+    RoomChanges& operator=(const RoomChanges&) = delete;
+};
 // So much more can be stored than is free now.
 size_t bytesToGive();
 

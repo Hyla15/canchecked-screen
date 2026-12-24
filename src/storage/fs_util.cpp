@@ -104,6 +104,17 @@ bool readFile(const char* path, std::string& out) {
     return out.size() == size;  // a part of it is not the file
 }
 
+Found readOwnFile(const char* path, std::string& out) {
+    constexpr int kTries = 3;
+    for (int i = 0; i < kTries; ++i) {
+        if (i > 0) delay(50);
+        if (readFile(path, out)) return Found::Yes;
+        if (!isThere(path)) return Found::No;
+    }
+    out.clear();
+    return Found::Unread;
+}
+
 size_t pieceUntil(uint32_t untilUs) {
     constexpr uint32_t kReadUsPerKb = 650;  // measured
     constexpr size_t kLeast = 8 * 1024, kMost = 48 * 1024;

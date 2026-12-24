@@ -97,4 +97,8 @@ void BusGuard::detected(uint32_t nowMs, bool otherBitrate) {
     if (mode_ == Mode::Checking || (mode_ == Mode::Trouble && otherBitrate)) enter(Mode::Normal, nowMs);
 }
 
+void BusGuard::unknown(uint32_t nowMs) {
+    if (mode_ == Mode::Normal) enter(Mode::Checking, nowMs);
+}
+
 }  // namespace dash

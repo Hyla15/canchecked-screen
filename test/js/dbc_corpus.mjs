@@ -386,6 +386,16 @@ export const CORPUS = [
     name: 'a gear with the names of its values',
     text: dbc(M(0x100, 'Gearbox', [S('Gear', 0, 4)]), 'VAL_ 256 Gear 0 "N" 1 "1st" 2 "2nd" 3 "Third" 7 "R" 15 "Unknown";'), is: { gear: 'Gear' },
   },
+  {
+    name: 'the 5 V of the sensors', text: dbc(M(0x100, 'Sensors', [S('Sensor_Supply_Voltage', 0, 16, 'V', { f: 0.01 })])),
+    unsure: { batt: ['Sensor_Supply_Voltage'] },
+  },
+  {
+    name: 'the 5 V of the sensors beside the battery',
+    text: dbc(M(0x100, 'Voltages', [S('Sensor_Supply_Voltage', 0, 16, 'V', { f: 0.01 }), S('Battery_Voltage', 16, 16, 'V', { f: 0.01 })])),
+    is: { batt: 'Battery_Voltage' },
+  },
+  { name: 'the supply of the ECU', text: dbc(M(0x100, 'Voltages', [S('ECU_Supply_Voltage', 0, 16, 'V', { f: 0.01 })])), is: { batt: 'ECU_Supply_Voltage' } },
   { name: 'the timing of the injection', text: dbc(M(0x100, 'Injection', [S('Timing', 0, 16, 'deg', tempC)])), unsure: { ign_adv: ['Timing'] } },
   {
     name: 'only the second bank',

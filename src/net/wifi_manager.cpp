@@ -126,11 +126,16 @@ void onEvent(arduino_event_id_t event, arduino_event_info_t info) {
     }
 }
 
+std::atomic<bool> unread{false};  // the user's settings are there: the ones made up for this start do not go over them
+
 // The saved settings; those of a first start when there are none, or when they cannot be read.
 dash::WifiConfig loadSettings() {
     dash::WifiConfig cfg;
     std::string text, err;
-    if (storage::readFile(kPath, text) && !dash::parseWifiConfig(text.data(), text.size(), cfg, err)) {
+    const storage::Found found = storage::readOwnFile(kPath, text);
+    unread.store(found == storage::Found::Unread);
+    if (found == storage::Found::Unread) app::logf("[wifi] wifi.json cannot be read: new settings until the next start, and the file stays as it is");
+    if (found == storage::Found::Yes && !dash::parseWifiConfig(text.data(), text.size(), cfg, err)) {
         app::logf("[wifi] %s; starting with new settings", err.c_str());
         return dash::WifiConfig{};
     }
@@ -140,6 +145,9 @@ dash::WifiConfig loadSettings() {
 bool saveSettings(const dash::WifiConfig& cfg) {
     return storage::writeFileAtomic(kPath, dash::serializeWifiConfig(cfg));
 }
+
+// What the dashboard saves without being asked.
+bool saveByItself(const dash::WifiConfig& cfg) { return !unread.load() && saveSettings(cfg); }
 
 // The channel of the last network that was joined. The radio has one channel for both: an access point that starts on
 // another one has to move at the very moment the dashboard joins, and then the dashboard sometimes hears nothing of the
@@ -500,7 +508,7 @@ void passwordUsed() {
     dash::WifiConfig next = config();
     if (next.apPassword != applied.apPassword) return;  // there is another one already
     applied.apPasswordNew = next.apPasswordNew = false;
-    if (!saveSettings(next)) app::logf("[wifi] not saved that the password is in use: the next start shows it again");
+    if (!saveByItself(next)) app::logf("[wifi] not saved that the password is in use: the next start shows it again");
     publish(next);
 }
 
@@ -545,7 +553,7 @@ void begin() {
         WiFi.mode(WIFI_STA);  // esp_random() can be foretold while the radio is off
         if (newPassword) cfg.newApPassword(esp_random);
         if (firstDevices) cfg.page.devices = newDevices();
-        const char* const failed = saveSettings(cfg) ? "" : ". It could not be saved: the next start makes another one";
+        const char* const failed = saveByItself(cfg) ? "" : ". It could not be saved: the next start makes another one";
         if (newPassword) app::logf("[wifi] the access point has a password of its own now: see the screen%s", failed);
         if (firstDevices) app::logf("[wifi] every device has to log in to the page once more%s", failed);
     }
