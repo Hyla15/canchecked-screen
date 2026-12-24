@@ -1,7 +1,7 @@
 {
   "name": "twai_diag",
   "version": "0.1.0",
-  "description": "Reads what the ESP-IDF TWAI node driver does not report: the error code capture of each bus error (by wrapping twai_hal_get_events) and the bit timing, on the classic ESP32 and the ESP32-S3. Shared by the dashboard and the bench simulator.",
+  "description": "Repairs the receive buffer of the ESP32-S3 after it ran over, and reads what the ESP-IDF TWAI node driver does not report: the error code capture of each bus error (by wrapping calls of the HAL) and the bit timing, on the classic ESP32 and the ESP32-S3. Shared by the dashboard and the bench simulator.",
   "license": "MIT",
   "frameworks": "arduino",
   "platforms": "espressif32",

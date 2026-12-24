@@ -11,8 +11,10 @@
 #include <esp_attr.h>
 #include <esp_private/gpio.h>
 #include <esp_heap_caps.h>
+#include <esp_random.h>
 #include <esp_rtc_time.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <lwip/sockets.h>
@@ -419,6 +421,29 @@ void updated(uint32_t startUs, uint32_t tookUs) {
     roundsAsked.store(false);
 }
 
+// Keeps the interrupts of the CAN task's core off for 1 ms to `mostUs`, `times` times: what an erase of the flash does.
+void blockCan(uint32_t mostUs, uint32_t times) {
+    struct Job {
+        uint32_t mostUs, times;
+        TaskHandle_t waits;
+    } job{std::max<uint32_t>(mostUs, 1001), times, xTaskGetCurrentTaskHandle()};
+    xTaskCreatePinnedToCore([](void* arg) {
+        const Job& job = *static_cast<const Job*>(arg);
+        for (uint32_t i = 0; i < job.times; ++i) {
+            const uint32_t us = 1000 + esp_random() % (job.mostUs - 1000);
+            portDISABLE_INTERRUPTS();
+            const int64_t until = esp_timer_get_time() + us;
+            while (esp_timer_get_time() < until) {}
+            portENABLE_INTERRUPTS();
+            vTaskDelay(pdMS_TO_TICKS(2 + esp_random() % 8));
+        }
+        xTaskNotifyGive(job.waits);
+        vTaskDelete(nullptr);
+    }, "block", 3072, &job, 21, nullptr, 1);
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    Serial.printf("[block] %lu times\n", (unsigned long)times);
+}
+
 bool command(const char* name, char* a1, char* a2) {
     const auto is = [name](const char* word) { return strcmp(name, word) == 0; };
     if (is("b+") && a1) {
@@ -499,6 +524,8 @@ bool command(const char* name, char* a1, char* a2) {
         Preferences p;
         if (p.begin("bench", false)) p.putUInt("ext", strtoul(a1, nullptr, 10));
         Serial.println("[ext] from the next restart on malloc() takes what is larger than that from PSRAM; 0: as built");
+    } else if (is("bblock") && a1 && a2) {
+        blockCan(uint32_t(atoi(a1)), uint32_t(atoi(a2)));
     } else if (is("bpins")) {
         showPins();
     } else if (is("bheap")) {

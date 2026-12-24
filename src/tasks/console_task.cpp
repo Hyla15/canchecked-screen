@@ -104,9 +104,9 @@ void printStats() {
     }
     const uint32_t startFailures = app::status.canStartFailures.load();
     if (startFailures > 0) Serial.printf("          %lu failed starts of the controller since boot\n", (unsigned long)startFailures);
-    Serial.printf("Frames:   %lu received, %lu dropped (RX queue full), %u IDs, %lu untracked\n",
+    Serial.printf("Frames:   %lu received, %lu dropped (RX queue full), %u IDs, %lu untracked; the controller had no room %lu times\n",
                   (unsigned long)c.rxFrames, (unsigned long)c.rxQueueDrops, unsigned(ids),
-                  (unsigned long)untracked);
+                  (unsigned long)untracked, (unsigned long)c.overruns);
     Serial.printf("Errors:   %lu since the CAN start (%s)\n", (unsigned long)c.busErrors,
                   dash::busErrorKindsText(c.kinds).c_str());
     dash::MinuteRate::Window minute;

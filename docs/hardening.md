@@ -12,7 +12,7 @@ and how that was tested, the choices made without the user, and where the work s
 | Part | State |
 |---|---|
 | 0. Baseline | done for a13c8b7 and main; the whole of it again at the end |
-| 1. CAN, automatic mapping, sniffer | done but for the sniffer that is open for an hour (busy): the mapping, the user's drives (36, all right), every value of the ME442, the Haltech and the EMU Black, every bitrate up to a full bus, trouble on the bus 156 times |
+| 1. CAN, automatic mapping, sniffer | done but for the sniffer that is open for an hour, once more after finding 125: the mapping, the user's drives (36, all right), every value of the ME442, the Haltech and the EMU Black, every bitrate up to a full bus, trouble on the bus 156 times |
 | 2. Storing, loading, updating | done but for the empty board, which comes last: storing and reading back, 210 resets while writing, crashes in a row, logs, updates by file and from GitHub |
 | 3. Network | findings 2, 3, 16, 17, 44, 53 and 55 fixed; the cases with the simulator's board as router and phone (`tools/bench_net.py`) still to do |
 | 4. Updates of the screen a second | done: a pace per page and needles that glide, measured against main |
@@ -22,19 +22,13 @@ and how that was tested, the choices made without the user, and where the work s
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
 | 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
 
-**Next steps** (2026-12-24, 11:30; stopped at the usage limit):
+**Next steps** (2026-12-24, 14:30):
 
-1. Look at `.pio/hardening/res/day7.txt`: the script writes the storage of the backup back, flashes the simulator again, puts the measuring firmware `fw-fifo.bin` on the dashboard and runs
-   `fifo.py` (`res/fifo-250.txt`). Check that the storage is back and that the simulator runs. **`fw-fifo.bin` is no firmware to leave on the board.**
-2. Finding 125: find the cause with that measurement, repair it, and run the sniffer for an hour again.
-   A hint of the user (2026-12-24): `CONFIG_TWAI_ERRATA_FIX_RX_FIFO_CORRUPT` in ESP-IDF 5.5.6 (`hal/twai_hal_v1.c`, threshold 62) is only for the ESP32, not for the S3.
-   - Measure with `fifo.py` whether the wrong frames begin as soon as the RX counter gets near 64.
-   - If so: find out whether `__wrap_twai_hal_get_events` in `lib/twai_diag` can safely empty the FIFO or reset the controller at 62 or more, without disturbing events or the error state.
-   - Let `bench.py full` check IDs and content as well, not only counts.
-   - This is a suspicion: when the measurement does not agree, look further.
-3. Finding 126: measure how often, repair it, and run the cases of `tools/bench_net.py`. Only `join` passed so far. `gone` and `password` failed because the test expects a message that does not come when the dashboard
-   is on that network already, and because of finding 126; `gone` is repaired in the test, `password` is not. The others (channel, address, two, weak, phone, busy, off) were not run.
-   All right on the real board: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
+1. Done: the storage of the backup is back and the simulator runs. **On the board is now a measuring firmware (`fw-fifo.bin`): no firmware to leave there.**
+2. Finding 125 is repaired ([how it was found](#frames-that-nobody-sent)). The hint of the user was close: the ESP32-S3 has a fault of its own in the same place, not at 64 frames but now and then after any time that
+   the buffer ran over. Still to do: `bench.py buffer` and `bench.py full` with the firmware of the last commit, and the sniffer for an hour again.
+3. Finding 126 is repaired, not tried on the board yet. Flash the simulator's board with `tools/bench_net` and run all cases of `tools/bench_net.py` (`again` is the one of this finding; `join` passed before).
+   Then the storage of the backup back (`fsback.sh`) and the simulator again. All right on the real board: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
 4. The tests of findings 116 to 124 pass; whether each fails on the page of before (`git show 2094b6d`) is not tried yet. `tools/page_layout.mjs` and `tools/page_work.mjs` on the last web page, in three browsers.
    Then `tools/bench_long.py --hours 12` with the last firmware, with the web page open next to it (the trial of half an hour was all right).
 5. The empty board and safe mode, the whole baseline again, and everything put back.
@@ -210,8 +204,8 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 122 | Web page | low | After another phone changed the profile: Live showed new values under old names for a moment, Advanced gave up when the catalog did not come once, Display kept the signals of the other profile, Profiles stopped following | fixed. `page_small.test.mjs`, `page_profiles.test.mjs`, `page_two_phones.test.mjs` |
 | 123 | Web page | low | A correction map went on with its old readings when its difference became one of two other values | fixed: it asks and starts again, as for other points. `correction_map.test.mjs` |
 | 124 | Web page | low | Display left listeners behind on the page each time; the CAN tab looked live without an answer; two taps on Save of a log asked twice | fixed. `page_two_phones.test.mjs`, `page_small.test.mjs`, `page_logs_list.test.mjs` |
-| 125 | CAN | not known yet | The sniffer for an hour with 300 extra IDs: no wrong ID until minute 53, then 22 IDs that the simulator does not send and 16 frames with wrong bytes. Suspected, not proven: the receive buffer of the CAN chip runs over during an erase of the flash (finding 84) and the driver then reads frames from the wrong place | open. `.pio/hardening/fifo.py` with a measuring firmware (`fw-fifo.bin`) erases flash on a full bus and shows the buffer |
-| 126 | Network | medium | A router that starts again at once, on the same channel: the dashboard sometimes does not notice (seen with the test router alone, and twice with a save at the same moment). It says "connected" for minutes while the router does not know it, also when it sends something | open. Idea: ask for the address of the router (ARP) once a minute, and join again when it does not answer a few times. How often it happens is not measured yet (`.pio/hardening/netstuck.py`) |
+| 125 | CAN | high, rare | A message that nobody sent: the sniffer for an hour on a full bus with 300 extra IDs showed 22 IDs that do not exist and 16 frames with wrong bytes, from minute 53 on. The receive buffer of the ESP32-S3's CAN controller (64 bytes, five frames) runs over during every erase of the flash (finding 84). Once in some 1,500 times that leaves it at a wrong place, and from then on the first frame after each time is made of pieces of others: that can be an ID of the ECU with values that are not true, so also an alert. Not the ESP32's fault with 64 frames in the buffer: 378 times at 64 went well, and it went wrong with 61 | fixed: after it ran over, the buffer begins again right after the next frame (`lib/twai_diag`, reset mode, some microseconds). See [below](#frames-that-nobody-sent). `bench.py buffer`, `bench.py full` looks at IDs and content too, `driver_hooks.test.mjs` |
+| 126 | Network | medium | A router that starts again at once, on the same channel: the dashboard sometimes does not notice, as the beacons hardly stop. It says "connected" for as long as they are there, while the router does not know it any more and nobody can reach the page | fixed: once a minute it asks for the address of the router (ARP), and joins again when ten questions in a row, one a second, get no answer. A router that never answered is left alone. `test_wifi_join`, `bench_net.py again` |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -406,6 +400,23 @@ second and nothing jumps (`tools/page_smooth.mjs` through `tools/slow_link.mjs`)
 
 The heavy pages again on 24 December, with everything up to finding 77: quiet 58.8 updates a second, longest pause 20.5 ms; the others 30.2 or 30.3, 6 to 48 of 766 longer than 33 ms (136 while
 a log is downloaded), at least 58.2 KB of internal memory free. Loading the web page from the board: 1037, 549 and 316 ms (first, second, reload), with one tab's code more than before.
+
+### Frames that nobody sent
+
+Finding 125. A measuring build kept the interrupts of the CAN task's core off for 1 to 30 ms, over and over, on a full bus of 250 kbit/s: what an erase of the flash does, without wearing it. The frames
+of the simulator's `crowd` count on, so each can be checked by itself. 2,700 times take a minute.
+
+| Firmware | Interrupt held up | Buffer ran over | Wrong frames |
+|---|---|---|---|
+| as it was | 2,700 times | 2,561 times | 1,919 |
+| as it was, and the buffer begun again after the first wrong frame | 2,700 times | 2,548 times | 3, one each time that it went wrong |
+| begun again at the first missed frame | 24,000 times | 22,685 times | 0 |
+| now: begun again right after the next frame | 13,500 times | 12,674 times | 0 |
+| now, at 1 Mbit/s, held up to 20 ms | 7,500 times | 7,514 times | 0 |
+
+At the first missed frame it broke off the acknowledging of a frame in 11 of 1,145 times, so the simulator had to send that one again. Right after the next frame that was 0 of 1,140 times.
+
+What was suspected first, a buffer with 64 frames as on the ESP32, is not it: it stood at 64 for 378 times without a wrong frame, before the repair, and it went wrong after 113, 1,196 and 2,974 times of all sizes.
 
 ## Proposed for CLAUDE.md
 

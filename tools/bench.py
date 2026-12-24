@@ -23,8 +23,10 @@ Commands (each prints PASS or FAIL lines and exits 1 when something failed):
     canlimit               CAN starts that keep failing: one restart after 30 s, the next after 10 min
     recover                the bus goes silent, is disturbed or gets another bitrate, or the dashboard restarts, over and
                            over: how soon frames come in again (needs a profile that finds its bitrate itself)
-    full                   a bus that is as full as it can be, at every bitrate: does every message arrive, also while
-                           two browsers read (needs a profile that finds its bitrate itself)
+    full                   a bus that is as full as it can be, at every bitrate: does every message arrive, and as it was
+                           sent, also while two browsers read (needs a profile that finds its bitrate itself)
+    buffer                 the CAN interrupt comes late over and over on a full bus: is what comes in what was sent? (needs
+                           firmware with tools/bench_hooks)
     repeats                an ECU that is alone with the dashboard, after trouble: it repeats one old frame while nobody
                            acknowledges, and that old value may not stay on the screen
     all                    compare, edges, flags, skip and noise for the ECU on the bus
@@ -1318,6 +1320,28 @@ def cmd_recover(bench, args):
     print("frames dropped in the dashboard: %d" % after["drops"])
 
 
+def wrong_frames(bench, ids):
+    """What the dashboard's list of IDs has that the simulator did not send, while `crowd <ids>` is on the bus. Its frames count on
+    in the first four bytes, and the rest of them and the ID follow from that count (Engine::setCrowd and sendCrowdLocked)."""
+    own = {int(x, 16) for x in re.findall(r"^\s+0x([0-9A-Fa-f]+)", bench.sim("rate"), re.M)}
+    crowd, k = [], 0
+    while len(crowd) < ids:
+        one = 0x18DA0000 + k * 0x101 if k % 3 == 2 else (0x011 + k * 3) & 0x7FF
+        if one not in crowd and one not in own:
+            crowd.append(one)
+        k += 1
+    wrong = []
+    for f in bench.dash.get("/api/frames")["frames"]:
+        if f["id"] in own:
+            continue
+        data = bytes.fromhex(f["data"])
+        n = int.from_bytes(data[:4], "little")
+        rest = bytes((n * (b * 37) & 0xFFFFFFFF) >> 3 & 0xFF for b in range(4, 8))
+        if f["id"] not in crowd or len(data) != 8 or f["ext"] != (f["id"] > 0x7FF) or data[4:] != rest or crowd[n % ids] != f["id"]:
+            wrong.append("0x%X %s" % (f["id"], f["data"]))
+    return wrong
+
+
 def cmd_full(bench, args):
     """What the simulator sent and what the dashboard received, counted while the bus stands still. For a profile with an
     automatic bitrate: it gets a fixed one meanwhile."""
@@ -1345,6 +1369,7 @@ def cmd_full(bench, args):
         """(sent, received, dropped, the seconds it took) of a stretch that begins and ends with a silent bus."""
         bench.sim("stop")
         time.sleep(0.3)
+        bench.dash.call("POST", "/api/frames/reset")
         s0, d0, t0 = bench.sim_status(), bench.dash_stats(), time.time()
         bench.sim("start", quiet=0.05)
         time.sleep(seconds)
@@ -1383,6 +1408,8 @@ def cmd_full(bench, args):
                 most = sent // 100 if what.startswith("with") else 0
                 report(sent > 0 and -2 <= sent - got <= most, "full: %d kbit/s, %d IDs, %s: %d messages a second; %d sent, %d arrived (%d missing, %d dropped by the driver)" % (
                     rate, args.ids, what, sent / took, sent, got, sent - got, dropped))
+                wrong = wrong_frames(bench, args.ids)
+                report(not wrong, "full: %d kbit/s, %s: every ID and its content as the simulator sent it%s" % (rate, what, ": %d wrong: %s" % (len(wrong), "; ".join(wrong[:4])) if wrong else ""))
             bench.sim("crowd off")
             bench.dcmd("bitrate auto")
     finally:
@@ -1391,6 +1418,31 @@ def cmd_full(bench, args):
         bench.dash.call("PUT", "/api/screen", screen)
         for line in ("crowd off", "bitrate %d" % before["kbps"], "start"):
             bench.sim(line)
+
+
+def cmd_buffer(bench, args):
+    """The CAN interrupt comes late, thousands of times on a full bus, so the controller's buffer runs over each time. Frames get
+    lost, but none may come in as something that nobody sent (docs/hardening.md, finding 125)."""
+    before = bench.sim_status()
+    try:
+        bench.sim("start")
+        bench.sim("crowd %d" % args.ids)
+        time.sleep(2)
+        bench.dash.call("POST", "/api/frames/reset")
+        wrong, t0, rounds = [], time.time(), 0
+        while time.time() - t0 < args.seconds and not wrong:
+            bench.dash_con.ser.write(b"bblock %d 300\n" % args.most)
+            said, end = b"", time.time() + 30
+            while b"[block]" not in said and b"Unknown" not in said and time.time() < end:
+                said += bench.dash_con.ser.read(bench.dash_con.ser.in_waiting or 1)
+            if b"[block]" not in said:
+                sys.exit("buffer: the dashboard needs firmware with tools/bench_hooks")
+            rounds += 1
+            wrong = wrong_frames(bench, args.ids)
+        report(not wrong, "buffer: %d kbit/s, the interrupt held up for at most %d ms, %d times: every ID and its content as the simulator sent it%s" % (
+            before["kbps"], args.most // 1000, rounds * 300, ": %d wrong: %s" % (len(wrong), "; ".join(wrong[:4])) if wrong else ""))
+    finally:
+        bench.sim("crowd off")
 
 
 def cmd_repeats(bench, args):
@@ -1488,6 +1540,10 @@ def main():
     fu.add_argument("--rates", type=lambda t: [int(x) for x in t.split(",")], default=[125, 250, 500, 1000])
     fu.add_argument("--ids", type=int, default=300)
     fu.add_argument("--seconds", type=float, default=12.0)
+    bu = sub.add_parser("buffer")
+    bu.add_argument("--ids", type=int, default=300)
+    bu.add_argument("--most", type=int, default=30000, help="us that the interrupt is held up at most")
+    bu.add_argument("--seconds", type=float, default=120.0)
     rp = sub.add_parser("repeats")
     rp.add_argument("--count", type=int, default=4, help="after the fifth time in ten minutes the dashboard listens for 5 minutes")
     rp.add_argument("--jam", type=int, default=3000, help="ms of trouble each time (at most 5000)")
@@ -1501,7 +1557,7 @@ def main():
     try:
         {"status": cmd_status, "errors": cmd_errors, "compare": cmd_compare, "edges": cmd_edges, "flags": cmd_flags,
          "skip": cmd_skip, "noise": cmd_noise, "bitrate": cmd_bitrate, "boot": cmd_boot, "soak": cmd_soak,
-         "stress": cmd_stress, "canlimit": cmd_canlimit, "recover": cmd_recover, "full": cmd_full, "repeats": cmd_repeats, "all": cmd_all}[args.cmd](bench, args)
+         "stress": cmd_stress, "canlimit": cmd_canlimit, "recover": cmd_recover, "full": cmd_full, "buffer": cmd_buffer, "repeats": cmd_repeats, "all": cmd_all}[args.cmd](bench, args)
     finally:
         bench.close()
     if FAILURES:

@@ -6,7 +6,9 @@
 //
 // The ECC needs a hook into the driver: its interrupt handler reads the register through the
 // HAL, which clears it, keeps four flags and drops the rest. twai_diag.cpp wraps that HAL call
-// (linked with -Wl,--wrap=twai_hal_get_events, see platformio.ini) to keep the code.
+// (linked with -Wl,--wrap=twai_hal_get_events, see platformio.ini) to keep the code. In the same
+// way it stands before the call that takes a frame, to begin the ESP32-S3's receive buffer again
+// after it ran over: without that, frames come in that nobody sent.
 
 #include <Arduino.h>
 #include <esp_twai.h>
@@ -20,6 +22,10 @@ namespace twai_diag {
 // The ECC byte of the last bus error, or dash::kNoErrorCode. Read it in the driver's
 // `on_error` callback, which follows the interrupt that captured it.
 uint8_t lastErrorCode();
+
+// How often the controller had no room for a frame since the start, because the program did not come to its interrupt: an erase
+// of the flash stops it for some 20 ms. On the ESP32-S3 each is one time, whatever the number of frames.
+uint32_t bufferOverruns();
 
 // Call this often, from the task that owns a node that runs: from then on only so many bus errors interrupt the
 // program between two calls (dash::ErrorBudget).

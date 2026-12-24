@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include <dashcore/router_watch.h>
 #include <dashcore/wifi_join.h>
 
 using namespace dash;
@@ -73,6 +74,54 @@ void test_the_own_wifi_starts_where_the_home_network_was() {
     for (const unsigned bad : {0u, 12u, 13u, 36u, 255u}) TEST_ASSERT_EQUAL_UINT8(1, ownWifiChannel(bad));
 }
 
+// What the watch does in `seconds`, looked at ten times a second, for a router that answers or not. "F" forget and ask, "a" ask
+// again, "L" lost.
+std::string watched(RouterWatch& watch, uint32_t& now, uint32_t seconds, bool answers) {
+    std::string out;
+    bool known = false;
+    for (uint32_t i = 0; i < seconds * 10; ++i, now += 100) {
+        switch (watch.next(now, [&] { return known; })) {
+            case RouterWatch::Do::Forget: out += 'F'; known = answers; break;
+            case RouterWatch::Do::Ask: out += 'a'; known = answers; break;
+            case RouterWatch::Do::Lost: out += 'L'; break;
+            case RouterWatch::Do::Nothing: break;
+        }
+    }
+    return out;
+}
+
+void test_a_router_that_answers_is_asked_once_a_minute() {
+    for (const uint32_t start : {5u, uint32_t(0) - 90000u}) {  // also when millis() goes round
+        uint32_t now = start;
+        RouterWatch watch;
+        watch.joined(now);
+        TEST_ASSERT_EQUAL_STRING("", watched(watch, now, 59, true).c_str());
+        TEST_ASSERT_EQUAL_STRING("FFFFF", watched(watch, now, 306, true).c_str());
+    }
+}
+
+void test_a_router_that_does_not_know_the_dashboard_any_more_is_lost() {
+    uint32_t now = 1000;
+    RouterWatch watch;
+    watch.joined(now);
+    TEST_ASSERT_EQUAL_STRING("F", watched(watch, now, 70, true).c_str());
+    TEST_ASSERT_EQUAL_STRING("FaaaaaaaaaL", watched(watch, now, 65, false).c_str());
+    // A few answers that got lost are no reason.
+    watch.joined(now);
+    TEST_ASSERT_EQUAL_STRING("F", watched(watch, now, 65, true).c_str());
+    TEST_ASSERT_EQUAL_STRING("Faaa", watched(watch, now, 60, false).c_str());
+    TEST_ASSERT_EQUAL_STRING("a", watched(watch, now, 30, true).c_str());
+}
+
+void test_a_router_that_never_answers_is_left_alone() {
+    uint32_t now = 1000;
+    RouterWatch watch;
+    watch.joined(now);
+    const std::string all = watched(watch, now, 600, false);
+    TEST_ASSERT_TRUE(all.find('L') == std::string::npos);
+    TEST_ASSERT_TRUE(all.find("Faaaaaaaaa") == 0);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_the_strongest_network_on_the_list);
@@ -81,5 +130,8 @@ int main(int, char**) {
     RUN_TEST(test_the_first_failures_are_tried_again_quickly);
     RUN_TEST(test_a_network_that_is_not_there_is_not_tried_quickly);
     RUN_TEST(test_the_own_wifi_starts_where_the_home_network_was);
+    RUN_TEST(test_a_router_that_answers_is_asked_once_a_minute);
+    RUN_TEST(test_a_router_that_does_not_know_the_dashboard_any_more_is_lost);
+    RUN_TEST(test_a_router_that_never_answers_is_left_alone);
     return UNITY_END();
 }

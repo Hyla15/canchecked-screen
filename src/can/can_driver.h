@@ -24,6 +24,7 @@ public:
     struct Counters {
         uint32_t rxFrames = 0;
         uint32_t rxQueueDrops = 0;  // frames lost because the queue was full
+        uint32_t overruns = 0;      // twai_diag::bufferOverruns(), since the start of the dashboard
         uint32_t busErrors = 0;     // all bus errors since the start
         // By dash::BusErrorKind, from the controller's error code capture, since the start or
         // the last clearErrorCodes().

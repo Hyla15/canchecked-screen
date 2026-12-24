@@ -5,8 +5,11 @@
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_netif.h>
+#include <esp_netif_net_stack.h>
 #include <esp_random.h>
 #include <freertos/FreeRTOS.h>
+#include <lwip/etharp.h>
 
 #include <algorithm>
 #include <atomic>
@@ -18,6 +21,7 @@
 #include "dashcore/ms_time.h"
 #include "dashcore/request_guard.h"
 #include "dashcore/retry.h"
+#include "dashcore/router_watch.h"
 #include "dashcore/wifi_join.h"
 #include "page_password.h"
 #include "storage/fs_util.h"
@@ -54,6 +58,7 @@ DNSServer dns;
 dash::ApTimer apTimer;
 StaState sta = StaState::Off;
 dash::WifiNetwork current;  // being joined, or joined
+dash::RouterWatch routerWatch;
 std::string wanted;         // the network somebody asked for, until it was tried
 std::string failedSsid;     // what did not work the last time: first another one
 size_t unseenTurn = 0;      // which one to try when none is seen
@@ -339,6 +344,43 @@ void joinStrongest(const std::vector<ScanEntry>& found, uint32_t now) {
     joinNetwork(*n, now);
 }
 
+// Asks the router for its address, after forgetting the one that is known (`forget`), or looks whether it is known. True: known,
+// or there is no router.
+bool router(bool ask, bool forget) {
+    struct Question {
+        bool ask, forget, known;
+    } q{ask, forget, true};
+    // Only the network task may use its table.
+    esp_netif_tcpip_exec([](void* ctx) -> esp_err_t {
+        auto& q = *static_cast<Question*>(ctx);
+        auto* const netif = static_cast<struct netif*>(esp_netif_get_netif_impl(WiFi.STA.netif()));
+        if (netif == nullptr || ip4_addr_isany(netif_ip4_gw(netif))) return ESP_OK;
+        if (q.forget) etharp_cleanup_netif(netif);
+        if (q.ask) etharp_request(netif, netif_ip4_gw(netif));
+        eth_addr* mac = nullptr;
+        const ip4_addr_t* ip = nullptr;
+        q.known = etharp_find_addr(netif, netif_ip4_gw(netif), &mac, &ip) >= 0;
+        return ESP_OK;
+    }, &q);
+    return q.known;
+}
+
+// Whether the network that is joined still knows the dashboard (dash::RouterWatch).
+bool routerGone(uint32_t now) {
+    using Do = dash::RouterWatch::Do;
+    const Do what = routerWatch.next(now, [] { return router(false, false); });
+    if (what == Do::Forget || what == Do::Ask) router(true, what == Do::Forget);
+    return what == Do::Lost;
+}
+
+// The network was joined, and is gone.
+void lost(uint32_t now) {
+    sta = StaState::Waiting;
+    staNextTryMs = now + kReconnectAfterLossMs;
+    staAsked = true;
+    staProblem = "Connection lost; reconnecting.";
+}
+
 void handleSta(uint32_t now) {
     if (!applied.staEnabled) return;
 
@@ -362,6 +404,7 @@ void handleSta(uint32_t now) {
         staLoginFailures = 0;
         staFailures = 0;
         staProblem.clear();
+        routerWatch.joined(now);
         last_channel::keep(uint8_t(WiFi.channel()));
     }
     // Both at once: which of them was the last?
@@ -369,10 +412,7 @@ void handleSta(uint32_t now) {
         const int reason = evReason.load();
         if (sta == StaState::Connected) {
             app::logf("[wifi] lost '%s' (reason %d)", current.ssid.c_str(), reason);
-            sta = StaState::Waiting;
-            staNextTryMs = now + kReconnectAfterLossMs;
-            staAsked = true;
-            staProblem = "Connection lost; reconnecting.";
+            lost(now);
         } else if (sta == StaState::Connecting && reason != WIFI_REASON_ASSOC_LEAVE) {
             // After the first failure since the start Arduino tries again at once by itself (STA.cpp): a try of our own would
             // break that one off.
@@ -384,6 +424,11 @@ void handleSta(uint32_t now) {
                 joinFailed(now, reason);
             }
         }
+    }
+    if (sta == StaState::Connected && routerGone(now)) {
+        app::logf("[wifi] the router of '%s' does not answer any more; joining again", current.ssid.c_str());
+        WiFi.disconnect(false, false);
+        lost(now);
     }
     if (sta == StaState::Connecting && dash::msElapsed(now, staTryStartMs, kConnectTimeoutMs)) {
         WiFi.disconnect(false, false);

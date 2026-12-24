@@ -111,6 +111,7 @@ CanDriver::Counters CanDriver::counters() const {
     c.rxFrames = rxFrames_.load();
     c.rxQueueDrops = rxQueueDrops_.load();
     c.busErrors = busErrors_.load();
+    c.overruns = twai_diag::bufferOverruns();
     codes_.kinds(c.kinds);
     return c;
 }

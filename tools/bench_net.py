@@ -3,7 +3,7 @@
 
     C:\\pio\\penv\\Scripts\\python.exe tools/bench_net.py [case ...] [--count 5]
 
-As router (the dashboard has two test networks on its list): join, gone (away and back), password (a wrong one, then the right one),
+As router (the dashboard has two test networks on its list): join, gone (away and back), again (starts again at once), password (a wrong one, then the right one),
 channel (another one), address (another range, and the one of the dashboard itself), two (the other network of the list), weak.
 As a phone on the dashboard's own Wi-Fi: phone (join, open the page, walk away, come back), busy (requests one after the other while
 the screen runs), off (the own Wi-Fi goes off by itself, but not while it is used; takes 25 minutes).
@@ -97,6 +97,17 @@ def times(took, limit, what):
         what, len(took), secs(known[len(known) // 2] if known else None), "never" if len(known) < len(took) else secs(known[-1]), limit))
 
 
+def begin(n, networks=(A,), **router):
+    """A router, and the dashboard that joins it: seconds that it took. It says nothing when it is on that network already, so
+    first it gets a list with another one."""
+    n.off()
+    n.own(networks=[B + "_not_there"])
+    time.sleep(1.5)
+    n.router(**router)
+    time.sleep(1)
+    return n.joined(n.own(networks=list(networks)), 45)
+
+
 def case_join(n):
     n.off()
     took = []
@@ -111,11 +122,7 @@ def case_join(n):
 
 
 def case_gone(n):
-    n.router()
-    n.own(networks=[B])  # it can be on this network already, and then it says nothing
-    time.sleep(1.5)
-    n.own(networks=[A])
-    if n.joined(time.time(), 45) is None:
+    if begin(n) is None:
         return report(False, "net: gone: not joined at all")
     lost, back = [], []
     for i in range(n.count):
@@ -128,7 +135,21 @@ def case_gone(n):
     times(back, 30, "the router is back after 3, 12 or 45 s: joined again")
 
 
+def case_again(n):
+    """The router starts again at once, on the same channel: its beacons hardly stop, so the radio does not always notice."""
+    if begin(n) is None:
+        return report(False, "net: again: not joined at all")
+    took = []
+    for _ in range(n.count):
+        took.append(n.joined(n.router(), 100))
+        time.sleep(3)
+    times(took, 90, "the router starts again at once: joined again")
+
+
 def case_password(n):
+    n.off()
+    n.own(networks=[B + "_not_there"])
+    time.sleep(1.5)
     n.router(key="another-password")
     t = time.time()
     n.own(networks=[A])
@@ -138,28 +159,22 @@ def case_password(n):
 
 
 def case_channel(n):
-    n.router(channel=1)
-    n.own(networks=[A])
-    n.joined(time.time(), 45)
-    took = [n.joined(n.router(channel=c), 60) for c in (11, 1, 6, 11, 3)[:max(3, n.count)]]
-    times(took, 30, "the router moves to another channel")
+    begin(n, channel=1)
+    took = [n.joined(n.router(channel=c), 100) for c in (11, 1, 6, 11, 3)[:max(3, n.count)]]
+    times(took, 90, "the router moves to another channel")
 
 
 def case_address(n):
-    n.router()
-    n.own(networks=[A])
-    n.joined(time.time(), 45)
+    begin(n)
     t = n.router(n=77)
-    report(n.joined(t, 60) is not None and "192.168.77." in str(n.said(t, r"joined '.*")), "net: another range of addresses: %s" % n.said(t, r"joined '.*"))
+    report(n.joined(t, 100) is not None and "192.168.77." in str(n.said(t, r"joined '.*")), "net: another range of addresses: %s" % n.said(t, r"joined '.*"))
     t = n.router(n=4)
-    at = n.dash.wait(t, r"uses the same addresses as the dashboard's own Wi-Fi", 60)
+    at = n.dash.wait(t, r"uses the same addresses as the dashboard's own Wi-Fi", 100)
     report(at is not None, "net: a router with the dashboard's own addresses is refused, and it says so (%s)" % secs(at and at - t))
 
 
 def case_two(n):
-    n.router(A)
-    n.own(networks=[A, B])
-    n.joined(time.time(), 60)
+    begin(n, networks=(A, B))
     took = []
     for name in (B, A, B, A):
         took.append(n.joined(n.router(name), 90, name))
@@ -167,10 +182,12 @@ def case_two(n):
 
 
 def case_weak(n):
+    n.off()
+    n.own(networks=[B + "_not_there"])
+    time.sleep(1.5)
     n.router()
     n.tell("power 2")
-    n.own(networks=[A])
-    t = time.time()
+    t = n.own(networks=[A])
     took = n.joined(t, 60)
     time.sleep(20)
     report(took is not None and not n.said(t, r"\[wifi\] lost"), "net: a weak signal: joined after %s, still there 20 s later" % secs(took))

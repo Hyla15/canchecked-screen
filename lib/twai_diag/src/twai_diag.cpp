@@ -9,7 +9,11 @@ namespace twai_diag {
 
 namespace {
 std::atomic<uint8_t> lastCode{dash::kNoErrorCode};
+std::atomic<uint32_t> overruns{0};
 dash::ErrorBudget budget;
+// The receive buffer of the controller. Only used in its interrupt.
+enum class Buffer : uint8_t { Good, RanOver, BeginAgain };
+Buffer buffer = Buffer::Good;
 portMUX_TYPE budgetMux = portMUX_INITIALIZER_UNLOCKED;  // budget, and the bit in the register that goes with it
 constexpr uint32_t kBusErrorInterrupt = 1u << 7;        // IER.7, on both chips
 twai_node_handle_t kept = nullptr;  // a node that could not be deleted (see releaseNode)
@@ -30,6 +34,8 @@ void allowErrors() {
 }
 
 uint8_t lastErrorCode() { return lastCode.load(std::memory_order_relaxed); }
+
+uint32_t bufferOverruns() { return overruns.load(std::memory_order_relaxed); }
 
 bool releaseNode(twai_node_handle_t node) {
     if (kept != nullptr && deleteNode(kept) == ESP_OK) kept = nullptr;
@@ -81,6 +87,7 @@ esp_err_t setBitTiming(twai_node_handle_t node, uint32_t bitrate, const dash::Bi
 extern "C" uint32_t __real_twai_hal_get_events(twai_hal_context_t* hal);
 
 extern "C" TWAI_DIAG_ISR_ATTR uint32_t __wrap_twai_hal_get_events(twai_hal_context_t* hal) {
+    if (twai_diag::buffer == twai_diag::Buffer::RanOver) twai_diag::buffer = twai_diag::Buffer::BeginAgain;  // a frame came after it
     const uint8_t ecc = uint8_t(TWAI.error_code_capture_reg.val & 0xFF);
     uint32_t events = __real_twai_hal_get_events(hal);
     if ((events & TWAI_HAL_EVENT_BUS_ERR) == 0) return events;
@@ -101,4 +108,32 @@ extern "C" TWAI_DIAG_ISR_ATTR uint32_t __wrap_twai_hal_get_events(twai_hal_conte
     }
 #endif
     return events;
+}
+
+// The controller keeps 64 bytes of received frames, five on average, and counts up to 64 that it had no room for: those come out
+// one by one as "missed". On the ESP32-S3 that sometimes leaves the buffer at a wrong place (once in some 1,500 times on a full
+// bus). From then on it stays wrong: the first frame after each time that it ran over is made of pieces of others, with an ID and
+// values that nobody sent (docs/hardening.md, finding 125). In reset mode the controller begins the buffer again. That comes with
+// the interrupt of the next frame, right after its end: at any other moment it can break off the acknowledging of a frame, and
+// then its sender has to send it again. The frame after it can be missed. The classic ESP32 has a fault like it, for which the HAL
+// resets the controller by itself.
+extern "C" bool __real_twai_hal_read_rx_fifo(twai_hal_context_t* hal, twai_hal_frame_t* frame);
+
+extern "C" TWAI_DIAG_ISR_ATTR bool __wrap_twai_hal_read_rx_fifo(twai_hal_context_t* hal, twai_hal_frame_t* frame) {
+    using twai_diag::Buffer;
+    if (!__real_twai_hal_read_rx_fifo(hal, frame)) {
+        if (twai_diag::buffer != Buffer::RanOver) twai_diag::overruns.fetch_add(1, std::memory_order_relaxed);
+        twai_diag::buffer = Buffer::RanOver;
+        return false;
+    }
+#if CONFIG_IDF_TARGET_ESP32S3
+    if (twai_diag::buffer == Buffer::BeginAgain && TWAI.rx_message_counter_reg.val == 0) {
+        twai_diag::buffer = Buffer::Good;
+        if (!TWAI.status_reg.bs) {  // bus-off: leaving reset mode would begin the recovery
+            TWAI.mode_reg.rm = 1;
+            TWAI.mode_reg.rm = 0;
+        }
+    }
+#endif
+    return true;
 }
