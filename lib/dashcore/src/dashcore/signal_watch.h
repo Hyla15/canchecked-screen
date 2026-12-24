@@ -59,8 +59,11 @@ private:
         uint32_t periodMs = 0;
         uint32_t excusedMs = 0;  // since lastMs: nothing came in at all
         bool late = false;     // until the next reading
+        ValueState seen = ValueState::Missing;  // what the table has in this update
+        uint32_t seenMs = 0;
 
-        void take(uint32_t atMs);
+        // A reading of `atMs`; a longer time than `mostMs` since the one before it counts as that.
+        void take(uint32_t atMs, uint32_t mostMs = kMaxPeriodMs);
         bool overdue(uint32_t nowMs, uint32_t staleAfterMs) const;
         void excuse(uint32_t gapMs, uint32_t nowMs, uint32_t staleAfterMs);
         // How long nothing had come in before `atMs`, when that was longer than usual; otherwise 0.

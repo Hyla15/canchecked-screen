@@ -6,10 +6,12 @@
 
 namespace dash {
 
-void SignalWatch::Signal::take(uint32_t atMs) {
+void SignalWatch::Signal::take(uint32_t atMs, uint32_t mostMs) {
     if (readings > 0) {
         if (atMs == lastMs) return;
-        periodMs = smoothedPeriod(periodMs, std::min(msAge(atMs, lastMs), kMaxPeriodMs));
+        // Without the time that does not count. What is left can be any part of its period, so that does not make it shorter.
+        const uint32_t age = msAge(atMs, lastMs), counts = age - std::min(age, excusedMs);
+        if (excusedMs == 0 || counts > periodMs) periodMs = smoothedPeriod(periodMs, std::min(counts, mostMs));
     }
     lastMs = atMs;
     excusedMs = 0;
@@ -60,12 +62,12 @@ void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t stale
     for (size_t i = 0; i < signals_.size(); ++i) {
         const ValueReading r = table.read(i, nowMs, staleAfterMs);
         Signal& s = signals_[i];
+        s.seen = r.state;
+        s.seenMs = r.atMs;
         if (r.state == ValueState::Missing) {
             s = Signal{};
             continue;
         }
-        s.take(r.atMs);
-        turnToCome = turnToCome || (r.state == ValueState::Fresh && !s.missedTurn(nowMs));
         if (!any || msAge(nowMs, r.atMs) < msAge(nowMs, newestMs)) newestMs = r.atMs;
         any = true;
     }
@@ -78,12 +80,18 @@ void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t stale
             if (s.readings > 0 && msAge(newestMs, s.lastMs) >= gap) s.excuse(gap, nowMs, staleAfterMs);
         }
     }
+    for (Signal& s : signals_) {
+        if (s.seen == ValueState::Missing) continue;
+        s.take(s.seenMs);
+        turnToCome = turnToCome || (s.seen == ValueState::Fresh && !s.missedTurn(nowMs));
+    }
     if (blind >= kBlindMs) {
         for (Signal& s : signals_) {
             if (s.readings > 0) s.excuse(blind, nowMs, staleAfterMs);
         }
     }
-    all_.take(newestMs);
+    // A silence is not the usual time between two messages: the next one, right after a single message, has to be seen as one too.
+    all_.take(newestMs, all_.readings < kKnownAfter ? kMaxPeriodMs : std::max(kSilentMs, all_.periodMs * 7 / 2));
     const bool silent = all_.overdue(nowMs, staleAfterMs);
     if (silent && !turnToCome) all_.late = true;
     if (all_.late || (!silent && all_.readings >= kKnownAfter && msAge(nowMs, newestMs) > std::max(kSilentMs, all_.periodMs * 7 / 2))) return;

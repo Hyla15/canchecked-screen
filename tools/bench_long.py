@@ -33,7 +33,9 @@ from bench_power import PLACE, PROFILE, Bench, Profile, animation
 from bench_speed import HEAVY, KEYS, MAP, QUIET, Board, gauge, read_stats, screen
 
 ROUND_S = 600
+TROUBLES = ["silence", "jam", "ignition", "bitrate"]
 BACK_S = 2.0
+GUARD_S = 13.0  # after a wrong bitrate the dashboard only listens for 2 s, or 10 s the second time within ten minutes (dash::BusGuard)
 LEAST_FREE = 30 * 1024  # of the internal memory
 NEAR = {"rpm": 2, "tps": 1, "clt": 1, "oil_press": 3, "batt": 0.1}
 
@@ -159,8 +161,9 @@ class Day:
         self.bed.set(**self.driving)
         back = time.time()
         sim.cmd("start", **fast)
-        took = self.shown(back, BACK_S, "after " + kind)
-        if took is not None and took > BACK_S:
+        limit = GUARD_S if kind == "bitrate" else BACK_S
+        took = self.shown(back, limit, "after " + kind)
+        if took is not None and took > limit:
             self.wrong.append("after %s the values were back after %.1f s" % (kind, took))
         return took
 
@@ -179,6 +182,22 @@ class Day:
                 self.wrong.append("alarm '%s' at %.0f s" % (m["text"], m["ms"] / 1000))
 
 
+def only(b, day, kind, times):
+    """One trouble, so many times, each time after a restart: so the dashboard waits no longer than the first time."""
+    wrong, took = [], []
+    for _ in range(times):
+        b.reset()
+        b.back()
+        day.wrong = []
+        day.drive(time.time() + 12)
+        took.append(day.trouble(kind))
+        day.drive(time.time() + 15)
+        day.alarms(0, silent=True)
+        print("      back after %s s%s" % ("-" if took[-1] is None else round(took[-1], 1), "".join("; " + w for w in day.wrong)))
+        wrong += day.wrong
+    report(not wrong, "long: %s, %d times: %d things wrong" % (kind, times, len(wrong)))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dash")
@@ -187,6 +206,8 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--out")
     p.add_argument("--round", type=float, default=ROUND_S, help="seconds")
+    p.add_argument("--only", choices=TROUBLES, help="only this trouble, --times times, with a restart before each")
+    p.add_argument("--times", type=int, default=5)
     args = p.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     rnd = random.Random(args.seed)
@@ -196,10 +217,11 @@ def main():
     day = Day(bed, rnd)
     rows, wrong, whole = [], 0, False
     files = [day.file_picture, day.file_record, day.file_profile, day.file_settings]
-    troubles = ["silence", "jam", "ignition", "bitrate"]
     end = time.time() + args.hours * 3600
     try:
         day.configure()
+        if args.only:
+            return only(b, day, args.only, args.times)
         with Board(args) as c:
             c.rounds()
             up = read_stats(c.cmd("stats", "Stacks:"))["up"]
@@ -207,7 +229,7 @@ def main():
         while time.time() < end:
             n += 1
             began, day.wrong = time.time(), []
-            file, trouble = files[n % len(files)], troubles[n // 2 % len(troubles)] if n % 2 else "silence"
+            file, trouble = files[n % len(files)], TROUBLES[n // 2 % len(TROUBLES)] if n % 2 else "silence"
             row = {"round": n, "file": file.__name__[5:], "trouble": trouble}
             try:
                 day.drive(began + args.round * 0.45)

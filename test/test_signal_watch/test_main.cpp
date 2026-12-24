@@ -466,6 +466,79 @@ void test_back_after_a_gap() {
     }
 }
 
+// The bus comes back in pieces: a message or two, and then nothing for a while again. On a bus with only the ECU and the dashboard
+// that is what is seen while the dashboard only listens after trouble: one frame, which the ECU repeats until it is acknowledged.
+void test_back_in_pieces() {
+    for (const size_t first : {Bench::kRpm, Bench::kOil, Bench::kClt}) {
+        for (const uint32_t gap : {700u, 3000u, 10000u, 45000u}) {
+            for (const uint32_t again : {150u, 700u, 1500u, 2300u, 5000u, 10000u}) {
+                for (const int frames : {1, 2, 6}) {
+                    Bench b(kOilAndClt);
+                    b.run(20000);
+                    char what[100];
+                    snprintf(what, sizeof what, "gone for %u ms, %d of slot %u, gone for %u ms", unsigned(gap), frames, unsigned(first), unsigned(again));
+                    const auto quiet = [&](uint32_t ms) {
+                        for (uint32_t t = 0; t < ms; t += kFrameMs) {
+                            b.tick();
+                            for (int slot = 0; slot < 3; ++slot) TEST_ASSERT_FALSE_MESSAGE(b.watch.lost(slot), what);
+                        }
+                    };
+                    b.silence();
+                    quiet(gap);
+                    b.ecu[first] = {20, b.ecu[first].value, b.now};
+                    quiet(uint32_t(frames) * kFrameMs);
+                    b.silence();
+                    quiet(again);
+                    for (Message& m : b.ecu) m = {20, m.value, b.now};
+                    quiet(3000);
+                }
+            }
+        }
+    }
+}
+
+// A bad contact: the bus is there for a moment and gone again, over and over, with quick and slow messages that go on at the ECU.
+void test_a_bus_that_comes_and_goes() {
+    uint32_t seed = 20261224;
+    const auto random = [&](uint32_t from, uint32_t to) {
+        seed = seed * 1664525u + 1013904223u;
+        return from + (seed >> 8) % (to - from + 1);
+    };
+    for (int round = 0; round < 300; ++round) {
+        Bench b(kOilAndClt);
+        b.ecu[Bench::kOil].everyMs = random(20, 200);
+        b.ecu[Bench::kClt].everyMs = random(20, 300);  // three times a second at the least, see above
+        const std::vector<Message> all = b.ecu;
+        b.run(20000);
+        std::string story = "oil every " + std::to_string(all[Bench::kOil].everyMs) + ", clt every " + std::to_string(all[Bench::kClt].everyMs);
+        // How long each had to wait for its turn while the bus was there.
+        std::vector<uint32_t> waited(3, 0);
+        for (int piece = 0; piece < 12; ++piece) {
+            const std::vector<Message> before = b.ecu;
+            const uint32_t gap = random(1, 3) == 1 ? random(100, 20000) : random(100, 1500);
+            story += "; gone " + std::to_string(gap);
+            b.silence();
+            const auto look = [&] {
+                b.tick();
+                for (size_t slot = 0; slot < 3; ++slot) {
+                    TEST_ASSERT_FALSE_MESSAGE(b.watch.lost(int(slot)), (story + ": slot " + std::to_string(slot) + ", waited " + std::to_string(waited[slot])).c_str());
+                }
+            };
+            for (uint32_t ms = 0; ms < gap; ms += kFrameMs) look();
+            b.ecu = before;
+            for (size_t i = 0; i < b.ecu.size(); ++i) {
+                while (int32_t(b.ecu[i].nextMs - b.now) < 0) b.ecu[i].nextMs += all[i].everyMs;
+            }
+            const uint32_t there = random(1, 1200);
+            story += ", there " + std::to_string(there);
+            for (uint32_t ms = 0; ms < there; ms += kFrameMs) {
+                for (size_t slot = 0; slot < 3; ++slot) waited[slot] = int32_t(b.ecu[slot].nextMs - b.now) <= int32_t(kFrameMs) ? 0 : waited[slot] + kFrameMs;
+                look();
+            }
+        }
+    }
+}
+
 // One that does not come back after the gap is lost all the same, and so is one that was gone before it.
 void test_not_back_after_a_gap() {
     Bench b(kOilFlashes);
@@ -648,6 +721,8 @@ int main(int, char**) {
     RUN_TEST(test_all_data_gone_names_no_signal);
     RUN_TEST(test_ignition_off);
     RUN_TEST(test_back_after_a_gap);
+    RUN_TEST(test_back_in_pieces);
+    RUN_TEST(test_a_bus_that_comes_and_goes);
     RUN_TEST(test_not_back_after_a_gap);
     RUN_TEST(test_back_after_a_gap_that_nobody_saw);
     RUN_TEST(test_a_slow_bus);
