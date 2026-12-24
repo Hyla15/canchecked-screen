@@ -11,30 +11,26 @@ and how that was tested, the choices made without the user, and where the work s
 
 | Part | State |
 |---|---|
-| 0. Baseline | busy |
-| 1. CAN, automatic mapping, sniffer | busy: the mapping is done, findings 1 and 8; still to do: every bitrate to a full bus, the ECU values, the sniffer for an hour |
-| 2. Storing, loading, updating | busy: everything stored and read back is the same (`tools/bench_store.py`); the resets while writing (`tools/bench_power.py`), logs, updates and the empty board still to do |
-| 3. Network | begun: findings 2 and 3 fixed and tried over 40 restarts; the web server under trouble (`tools/bench_web.py`): findings 16 and 17 |
-| 4. Updates of the screen a second | a pace per page and needles that glide are written; to be judged by an A/B measurement |
-| 5. The web page | nearly done: all tabs and windows at 9 widths in 3 browsers, loading, smoothness, losing work and an hour open are checked; the walk through as a new user is busy (findings 20 and 21) |
-| 6. Security | begun: all readers of files and messages fuzzed (findings 9 and 10); every address of the web server read, finding 17 |
-| 7. Dimming when hot | written with its tests; measured: 44 to 47 °C at rest, 45 to 48 °C at full use, so the standard limit is 80 °C (docs/roadmap.md) |
-| 8. Memory, size, tidying up | begun: 81.5 % full (was 93.0), and 54 KB of internal memory left instead of 18 (finding 15) |
-| 9. Long run and last round | finding 5 (stamps of weeks ago); the rest not started |
+| 0. Baseline | done for a13c8b7 and main; the whole of it again at the end |
+| 1. CAN, automatic mapping, sniffer | busy: the mapping, the user's drives (36, all right) and every value of the ME442 are done; still to do: the other two ECUs, every bitrate up to a full bus, the sniffer for an hour |
+| 2. Storing, loading, updating | busy: storing and reading back, 210 resets while writing, crashes in a row and the logs are done; updates are being tried; GitHub and the empty board still to do |
+| 3. Network | findings 2, 3, 16, 17, 44, 53 and 55 fixed; the cases with the simulator's board as router and phone (`tools/bench_net.py`) still to do |
+| 4. Updates of the screen a second | done: a pace per page and needles that glide, measured against main. Whether the late updates of heavy pages can go down further is being looked at |
+| 5. The web page | done but for the last look: 9 widths in 3 browsers, loading, smoothness, losing work, an hour open, the walk through as a new user |
+| 6. Security | readers fuzzed, every address read, finding 17; a fresh reviewer looks at it now |
+| 7. Dimming when hot | done and tried with `test heat`; the return after cooling still to be timed |
+| 8. Memory, size, tidying up | done: 81.9 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
+| 9. Long run and last round | the second round of three fresh reviewers is busy (the first gave findings 24 to 52); the run of 12 hours still to do |
 
-**Next steps** (2026-12-23, evening):
+**Next steps** (2026-12-24, night):
 
-1. The power test is done (210 resets, nothing damaged). Busy: 60 hard resets with the console beside them, to see why 3 of 210 took 16 to 45 s to join the home network. Then
-   `.pio/hardening/after-power.sh` (the board checks of findings 24, 42, 43, 47, 50 and 52, and the user's drives), `tools/bench.py repeats`, and the logs, updates and
-   safe mode (part 2).
-   - The first round of three fresh reviewers is done: findings 24 to 52. The round that was asked for after the long run still has to come.
-2. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`, both written, not run yet; part 3).
-   It replaces the Wi-Fi settings by test ones: write the storage of the backup back after it.
-3. The rest of part 1: every bitrate up to a full bus, the ECU values with their limits (`tools/bench.py compare`, `edges`, `flags`, `skip`, `noise`), the sniffer for an hour with 300 IDs.
-   - Asked by the user on 2026-12-23, to do with part 1: play a real drive on the board with the simulator as the ME442, a number of times. Ignition on, starting the engine with
-     messages that fall away for a moment or the dashboard that restarts, driving, switching off, starting again at once. Also with the dashboard on before the ECU, and the
-     other way round. Wanted: no false alarm at the start, values back quickly, and no broken log. Written as `tools/bench_drive.py`; not run yet.
-4. Then parts 2, 3, 5, 6, 7, 8 and 9 as in the table.
+1. `.pio/hardening/night3.sh` and `night4.sh` run on the board: logs, old values, the other ECUs, updates (results in `.pio/hardening/res`).
+2. Repair what the reviewers find that is serious.
+3. GitHub: search and install with a build that calls itself 0.9.0 (`FW_VERSION=0.9.0`); then the newest firmware over USB again.
+4. `tools/bench_speed.py` with the count of late updates in which a log was written; every bitrate up to a full bus; the sniffer for an hour with 300 IDs.
+5. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`). It replaces the Wi-Fi settings by test
+   ones: write the storage of the backup back after it, and flash the simulator again.
+6. The empty board; then the run of 12 hours with the last firmware, the whole baseline again, and everything put back.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
 stays at an older commit until the end: bring it along with `git merge --ff-only origin/hardening`.
