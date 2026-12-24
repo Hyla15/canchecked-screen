@@ -73,6 +73,10 @@ class Listener(threading.Thread):
                     self.said.append((time.time(), text))
 
     def write(self, line):
+        for _ in range(200):  # the port can be busy for a moment, or away during a restart
+            if self.ser is not None:
+                break
+            time.sleep(0.1)
         self.ser.write((line + "\n").encode())
 
     def reset(self):

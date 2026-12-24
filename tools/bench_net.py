@@ -235,7 +235,7 @@ def case_phone(n):
     took, wrong = [], []
     for _ in range(n.count):
         took.append(on_own(n))
-        for path in ("/", "/api/info", "/api/screen", "/generate_204"):
+        for path in ("/", "/api/info", "/api/screen", "/generate_204 connectivitycheck.gstatic.com"):  # the last: Android's own check
             text = n.tell("get " + path)
             if not re.search(r"answer (200|302)", text):
                 wrong.append("%s: %s" % (path, text[-120:]))
