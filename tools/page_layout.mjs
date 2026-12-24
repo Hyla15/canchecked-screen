@@ -77,7 +77,8 @@ function audit({ scope, touch, notch }) {
     const top = document.elementFromPoint(x, y);
     if (top && top !== el && !el.contains(top) && !top.contains(el)) {
       const label = el.closest('label');
-      if (!(label && label.contains(top))) out.push(['covered', `${name(el)} by ${name(top)}`]);
+      // A message lies there for a moment, and a tap takes it away.
+      if (!(label && label.contains(top)) && !top.closest('.toast')) out.push(['covered', `${name(el)} by ${name(top)}`]);
     }
   }
   return out;

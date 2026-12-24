@@ -73,6 +73,9 @@ test('a toast shows for its time', () => {
     assert.equal(host.querySelector('.toast.ok').textContent, 'Saved.');
     mock.timers.tick(1000);
     assert.equal(host.children.length, 0);
+    toast('Over a button');
+    host.querySelector('.toast').click();
+    assert.equal(host.children.length, 0, 'gone with a tap');
     host.remove();
     toast('nowhere to show it');
   } finally {

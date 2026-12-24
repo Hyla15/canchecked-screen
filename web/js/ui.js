@@ -55,7 +55,8 @@ export function svg(tag, attrs, ...children) {
 export function toast(message, kind = 'info', ms = 3500) {
   const host = document.getElementById('toasts');
   if (!host) return;
-  const t = h('div', { class: `toast ${kind}`, role: 'status' }, message);
+  // It can lie over a button: a tap takes it away.
+  const t = h('div', { class: `toast ${kind}`, role: 'status', onclick: () => t.remove() }, message);
   host.append(t);
   setTimeout(() => t.remove(), ms);
 }
