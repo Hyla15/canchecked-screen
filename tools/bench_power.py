@@ -314,7 +314,7 @@ class Bench:
             try:
                 do()
             except Exception as e:
-                if not (isinstance(e, urllib.error.HTTPError) and e.code == 404):  # never written
+                if not (isinstance(e, urllib.error.HTTPError) and (e.code == 404 or what == "the profile" and e.code == 400)):  # never written
                     print("Not put back: %s (%s)" % (what, e))
                     whole = False
         return whole

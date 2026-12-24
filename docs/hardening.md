@@ -28,8 +28,6 @@ and how that was tested, the choices made without the user, and where the work s
    `.pio/hardening/after-power.sh` (the board checks of findings 24, 42, 43, 47, 50 and 52, and the user's drives), `tools/bench.py repeats`, and the logs, updates and
    safe mode (part 2).
    - The first round of three fresh reviewers is done: findings 24 to 52. The round that was asked for after the long run still has to come.
-   - To find out: once, at about 22:33, the download of a picture stood still for 90 s without the connection being closed, and after that everything worked. The Wi-Fi may
-     have been away. Download for a quarter of an hour with the console beside it, on this firmware and on main.
 2. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`, both written, not run yet; part 3).
    It replaces the Wi-Fi settings by test ones: write the storage of the backup back after it.
 3. The rest of part 1: every bitrate up to a full bus, the ECU values with their limits (`tools/bench.py compare`, `edges`, `flags`, `skip`, `noise`), the sniffer for an hour with 300 IDs.
@@ -60,6 +58,7 @@ stays at an older commit until the end: bring it along with `git merge --ff-only
 - The network tests use names and passwords made up for the bench, and the storage of the backup is written back after them, so the user's own passwords are never read or typed.
 - The baseline runs with a trial build (`tools/bench_hooks`), so the user's own settings, pages and page password stay as they are.
 
+- Joining the home network takes the strongest box and not the first (finding 55): that takes 7 s after a start instead of 4.5 at best, as every channel is listened to first.
 - The first four failed tries to join the home network are repeated quickly (0.5, 1.5, 4 and 8 s) before the 20 s that was decided earlier, which stays.
 - Dimming when hot: the sensor is the one in the chip, right behind the screen. A limit of 50 to 100 °C can be chosen. It dims to 30 % of what was chosen, never
   below level 40 of 255 (or what was chosen, when that is darker), in 40 to 45 s, and comes back once it is 5 °C under the limit. The notice stands in the
@@ -72,7 +71,8 @@ stays at an older commit until the end: bring it along with `git merge --ff-only
 - The sniffer keeps 384 IDs apart instead of 96. The memory for it (22 KB) is PSRAM.
 - After an error on the bus the dashboard only listens for 2, 10, 30, 60 s and then 5 minutes (docs/roadmap.md); that stays. On a bus with only the ECU and the dashboard, nobody
   acknowledges the ECU meanwhile, so it repeats one old frame and the values show "--". After trouble of a second or longer the values are then back later than the 2 s that were
-  asked for: 2.3, 9.6 or 30.8 s, by calculation. Short trouble does not bring this about, and with a third node on the bus it is 0.2 s. To put to the user.
+  asked for. Measured with trouble of 3 s, five times within three minutes (`tools/bench.py repeats`): 0.2, 4.4, 24.6 and 54.5 s after it was over, and the fifth time
+  5 minutes. After 10 minutes without trouble it begins again at 2 s. Short trouble does not bring this about, and with a third node on the bus it is 0.2 s. To put to the user.
 - A repeat of the frame right before it, within 3 ms and while only listening, is not taken as a new value (finding 24).
 - A number that cannot be used stays in its field with what it has to be, and Save refuses until it is right (finding 28). It used to be left out.
 
@@ -85,7 +85,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 |---|---|---|---|---|
 | 1 | CAN | high | After a restart while the ECU sends, the bitrate is sometimes found only after 8.6 s (2 of 7 restarts): the right bitrate is rejected for a few error frames, and the next try waits 5 s | fixed; on the board over 40 restarts found within 2.3 s each time (before: 8.6 s) |
 | 2 | Network | medium | When the first try to join the home network fails, the dashboard waits 20 s although the router takes the next try: 25 to 33 s in 4 of 19 restarts (reasons 2, 4 and 200) | fixed: 40 restarts, the slowest 11.9 s (before 33.2 s); 8 first tries failed and were joined at 6.3 s |
-| 3 | Network | medium | Joined, but deaf: nothing of the router comes in and after 6 s the connection is lost (reason 200), 2 of 19 restarts | not seen in 40 restarts since the own Wi-Fi starts on the channel of last time; that this was the cause is likely, not proven |
+| 3 | Network | medium | Joined, but deaf: nothing of the router comes in and after 6 s the connection is lost (reason 200), 2 of 19 restarts | the cause was found later: finding 55. Starting the own Wi-Fi on the channel of last time stays, so it need not move while it joins |
 | 4 | Sniffer | medium | Not more than 96 IDs; the messages of the others were only counted. And every row was written again three times a second | fix written, unit tests pass; not on the board yet |
 | 5 | All | low | A stamp of 25 to 49 days ago counted as one of the future, so as brand new: something that had not happened for that long was held back for weeks. Only when the dashboard stays on that long | fixed, unit tests fail without it; not on the board yet |
 | 6 | Mapping | high | The automatic mapping gave wrong signals: on 66 DBC files of which the right answer is known 125 right, 48 wrong, 106 not found, and only 3 of the 8 files that cannot be used got a message that says why | fixed: 227 right, 0 wrong, 0 not found, 39 asked with the reason; 8 of 8 messages. Not with a real ECU |
@@ -137,6 +137,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 52 | Start | low | Crashes are only counted after the storage was opened and its settings were read. When that is what crashes, safe mode never comes and the dashboard goes on restarting. Found by reading, not seen | fixed: counted first; after nine in a row the storage stays closed, as when it does not open. Unit test, and ten crashes in a row on the board (`test crash`): safe mode after 3, without values after 6, the storage closed after 9, and after a restart everything as it was |
 | 53 | Network | low | After a reset without a goodbye the router refuses the first try (37 of 60, reason 202: it still has the dashboard on its list). Arduino then tries again at once by itself, and 0.5 s later a try of our own broke that one off | fixed: that one is left alone, and a fourth quick try comes before the long wait. 60 resets each, in turn on the board: joined half 4.9 → 4.5 s, 90 % 8.2 → 6.1 s, longer than 7 s 10 → 5 times |
 | 54 | Alarms | medium | When everything is switched off at once (or the plug comes out), "CLT signal lost" and the like come on for a moment before "No CAN data", as the messages did not all have their turn at the same moment. They are in the log as well. Seen in the drives on the bench (`tools/bench_drive.py`), at every drive that ends that way | fixed: while nothing at all comes in, no signal is named. 200 silences at random moments in a test, which fails without it; still to be tried on the board |
+| 55 | Network | high | A home network that comes from more than one box (a repeater, a mesh): the dashboard joined the first one it heard, not the strongest. On the bench at times one at -92 dBm (channel 1) while the router was there at -46 (channel 6). Small messages arrived, but pages and uploads did not: a request of 60 KB stood still until it was given up, and a ping of 1400 bytes was lost 4 of 5 times. This is what was behind the first tries that were refused, the lost connections (reason 200) and the download that stood still for 90 s | fixed: it listens on every channel first and takes the strongest. 16 restarts: always the near one, no try refused, joined in 6.7 to 7.2 s (before half in 4.5 s, but also 11 to 45 s), and after that 75 requests in a row without one that waited. The console says the channel and the strength |
 
 ### 1. The right bitrate is rejected for a few error frames
 

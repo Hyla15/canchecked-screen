@@ -39,7 +39,11 @@ def refused(dash, method, path, data, timeout=60):
         dash.raw(method, path, data, timeout)
         return 200, ""
     except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read() or b"{}").get("error", "")
+        said = e.read()
+        try:
+            return e.code, json.loads(said or b"{}").get("error", "")
+        except ValueError:  # an answer of the web server itself
+            return e.code, said.decode("utf-8", "replace")
 
 
 def used(dash):
@@ -239,6 +243,7 @@ def case_full(b):
 
 def console(b, *lines, timeout=20.0):
     con = bench.Console(b.port, "dashboard")
+    con.cmd("log off", quiet=0.1)  # on again after every restart
     try:
         return "".join(con.cmd(line, timeout=timeout) for line in lines)
     finally:
@@ -347,7 +352,7 @@ def case_early(b):
         con = bench.Console(b.port, "dashboard")
         con.cmd("brecord on")
         time.sleep(2.5)
-        con.cmd("brecord off")
+        con.cmd("brecord off")  # hardly anything came in: this log is easily forgotten
         up = num(r"Uptime:\s+([\d.]+) s", con.cmd("stats"), None, float)
         con.close()
 
@@ -361,7 +366,8 @@ def case_early(b):
         time.sleep(12)
         new = [g for g in d.get("/api/logs")["logs"] if g["id"] not in before and g["kind"] == "recorded"]
         length = (new[0]["to"] - new[0]["from"]) / 1000 if new else 0
-        report(len(new) == 1 and 1.5 <= length <= 3.5, "store: recorded for 2.5 s and stopped %s s after the start: a log of %.1f s" % (up, length))
+        # It begins with the first message, which comes 2 to 3 s after the start: before it there is nothing to log.
+        report(len(new) == 1 and 0 < length <= 3.5, "store: recorded for 2.5 s and stopped %s s after the start: a log of %.1f s" % (up, length))
         for g in new:
             d.call("DELETE", "/api/logs/%d" % g["id"])
     finally:

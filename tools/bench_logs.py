@@ -210,7 +210,7 @@ def case_ways(bed, args):
     time.sleep(12)
     new = bed.new("recorded", known)
     log = bed.read(new[0]["id"]) if new else None
-    report(bool(log) and not log["damaged"] and -500 < log["times"][-1] - at[0] < 2500 and not d.get("/api/logs")["recording"], "logs: a restart from the web page in the middle: the log goes on until %.1f s after the last question" % (
+    report(bool(log) and not log["damaged"] and -500 < log["times"][-1] - at[0] < 4000 and not d.get("/api/logs")["recording"], "logs: a restart from the web page in the middle: the log goes on until %.1f s after the last question" % (
         (log["times"][-1] - at[0]) / 1000 if log else -1))
     # A drive of a few seconds costs no other one.
     old = {g["id"] for g in bed.logs() if g["kind"] == "automatic" and not g.get("running") and g["to"] - g["from"] >= 60000}

@@ -424,10 +424,6 @@ ME442 at 250k. The simulator's values, edges, flags, `skip` and noise all pass; 
 - The ME442's real message rates (from the sniffer in the car).
 - Not measured yet: how long the 100,000 rounds of the page's password take on a phone when logging in (on
   the dashboard, when it is set: 6.5 s).
-- Shortly after a start the dashboard sometimes loses the home network again (reason 200) or needs 25 to 35 s
-  to join it, with a good signal (-57 dBm). It did so in most of ten restarts in a row on 2026-12-22, with
-  `safer-home-login` as well as with the firmware of before it. Connections that are open then break off. It
-  comes back by itself; the cause is not known.
 - Once, after many bitrate changes during bus-off, the simulator could not start its CAN
   controller again ("Controller not available": the driver had not released the old
   node). It never came back, also not in hundreds of restarts on purpose (`bench.py stress`);
