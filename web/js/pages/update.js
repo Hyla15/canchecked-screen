@@ -76,12 +76,14 @@ export async function mount(view, ctx) {
   let fast = null;     // stops the polling while the dashboard checks or downloads
   let target = null;   // version being installed
   let notesOpen = false;  // "What is new", kept when the card is drawn again
+  let drawn = {};      // what each card was drawn from at the last look
   let lost = null;     // the card that says the dashboard did not come back, until it answers
 
   const resultHost = h('div');
   const onlineHost = h('section', { class: 'card' });
   const installHost = h('section', { class: 'card' });
   const deviceHost = h('details', { class: 'card' });
+  const deviceRows = h('dl', { class: 'kv small' });
   const backup = createBackupCard({ ctx, onBusy: (busy) => setPhase(busy ? 'backup' : 'idle') });
   writingNow = () => backup.puttingBack() || phase === 'uploading';
   const crash = createCrashCard({ ctx });
@@ -90,6 +92,7 @@ export async function mount(view, ctx) {
   // No update or restart while a backup is made or put back, and no backup during an update.
   function setPhase(p) {
     phase = p;
+    drawn = {};
     onlineHost.inert = installHost.inert = deviceHost.inert = p === 'backup';
     backup.el.inert = p !== 'idle' && p !== 'backup';
   }
@@ -100,17 +103,27 @@ export async function mount(view, ctx) {
       infoAt = Date.now();
     } catch (e) {
       // A card that says what to do about it keeps saying that.
+      drawn = {};
       if (phase === 'idle' && lost !== installHost) replace(installHost, h('h2', null, 'Firmware'), h('p', { class: 'muted' }, e.message));
       return;
     }
+    if (lost) drawn = {};
     lost = null;
-    renderResult();
+    // What is made again under a finger misses the tap, so only a card that looks different now.
+    const { online, ...rest } = state;
+    const differs = (name, of) => {
+      const now = JSON.stringify(of);
+      const same = drawn[name] === now;
+      drawn[name] = now;
+      return !same;
+    };
+    if (differs('result', [rest, phase])) renderResult();
     const o = state.online || {};
     if (phase === 'idle' && (o.state === 'downloading' || o.state === 'installed') && o.latest) {
       followDownload(o.latest.version);  // opened or reloaded while it downloads
     } else if (phase === 'idle') {
-      renderInstall();
-      renderOnline();
+      if (differs('install', [rest, releaseRepo()])) renderInstall();
+      if (differs('online', { ...online, version: state.version, checkedAgoS: Number.isFinite(online?.checkedAgoS) && ago(online.checkedAgoS) })) renderOnline();
     }
     renderDevice();
     await crash.update(info.device);
@@ -265,6 +278,7 @@ export async function mount(view, ctx) {
     if (card) card.stop();
     card = createFirmwareProgress({ way, title, note });
     mark = { slot: state.next, before: { uptimeS: info.device.uptimeS, at: infoAt } };
+    drawn = {};
     replace(host, card.el);
     replace(resultHost);
   }
@@ -472,11 +486,13 @@ export async function mount(view, ctx) {
       ['Storage', `${fmtBytes(dev.fsUsed)} of ${fmtBytes(dev.fsTotal)} used`],
       ['App slots', `running ${state.running}, next update to ${state.next}`],
     ];
-    replace(deviceHost,
-      h('summary', null, 'Device'),
-      h('dl', { class: 'kv small' }, kvRows(rows)),
-      h('div', { class: 'row end', style: { marginTop: '12px' } },
-        h('button', { class: 'danger', onclick: restart }, 'Restart dashboard')));
+    if (!deviceRows.isConnected) {
+      replace(deviceHost,
+        h('summary', null, 'Device'), deviceRows,
+        h('div', { class: 'row end', style: { marginTop: '12px' } },
+          h('button', { class: 'danger', onclick: restart }, 'Restart dashboard')));
+    }
+    replace(deviceRows, kvRows(rows));
   }
 
   async function restart() {

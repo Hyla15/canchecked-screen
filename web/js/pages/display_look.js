@@ -51,7 +51,7 @@ const THEME_FIELDS = [
 // A stored background file is a GIF when it has more than one frame, else a picture.
 const kindOf = (f) => (f.frames > 1 ? 'gif' : 'picture');
 
-export function createLookCard({ st, changed, keepPlace, toast, screenInfo, saveBase }) {
+export function createLookCard({ st, changed, keepPlace, toast, screenInfo, saveBase, latest }) {
   const el = h('details', { class: 'card' });
 
   const backdrops = new Map();  // page index -> its background in the previews
@@ -373,10 +373,11 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
   // free for the next upload. Other unsaved changes stay in the draft.
   async function removeBackground(f) {
     const d = st.draft;
-    const pages = d.pages.map((p, j) => j).filter((j) => {
-      const b = normalizeBackground(d.pages[j].background);
-      return usesFile(b) && b.file === f.id;
-    });
+    const fileOf = (page) => {
+      const b = normalizeBackground(page.background);
+      return usesFile(b) ? b.file : 0;
+    };
+    const pages = d.pages.map((p, j) => j).filter((j) => fileOf(d.pages[j]) === f.id);
     const n = pages.length;
     const placed = dropPicture(clone(d), f.id);
     const pageNames = (list) => (list.length === 1 ? `Page ${list[0] + 1}`
@@ -391,16 +392,19 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
       danger: true,
     });
     if (!yes) return;
+    await latest();  // what is saved below has everything that another phone saved
     try {
       await api('DELETE', `/api/background/${f.id}`);
     } catch (e) {
       toast(e.message, 'bad');
       return;
     }
+    const draft = st.draft;
+    const shows = draft.pages.map((p, j) => j).filter((j) => fileOf(draft.pages[j]) === f.id);
     // The list that was looked at stays, also when the page shown here lost its file.
     looked = {
       page: st.bgPage,
-      kind: shownKind(normalizeBackground(d.pages[st.bgPage] && d.pages[st.bgPage].background)),
+      kind: shownKind(normalizeBackground(draft.pages[st.bgPage] && draft.pages[st.bgPage].background)),
     };
     const base = clone(st.base);
     if (dropFile(base, f.id)) {
@@ -410,12 +414,12 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
         toast(`It is removed, but the pages that showed it still point at it: save to give them their colour. ${e.message}`, 'bad', 8000);
       }
     }
-    dropFile(d, f.id);
+    const dropped = dropFile(st.draft, f.id);
     forgetBackgroundFile(f.id);
     bgVersions.set(f.id, (bgVersions.get(f.id) || 0) + 1);
     await loadBgFiles(true);  // first: drawn with the old list, its small preview would ask for it
-    changed({ pages: placed.length > 0, editor: placed.length > 0, look: true });  // also when only what is saved changed
-    for (const j of pages) showBackground(j);
+    changed({ pages: dropped, editor: dropped, look: true });  // also when only what is saved changed
+    for (const j of shows) showBackground(j);
     showBackground(st.bgPage);
   }
 
@@ -445,8 +449,8 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
   const pictures = {
     screen: () => screenOf(st.device),
     // A promise of the pictures that are there: [{ id, ... }].
-    list: async () => {
-      await loadBgFiles();
+    list: async (again = false) => {
+      await loadBgFiles(again);
       if (bgFiles.error) throw new Error('The pictures on the dashboard could not be listed.');
       return bgFiles.files.filter((f) => kindOf(f) === 'picture');
     },
@@ -457,7 +461,11 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
   };
 
   async function uploadBackground(index) {
-    await loadBgFiles();
+    await loadBgFiles(true);  // another phone may have taken a place
+    if (bgFiles.error) {
+      bgPick.fail('The pictures on the dashboard could not be listed, so there is no telling which place is free. Try again.');
+      return;
+    }
     const type = bgPick.state.gif ? 'gif' : 'picture';
     const id = uploadTarget(bgPick.state.page);
     if (!id) {
@@ -466,6 +474,10 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
     }
     if (!(await bgPick.send(`/api/background/${id}`))) return;
     await uploaded(id);
+    if (!el.isConnected) {
+      toast('The upload is done. Choose the picture on the Display tab, under "Background and colours".', 'ok', 8000);
+      return;
+    }
     chooseBackground(index, { type, file: id });
     toast('Uploaded. Save to show it on the screen.', 'ok');
   }

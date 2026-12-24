@@ -79,7 +79,7 @@ export function askPoints(title, points, unit) {
     const numbers = () => list.map((t) => (t.trim() === '' ? NaN : Number(t.replace(',', '.'))));
     const draw = () => replace(grid, list.map((t, i) => {
       const input = h('input', {
-        type: 'text', inputMode: 'decimal', autocomplete: 'off', value: t, 'aria-label': `Point ${i + 1}`,
+        type: 'text', autocomplete: 'off', value: t, 'aria-label': `Point ${i + 1}`,
         oninput: () => { list[i] = input.value; wrong.hidden = true; },
       });
       return input;
@@ -160,7 +160,7 @@ export function mapParts(it, { edit, editFrom, live, theme, fold, choices, unitO
     const unit = key ? unitOf(key) : { text: '', shown: (v) => v, own: (v) => v };
     const was = Number.isFinite(now) ? String(unit.shown(now)) : '';
     const input = h('input', {
-      type: 'number', inputMode: 'decimal', step: 'any', value: was, placeholder: empty || '', 'aria-label': title,
+      type: 'number', step: 'any', value: was, placeholder: empty || '', 'aria-label': title,
       onchange: () => {
         const v = unit.own(Number(input.value));
         const none = input.value === '';

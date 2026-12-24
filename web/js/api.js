@@ -297,3 +297,11 @@ export function repeat(fn, ms, { now = false } = {}) {
     clearTimeout(timer);
   };
 }
+
+// The screen settings, for whoever changes something in them outside the Display tab. While the dashboard cannot read those of the
+// user it shows the standard ones: saving these with a change would write over all pages and alerts.
+export async function screenToChange() {
+  const { device } = await api('GET', '/api/info');
+  if (device.screenUnread) throw new Error('the dashboard cannot read your pages and alerts now, and this would replace them. Restart it first (Update tab, Device).');
+  return api('GET', '/api/screen');
+}

@@ -41,7 +41,7 @@ export function createMotionCard({ st, toast }) {
     }
     el.hidden = false;
     const turn = h('input', {
-      type: 'number', inputMode: 'numeric', min: -MAX_TURN, max: MAX_TURN, step: 1, value: String(m.turn), disabled: !m.sensor,
+      type: 'number', min: -MAX_TURN, max: MAX_TURN, step: 1, value: String(m.turn), disabled: !m.sensor,
       onchange: () => {
         const v = Math.round(Number(turn.value));
         if (turn.value === '' || !Number.isFinite(v) || Math.abs(v) > MAX_TURN) turn.value = String(m.turn);

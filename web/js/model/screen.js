@@ -345,7 +345,7 @@ export function removeAlert(cfg, index, rule) {
 }
 
 // A number as typed, with a point or a comma; NaN when it is not one.
-function typedNumber(value) {
+export function typedNumber(value) {
   const text = String(value ?? '').trim();
   return text ? Number(text.replace(',', '.')) : NaN;
 }

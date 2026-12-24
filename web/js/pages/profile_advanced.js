@@ -15,7 +15,7 @@ import {
   putManual, refOf, removeManual, removeOverride, sameRef, setChannel, setOverrideField, withCorrections,
 } from '../profile/mapping.js';
 import { conversionFor, unitConversion } from '../profile/units.js';
-import { canonical, clone, parseKey, signalKey } from '../model/screen.js';
+import { canonical, clone, parseKey, signalKey, typedNumber as num } from '../model/screen.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
 import { ask, createSaveBar, field, fmtValue, h, replace, rowButton, segmented } from '../ui.js';
 import { signalChoice } from './signal_choice.js';
@@ -27,7 +27,6 @@ const refOfKey = (key) => {
   const p = parseKey(key);
   return p.kind === 'signal' ? { msg: p.msg, ext: p.ext, signal: p.name } : null;
 };
-const num = (text) => (String(text).trim() === '' ? NaN : Number(text));
 const orderText = (o) => (o === 'intel' ? 'Intel' : 'Motorola');
 
 /** onSaved(mapping): it is on the dashboard; onChange(): the draft may be another one. */
@@ -209,7 +208,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
   }
 
   function numberInput(value, onchange, props = {}) {
-    const input = h('input', { type: 'text', inputMode: 'decimal', value: value ?? '', autocomplete: 'off', ...props });
+    const input = h('input', { type: 'text', value: value ?? '', autocomplete: 'off', ...props });
     input.addEventListener('change', () => onchange(input.value, input));
     return input;
   }
@@ -532,8 +531,8 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
         text('len', 'Length (bits)', { inputMode: 'numeric' }),
         field('Byte order', orderSelect(w.order, (v) => { w.order = v; w.changed = true; })),
         field('Sign', signSelect(w.signed, (v) => { w.signed = v; w.changed = true; })),
-        text('factor', 'Factor', { inputMode: 'decimal' }),
-        text('offset', 'Offset', { inputMode: 'decimal' }),
+        text('factor', 'Factor'),
+        text('offset', 'Offset'),
         text('unit', 'Unit', { placeholder: 'kPa' })),
       h('p', { class: 'small muted' }, 'Start bit as in a DBC: for Intel the lowest bit, for Motorola the highest. Value = raw × factor + offset.'),
       st.workError ? h('p', { class: 'small', style: { color: 'var(--danger)' } }, st.workError) : null,

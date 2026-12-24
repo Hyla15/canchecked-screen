@@ -104,6 +104,7 @@ export async function startDashboard({ server = true, options = [] } = {}) {
 export function pageBench(dash) {
   const browser = installBrowser({ page: true, speed: 10 });
   const listeners = new Set();
+  const states = new Set();
   let leave = null;
   dash.requests.length = 0;
   const bench = {
@@ -114,6 +115,8 @@ export function pageBench(dash) {
     live: {
       listeners,
       on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+      onState(fn) { states.add(fn); fn('open'); return () => states.delete(fn); },
+      state(now) { for (const fn of states) fn(now); },
       say(extra) {
         const msg = { t: 'live', gen: 1, pg: 1, page: 0, pages: 2, can: {}, v: [], ...extra };
         for (const fn of listeners) fn(msg);

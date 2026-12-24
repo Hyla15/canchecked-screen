@@ -236,7 +236,7 @@ export function choosePicture(place, pictures) {
         try {
           const built = buildItemPicture(await readPicture(file, pictures.screen(), 0), place);
           if (!built.bytes) throw new Error('This picture is too large for the dashboard.');
-          await pictures.list();
+          await pictures.list(true);  // another phone may have taken a place
           const id = pictures.freePlace();
           if (!id) throw new Error('All places for pictures are in use. Remove one under "Background and colours" first.');
           if (gone) return;

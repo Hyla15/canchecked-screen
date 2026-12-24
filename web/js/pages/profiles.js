@@ -3,7 +3,7 @@
 // keeps the mapping and corrections, importing an exported profile, putting a built-in
 // profile back, and the Advanced settings of the active profile (pages/profile_advanced.js).
 
-import { api } from '../api.js';
+import { api, screenToChange } from '../api.js';
 import { idText } from '../dbc/can_id.js';
 import { lineList } from '../dbc/parser.js';
 import { usedKeys } from '../model/own_values.js';
@@ -105,7 +105,7 @@ export async function mount(view, ctx) {
   // fill themselves show them. Returns what to say about it, as a list of lines.
   async function addToScreen(channels) {
     try {
-      const { config } = await api('GET', '/api/screen');
+      const { config } = await screenToChange();
       const have = new Set(config.values.map((v) => v.key));
       const add = channels.filter((ch) => ch !== 'protection_flags' && !have.has(ch));
       if (!add.length) return [];

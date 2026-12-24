@@ -55,7 +55,7 @@ export function graphParts(it, { edit, editFrom, live, theme, details, value, un
   const number = (k, title, empty) => {
     const was = Number.isFinite(it[k]) ? String(unit.shown(it[k])) : '';
     const input = h('input', {
-      type: 'number', inputMode: 'decimal', step: 'any', value: was, placeholder: empty || '', 'aria-label': title,
+      type: 'number', step: 'any', value: was, placeholder: empty || '', 'aria-label': title,
       onchange: () => {
         const v = Number(input.value);
         const next = { ...it, [k]: input.value === '' ? undefined : unit.own(v) };

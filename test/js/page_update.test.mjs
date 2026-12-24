@@ -137,6 +137,13 @@ test('"What is new" stays open while the page looks again', async () => {
   assert.equal(notes().open, false);
   const first = notes();
   first.open = true;
+  const button = byText(online(), 'button', `Install ${RELEASE.version}`);
+  const asked = dash.asked('GET /api/update').length;
+  await until(() => dash.asked('GET /api/update').length > asked, 'the page to look again');
+  await wait(50);
+  assert.equal(notes(), first, 'nothing looks different, so nothing is made again');
+  assert.equal(byText(online(), 'button', `Install ${RELEASE.version}`), button, 'a tap that has this moment in it still works');
+  state.online = { ...state.online, latest: { ...RELEASE, notes: 'Text', name: 'Another name' } };
   await until(() => notes() && notes() !== first, 'the card to be drawn again');
   assert.equal(notes().open, true);
 });

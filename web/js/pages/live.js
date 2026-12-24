@@ -235,8 +235,11 @@ export async function mount(view, ctx) {
     }
     render(msg);
   });
+  // The last numbers stay readable, but may not look like those of now.
+  const offState = live.onState((state) => valuesGrid.classList.toggle('old', state === 'reconnecting'));
   return () => {
     off();
+    offState();
     stopRetry();
   };
 }

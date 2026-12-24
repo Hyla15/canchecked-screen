@@ -74,7 +74,7 @@ export function createValuesCard({ st, changed, toast }) {
         // What the gauge does: an end that was typed in another unit has become a round number.
         const now = endsOk() ? gaugeScale(v.key, d, st.cat) : { min: shownNumber(shownIn, v.gaugeMin), max: shownNumber(shownIn, v.gaugeMax) };
         const gaugeEnd = (fieldName, value, base) => h('input', {
-          type: 'text', inputMode: 'decimal', value: Number.isFinite(v[fieldName]) ? String(value) : '', placeholder: String(base),
+          type: 'text', value: Number.isFinite(v[fieldName]) ? String(value) : '', placeholder: String(base),
           oninput: (e) => { setValueOverride(d, i, fieldName, e.target.value); showScaleNote(); changed({ pages: false, editor: true }); },
         });
         showScaleNote();

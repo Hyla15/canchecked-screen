@@ -65,7 +65,7 @@ export function createRulesCard({ st, changed }) {
       h('option', { value: 'above', selected: r.when !== 'below' }, 'above'),
       h('option', { value: 'below', selected: r.when === 'below' }, 'below'));
     const limit = h('input', {
-      type: 'number', inputMode: 'decimal', step: 'any', value: String(shown(r.limit)), 'aria-label': `Limit of rule ${n}`,
+      type: 'number', step: 'any', value: String(shown(r.limit)), 'aria-label': `Limit of rule ${n}`,
       onchange: () => {
         const v = limit.value === '' ? NaN : ownNumber(unit, Number(limit.value));
         if (Number.isFinite(Math.fround(v))) change(i, { limit: v });

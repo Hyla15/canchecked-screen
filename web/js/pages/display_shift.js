@@ -97,7 +97,7 @@ export function createShiftCard({ st, changed, toast, screenInfo }) {
     const shown = String(Number(shownNumber(unit, cold.below).toFixed(1)));
     const margin = Number((COLD_MARGIN / (unit?.scale ?? 1)).toFixed(1));
     const below = h('input', {
-      type: 'number', inputMode: 'decimal', step: 'any', value: shown, 'aria-label': 'Cold below',
+      type: 'number', step: 'any', value: shown, 'aria-label': 'Cold below',
       onchange: () => {
         const v = below.value === '' ? NaN : ownNumber(unit, Number(below.value));
         if (Number.isFinite(v) && Math.abs(v) <= 1000) set({ below: Number(v.toFixed(2)) });

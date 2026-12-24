@@ -1,7 +1,7 @@
 // The Logs tab's card with what is logged (display.json "log", model/log_settings.js). It saves by itself, as it is only
 // about this tab; the draft of the Display tab gets the same settings.
 
-import { api } from '../api.js';
+import { api, screenToChange } from '../api.js';
 import { LOG_MB, LOG_MINUTES, LOG_RATE, MAX_LOG_VALUES, draftWithLog, logKeys, logOf, setLog } from '../model/log_settings.js';
 import { MOTION, catalogEntry, differenceKey, differencesOf } from '../model/own_values.js';
 import { valueDisplay } from '../model/screen.js';
@@ -14,6 +14,7 @@ export const DISPLAY_DRAFT = 'display';
 export function createLogSettingsCard({ toast, saved }) {
   const el = h('details', { class: 'card' });
   let screen = null;
+  let kept = null;  // the settings of the logs as they are on the dashboard
   let cat = null;
   let saving = false;
   let again = false;
@@ -22,6 +23,7 @@ export function createLogSettingsCard({ toast, saved }) {
   function setScreen(config, catalog) {
     if (saving) return;
     screen = config;
+    kept = structuredClone(logOf(config));
     cat = catalog;
     draw();
   }
@@ -35,9 +37,10 @@ export function createLogSettingsCard({ toast, saved }) {
         again = false;
         const log = logOf(screen);
         // What is on the dashboard now with these settings: somebody else may have changed a page.
-        const now = await api('GET', '/api/screen');
+        const now = await screenToChange();
         setLog(now.config, log);
         const res = await api('PUT', '/api/screen', JSON.stringify(now.config));
+        kept = structuredClone(log);
         const draft = draftWithLog(loadDraft(DISPLAY_DRAFT), now.config);
         if (draft) saveDraft(DISPLAY_DRAFT, draft);
         if (res.warnings?.length) toast(`Saved. Note: ${res.warnings.join(' ')}`, 'ok', 7000);
@@ -46,6 +49,9 @@ export function createLogSettingsCard({ toast, saved }) {
       } while (again);
     } catch (e) {
       toast(`Not saved: ${e.message}`, 'bad', 6000);
+      again = false;
+      setLog(screen, kept);  // no switch that looks saved
+      draw();
     } finally {
       saving = false;
     }

@@ -93,7 +93,7 @@ export async function mount(view, ctx) {
   const conflictHost = h('div');
   const pagesHost = h('section', { class: 'card' });
   const editorHost = h('section', { class: 'card' });
-  const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, saveBase, schedulePreview: () => schedulePreview() };
+  const shared = { st, toast, changed, keepPlace, renderAll, screenInfo, saveBase, latest, schedulePreview: () => schedulePreview() };
   const valuesCard = createValuesCard(shared);
   const rulesCard = createRulesCard(shared);
   const unitsCard = createUnitsCard(shared);
@@ -120,7 +120,11 @@ export async function mount(view, ctx) {
 
   // Takes the dashboard's display.json. With a draft from before a reload, keeps the draft.
   function adoptServer(screen, first) {
-    const stored = first ? loadDraft(DRAFT_KEY) : null;
+    let stored = first ? loadDraft(DRAFT_KEY) : null;
+    if (stored?.draft && sameConfig(stored.draft, screen.config)) {  // saved, although the answer did not come any more
+      clearDraft(DRAFT_KEY);
+      stored = null;
+    }
     const prevBase = st.base;
     st.gen = screen.gen;
     st.base = screen.config;
@@ -132,6 +136,10 @@ export async function mount(view, ctx) {
       else if (stored.draft.activePage === stored.base.activePage) st.draft.activePage = screen.config.activePage;
     } else if (!st.draft || !dirtyAgainst(prevBase)) {
       st.draft = clone(screen.config);
+    } else if (sameConfig(st.draft, screen.config)) {  // a save of which the answer did not come
+      st.conflict = null;
+      clearDraft(DRAFT_KEY);
+      toast('Your last changes were saved after all.', 'ok', 5000);
     } else if (sameIgnoringPage(prevBase, screen.config)) {
       // Only the shown page changed (knob, Live page): follow it unless the draft changed it.
       if (st.draft.activePage === prevBase.activePage) st.draft.activePage = screen.config.activePage;
@@ -157,9 +165,11 @@ export async function mount(view, ctx) {
 
   // After every edit: keep the draft, update the save bar and redraw what changed, with the
   // control that was used where it was on the screen.
+  let gone = false;  // another tab is open: what still comes of an upload may not touch the draft that is there by then
   function changed({
     pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false, rules = false,
   } = {}) {
+    if (gone) return;
     kept = saveDraft(DRAFT_KEY, { base: st.base, draft: st.draft, selected: st.selected, opened: st.opened });
     keepPlace(() => {
       if (pages) renderPages();
@@ -262,11 +272,15 @@ export async function mount(view, ctx) {
     }
   }
 
-  // Whether somebody else saved something meanwhile that this save would undo. Live messages say so as well, but not to a
-  // phone that was out of reach until now.
-  async function conflicts() {
+  // What somebody else saved meanwhile. Live messages say so as well, but not to a phone that was out of reach until now.
+  async function latest() {
     await checking;
     await askServer();
+  }
+
+  // Whether a save would undo that.
+  async function conflicts() {
+    await latest();
     if (!st.conflict) return false;
     window.scrollTo(0, 0);  // where the question is
     toast('Not saved yet: choose at the top of this page whose changes to keep.', 'bad', 6000);
@@ -312,11 +326,13 @@ export async function mount(view, ctx) {
   // takes it as what is saved; the draft stays. For what cannot wait for Save: the pages of a
   // picture that was removed from the dashboard. Throws when it is not saved.
   async function saveBase(config) {
+    const { conflict } = st;
     lock(true);
     try {
       await api('PUT', '/api/screen', JSON.stringify(config));
       try {
         await takeSaved(false);
+        st.conflict = conflict;  // that question is still open
       } catch (e) {
         st.base = config;  // how the dashboard wrote it comes with the next look (followServer)
       }
@@ -379,20 +395,21 @@ export async function mount(view, ctx) {
   // Reads the screen settings again and follows them: a page shown from here, the knob,
   // another phone. Live messages say when something changed; the page also asks after its
   // own page switch and when it comes back into view, so it stays right without them.
-  // Not while somebody types: the field would be made again, with half of a number in it.
+  // Not while somebody types: the field would be made again, with half of a number in it. Nor while a window is open: it writes
+  // to the part of the draft that it was opened for.
   let checking = null;  // a promise, while it asks
-  let waiting = false;  // it did not follow, as somebody was typing
+  let waiting = false;  // it did not follow, as somebody was busy
   const typing = () => opensKeyboard(document.activeElement) && view.contains(document.activeElement);
+  const busy = () => typing() || !!document.querySelector('.overlay');
   function followServer(pg) {
-    if (st.gen === null || st.saving) return checking;
+    if (st.gen === null || st.saving || (waiting && busy())) return checking;
+    waiting = false;
     checking ??= askServer(pg, true).finally(() => { checking = null; });
     return checking;
   }
   view.addEventListener('focusout', () => {
     setTimeout(() => {  // the next field may have the cursor by then
-      if (!waiting || typing()) return;
-      waiting = false;
-      followServer();
+      if (waiting) followServer();
     });
   });
 
@@ -401,7 +418,7 @@ export async function mount(view, ctx) {
       if (st.cat && pg !== undefined && pg !== st.cat.pg) st.cat = await catalog.get(true);
       const screen = await api('GET', '/api/screen');
       if (screen.gen === st.gen) return;
-      if (canWait && typing()) {
+      if (canWait && busy()) {
         waiting = true;
         return;
       }
@@ -808,7 +825,7 @@ export async function mount(view, ctx) {
           const unit = s.key === 'barMin' || s.key === 'barMax' ? shownUnit(auto ? currentKeys[0] : (page.assign || [])[0], d) : null;
           const whole = s.type === 'int' && !unit;
           const input = h('input', {
-            type: 'number', inputMode: whole ? 'numeric' : 'decimal', min: s.min, max: s.max, step: whole ? 1 : 0.1,
+            type: 'number', min: s.min, max: s.max, step: whole ? 1 : 0.1,
             value: String(unit ? Number(shownNumber(unit, cur).toFixed(unit.decimals + 1)) : cur),
             onchange: () => {
               let v = Number(input.value);
@@ -970,6 +987,7 @@ export async function mount(view, ctx) {
   document.addEventListener('visibilitychange', onVisible);
 
   return () => {
+    gone = true;
     off();
     document.removeEventListener('visibilitychange', onVisible);
     saveBar.remove();

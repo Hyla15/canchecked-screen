@@ -26,7 +26,7 @@ export function gradientEditor({ gradient, unit, text, scale, onChange }) {
   const rows = points.map((p, i) => {
     const own = String(shownNumber(unit, p.at));
     const at = h('input', {
-      type: 'number', inputMode: 'decimal', step: 'any', value: own, 'aria-label': `Point ${i + 1}: value`,
+      type: 'number', step: 'any', value: own, 'aria-label': `Point ${i + 1}: value`,
       onchange: () => {
         const v = Number(at.value);
         // Two points at one value would leave one of them out.

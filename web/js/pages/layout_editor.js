@@ -665,7 +665,7 @@ export function createLayoutEditor({
 
   function numberInput(label, value, onset, step = 2) {
     const input = h('input', {
-      type: 'number', inputMode: 'numeric', value: String(value), step,
+      type: 'number', value: String(value), step,
       onchange: () => {
         const v = Number(input.value);
         if (Number.isFinite(v)) onset(v);
@@ -771,7 +771,7 @@ export function createLayoutEditor({
     const { min, max } = sample.scale;
     const own = Number.isFinite(it[k]) ? String(shownNumber(unit, it[k])) : '';
     const input = h('input', {
-      type: 'number', inputMode: 'decimal', step: 'any', value: own, placeholder: String(Number((min + (max - min) * auto).toPrecision(3))),
+      type: 'number', step: 'any', value: own, placeholder: String(Number((min + (max - min) * auto).toPrecision(3))),
       onchange: () => {
         const v = Number(input.value);
         if (input.value !== '' && !Number.isFinite(v)) input.value = own;
@@ -844,7 +844,7 @@ export function createLayoutEditor({
     const end = (k, title, by) => {
       const own = Number.isFinite(part[k]) ? String(shownNumber(unit, part[k])) : '';
       const input = h('input', {
-        type: 'number', inputMode: 'decimal', step: 'any', value: own, placeholder: String(by), 'aria-label': `${name}: ${title}`,
+        type: 'number', step: 'any', value: own, placeholder: String(by), 'aria-label': `${name}: ${title}`,
         onchange: () => {
           const v = Number(input.value);
           if (input.value !== '' && !Number.isFinite(v)) input.value = own;

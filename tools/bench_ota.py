@@ -39,6 +39,12 @@ class Ota:
         self.good = open(args.good, "rb").read()
         self.settings = self.all_settings()
 
+    def answers(self):
+        try:
+            return self.state()
+        except OSError:
+            return None
+
     def state(self):
         return self.d.get("/api/update")
 
@@ -90,7 +96,8 @@ def case_refused(o):
             code, text = refused(o.d, "POST", PATH, data, 180)
         except OSError as e:
             code, text = 0, "the connection was closed: %s" % e
-        now = o.state()
+        # It reads what is left of the file before it answers anybody else.
+        now = until(lambda: o.answers(), 150, 1) or o.state()
         report(400 <= code < 500 and bool(text) and now["running"] == before["running"] and not now["uploading"], "ota: a file %s: %s %s" % (name, code, text))
     report(o.d.get("/api/info")["device"]["uptimeS"] > 5 and o.state()["running"] == before["running"], "ota: the same firmware still runs")
 

@@ -42,12 +42,13 @@ export async function canLeave() {
 export async function mount(view, ctx) {
   const { toast } = ctx;
   let data = null;
-  let form = null;       // edited settings
-  let editing = false;
+  const form = {};       // edited settings
+  const editing = new Set();  // the forms with something in them that is not saved: 'page', 'ap'
   let netForm = null;    // the form below the list, while it is open (createNetworkForm)
   let timer = null;
-  let drawn = '';        // what the forms were drawn from
-  typedNow = () => editing || !!netForm?.typed();
+  let drawn = {};        // what each form was drawn from
+  let listed = '';       // and the list of networks
+  typedNow = () => editing.size > 0 || !!netForm?.typed();
 
   const statusHost = h('section', { class: 'card' });
   const listHost = h('div', { class: 'stack' });
@@ -61,12 +62,13 @@ export async function mount(view, ctx) {
   const apHost = h('details', { class: 'card' }, h('summary', null, 'Dashboard Wi-Fi'), apForm);
   replace(view, statusHost, homeHost, pageHost, apHost);
 
-  function renderForms() {
-    renderPage();
-    renderAp();
-  }
+  const forms = {
+    page: { host: () => pageHost, render: () => renderPage() },
+    ap: { host: () => apHost, render: () => renderAp() },
+  };
 
-  async function refresh({ saved = false } = {}) {
+  // `saved`: the form that was just saved. The other one keeps what was typed in it.
+  async function refresh({ saved = '', now: atOnce = false } = {}) {
     try {
       data = await api('GET', '/api/wifi');
     } catch (e) {
@@ -74,35 +76,37 @@ export async function mount(view, ctx) {
       return;
     }
     renderStatus();
-    renderHome();
+    // What was made again under a finger misses the tap, so only what looks different now.
+    const { sta } = data.status;
+    const list = JSON.stringify([data.settings, elsewhere(), sta.enabled, sta.ssid, sta.state, signal(sta.rssi), data.status.ap, data.status.hostname]);
+    if (atOnce || list !== listed) renderHome();
+    listed = list;
     // The forms stay as they are while nothing changed: fields that come and go every few seconds
     // can make a phone open its keyboard.
     const { ap } = data.status;
     const now = JSON.stringify([data.settings, elsewhere(), ap.ip, ap.on]);
-    if (saved || (now !== drawn && !editing && !typing())) {
-      drawn = now;
-      resetForm();
-      renderForms();
+    for (const name of Object.keys(forms)) {
+      if (now === drawn[name] && name !== saved) continue;
+      if (name !== saved && drawn[name] && (editing.has(name) || typing(name))) {
+        if (atOnce) forms[name].render();  // with what was typed: the networks above it are others now
+        continue;
+      }
+      drawn[name] = now;
+      reset(name);
     }
   }
 
-  function resetForm() {
+  function resetForm(name) {
     const s = data.settings;
     const page = s.page || {};
-    form = {
-      pageOpen: !!page.open, pagePassword: '',
-      apSsid: s.ap.ssid, apPassword: '', apMode: s.ap.mode, apMinutes: s.ap.minutes, hostname: s.hostname,
-    };
-  }
-
-  function edit() {
-    editing = true;
+    Object.assign(form, name === 'page' ? { pageOpen: !!page.open, pagePassword: '' }
+      : { apSsid: s.ap.ssid, apPassword: '', apMode: s.ap.mode, apMinutes: s.ap.minutes, hostname: s.hostname });
   }
 
   // In a field: drawing the form again would take it away, and a phone's keyboard with it.
-  function typing() {
+  function typing(name) {
     const at = document.activeElement;
-    return !!at && ['INPUT', 'SELECT'].includes(at.tagName) && [pageHost, apHost].some((host) => host.contains(at));
+    return !!at && ['INPUT', 'SELECT'].includes(at.tagName) && forms[name].host().contains(at);
   }
 
   const elsewhere = () => data.ownWifi === false;
@@ -110,10 +114,10 @@ export async function mount(view, ctx) {
   const toOwnWifi = () => `${data.status.ap.on ? '' : `${BACK_ON}, `}connect to the dashboard's own Wi-Fi (${data.settings.ap.ssid}) and open http://${data.status.ap.ip}/`;
 
   // Back to the settings the dashboard has.
-  function reset() {
-    editing = false;
-    resetForm();
-    renderForms();
+  function reset(name) {
+    editing.delete(name);
+    resetForm(name);
+    forms[name].render();
   }
 
   function renderStatus() {
@@ -355,8 +359,8 @@ export async function mount(view, ctx) {
     }
     const open = networks.find((n) => !n.hasPassword);
     const pw = passwordInput({ value: f.pagePassword, maxLength: 64, placeholder: saved.hasPassword ? 'Unchanged (saved)' : 'At least 8 characters',
-      oninput: () => { edit(); f.pagePassword = pw.input.value; } });
-    const toggle = switchRow('Open the page from these networks too', f.pageOpen, (on) => { edit(); f.pageOpen = on; renderPage(); },
+      oninput: () => { editing.add('page'); f.pagePassword = pw.input.value; } });
+    const toggle = switchRow('Open the page from these networks too', f.pageOpen, (on) => { editing.add('page'); f.pageOpen = on; renderPage(); },
       open && !f.pageOpen ? `Not while ${open.ssid} is on the list: it has no password, so anybody can join it.`
         : 'With a password of its own, asked once per device. Off: the page only opens on the dashboard\'s own Wi-Fi.');
     toggle.querySelector('input').disabled = !!open && !f.pageOpen;
@@ -365,7 +369,7 @@ export async function mount(view, ctx) {
       toggle,
       f.pageOpen ? field('Password for the page', pw.el, 'Not your Wi-Fi password. A new one logs every device out. Only use this on networks you trust: the page has no encryption of its own.') : null,
       h('div', { class: 'row end', style: { marginTop: '12px' } },
-        h('button', { onclick: reset }, 'Reset'),
+        h('button', { onclick: () => reset('page') }, 'Reset'),
         h('button', { class: 'primary', onclick: savePage }, 'Save')),
       saved.hasPassword ? h('div', { class: 'row between', style: { marginTop: '12px' } },
         h('span', { class: 'small muted' }, 'Lost a phone, or lent one? Every device has to log in again; the password stays.'),
@@ -393,7 +397,7 @@ export async function mount(view, ctx) {
       page.password = f.pagePassword;
       toast('Saving. A new password takes the dashboard a few seconds.', 'info', 5000);
     }
-    await put({ page }, f.pageOpen ? 'Saved. The page opens on your networks, with its password.' : 'Saved. The page only opens on the dashboard\'s own Wi-Fi.');
+    await put({ page }, f.pageOpen ? 'Saved. The page opens on your networks, with its password.' : 'Saved. The page only opens on the dashboard\'s own Wi-Fi.', 'page');
   }
 
   // ---- the dashboard's own Wi-Fi -----------------------------------------------------------
@@ -412,23 +416,23 @@ export async function mount(view, ctx) {
       return;
     }
     const ssid = h('input', { type: 'text', value: f.apSsid, maxLength: 32, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
-      oninput: () => { edit(); f.apSsid = ssid.value; } });
-    const pw = passwordInput({ value: f.apPassword, maxLength: 63, placeholder: 'Unchanged', oninput: () => { edit(); f.apPassword = pw.input.value; } });
+      oninput: () => { editing.add('ap'); f.apSsid = ssid.value; } });
+    const pw = passwordInput({ value: f.apPassword, maxLength: 63, placeholder: 'Unchanged', oninput: () => { editing.add('ap'); f.apPassword = pw.input.value; } });
     const minutes = h('input', { type: 'number', inputMode: 'numeric', min: 1, max: 240, value: String(f.apMinutes),
-      oninput: () => { edit(); f.apMinutes = Number(minutes.value); } });
+      oninput: () => { editing.add('ap'); f.apMinutes = Number(minutes.value); } });
     const host = h('input', { type: 'text', value: f.hostname, maxLength: 32, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
-      oninput: () => { edit(); f.hostname = host.value.toLowerCase(); } });
+      oninput: () => { editing.add('ap'); f.hostname = host.value.toLowerCase(); } });
     replace(apForm,
       h('p', { class: 'small muted' }, 'The network the dashboard makes itself, for this page. Without internet.'),
       field('Network name', ssid),
       field('New password', pw.el, '8 to 63 characters. Leave empty to keep the current one. Forgotten? Switch the ignition on and off five times, each time on for a few seconds, and leave it on the sixth time: the screen then offers a new one.'),
       field('When is it on', segmented([
         { value: 'always', label: 'Always' }, { value: 'timeout', label: 'After start only' },
-      ], f.apMode, (m) => { edit(); f.apMode = m; renderAp(); })),
+      ], f.apMode, (m) => { editing.add('ap'); f.apMode = m; renderAp(); })),
       f.apMode === 'timeout' ? field('Minutes after start', minutes, `It stays on while a phone is connected, and for 10 minutes after the last one left. To get it back, ${BACK_ON}.`) : null,
       field('Name on the network', host, `The page is also at http://${f.hostname || 'mx5dash'}.local/ (a to z, 0 to 9 and -).`),
       h('div', { class: 'row end' },
-        h('button', { onclick: reset }, 'Reset'),
+        h('button', { onclick: () => reset('ap') }, 'Reset'),
         h('button', { class: 'primary', onclick: () => saveAp() }, 'Save')));
   }
 
@@ -446,19 +450,18 @@ export async function mount(view, ctx) {
       });
       if (!ok) return;
     }
-    await put(patch, drops ? 'Saved. Connect your phone to the new Wi-Fi.' : 'Saved.');
+    await put(patch, drops ? 'Saved. Connect your phone to the new Wi-Fi.' : 'Saved.', 'ap');
   }
 
   // A new password for the page keeps the dashboard busy for seconds (net::setPagePassword).
-  const put = (patch, message) => send(() => api('PUT', '/api/wifi', patch,
-    patch.page && patch.page.password ? { timeout: 60000 } : {}), message);
+  const put = (patch, message, saved) => send(() => api('PUT', '/api/wifi', patch,
+    patch.page && patch.page.password ? { timeout: 60000 } : {}), message, saved);
 
-  async function send(request, message) {
+  async function send(request, message, saved = '') {
     try {
       await request();
       toast(message, 'ok', 5000);
-      editing = false;
-      await refresh({ saved: true });
+      await refresh({ saved, now: true });
     } catch (e) {
       toast(e.message, 'bad', 6000);
     }
