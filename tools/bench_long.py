@@ -35,7 +35,7 @@ from bench_speed import HEAVY, KEYS, MAP, QUIET, Board, gauge, read_stats, scree
 ROUND_S = 600
 TROUBLES = ["silence", "jam", "ignition", "bitrate"]
 BACK_S = 2.0
-GUARD_S = 13.0  # after a wrong bitrate the dashboard only listens for 2 s, or 10 s the second time within ten minutes (dash::BusGuard)
+GUARD_S = 13.0  # after errors on the bus the dashboard only listens for 2 s, or 10 s the second time within ten minutes (dash::BusGuard)
 LEAST_FREE = 30 * 1024  # of the internal memory
 NEAR = {"rpm": 2, "tps": 1, "clt": 1, "oil_press": 3, "batt": 0.1}
 
@@ -161,7 +161,7 @@ class Day:
         self.bed.set(**self.driving)
         back = time.time()
         sim.cmd("start", **fast)
-        limit = GUARD_S if kind == "bitrate" else BACK_S
+        limit = GUARD_S if kind in ("bitrate", "jam") else BACK_S
         took = self.shown(back, limit, "after " + kind)
         if took is not None and took > limit:
             self.wrong.append("after %s the values were back after %.1f s" % (kind, took))

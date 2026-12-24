@@ -6,12 +6,13 @@
 The simulator plays an ME442 on 250 kbit/s, as in the car. Each drive takes one of these at random, so that every mix comes by:
 
     who is first     the dashboard is on already, the ECU is first, or both at once
-    the starter      nothing happens, all messages fall away for 0.1 to 1.5 s, or the dashboard restarts (the voltage drops)
+    the starter      nothing happens, all messages fall away for 0.1 to 1.5 s, noise on the bus for 0.05 to 1 s, or the dashboard
+                     restarts (the voltage drops)
     switching off    the ECU says that the engine stands still, or everything is gone at once
     until the next   1 to 6 s
 
-What it asks of the dashboard: no alarm that is not true (only "No CAN data" may come, when everything is gone at once while the
-engine ran: the dashboard cannot tell that from a broken wire), values back within 2 s after the messages are, or 5 s after a
+What it asks of the dashboard: no alarm that is not true (only "No CAN data" may come: when everything is gone at once while the
+engine ran, as the dashboard cannot tell that from a broken wire, and after noise, when it only listens for a moment), values back within 2 s after the messages are, or 5 s after a
 restart, and logs that can be read, without the restart having damaged one.
 
 Needs firmware with tools/bench_hooks (`bopen <address of this PC>`), and what tools/bench_power.py needs. The user's settings
@@ -144,6 +145,10 @@ class Drive:
                 t = self.messages(True)
                 if gap > 0.7:  # otherwise the values were never gone
                     took["starter"] = self.back(t, "messages away for %.1f s" % gap, BACK_S)
+            elif i == 1 and starter == "noise":
+                ms = rnd.randint(50, 1000)
+                self.sim.cmd("jam %d" % ms, quiet=0.02, timeout=0.5)
+                time.sleep(ms / 1000)
             elif i == 1 and starter == "restart":
                 t = time.time()
                 self.dash.reset()
@@ -216,7 +221,7 @@ def main():
         time.sleep(1)
         listener.write("bsay on")
         rnd = random.Random(args.seed)
-        mixes = [(f, s, o) for f in ("dashboard", "ecu", "both") for s in ("nothing", "gap", "restart") for o in ("says so", "at once")]
+        mixes = [(f, s, o) for f in ("dashboard", "ecu", "both") for s in ("nothing", "gap", "noise", "restart") for o in ("says so", "at once")]
         known, slowest, true_until = {}, {}, 0
         logs_of(b.dash, known)
         sim.cmd("stop")
@@ -230,7 +235,7 @@ def main():
             took, gone = drive.go(first, starter, off, rnd)
             problems = list(drive.late)
             for at, m in listener.since(t0, r"\[say\] alarm (.*) at \d+"):
-                true = m.group(1) == "No CAN data" and off == "at once" and at >= gone
+                true = m.group(1) == "No CAN data" and (off == "at once" and at >= gone or starter == "noise" and at < gone)
                 if not true:
                     problems.append("alarm '%s' %.1f s after the drive began%s" % (m.group(1), at - t0, "" if at < gone else ", %.1f s after switching off" % (at - gone)))
             if listener.since(t0, r"Guru Meditation|abort\(\)|\[boot\].*(panic|watchdog)"):

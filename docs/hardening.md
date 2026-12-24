@@ -22,13 +22,14 @@ and how that was tested, the choices made without the user, and where the work s
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
 | 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
 
-**Next steps** (2026-12-24, 17:15):
+**Next steps** (2026-12-24, 18:45):
 
 1. Done: `bench.py buffer` and `bench.py full` with the first repair of finding 125, all right (0 wrong frames in 5,400 interrupts that were held up, and on a full bus of 125 to 1000 kbit/s).
 2. Done with the firmware of cf21a6b: all cases of `tools/bench_net.py`, `buffer` and `full` once more, and the storage of the backup and the simulator are back. The sniffer was open for an hour:
    309 IDs, 0 wrong, slowest answer 88 ms, 3390 -> 3462 KB. **The board has a measuring firmware.** One thing is left of the networks: whether Android's own check gets the redirect to the page. The measuring build answers to every
    name while `bopen` is on; `bench_net.py phone` switches that off now. Do it with the empty board.
-3. Running since 17:11 (`day9.sh`), until about 05:15 on 25 December: `tools/bench_long.py --hours 12` with the web page open next to it, results in `res/long12.txt` and `res/open12.txt`. When it finds something: repair, start again.
+3. The first long run found finding 131 after an hour and ten minutes (a false alarm; the rest was right). Repaired, and seen on the board: 5 of 5 times wrong before, 0 of 5 now. Now 24 drives
+   (`tools/bench_drive.py`, also with noise while starting), and then the twelve hours again from the beginning: `day9.sh`, results in `res/long12.txt` and `res/open12.txt`.
    All right on the real board before: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
 4. The 15 tests of findings 116 to 124 pass, and all fail on the page of before (2094b6d). Done as well: `tools/page_layout.mjs` (all tabs and windows, some 4,200 views) and `tools/page_work.mjs` on the last web page, in three browsers.
 5. The empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, written, not run yet), the whole baseline again, and everything put back.
@@ -210,7 +211,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 128 | CAN | low | `stats` on the console reads the error counters while the CAN task can take the controller away (a new bitrate): use after free, in a window of microseconds. Found by a reviewer, not seen | fixed: a lock |
 | 129 | CAN | low, suspected | More than 25 bus errors in a moment switch their interrupt off for a while (finding 12). The code of an error meanwhile stays unread, and until it is read no other one is said to interrupt: the count could stand still. Found by a reviewer in the header of ESP-IDF, not seen | the code is read before the interrupt is switched on again |
 | 130 | Web page | low | A message at the top ("Counters cleared.") can lie over a button for 3.5 s, and a tap there did nothing | fixed: a tap takes the message away; the test fails without it |
-| 131 | Alarms | high | False alarms "RPM signal lost", "CLT signal lost" and so on, found by the first long run in its seventh round: the bus had another bitrate for 3 s. With only the ECU and the dashboard on the bus the dashboard only listens for 2 s after that, and the ECU repeats one frame meanwhile: one message, and then nothing again. The silence before it had been counted in the usual time between messages, so the second silence was not seen as one, and every other signal was called lost (the rest of finding 23). A bad contact does the same | fixed: a silence counts in no time between messages, not of the bus and not of a signal. `test_back_in_pieces` and `test_a_bus_that_comes_and_goes` fail without it; `tools/bench_long.py --only bitrate` |
+| 131 | Alarms | high | False alarms "RPM signal lost", "CLT signal lost" and so on, found by the first long run in its seventh round: the bus had another bitrate for 3 s. With only the ECU and the dashboard on the bus the dashboard only listens for 2 s after that, and the ECU repeats one frame meanwhile: one message, and then nothing again. The silence before it had been counted in the usual time between messages, so the second silence was not seen as one, and every other signal was called lost (the rest of finding 23). A bad contact does the same | fixed: a silence counts in no time between messages, not of the bus and not of a signal. `test_back_in_pieces` and `test_a_bus_that_comes_and_goes` fail without it. On the board (`tools/bench_long.py --only bitrate`): 19 false alarms in 5 times before, none in 5 times now |
 
 ### 1. The right bitrate is rejected for a few error frames
 
