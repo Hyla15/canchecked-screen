@@ -20,14 +20,15 @@ and how that was tested, the choices made without the user, and where the work s
 | 6. Security | readers fuzzed, every address read, findings 17 and 96; done but for the last look |
 | 7. Dimming when hot | done and tried with `test heat`, the return after cooling too |
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
-| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), all repaired or left on purpose; a fourth round is busy. The run of 12 hours (`tools/bench_long.py`) still to do |
+| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; a fifth round looks at the web page once more. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
 
-**Next steps** (2026-12-24, night):
+**Next steps** (2026-12-24, morning):
 
-1. On the board: a short `tools/bench_long.py`, then the sniffer for an hour with 300 IDs (`.pio/hardening/day5.sh`, results in `.pio/hardening/res`).
-2. Repair what the fourth round of reviewers finds that is serious.
-3. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`). It replaces the Wi-Fi settings by test
-   ones: write the storage of the backup back after it, and flash the simulator again.
+1. On the board, by itself: the sniffer for an hour with 300 IDs (`.pio/hardening/day5.sh`, until 11:10), then `.pio/hardening/day6.sh`: the firmware of the last commit, the numbers
+   of finding 104 at two starts, `tools/page_back.mjs` on the real board, and the networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py`). That
+   replaces the Wi-Fi settings by test ones, so the script writes the storage of the backup back after it and flashes the simulator again. Results in `.pio/hardening/res`.
+2. Repair what the fifth round of reviewers finds that is serious.
+3. `tools/page_layout.mjs` and `tools/page_work.mjs` on the last web page, in three browsers.
 4. `tools/bench_long.py --hours 12` with the last firmware, with the web page open next to it.
 5. The empty board and safe mode, the whole baseline again, and everything put back.
 
