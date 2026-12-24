@@ -544,7 +544,14 @@ export async function mount(view, ctx) {
     if (pg === null) pg = msg.pg;
     if (msg.pg === pg || st.busy || following || advanced.hasForm()) return;
     following = true;
-    refreshList().then(() => { pg = msg.pg; }).catch(() => {}).finally(() => { following = false; });
+    const was = st.list.profiles.find((p) => p.active);
+    const unsaved = isDirty();
+    refreshList().then(() => {
+      pg = msg.pg;
+      if (!gone && unsaved && was && st.list.active !== was.id) {
+        toast(`The dashboard uses another profile now. Your changes to "${was.name}" are not saved; they come back here when it uses that one again.`, 'info', 10000);
+      }
+    }).catch(() => {}).finally(() => { following = false; });
   });
 
   const leave = () => {

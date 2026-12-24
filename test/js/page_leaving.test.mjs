@@ -273,6 +273,19 @@ test('another phone chooses another profile: the list says so, and so does Save'
   bench.live.say({ pg: 2 });
   await until(() => active().startsWith(second.name), 'the other profile');
   assert.equal(card('Advanced').querySelector('summary').textContent, `Advanced: ${second.name}`);
+
+  // With something unsaved, which is out of sight then.
+  card('Advanced').open = true;
+  await until(() => hasText(card('Advanced'), 'button', /^250/), 'Advanced');
+  press(card('Advanced'), /^250/);
+  await until(unsaved, 'the save bar');
+  await direct('POST', '/api/profiles/active', { id: first.id });
+  bench.live.say({ pg: 3 });
+  await bench.toasted(`The dashboard uses another profile now. Your changes to "${second.name}" are not saved`);
+  assert.equal(unsaved(), false);
+  await direct('POST', '/api/profiles/active', { id: second.id });
+  bench.live.say({ pg: 4 });
+  await until(unsaved, 'the changes again');
 });
 
 test('an upload that ends after the tab was left says so, and its questions are there', async () => {
