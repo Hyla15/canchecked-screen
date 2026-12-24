@@ -4,7 +4,9 @@
 #include <esp_timer.h>
 
 #include <cstring>
+#include <utility>
 
+#include "app/lock.h"
 #include "twai_diag.h"
 
 namespace {
@@ -28,12 +30,14 @@ void holdRecessive(int pin) {
 
 CanDriver::CanDriver(size_t queueLength) {
     queue_ = xQueueCreate(queueLength, sizeof(dash::CanFrame));
-    configASSERT(queue_);
+    nodeMutex_ = xSemaphoreCreateMutex();
+    configASSERT(queue_ && nodeMutex_);
 }
 
 CanDriver::~CanDriver() {
     stop();
     if (queue_) vQueueDelete(queue_);
+    if (nodeMutex_) vSemaphoreDelete(nodeMutex_);
 }
 
 bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, const dash::BitTiming* timing) {
@@ -94,8 +98,11 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
 }
 
 bool CanDriver::stop() {
-    twai_node_handle_t node = node_;
-    node_ = nullptr;
+    twai_node_handle_t node = nullptr;
+    {
+        app::Lock l(nodeMutex_);  // the console can be reading its counters
+        node = std::exchange(node_, nullptr);
+    }
     const bool released = twai_diag::releaseNode(node);
     if (node != nullptr) holdRecessive(txPin_);
     return released;
@@ -124,6 +131,7 @@ void CanDriver::resetCounters() {
 }
 
 bool CanDriver::errorCounters(uint16_t& tec, uint16_t& rec) const {
+    app::Lock l(nodeMutex_);
     if (node_ == nullptr) return false;
     twai_node_status_t st = {};
     if (twai_node_get_info(node_, &st, nullptr) != ESP_OK) return false;

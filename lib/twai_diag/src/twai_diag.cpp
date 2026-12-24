@@ -12,7 +12,7 @@ std::atomic<uint8_t> lastCode{dash::kNoErrorCode};
 std::atomic<uint32_t> overruns{0};
 dash::ErrorBudget budget;
 // The receive buffer of the controller. Only used in its interrupt.
-enum class Buffer : uint8_t { Good, RanOver, BeginAgain };
+enum class Buffer : uint8_t { Good, RanOver, BeginAgain, Emptying };
 Buffer buffer = Buffer::Good;
 portMUX_TYPE budgetMux = portMUX_INITIALIZER_UNLOCKED;  // budget, and the bit in the register that goes with it
 constexpr uint32_t kBusErrorInterrupt = 1u << 7;        // IER.7, on both chips
@@ -29,7 +29,11 @@ esp_err_t deleteNode(twai_node_handle_t node) {
 
 void allowErrors() {
     portENTER_CRITICAL(&budgetMux);
-    if (budget.refill(millis())) TWAI.interrupt_enable_reg.val = TWAI.interrupt_enable_reg.val | kBusErrorInterrupt;
+    if (budget.refill(millis())) {
+        // The code of an error that came while they were off: until it is read, no other one interrupts.
+        (void)TWAI.error_code_capture_reg.val;
+        TWAI.interrupt_enable_reg.val = TWAI.interrupt_enable_reg.val | kBusErrorInterrupt;
+    }
     portEXIT_CRITICAL(&budgetMux);
 }
 
@@ -127,12 +131,16 @@ extern "C" TWAI_DIAG_ISR_ATTR bool __wrap_twai_hal_read_rx_fifo(twai_hal_context
         return false;
     }
 #if CONFIG_IDF_TARGET_ESP32S3
-    if (twai_diag::buffer == Buffer::BeginAgain && TWAI.rx_message_counter_reg.val == 0) {
-        twai_diag::buffer = Buffer::Good;
-        if (!TWAI.status_reg.bs) {  // bus-off: leaving reset mode would begin the recovery
+    const Buffer before = twai_diag::buffer;
+    if (before == Buffer::BeginAgain || before == Buffer::Emptying) {
+        const bool empty = TWAI.rx_message_counter_reg.val == 0;
+        twai_diag::buffer = empty ? Buffer::Good : Buffer::Emptying;
+        if (empty && !TWAI.status_reg.bs) {  // bus-off: leaving reset mode would begin the recovery
             TWAI.mode_reg.rm = 1;
             TWAI.mode_reg.rm = 0;
         }
+        // More frames wait: it can have run over once more meanwhile, and then the first one is not to be trusted.
+        if (!empty && before == Buffer::BeginAgain) return false;
     }
 #endif
     return true;

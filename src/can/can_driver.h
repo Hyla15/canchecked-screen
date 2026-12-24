@@ -5,6 +5,7 @@
 #include <esp_twai_onchip.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/semphr.h>
 
 #include <atomic>
 
@@ -77,7 +78,8 @@ private:
                               void* ctx);
 
     QueueHandle_t queue_ = nullptr;
-    twai_node_handle_t node_ = nullptr;
+    twai_node_handle_t node_ = nullptr;      // changed by the CAN task only
+    SemaphoreHandle_t nodeMutex_ = nullptr;  // for another task that uses it, while the CAN task deletes it
     int txPin_ = -1;
     int rxPin_ = -1;
     esp_err_t lastError_ = ESP_OK;

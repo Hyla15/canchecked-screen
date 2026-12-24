@@ -344,32 +344,47 @@ void joinStrongest(const std::vector<ScanEntry>& found, uint32_t now) {
     joinNetwork(*n, now);
 }
 
-// Asks the router for its address, after forgetting the one that is known (`forget`), or looks whether it is known. True: known,
-// or there is no router.
-bool router(bool ask, bool forget) {
-    struct Question {
-        bool ask, forget, known;
-    } q{ask, forget, true};
-    // Only the network task may use its table.
-    esp_netif_tcpip_exec([](void* ctx) -> esp_err_t {
-        auto& q = *static_cast<Question*>(ctx);
-        auto* const netif = static_cast<struct netif*>(esp_netif_get_netif_impl(WiFi.STA.netif()));
-        if (netif == nullptr || ip4_addr_isany(netif_ip4_gw(netif))) return ESP_OK;
-        if (q.forget) etharp_cleanup_netif(netif);
-        if (q.ask) etharp_request(netif, netif_ip4_gw(netif));
-        eth_addr* mac = nullptr;
-        const ip4_addr_t* ip = nullptr;
-        q.known = etharp_find_addr(netif, netif_ip4_gw(netif), &mac, &ip) >= 0;
-        return ESP_OK;
-    }, &q);
-    return q.known;
+// Packets that came in from the network that is joined, for dash::RouterWatch. lwIP does not count them in this build.
+std::atomic<uint32_t> packetsIn{0};
+netif_input_fn passOn = nullptr;
+
+err_t countPacket(pbuf* p, struct netif* from) {
+    packetsIn.fetch_add(1, std::memory_order_relaxed);
+    return passOn(p, from);
 }
 
-// Whether the network that is joined still knows the dashboard (dash::RouterWatch).
+// Only lwIP's own task may change its networks and ask something. False: there is no router.
+bool withRouter(void (*what)(struct netif*)) {
+    struct Job {
+        void (*what)(struct netif*);
+        bool router;
+    } job{what, false};
+    esp_netif_tcpip_exec([](void* ctx) -> esp_err_t {
+        Job& job = *static_cast<Job*>(ctx);
+        auto* const netif = static_cast<struct netif*>(esp_netif_get_netif_impl(WiFi.STA.netif()));
+        job.router = netif != nullptr && !ip4_addr_isany(netif_ip4_gw(netif));
+        if (job.router) job.what(netif);
+        return ESP_OK;
+    }, &job);
+    return job.router;
+}
+
+void watchRouter(uint32_t now) {
+    withRouter([](struct netif* netif) {
+        if (netif->input == countPacket) return;
+        passOn = netif->input;
+        netif->input = countPacket;
+    });
+    routerWatch.joined(now, packetsIn.load());
+}
+
+// Whether the network that is joined does not know the dashboard any more.
 bool routerGone(uint32_t now) {
     using Do = dash::RouterWatch::Do;
-    const Do what = routerWatch.next(now, [] { return router(false, false); });
-    if (what == Do::Forget || what == Do::Ask) router(true, what == Do::Forget);
+    const Do what = routerWatch.next(now, packetsIn.load());
+    if (what == Do::Ask && !withRouter([](struct netif* netif) { etharp_request(netif, netif_ip4_gw(netif)); })) {
+        routerWatch.joined(now, packetsIn.load());  // nobody to ask
+    }
     return what == Do::Lost;
 }
 
@@ -404,20 +419,21 @@ void handleSta(uint32_t now) {
         staLoginFailures = 0;
         staFailures = 0;
         staProblem.clear();
-        routerWatch.joined(now);
+        watchRouter(now);
         last_channel::keep(uint8_t(WiFi.channel()));
     }
     // Both at once: which of them was the last?
     if (evDisconnected.exchange(false) && !(gotIp && WiFi.isConnected())) {
         const int reason = evReason.load();
+        // After the first connection that fails or is lost since the start Arduino tries again at once by itself (STA.cpp): a try
+        // of our own would break that one off.
+        static bool arduinoTries = true;
+        const bool itTries = reason != WIFI_REASON_ASSOC_LEAVE && std::exchange(arduinoTries, false);
         if (sta == StaState::Connected) {
             app::logf("[wifi] lost '%s' (reason %d)", current.ssid.c_str(), reason);
             lost(now);
         } else if (sta == StaState::Connecting && reason != WIFI_REASON_ASSOC_LEAVE) {
-            // After the first failure since the start Arduino tries again at once by itself (STA.cpp): a try of our own would
-            // break that one off.
-            static bool arduinoTries = true;
-            if (std::exchange(arduinoTries, false)) {
+            if (itTries) {
                 staTryStartMs = now;
                 app::logf("[wifi] '%s': reason %d; trying again at once", current.ssid.c_str(), reason);
             } else {
@@ -426,7 +442,7 @@ void handleSta(uint32_t now) {
         }
     }
     if (sta == StaState::Connected && routerGone(now)) {
-        app::logf("[wifi] the router of '%s' does not answer any more; joining again", current.ssid.c_str());
+        app::logf("[wifi] lost '%s': nothing comes in any more; joining again", current.ssid.c_str());
         WiFi.disconnect(false, false);
         lost(now);
     }

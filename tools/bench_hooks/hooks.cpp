@@ -430,11 +430,15 @@ void blockCan(uint32_t mostUs, uint32_t times) {
     xTaskCreatePinnedToCore([](void* arg) {
         const Job& job = *static_cast<const Job*>(arg);
         for (uint32_t i = 0; i < job.times; ++i) {
-            const uint32_t us = 1000 + esp_random() % (job.mostUs - 1000);
-            portDISABLE_INTERRUPTS();
-            const int64_t until = esp_timer_get_time() + us;
-            while (esp_timer_get_time() < until) {}
-            portENABLE_INTERRUPTS();
+            // Often twice, with only so much time in between that the buffer is emptied.
+            for (uint32_t n = 1 + esp_random() % 2; n > 0; --n) {
+                const uint32_t us = 1000 + esp_random() % (job.mostUs - 1000);
+                portDISABLE_INTERRUPTS();
+                const int64_t until = esp_timer_get_time() + us;
+                while (esp_timer_get_time() < until) {}
+                portENABLE_INTERRUPTS();
+                if (n > 1) delayMicroseconds(esp_random() % 1000);
+            }
             vTaskDelay(pdMS_TO_TICKS(2 + esp_random() % 8));
         }
         xTaskNotifyGive(job.waits);

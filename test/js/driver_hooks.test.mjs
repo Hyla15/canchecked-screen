@@ -20,5 +20,5 @@ test('every function that is wrapped has its linker option, and both boards use 
 
 test('on the ESP32-S3 the receive buffer begins again after it ran over', () => {
   const body = read('lib/twai_diag/src/twai_diag.cpp').split('__wrap_twai_hal_read_rx_fifo(')[1];
-  assert.match(body, /#if CONFIG_IDF_TARGET_ESP32S3\s*if \(twai_diag::buffer == Buffer::BeginAgain && [\s\S]*mode_reg\.rm = 1;\s*TWAI\.mode_reg\.rm = 0;[\s\S]*#endif/);
+  assert.match(body, /#if CONFIG_IDF_TARGET_ESP32S3\s[\s\S]*== Buffer::BeginAgain[\s\S]*mode_reg\.rm = 1;\s*TWAI\.mode_reg\.rm = 0;[\s\S]*#endif/);
 });

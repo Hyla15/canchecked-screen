@@ -75,8 +75,18 @@ class Net:
         return time.time()
 
     def own(self, minutes=10, networks=()):
-        self.put("/api/wifi", {"ap": {"ssid": OWN, "password": OWN_KEY, "mode": "timeout", "minutes": minutes},
+        return self.put("/api/wifi", {"ap": {"ssid": OWN, "password": OWN_KEY, "mode": "timeout", "minutes": minutes},
                                "sta": {"enabled": bool(networks), "networks": [{"ssid": x, "password": KEY} for x in networks]}})
+
+    def alone(self, minutes=10):
+        """No network but the dashboard's own, right after a start: it goes off so many minutes after that."""
+        self.off()
+        self.own(minutes=minutes)
+        t = time.time()
+        self.dash.write("reboot")
+        if self.dash.wait(t, r"\[wifi\] access point '%s'" % OWN, 30) is None:
+            sys.exit("The dashboard does not start its own Wi-Fi: %s" % self.said(t, r".*(wifi|boot).*")[-5:])
+        time.sleep(4)
 
     def joined(self, since, timeout, name=A):
         """Seconds until the dashboard says that it joined; None: not in time."""
@@ -140,9 +150,9 @@ def case_again(n):
     if begin(n) is None:
         return report(False, "net: again: not joined at all")
     took = []
-    for _ in range(n.count):
+    for i in range(n.count):
+        time.sleep((0, 3, 8, 25, 70)[i % 5])  # after it joined
         took.append(n.joined(n.router(), 100))
-        time.sleep(3)
     times(took, 90, "the router starts again at once: joined again")
 
 
@@ -202,9 +212,7 @@ def on_own(n):
 
 
 def case_phone(n):
-    n.off()
-    n.own()
-    time.sleep(2)
+    n.alone()
     took, wrong = [], []
     for _ in range(n.count):
         took.append(on_own(n))
@@ -219,9 +227,7 @@ def case_phone(n):
 
 
 def case_busy(n):
-    n.off()
-    n.own()
-    time.sleep(2)
+    n.alone()
     on_own(n)
     n.dash.write("brounds")
     for path, seconds in (("/api/info", 15), ("/", 15), ("/api/background/2", 25)):
@@ -239,9 +245,7 @@ def case_busy(n):
 
 
 def case_off(n):
-    n.off()
-    n.own(minutes=1)
-    time.sleep(2)
+    n.alone(minutes=1)
     t = time.time()
     on_own(n)
     held = n.tell("loop 200 /api/background/2", 260)
