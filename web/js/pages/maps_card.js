@@ -172,6 +172,6 @@ export function createMapsCard({ toast, navigate }) {
   }
 
   replace(el, h('h2', null, 'Correction map'), h('p', { class: 'muted' }, 'Loading…'));
-  const timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, EVERY_MS);
+  const timer = setInterval(() => { if (document.visibilityState === 'visible' && el.isConnected) refresh(); }, EVERY_MS);
   return { el, setScreen, refresh, leave: () => clearInterval(timer) };
 }

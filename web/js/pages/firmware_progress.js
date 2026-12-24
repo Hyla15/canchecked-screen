@@ -17,6 +17,7 @@ const LOOK_MS = 1000;    // between two looks at the dashboard
 const DRAW_MS = 250;     // the bar moves on meanwhile
 const ANSWER_MS = 3000;  // a look that takes longer counts as no answer
 const LOST_LOOKS = 60;   // looks in a row without an answer: it did not come back
+const SURE_LOOKS = 12;   // it restarts within a few seconds after a file, or not at all
 const MOST_LOOKS = 300;  // it answers, but its trial never ends
 
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -51,8 +52,9 @@ export function createFirmwareProgress({ way, title, note = '' }) {
   // The dashboard was asked to restart into the firmware in `slot`. Follows the restart and the trial
   // until it is clear what came of it, looking from `firstMs` on (it has to restart first). `before`: { uptimeS, at } of the last look before it was asked (Date.now()).
   // Resolves to { result, update }: "done", "back" (it went back to the other firmware), "lost" (no
-  // answer) or "stopped".
-  async function follow({ slot, before, firstMs = 0 }) {
+  // answer) or "stopped". `unsure`: it did not say that it restarts; "same" when it goes on as it was.
+  async function follow({ slot, before, firstMs = 0, unsure = false }) {
+    let same = 0;
     let step = 'restart';
     let stepAt = Date.now();
     const drawStep = () => draw(barFraction(way, step, waitedPart(Date.now() - stepAt, EXPECTED_MS[step])), WORDS[step]);
@@ -86,6 +88,7 @@ export function createFirmwareProgress({ way, title, note = '' }) {
       // Its two answers can lie on both sides of the restart; going back stays when it is real.
       backs = now === 'back' ? backs + 1 : 0;
       if (now === 'done' || backs >= 2) return { result: now, update: answer.update };
+      if (unsure && answer && now === 'restart' && ++same >= SURE_LOOKS) return { result: 'same', update: answer.update };
       if (now !== step && now !== 'back') {
         step = now;
         stepAt = Date.now();

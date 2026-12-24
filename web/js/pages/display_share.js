@@ -14,8 +14,20 @@ import { fromCan } from '../model/own_values.js';
 import { rulesOfPage } from '../model/page_rules.js';
 import { field, fmtBytes, h, modal, pickFile, readFile, replace, saveFile, switchRow } from '../ui.js';
 
-// Saves page `index` of the draft as a file.
-export async function savePage({ st, toast, screenInfo }, index) {
+// Saves page `index` of the draft as a file. With its pictures that can take a while: `button` says so.
+export async function savePage(ctx, index, button) {
+  const { textContent } = button;
+  button.disabled = true;
+  button.textContent = 'Reading…';
+  try {
+    await makeFile(ctx, index);
+  } finally {
+    button.disabled = false;
+    button.textContent = textContent;
+  }
+}
+
+async function makeFile({ st, toast, screenInfo }, index) {
   const page = st.draft.pages[index];
   const pictures = new Map();
   let missing = 0;
@@ -54,7 +66,7 @@ export async function openPageFile({ st, toast, screenInfo, taken }) {
   try {
     if (picked.size > MAX_PAGE_FILE_BYTES) throw new Error('This file is too large to be a page.');
     file = readPageFile(await readFile(picked, 'text'), { layouts: (st.layouts?.layouts || []).map((l) => l.id), screen: screenInfo() });
-    st.signals ||= await loadProfileSignals(st.cat).catch(() => null);  // without a profile there are none
+    st.signals ||= await loadProfileSignals(st.cat);
     there = file.pictures.size ? await api('GET', '/api/background') : { files: [], free: 0 };
     plan = planPage(file, st.draft, knownBy(st));
   } catch (e) {

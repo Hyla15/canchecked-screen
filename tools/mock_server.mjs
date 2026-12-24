@@ -23,7 +23,7 @@
 // POST /__restarted makes it forget what a restart does, with the page as its files are now, as after an update; POST /__motion says how the motion sensor is (all mock
 // only). No dependencies.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
@@ -583,6 +583,9 @@ function restartIn(inMs, downMs) {
 function restarted() {
   access.restart();
   newLiveKey();
+  // As app::runtimeGeneration(): another place at every start.
+  state.gen = randomInt(1, 2 ** 24);
+  state.pg = randomInt(1, 2 ** 24);
 }
 
 // The firmware `version` is ready: it restarts in `inMs` from the other slot, and is on trial

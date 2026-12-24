@@ -540,6 +540,10 @@ test('Advanced: another signal for a channel, with a conversion, and the live va
 
   enter(control(row('IAT'), 'Conversion factor'), '0');
   assert.equal(control(row('IAT'), 'Conversion factor').getAttribute('aria-invalid'), 'true');
+  const commits = dash.asked('POST /api/profiles/commit').length;
+  press(savebar(), 'Save');
+  await bench.toasted('Not saved: a field has something in it that cannot be used.');
+  assert.equal(dash.asked('POST /api/profiles/commit').length, commits);
   await bench.toasted('The factor must be a number other than 0.');
   enter(control(row('IAT'), 'Conversion offset'), 'x');
   await bench.toasted('The offset must be a number.');
@@ -827,6 +831,7 @@ test('Advanced: saving the CAN speed does not bring an old name back', async () 
   press(question, 'Rename');
   await until(() => hasText(list(), 'div', /^My MX-5/), 'the new name');
   await idle();
+  await until(() => hasText(adv(), 'button', '250'), 'the profile, read again');
   press(adv(), '250');
   await save();
   assert.equal(sent('profile.json').name, 'My MX-5');

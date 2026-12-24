@@ -65,12 +65,14 @@ const UNDO_MAX = 30;
 // `pictures`: the uploaded pictures, { screen(), list(), version(id), freePlace(), uploaded(id) } (display_look.js); without
 // it none can be placed.
 // `defaultLook()` / `setDefaultLook(look)`: the default look (display.json "gaugeLook") of
-// every gauge without a look of its own, on every page. `wantPeak(key)`: a design is chosen that
+// every gauge without a look of its own, on every page; `looks.get()` / `looks.set(them)`: what that changes, for Undo.
+// `after(fn)`: of ui.js createPressWatch(). `wantPeak(key)`: a design is chosen that
 // shows the value's peak. `limitNote(key)`: what to say with the design Limit when it has nothing to mark, or ''.
 export function createLayoutEditor({
   screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
   gaugeValues = () => [], scaleOf = () => ({ min: 0, max: 100 }),
-  backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {},
+  backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {}, looks = { get: () => undefined, set: () => {} },
+  after = (fn) => fn(),
   wantPeak = () => {}, limitNote = () => '', theme = () => ({}), motionNote = () => '', helpValues = () => [], maps = null, pictures = null,
 }) {
   // Items are in the page's own canvas size (the screen it was made on); the dashboard
@@ -100,21 +102,24 @@ export function createLayoutEditor({
 
   // ---- edits ---------------------------------------------------------------------------
 
-  function remember() {
-    undo.push(JSON.stringify(custom));
+  // `looks`: for a step that changes the default look too.
+  function remember(before) {
+    undo.push(JSON.stringify({ custom, looks: before }));
     if (undo.length > UNDO_MAX) undo.shift();
   }
 
   function commit() {
     picking = false;
     onChange();
-    renderAll();
+    let drawn = false;
+    after(() => { drawn = true; renderAll(); });
+    if (!drawn) renderSvg();
   }
 
   // An edit with the panel of the selected item: done at once, or live while a colour is being
   // picked or a slider dragged, where only the picture follows; edit() ends that.
-  function edit(fn) {
-    if (!picking) remember();
+  function edit(fn, before) {
+    if (!picking) remember(before);
     fn();
     commit();
   }
@@ -455,7 +460,9 @@ export function createLayoutEditor({
         onclick: () => {
           const prev = undo.pop();
           if (!prev) return;
-          Object.assign(custom, JSON.parse(prev));
+          const step = JSON.parse(prev);
+          Object.assign(custom, step.custom);
+          if (step.looks) looks.set(step.looks);
           if (maps) for (const it of custom.items) if (it.type === 'map') maps.changed(it);
           selected = Math.min(selected, custom.items.length - 1);
           commit();
@@ -759,7 +766,7 @@ export function createLayoutEditor({
             for (const p of custom.items) if (p.look && sameLook(p.look, it.look) && p !== it) delete p.look;
             delete it.look;
             toast('This is the default look now: every gauge without its own look uses it, also on the other pages.', 'ok', 5000);
-          }),
+          }, looks.get()),
         }, 'Make this the default look') : null),
     ];
   }

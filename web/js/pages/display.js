@@ -27,7 +27,7 @@ import { normalizeShiftLight, shiftLamps } from '../model/shift_light.js';
 import { shownUnit } from '../model/shown_unit.js';
 import { pageRulesOf, rulesOfPage } from '../model/page_rules.js';
 import { ownNumber, shownNumber } from '../profile/units.js';
-import { ask, createSaveBar, debounce, field, firstWrong, h, opensKeyboard, replace, segmented, showField, svg, switchRow } from '../ui.js';
+import { ask, createPressWatch, createSaveBar, debounce, field, firstWrong, h, opensKeyboard, replace, segmented, showField, svg, switchRow } from '../ui.js';
 import {
   MAX_PAGES, addPage, canonical, clone, commonAlign, commonStyle, movePage, removePage, sameConfig, setAllAligns, setAllStyles,
   setAuto, setSlot, setSlotAlign, setSlotStyle, slotAlign, slotLabel, slotStyle, switchLayout, lookOf, themeOf, unofferedLabel, valueDisplay,
@@ -176,13 +176,14 @@ export async function mount(view, ctx) {
 
   // After every edit: keep the draft, update the save bar and redraw what changed, with the
   // control that was used where it was on the screen.
+  const press = createPressWatch();
   let gone = false;  // another tab is open: what still comes of an upload may not touch the draft that is there by then
   function changed({
     pages = true, editor = true, values = false, units = false, look = false, shift = false, startup = false, rules = false,
   } = {}) {
     if (gone) return;
     keepDraft();
-    keepPlace(() => {
+    const draw = () => {
       if (pages) renderPages();
       if (editor) renderEditor();
       if (rules || pages || values || units) rulesCard.render();  // they name pages, values and units
@@ -192,7 +193,8 @@ export async function mount(view, ctx) {
       if (startup) startupCard.render();
       // Pages added, moved or removed: the page backgrounds follow.
       if (look || lookCard.stale()) lookCard.render();
-    });
+    };
+    press.after(() => { if (!gone) keepPlace(draw); });
     renderSaveBar();
     schedulePreview();
   }
@@ -596,6 +598,16 @@ export async function mount(view, ctx) {
           if (stored) st.draft.gaugeLook = stored;
           else delete st.draft.gaugeLook;
         },
+        looks: {
+          get: () => ({ page: pageNow().gaugeLook, all: st.draft.gaugeLook }),
+          set({ page, all }) {
+            for (const [of, look] of [[pageNow(), page], [st.draft, all]]) {
+              if (look) of.gaugeLook = look;
+              else delete of.gaugeLook;
+            }
+          },
+        },
+        after: press.after,
         values: () => st.draft.values.filter((v) => v.enabled !== false)
           .map((v) => ({ key: v.key, label: valueDisplay(v.key, st.draft, st.cat).label })),
         clockStatus: () => api('GET', '/api/time'),
@@ -898,7 +910,7 @@ export async function mount(view, ctx) {
       h('h2', null, `Page ${i + 1}`),
       h('div', { class: 'row' },
         showHost,
-        h('button', { class: 'small', onclick: () => savePage({ st, toast, screenInfo }, i) }, 'Save as a file'),
+        h('button', { class: 'small', onclick: (e) => savePage({ st, toast, screenInfo }, i, e.currentTarget) }, 'Save as a file'),
         h('button', {
           class: 'small danger', disabled: d.pages.length <= 1,
           onclick: async () => {
@@ -1023,6 +1035,7 @@ export async function mount(view, ctx) {
 
   return () => {
     gone = true;
+    press.stop();
     off();
     document.removeEventListener('visibilitychange', onVisible);
     saveBar.remove();

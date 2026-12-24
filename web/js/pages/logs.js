@@ -12,10 +12,13 @@ import { createLogView } from './log_view.js';
 import { createLogsCard, saveLogAs } from './logs_card.js';
 import { createMapsCard } from './maps_card.js';
 
+const LOG_HASH = '#/logs?log';
+
 export async function mount(view, { live, catalog, toast, navigate }) {
   let gen = null;
   let screen = null;
   let shown = null;  // the log that is looked at
+  let left = false;  // the tab: what was still being read may not come on the page of another one
 
   // A value of a log as the page shows that value now: in the unit that was chosen for it. Its name is the one it had.
   function showOf(v) {
@@ -26,6 +29,7 @@ export async function mount(view, { live, catalog, toast, navigate }) {
   }
 
   function open(log, about) {
+    if (left) return;
     leaveLog();
     shown = createLogView({
       log, about, showOf, screen, toast, back,
@@ -34,12 +38,23 @@ export async function mount(view, { live, catalog, toast, navigate }) {
     replace(view, shown.el);
     shown.measure();
     window.scrollTo?.(0, 0);
+    // A step of its own, so the phone's Back goes to the list.
+    ownStep = !atLog();
+    if (ownStep) location.hash = LOG_HASH;
   }
+  let ownStep = false;
+  const atLog = () => location.hash === LOG_HASH;
+  const moved = () => { if (shown && !atLog()) list(); };
+  window.addEventListener('hashchange', moved);
   function leaveLog() {
     shown?.leave();
     shown = null;
   }
   function back() {
+    if (ownStep && atLog()) history.back();
+    else list();
+  }
+  function list() {
     leaveLog();
     cards();
     logsCard.refresh();
@@ -76,6 +91,8 @@ export async function mount(view, { live, catalog, toast, navigate }) {
     }
   });
   return () => {
+    left = true;
+    window.removeEventListener('hashchange', moved);
     off();
     leaveLog();
     logsCard.leave();

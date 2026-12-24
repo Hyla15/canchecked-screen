@@ -199,6 +199,38 @@ export function askText({ title, label, value = '', ok = 'OK', hint = '', check 
   });
 }
 
+/**
+ * For what is drawn again after a change: when a tap on a button is what ended the typing in a field, the change comes before
+ * the click, and the click is lost when that button is made again in between. `after(fn)` waits for it then, and also for the
+ * next field when the tap was on that one; otherwise it runs `fn` at once. `stop()`: the page is left.
+ */
+export function createPressWatch() {
+  let ends = false;  // the press that begins now is what ends the typing
+  let waiting = [];
+  const run = () => { for (const fn of waiting.splice(0)) fn(); };
+  const soon = () => setTimeout(() => { if (!opensKeyboard(document.activeElement)) run(); }, 0);
+  const on = {
+    mousedown: () => { ends = true; setTimeout(() => { ends = false; }, 0); },
+    mouseup: soon,
+    focusout: () => { if (!ends) soon(); },
+  };
+  for (const [type, fn] of Object.entries(on)) window.addEventListener(type, fn, true);
+  return {
+    after(fn) {
+      if (ends) {
+        waiting.push(fn);
+        return;
+      }
+      run();
+      fn();
+    },
+    stop() {
+      for (const [type, fn] of Object.entries(on)) window.removeEventListener(type, fn, true);
+      waiting = [];
+    },
+  };
+}
+
 // The bar at the bottom of the window while a page has unsaved changes. update() shows or hides
 // it; remove() when the page goes.
 export function createSaveBar() {

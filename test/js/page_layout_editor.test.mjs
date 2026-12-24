@@ -57,6 +57,7 @@ beforeEach(() => {
     backdrop: (occupied) => { backdrops.push(occupied); return null; },
     defaultLook: () => defaultLook,
     setDefaultLook: (look) => { defaultLook = look; },
+    looks: { get: () => defaultLook, set: (look) => { defaultLook = look; } },
     wantPeak: (key) => peaks.push(key),
     maps: {
       start: () => ({ type: 'map', ...structuredClone(NEW_MAP) }), changed: () => { mapsChanged++; }, notes: () => [{ text: 'Nothing is collected: x.', bad: true }],
@@ -495,6 +496,9 @@ test('a gauge: its design, and one look for all', () => {
   press(panel(), 'Make this the default look');
   assert.deepEqual(defaultLook, { design: 'ring' });
   assert.deepEqual([custom.items[0].look, custom.items[1].look], [undefined, undefined], 'both follow the default now');
+  press(editor.el, 'Undo');
+  assert.deepEqual([custom.items[0].look, defaultLook], [{ design: 'ring' }, { design: 'classic' }], 'Undo: also for the other pages');
+  press(panel(), 'Make this the default look');
 
   choice(panel(), 'sport').click();
   press(panel(), 'Use the default look');

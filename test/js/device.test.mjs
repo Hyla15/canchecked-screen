@@ -141,11 +141,18 @@ test('loadSignals applies the mapping of the active profile', async () => {
   assert.equal(rpm.corrected, true);
 });
 
-test('loadSignals without signals or mapping gives an empty layer, not an error', async () => {
-  answers['/api/signals'] = 'offline';
+test('loadSignals without signals or mapping gives an empty layer; no answer is an error, not half of it', async () => {
+  const mapping = '/api/profiles/file?id=me442&name=mapping.json';
+  const gone = { status: 404, json: { ok: false, error: 'Not there.' } };
+  answers['/api/signals'] = answers[mapping] = gone;
   const layer = await loadSignals({ profile: { id: 'me442' } });
   assert.deepEqual(layer.messages, []);
   assert.equal(requests.length, 2);
+  for (const path of ['/api/signals', mapping]) {
+    answers[path] = 'offline';
+    await assert.rejects(loadSignals({ profile: { id: 'me442' } }), /not reachable/i, path);
+    answers[path] = gone;
+  }
 
   requests = [];
   answers['/api/signals'] = { status: 200, json: { schema: 1, messages: [] } };

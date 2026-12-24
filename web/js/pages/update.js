@@ -288,13 +288,15 @@ export async function mount(view, ctx) {
   // The dashboard restarts into `version`, looked at from `firstMs` on: the card follows it until
   // it runs, and says what came of it. If it stays away, `host` says so under `title` until it
   // answers after all.
-  async function restarts(host, title, version, firstMs) {
+  async function restarts(host, title, version, firstMs, unsure = false) {
     setPhase('restarting');
-    const end = await card.follow({ ...mark, firstMs });
+    const end = await card.follow({ ...mark, firstMs, unsure });
     if (end.result === 'stopped' || gone) return;
     if (end.result === 'lost') {
       lost = host;
       replace(host, h('h2', null, title), h('div', { class: 'banner banner-warn', style: { margin: 0 } }, NOT_BACK));
+    } else if (end.result === 'same') {
+      card.end('bad', `Not installed: the dashboard still runs ${end.update.version}. The connection broke off when all of the file was sent; try again.`);
     } else if (end.result === 'done') {
       card.end('ok', `Done: the dashboard runs ${end.update.version}.`);
     } else {
@@ -392,9 +394,13 @@ export async function mount(view, ctx) {
     const sending = (p) => card.show(p, p < 1 ? `Sending… ${Math.round(p * 100)}%` : 'Checking and installing…');
     sending(0);
     let res;
+    let unsure = false;
     sendingFirmware = true;
     try {
-      res = await upload('/api/update', chosen.file, sending);
+      res = await upload('/api/update', chosen.file, sending).catch((e) => {
+        unsure = !!e.unanswered;  // all of it is there, so it may be restarting into it now
+        if (!unsure) throw e;
+      });
     } catch (e) {
       card = null;
       setPhase('idle');
@@ -406,7 +412,7 @@ export async function mount(view, ctx) {
     }
     chosen = null;
     const { version, restartInMs } = res || {};
-    await restarts(installHost, 'Firmware', version || v, restartInMs || 2000);
+    await restarts(installHost, 'Firmware', version || v, restartInMs || 2000, unsure);
   }
 
   // The other firmware is still on the dashboard: the one from before the last update, or the

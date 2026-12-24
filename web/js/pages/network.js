@@ -457,13 +457,18 @@ export async function mount(view, ctx) {
   const put = (patch, message, saved) => send(() => api('PUT', '/api/wifi', patch,
     patch.page && patch.page.password ? { timeout: 60000 } : {}), message, saved);
 
+  // What is typed on while it is on its way would be gone when the form is drawn again, and a second tap would send it twice.
   async function send(request, message, saved = '') {
+    const hosts = [listHost, addHost, pageHost, apForm];
+    for (const el of hosts) el.inert = true;
     try {
       await request();
       toast(message, 'ok', 5000);
       await refresh({ saved, now: true });
     } catch (e) {
       toast(e.message, 'bad', 6000);
+    } finally {
+      for (const el of hosts) el.inert = false;
     }
   }
 

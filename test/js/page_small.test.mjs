@@ -295,10 +295,50 @@ test('CAN: pause, clear the counters, and wait while the page is not seen', asyn
   await until(() => dash.asked('GET /api/frames').length > n);
 });
 
-test('CAN: without a catalog the IDs still show', async () => {
-  await open(canPage, { catalog: { get: async () => { throw new Error('No profile.'); } } });
+test('CAN: without a profile the IDs still show', async () => {
+  dash.answers['GET /api/signals'] = { status: 404, json: { error: 'The profile has no signal list.' } };
+  await open(canPage, { catalog: { get: async () => ({ pg: 1, profile: { id: '' }, values: [] }) } });
   await until(() => rows().length > 1, 'frames');
   assert.equal(dash.requests.filter((r) => r.path.includes('mapping.json')).length, 0);
+});
+
+// Half of it would show a value without its correction, or an ID as unknown.
+test('CAN: signals or corrections that do not arrive are an error, with a way to try again', async () => {
+  for (const what of ['GET /api/signals', 'GET /api/profiles/file']) {
+    dash.answers[what] = () => { throw new TypeError('fetch failed'); };
+    await assert.rejects(open(canPage), /not reachable/, what);
+    delete dash.answers[what];
+  }
+});
+
+test('CAN: another profile on another phone, and the names follow', async () => {
+  await open(canPage);
+  const name = () => rowOf('0x300')?.querySelector('.fname').textContent;
+  await until(() => name() && name() !== 'unknown', 'a name');
+  const was = name();
+  const signals = await (await fetch('/api/signals')).json();
+  for (const m of signals.messages) if (m.id === 0x300) m.name = 'NEW_NAME';
+  dash.answers['GET /api/signals'] = { json: signals };
+  live.say({ pg: (await (await fetch('/api/catalog')).json()).pg });
+  await wait(50);
+  assert.equal(name(), was, 'the same profile: nothing is asked');
+  dash.answers['GET /api/catalog'] = { json: { ...(await (await fetch('/api/catalog')).json()), pg: 77 } };
+  live.say({ pg: 77 });
+  await until(() => name() === 'NEW_NAME', 'the new name');
+});
+
+test('Network: nothing can be typed or sent twice while it is saved', async () => {
+  dash.answers['GET /api/wifi'] = wifi({ sta: { enabled: true, networks: [{ ssid: 'Home', hasPassword: true }] } });
+  const go = bench.hold('PUT /api/wifi');
+  await open(networkPage);
+  const form = await until(() => view.querySelectorAll('button').find((b) => b.textContent === 'Save'), 'a form');
+  const inert = () => { for (let n = form; n; n = n.parentNode) if (n.inert) return true; return false; };
+  assert.equal(inert(), false);
+  form.click();
+  await until(() => dash.asked('PUT /api/wifi').length === 1, 'the request');
+  assert.equal(inert(), true);
+  go();
+  await until(() => !view.querySelectorAll('*').some((n) => n.inert), 'the end');
 });
 
 // ---- Network -------------------------------------------------------------------------------------

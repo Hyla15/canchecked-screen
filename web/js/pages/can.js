@@ -56,7 +56,6 @@ function setClass(el, name) {
 
 export async function mount(view, ctx) {
   const { toast } = ctx;
-  let signals = null;
   let paused = false;
   let filter = '';
   let unknownOnly = false;
@@ -70,8 +69,16 @@ export async function mount(view, ctx) {
   const list = h('section', { class: 'card' });
   replace(view, head, list);
 
-  signals = await loadSignals(await ctx.catalog.get().catch(() => null));
-  const messages = new Map((signals.messages || []).map((m) => [frameKey(m.id, m.ext), m]));
+  let messages = new Map();
+  let pg = null;  // the profile they are of
+  async function readSignals(again) {
+    const cat = await ctx.catalog.get(again);
+    const signals = await loadSignals(cat);
+    messages = new Map((signals.messages || []).map((m) => [frameKey(m.id, m.ext), m]));
+    pg = cat.pg;
+    rows.clear();
+  }
+  await readSignals(false);
 
   const pauseBtn = h('button', { class: 'small', onclick: () => { paused = !paused; pauseBtn.textContent = paused ? 'Resume' : 'Pause'; if (!paused) poll(); } }, 'Pause');
   const resetBtn = h('button', {
@@ -221,6 +228,21 @@ export async function mount(view, ctx) {
     if (!paused) timer = setTimeout(poll, POLL_MS);
   }
 
+  // Another profile, or another version of it, chosen on another phone too.
+  let reading = false;
+  const off = ctx.live.on(async (msg) => {
+    if (msg.t !== 'live' || msg.pg === undefined || msg.pg === pg || reading) return;
+    reading = true;
+    try {
+      await readSignals(true);
+      draw();
+    } catch (e) {
+      // with the next message
+    } finally {
+      reading = false;
+    }
+  });
+
   poll();
-  return () => { paused = true; clearTimeout(timer); };
+  return () => { off(); paused = true; clearTimeout(timer); };
 }

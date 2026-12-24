@@ -105,6 +105,7 @@ export function pageBench(dash) {
   const browser = installBrowser({ page: true, speed: 10 });
   const listeners = new Set();
   const states = new Set();
+  const held = new Set();
   let leave = null;
   dash.requests.length = 0;
   const bench = {
@@ -128,6 +129,14 @@ export function pageBench(dash) {
         catalog: { get: async () => (await fetch('/api/catalog')).json() }, ...ctx,
       });
     },
+    // The answer to `what` ("GET /api/logs/3") waits until the function that this returns is called, or the test ends.
+    hold(what) {
+      let go;
+      const gate = new Promise((r) => { go = r; });
+      held.add(go);
+      dash.answers[what] = () => gate.then(() => undefined);
+      return go;
+    },
     toasted: (text) => until(() => bench.toasts.find(([t]) => t.startsWith(text)), `the message "${text}"`),
     dialog: () => until(() => document.body.querySelector('.overlay'), 'a question'),
     leave() {
@@ -136,6 +145,7 @@ export function pageBench(dash) {
     },
     // Not in the middle of something: what the page still waits for comes first.
     async close() {
+      for (const go of held) go();
       bench.leave();
       browser.stopTimers();
       await dash.quiet();

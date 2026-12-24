@@ -68,7 +68,9 @@ export function createLogView({ log, about, showOf = asLogged, screen, toast, ba
       if (range) inner.push(svg('path', { class: 'log-line', d: linePath(log, value, view, scaleFor(range, value.decimals), box), stroke: colorOf(i) }));
       if (together) return;
       inner.push(svg('line', { x1: 2, x2: 14, y1: box.y - 10, y2: box.y - 10, stroke: colorOf(i), 'stroke-width': 3, 'stroke-linecap': 'round' }));
-      inner.push(svg('text', { class: 'log-name', x: 20, y: box.y - 6 }, show[i].unit ? `${show[i].label} (${show[i].unit})` : show[i].label));
+      const name = show[i].unit ? `${show[i].label} (${show[i].unit})` : show[i].label;
+      const most = Math.max(8, Math.floor((width - 20) / 7));  // a log can be from anybody
+      inner.push(svg('text', { class: 'log-name', x: 20, y: box.y - 6 }, name.length > most ? `${name.slice(0, most - 1)}…` : name));
       if (range) inner.push(svg('text', { class: 'log-tick', x: width, y: box.y - 6, 'text-anchor': 'end' }, `${number(i, range.min)} – ${number(i, range.max)}`));
     });
     for (const m of log.marks) {
@@ -165,8 +167,8 @@ export function createLogView({ log, about, showOf = asLogged, screen, toast, ba
   }, { passive: false });
   chart.addEventListener('keydown', (e) => {
     const step = (view.to - view.from) / (e.shiftKey ? 10 : 100);
-    if (e.key === '+' || e.key === '=') zoom(0.5, cursor ?? undefined);
-    else if (e.key === '-') zoom(2, cursor ?? undefined);
+    if (e.key === '+' || e.key === '=') zoom(0.5, lineInView());
+    else if (e.key === '-') zoom(2, lineInView());
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const to = (cursor ?? (view.from + view.to) / 2) + (e.key === 'ArrowLeft' ? -step : step);
       cursor = Math.max(whole.from, Math.min(whole.to, to));
@@ -175,6 +177,9 @@ export function createLogView({ log, about, showOf = asLogged, screen, toast, ba
     } else return;
     e.preventDefault();
   });
+
+  // What the buttons zoom to: the line, but not one that was left behind.
+  const lineInView = () => (cursor !== null && cursor >= view.from && cursor <= view.to ? cursor : undefined);
 
   // A time in the middle, close enough to see what happened there.
   function goTo(ms) {
@@ -254,8 +259,8 @@ export function createLogView({ log, about, showOf = asLogged, screen, toast, ba
         together ? h('p', { class: 'small muted' }, 'Each line has its own scale: from its lowest to its highest in view.') : null,
         chart, h('p', null, place),
         h('div', { class: 'row log-zoom' },
-          h('button', { class: 'small grow', 'aria-label': 'Zoom out', onclick: () => zoom(2, cursor ?? undefined) }, '−'),
-          h('button', { class: 'small grow', 'aria-label': 'Zoom in', onclick: () => zoom(0.5, cursor ?? undefined) }, '+'),
+          h('button', { class: 'small grow', 'aria-label': 'Zoom out', onclick: () => zoom(2, lineInView()) }, '−'),
+          h('button', { class: 'small grow', 'aria-label': 'Zoom in', onclick: () => zoom(0.5, lineInView()) }, '+'),
           h('button', { class: 'small grow', onclick: () => { view = { ...whole }; soon(); } }, 'All')),
         readout,
         h('details', null, h('summary', { class: 'small' }, `Choose the values (${MOST_LINES} at most)`), picker),

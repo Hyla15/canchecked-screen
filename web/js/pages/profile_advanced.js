@@ -17,7 +17,7 @@ import {
 import { conversionFor, unitConversion } from '../profile/units.js';
 import { canonical, clone, parseKey, signalKey, typedNumber as num } from '../model/screen.js';
 import { clearDraft, loadDraft, saveDraft } from '../store.js';
-import { ask, createSaveBar, field, fmtValue, h, replace, rowButton, segmented } from '../ui.js';
+import { ask, createPressWatch, createSaveBar, field, firstWrong, fmtValue, h, replace, rowButton, segmented, showField } from '../ui.js';
 import { signalChoice } from './signal_choice.js';
 
 const DRAFT_KEY = 'profile-advanced';
@@ -54,6 +54,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
   let catPg = null;
 
   const saveBar = createSaveBar();
+  const press = createPressWatch();
 
   const dirty = () => !!st.draft && !!st.loaded
     && canonical(st.draft) !== canonical(baseDraft());
@@ -87,7 +88,8 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
 
   function edited() {
     keep();
-    render();
+    renderSaveBar();
+    press.after(render);
   }
 
   // ---- loading -----------------------------------------------------------------------
@@ -612,6 +614,12 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
 
   async function save() {
     if (st.saving || !dirty()) return;
+    const wrong = firstWrong(host);
+    if (wrong) {
+      toast('Not saved: a field has something in it that cannot be used.', 'bad', 8000);
+      showField(wrong);
+      return;
+    }
     st.saving = true;
     host.inert = true;  // an edit made now would be gone once the profile is read again
     renderSaveBar();
@@ -755,6 +763,7 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
     destroy() {
       off();
       saveBar.remove();
+      press.stop();
     },
   };
 }

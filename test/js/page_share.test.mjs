@@ -63,7 +63,8 @@ async function choose(text) {
   input.fire('change');
 }
 async function saveAsFile() {
-  press(view, 'Save as a file');
+  const button = press(view, 'Save as a file');
+  assert.deepEqual([button.textContent, button.disabled], ['Reading…', true], 'its pictures can take a while');
   const file = await until(() => downloads.at(-1), 'the file');
   return { name: file.name, text: await file.blob.text() };
 }

@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 
-import { byText, control, enter, hasText, press, until } from './fake_browser.mjs';
+import { byText, control, enter, hasText, press, until, wait } from './fake_browser.mjs';
 import { pageBench, startDashboard } from './mock_dashboard.mjs';
 import { readLog } from '../../web/js/model/log_file.js';
+import { createLogView } from '../../web/js/pages/log_view.js';
 import * as logs from '../../web/js/pages/logs.js';
 
 let dash;
@@ -65,6 +66,10 @@ test('recording and a mark, on the page', async () => {
   await until(() => hasText(view, 'button', 'Stop recording'), 'the recording');
   const { id } = await until(async () => (await status()).logs.find((l) => l.recording), 'the log');
   await until(() => row(id)?.querySelector('.rec-dot'), 'the red dot');
+  press(view, 'Stop recording');  // the second of two quick taps
+  await wait(100);
+  assert.equal((await status()).logs.find((l) => l.recording)?.id, id, 'it goes on');
+  await wait(700);
   press(view, 'Stop recording');
   await until(() => hasText(view, 'button', 'Start recording'), 'the end');
   const done = (await status()).logs.find((l) => l.id === id);
@@ -169,6 +174,90 @@ test('a mark in the list goes to its place', async () => {
   assert.match(view.querySelector('[aria-live="polite"]').textContent, /^At 6:09\.3, of 5:54 – 6:24$/);
   press(view, '‹ All logs');
   await until(() => row(3), 'the list again');
+});
+
+test('the Back of a phone goes from a log to the list', async () => {
+  location.hash = '#/logs';
+  await openLog(3);
+  assert.equal(location.hash, '#/logs?log');
+  history.back();
+  await until(() => row(3), 'the list');
+  assert.equal(location.hash, '#/logs');
+  press(row(3), 'View');
+  await until(() => view.querySelector('.log-chart'), 'the graph');
+  press(view, '‹ All logs');
+  await until(() => row(3), 'the list again');
+  assert.equal(location.hash, '#/logs', 'and Back does not open it once more');
+});
+
+test('a log that comes when another tab is open stays away from it', async () => {
+  await bench.open(logs);
+  await until(() => row(3), 'the list');
+  const go = bench.hold('GET /api/logs/3');
+  press(row(3), 'View');
+  assert.ok(hasText(row(3), 'button', 'Reading…'));
+  bench.leave();
+  view.textContent = 'Another tab';
+  go();
+  await dash.quiet();
+  await wait(50);
+  assert.equal(view.textContent, 'Another tab');
+  assert.notEqual(location.hash, '#/logs?log');
+});
+
+test('while a log is fetched its button says so', async () => {
+  await bench.open(logs);
+  await until(() => row(3), 'the list');
+  const go = bench.hold('GET /api/logs/3');
+  press(row(3), 'Download…');
+  (await bench.dialog()).querySelector('button.choice').click();
+  await until(() => hasText(row(3), 'button', 'Reading…'), 'the button');
+  assert.ok(view.querySelectorAll('button').filter((b) => b.textContent === 'Download…').every((b) => b.disabled), 'one at a time');
+  go();
+  await until(() => saved.length === 1, 'the file');
+  assert.ok(!hasText(view, 'button', 'Reading…'));
+});
+
+test('+ zooms to the line, but not to one that was left behind', async () => {
+  const chart = await openLog(3);
+  const about = () => view.querySelector('[aria-live="polite"]').textContent;
+  const range = () => /of (\d+):(\d+)[\d.]* – (\d+):(\d+)/.exec(about()).slice(1).map(Number);
+  press(view, /^6:09 Oil P: LOW$/);
+  const drag = (dx) => {
+    chart.fire('pointerdown', { clientX: 200, pointerId: 1 });
+    chart.fire('pointermove', { clientX: 200 + dx, pointerId: 1 });
+    chart.fire('pointerup', { clientX: 200 + dx, pointerId: 1 });
+  };
+  for (let i = 0; i < 4; i++) drag(300);  // back in time, away from the line
+  await until(() => about() && !about().includes('5:54'), 'another part');
+  const [a, b, c, d] = range();
+  assert.ok(c * 60 + d < 6 * 60 + 9, about());
+  press(view, '+');
+  await until(() => range().join() !== [a, b, c, d].join(), 'the zoom');
+  const [e, f, g, k] = range();
+  assert.ok(e * 60 + f >= a * 60 + b && g * 60 + k <= c * 60 + d, about());
+});
+
+test('a long name in the log of somebody else is cut', async () => {
+  const bytes = new Uint8Array(await (await ask('GET', '/api/logs/3')).arrayBuffer());
+  const log = readLog(bytes);
+  log.values[0].label = 'x'.repeat(200);
+  const shown = createLogView({
+    log, about: { title: 'A file' }, showOf: (v) => ({ label: v.label, unit: '', decimals: 1, shown: (x) => x }), screen: null, toast() {}, back() {}, save() {},
+  });
+  view.append(shown.el);
+  shown.measure();
+  const names = shown.el.querySelectorAll('.log-name').map((n) => n.textContent);
+  assert.ok(names[0].endsWith('…') && names.every((n) => n.length < 150), names.join(' / '));
+  shown.leave();
+});
+
+test('the maps are not asked for while a log is shown', async () => {
+  await openLog(3);
+  await dash.quiet();
+  dash.requests.length = 0;
+  await wait(1200);  // three times as long as between two looks
+  assert.equal(dash.asked('GET /api/maps').length, 0);
 });
 
 test('the correction map of a log, and a gap that shows', async () => {

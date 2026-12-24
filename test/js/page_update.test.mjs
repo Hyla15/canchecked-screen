@@ -432,6 +432,43 @@ test('a file installed, and the dashboard does not come back', async () => {
   }
 });
 
+// The Wi-Fi goes when all of the file was sent and before the answer: the dashboard may be restarting into it.
+async function sentWithoutAnswer(then) {
+  await bench.open(update);
+  await choose(firmware('0.9.0'));
+  globalThis.XMLHttpRequest = class {
+    constructor() { this.upload = {}; }
+    open() {}
+    setRequestHeader() {}
+    send() {
+      setTimeout(() => { this.upload.onload(); then(); this.onerror(); }, 0);
+    }
+  };
+  press(install(), 'Install');
+  await confirm();
+}
+
+test('a file that was sent, without an answer: the page looks what came of it', async () => {
+  const from = state.version;
+  await sentWithoutAnswer(() => restarted('0.9.0'));
+  await until(() => state.version === '0.9.0' && says(install(), /^Restarting|^It runs|new version/i), 'the restart');
+  kept(from);
+  await until(() => says(install(), 'Done: the dashboard runs 0.9.0.'), 'the new version', 15000);
+  assert.ok(!bench.toasts.some(([t]) => t.startsWith('Not installed')), bench.toasts.join(' / '));
+});
+
+test('a file that was sent, without an answer, and not installed', async () => {
+  const began = Date.now();
+  const { uptimeS } = info.device;
+  const clock = setInterval(() => { info.device.uptimeS = uptimeS + (Date.now() - began) / 1000 + 1; }, 20);
+  try {
+    await sentWithoutAnswer(() => {});
+    await until(() => hasText(install(), 'div', /^Not installed: the dashboard still runs 0\.8\.0\./), 'what came of it', 15000);
+  } finally {
+    clearInterval(clock);
+  }
+});
+
 // ---- back to the previous firmware --------------------------------------------------------------------
 
 test('back to the previous firmware', async () => {

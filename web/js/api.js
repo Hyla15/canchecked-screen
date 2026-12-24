@@ -244,6 +244,7 @@ function sendUpload({ method, uri, contentType }, code, file, onProgress, answer
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let waiting = null;  // for the answer, once all is sent
+    const unanswered = () => Object.assign(new ApiError('The dashboard got the file but did not answer; it may have restarted. Look whether the change is there, and try again if it is not.', 0), { unanswered: true });
     const end = (fn) => (...args) => { clearTimeout(waiting); fn(...args); };
     xhr.open(method, uri);
     xhr.setRequestHeader('Content-Type', contentType);
@@ -252,7 +253,7 @@ function sendUpload({ method, uri, contentType }, code, file, onProgress, answer
     xhr.upload.onload = () => {
       waiting = setTimeout(() => {
         xhr.abort();
-        reject(new ApiError('The dashboard got the file but did not answer; it may have restarted. Look whether the change is there, and try again if it is not.', 0));
+        reject(unanswered());
       }, answerMs);
     };
     xhr.onload = end(() => {
@@ -261,7 +262,7 @@ function sendUpload({ method, uri, contentType }, code, file, onProgress, answer
       if (xhr.status >= 200 && xhr.status < 300) resolve({ ok: true, value: data });
       else resolve({ status: xhr.status, data });
     });
-    xhr.onerror = end(() => reject(new ApiError(`The connection broke off during the upload. ${same}; try again.`, 0)));
+    xhr.onerror = end(() => reject(waiting ? unanswered() : new ApiError(`The connection broke off during the upload. ${same}; try again.`, 0)));
     xhr.ontimeout = end(() => reject(new ApiError(`The upload took too long. ${same}; try again.`, 0)));
     xhr.timeout = 10 * 60 * 1000;
     xhr.send(file);

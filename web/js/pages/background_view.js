@@ -58,16 +58,36 @@ export function loadCritterSheet(animal) {
   }));
 }
 
+// The canvases that are kept to draw a frame again, of all files together, the oldest first. A full screen takes 0.9 MB, and a
+// GIF can have 255 of those: a phone has no room for all of them.
+const KEPT_BYTES = 32 * 1024 * 1024;
+const kept = [];
+let keptBytes = 0;
+
+function keep(canvases, i, canvas) {
+  const bytes = canvas.width * canvas.height * 4;
+  canvases.set(i, canvas);
+  kept.push({ canvases, i, bytes });
+  keptBytes += bytes;
+  while (keptBytes > KEPT_BYTES && kept.length > 1) {
+    const old = kept.shift();
+    keptBytes -= old.bytes;
+    const gone = old.canvases.get(old.i);
+    old.canvases.delete(old.i);
+    gone.width = gone.height = 0;  // a browser can take a while to see that nobody uses it
+  }
+}
+
 // A file's frames become canvases when they are first drawn: a GIF of 50 frames would keep the
-// page busy for a while before its first one shows.
-function pictureOf(bytes) {
+// page busy for a while before its first one shows. `frame(i)` is to be drawn at once: it is not kept for ever.
+export function pictureOf(bytes) {
   const anim = decodeAnimation(bytes);
-  const canvases = [];
+  const canvases = new Map();
   return {
     width: anim.width, height: anim.height, frameMs: anim.frameMs, count: anim.frameCount,
     frame(i) {
-      if (!canvases[i]) canvases[i] = canvasOf(anim.width, anim.height, (img) => img.data.set(anim.rgba(i)));
-      return canvases[i];
+      if (!canvases.has(i)) keep(canvases, i, canvasOf(anim.width, anim.height, (img) => img.data.set(anim.rgba(i))));
+      return canvases.get(i);
     },
   };
 }

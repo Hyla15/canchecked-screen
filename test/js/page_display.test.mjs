@@ -224,6 +224,10 @@ test('a layout of your own starts as a copy of the page', async () => {
   byText(view, 'button', /Ring$/).click();
   press(view, 'Make this the default look');
   assert.deepEqual(draft().gaugeLook, { design: 'ring' });
+  press(view, 'Undo');
+  assert.equal(draft().gaugeLook, undefined);
+  press(view, 'Make this the default look');
+  assert.deepEqual(draft().gaugeLook, { design: 'ring' });
   byText(view, 'button', /Classic$/).click();
   press(view, 'Make this the default look');
   assert.equal(draft().gaugeLook, undefined, 'the look of the firmware is not stored');
@@ -235,6 +239,44 @@ test('a layout of your own starts as a copy of the page', async () => {
   pick('Your own');
   await until(() => editorSvg());
   assert.deepEqual(draft().pages[0].custom, config.pages[0].custom, 'and back');
+});
+
+// As a browser does it: the button that goes down takes the focus, so the change of the field comes before the click.
+async function tapAfterTyping(input, value, button) {
+  input.focus();
+  input.value = value;
+  button.fire('mousedown');
+  input.fire('change');
+  input.blur();
+  if (button.tagName === 'INPUT') button.focus();
+  await wait(20);
+  button.fire('mouseup');
+  if (button.isConnected && button.tagName !== 'INPUT') button.click();
+}
+
+test('the tap that ends the typing in a field also does what it was for', async () => {
+  await open(['Pages']);
+  pick('Your own');
+  await until(() => editorSvg());
+  press(view, 'Advanced');
+  tapItem('RPM');
+  const items = () => draft().pages[0].custom.items;
+  const n = items().length;
+  await tapAfterTyping(control(view, 'Width'), '200', byText(view, 'button', 'Remove'));
+  assert.equal(items().length, n - 1);
+  press(view, 'Undo');
+  assert.equal(items().find((it) => it.key === 'rpm').w, 200, 'the number was taken first');
+
+  // Another field: it keeps the cursor, and the panel is drawn again once it is left.
+  tapItem('RPM');
+  const height = control(view, 'Height');
+  await tapAfterTyping(control(view, 'Width'), '9999', height);
+  await wait(50);
+  assert.ok(height.isConnected);
+  assert.equal(document.activeElement, height);
+  height.blur();
+  await until(() => !height.isConnected, 'the panel of now');
+  assert.equal(control(view, 'Width').value, '466');
 });
 
 test('a layout of your own starts empty when there is no preview to copy', async () => {

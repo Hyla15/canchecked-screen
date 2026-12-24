@@ -478,16 +478,24 @@ export function installBrowser({ page = false, speed = 0 } = {}) {
   window.scrollBy = (x, y) => window.scrolled.push([x, y]);
   window.scrollTo = () => {};
 
-  let hash = '';
+  const visited = [''];
+  const moved = () => queueMicrotask(() => window.fire('hashchange'));
   const location = {
     protocol: 'http:', host: 'dash.test', reloads: 0,
-    get hash() { return hash; },
+    get hash() { return visited.at(-1); },
     set hash(h) {
-      if (h === hash) return;
-      hash = h;
-      queueMicrotask(() => window.fire('hashchange'));
+      if (h === visited.at(-1)) return;
+      visited.push(h);
+      moved();
     },
     reload() { this.reloads++; },
+  };
+  const history = {
+    back() {
+      if (visited.length < 2) return;
+      visited.pop();
+      moved();
+    },
   };
 
   FakeWebSocket.all = [];
@@ -495,7 +503,7 @@ export function installBrowser({ page = false, speed = 0 } = {}) {
   const timers = speed ? pageTimers(speed) : null;
   const globals = {
     ...(timers && timers.globals),
-    window, document, location, Node: FakeNode, WebSocket: FakeWebSocket,
+    window, document, location, history, Node: FakeNode, WebSocket: FakeWebSocket,
     sessionStorage: new FakeStorage(), localStorage: new FakeStorage(),
     requestAnimationFrame: (fn) => globalThis.setTimeout(() => fn(performance.now()), 0),
     createImageBitmap: async (file) => {

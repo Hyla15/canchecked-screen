@@ -46,7 +46,8 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
   let screen = null;
   let logs = null;
   let drawn = '';
-  let busy = 0;  // the log that is being read
+  let busy = '';  // the log that is being read, and what for: "view 4", "get 4"
+  let recordFrom = 0;  // when the button of the recorder may be tapped again
   const sizes = new Map();  // id -> the element with how long and how large it is
   let roomBox = null;
 
@@ -83,19 +84,34 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
     else open(log, about(log));
   }
 
-  async function view(l) {
-    if (busy) return;
-    busy = l.id;
+  // The file of a log, while the button that asked for it says so.
+  async function read(l, what) {
+    if (busy) throw new Error('Another log is still being read.');
+    busy = `${what} ${l.id}`;
     draw();
     try {
-      const bytes = await logBytes(l.id);
+      return await logBytes(l.id);
+    } finally {
+      busy = '';
+      if (el.isConnected) draw();
+    }
+  }
+
+  async function view(l) {
+    try {
+      const bytes = await read(l, 'view');
       await show(bytes, () => ({ id: l.id, bytes, name: logFileName(l), title: logTitle(l) }));
     } catch (e) {
       toast(e.message, 'bad');
-    } finally {
-      busy = 0;
-      if (el.isConnected) draw();
     }
+  }
+
+  // The button starts and stops, in the same place: the second of two quick taps is not meant to undo the first.
+  async function record(stop) {
+    if (Date.now() < recordFrom) return;
+    recordFrom = Infinity;
+    await change('POST', `/api/logs/${stop ? 'stop' : 'start'}`, stop ? 'Recording stopped.' : 'Recording started.');
+    recordFrom = Date.now() + 700;
   }
 
   async function openFile() {
@@ -133,7 +149,7 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
     return [
       h('p', { class: `small ${logs.full ? 'warn-text' : 'muted'}` }, logs.full ? 'There is no room for logs. Remove one, or a picture you no longer use.' : say),
       h('div', { class: 'row' },
-        h('button', { class: on ? 'danger grow' : 'primary grow', disabled: logs.off, onclick: () => change('POST', `/api/logs/${on ? 'stop' : 'start'}`) }, on ? 'Stop recording' : 'Start recording'),
+        h('button', { class: on ? 'danger grow' : 'primary grow', disabled: logs.off, onclick: () => record(on) }, on ? 'Stop recording' : 'Start recording'),
         h('button', { class: 'grow', disabled: !logs.running, onclick: () => change('POST', '/api/logs/mark', 'Mark set.') }, 'Set a mark')),
       settings().touch ? h('p', { class: 'small muted' }, 'Or on the screen: hold a finger on it for a second for a mark, two seconds and a half to start or stop recording.') : null,
     ];
@@ -150,9 +166,10 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
       h('div', { class: 'row' }, l.recording ? h('span', { class: 'rec-dot', 'aria-hidden': 'true' }) : null,
         h('div', { class: 'grow' }, h('b', null, logTitle(l)), size, about ? h('div', { class: 'small muted' }, about) : null)),
       h('div', { class: 'row actions' },
-        h('button', { class: 'small', disabled: !!busy, onclick: () => view(l) }, busy === l.id ? 'Reading…' : 'View'),
+        h('button', { class: 'small', disabled: !!busy, onclick: () => view(l) }, busy === `view ${l.id}` ? 'Reading…' : 'View'),
         l.kind === 'automatic' ? h('button', { class: 'small', onclick: () => change('POST', `/api/logs/${l.id}/save`, 'Saved: a new drive does not replace it.') }, 'Save') : null,
-        h('button', { class: 'small', onclick: () => saveLogAs({ name: logFileName(l), bytes: () => logBytes(l.id), showOf: showOf(), toast }) }, 'Download…'),
+        h('button', { class: 'small', disabled: !!busy, onclick: () => saveLogAs({ name: logFileName(l), bytes: () => read(l, 'get'), showOf: showOf(), toast }) },
+          busy === `get ${l.id}` ? 'Reading…' : 'Download…'),
         h('button', { class: 'small danger', onclick: () => remove(l) }, 'Remove…')));
   }
 

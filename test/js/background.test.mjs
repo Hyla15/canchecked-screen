@@ -13,10 +13,12 @@ import {
   usesFile,
 } from '../../web/js/model/background.js';
 import { DEFAULT_SIZE, SIZE_SCALES, sizeScale } from '../../web/js/model/critter_frames.js';
-import { decodeAnimation } from '../../web/js/model/boot_anim.js';
+import { decodeAnimation, encodeAnimation } from '../../web/js/model/boot_anim.js';
 import { decodeGif } from '../../web/js/model/gif.js';
 import { MAX_UPLOAD_BYTES, buildStartupAnimation } from '../../web/js/model/startup_upload.js';
+import { installBrowser } from './fake_browser.mjs';
 import { makeGif } from './gif_maker.mjs';
+import { pictureOf } from '../../web/js/pages/background_view.js';
 import { root } from '../../tools/cli.mjs';
 
 const header = readFileSync(join(root, 'lib/dashcore/src/dashcore/background.h'), 'utf8');
@@ -115,4 +117,30 @@ test('a picture background is one frame, even from a GIF', () => {
   const built = buildStartupAnimation({ ...g, frames: [g.frames[0]] }, { fit: 'whole', screen: { w: 466, h: 466, round: true }, maxMs: 20000 });
   assert.equal(built.frameCount, 1);
   assert.equal(decodeAnimation(built.bytes).frameCount, 1);
+});
+
+// Every frame that was drawn stayed as a canvas, of every file: 387 MB for four GIFs of two minutes.
+test('the previews keep the drawn frames of a GIF up to a limit', () => {
+  const browser = installBrowser();
+  try {
+    const made = [];
+    const create = document.createElement.bind(document);
+    document.createElement = (tag) => {
+      const el = create(tag);
+      if (tag === 'canvas') made.push(el);
+      return el;
+    };
+    const frames = Array.from({ length: 60 }, (_, i) => new Array(466 * 466).fill(i));
+    const picture = pictureOf(encodeAnimation({ width: 466, height: 466, frameMs: 50, frames }));
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < picture.count; i++) assert.equal(picture.frame(i).width, 466, 'drawn when it is asked for');
+    }
+    const bytes = made.reduce((sum, c) => sum + c.width * c.height * 4, 0);
+    assert.ok(bytes <= 32 * 1024 * 1024, `${bytes} bytes`);
+    const n = made.length;
+    picture.frame(59);
+    assert.equal(made.length, n, 'a frame that is there is not made again');
+  } finally {
+    browser.uninstall();
+  }
 });

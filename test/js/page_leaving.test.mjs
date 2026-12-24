@@ -3,6 +3,8 @@
 // chosen gets lost without a word, and nothing looks idle while it is busy.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 
 import { byText, control, enter, hasText, press, until, wait } from './fake_browser.mjs';
@@ -17,6 +19,7 @@ import * as display from '../../web/js/pages/display.js';
 import * as network from '../../web/js/pages/network.js';
 import * as profiles from '../../web/js/pages/profiles.js';
 import * as update from '../../web/js/pages/update.js';
+import { root } from '../../tools/cli.mjs';
 
 let dash;
 let bench;
@@ -70,6 +73,34 @@ async function pick(file) {
 }
 const inCloud = (name) => Object.assign(new File(['x'], name), {
   arrayBuffer: () => Promise.reject(new DOMException('The requested file could not be read.')), text: () => Promise.reject(new DOMException('The requested file could not be read.')),
+});
+
+// ---- a restart ---------------------------------------------------------------------------------------
+
+// To the page the same numbers mean that nothing changed. They began at 1 at every start: a page that was open meanwhile took
+// the pages, or the profile, of now for those that it had, showed values under other names, and saved over what another phone made.
+test('after a restart the numbers of the settings and of the profile are never those of before', async () => {
+  const seen = new Set();
+  for (let i = 0; i < 20; i++) {
+    await direct('POST', '/__restarted');
+    const { gen, pg } = await direct('GET', '/api/catalog');
+    assert.ok(!seen.has(gen) && !seen.has(pg) && gen > 0 && pg > 0, `${gen}, ${pg}`);
+    seen.add(gen).add(pg);
+  }
+  const runtime = readFileSync(join(root, 'src/app/runtime.cpp'), 'utf8');
+  assert.match(runtime, /firstNumber\(\) \{ return esp_random\(\)/, 'as the firmware does');
+  assert.match(runtime, /generation\{firstNumber\(\)\};\s*uint32_t profileGeneration = firstNumber\(\);/);
+});
+
+test('what another phone saved before a restart is not saved over by a page that stayed open', async () => {
+  await openDisplay();
+  const mine = await direct('GET', '/api/screen');
+  await direct('PUT', '/api/screen', { ...mine.config, theme: { ...mine.config.theme, needle: '#00FF00' } });
+  await direct('POST', '/__restarted');
+  control(view, 'Pixel shift').click();
+  press(savebar(), 'Save');
+  await bench.toasted('Not saved yet: choose at the top of this page whose changes to keep.');
+  assert.equal((await theirs()).theme.needle, '#00FF00');
 });
 
 // ---- Display -----------------------------------------------------------------------------------------

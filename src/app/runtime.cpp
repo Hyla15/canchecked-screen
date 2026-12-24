@@ -31,9 +31,14 @@ SemaphoreHandle_t reloadMutex() {
     return m;
 }
 
+// Where the two numbers begin: another place at every start. To the web page the same number means that nothing changed, and one
+// that stayed open while the dashboard restarted would otherwise meet the numbers that it had, with other pages or another
+// profile behind them.
+uint32_t firstNumber() { return esp_random() >> 8; }
+
 std::shared_ptr<const Runtime> current;
-std::atomic<uint32_t> generation{0};
-uint32_t profileGeneration = 0;  // under reloadMutex
+std::atomic<uint32_t> generation{firstNumber()};
+uint32_t profileGeneration = firstNumber();  // under reloadMutex
 
 std::atomic<bool> pagePending{false};
 std::atomic<uint32_t> pageChangedMs{0};
