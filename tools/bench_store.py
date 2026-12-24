@@ -241,11 +241,11 @@ def case_full(b):
     report({str(f["id"]) for f in d.get("/api/background")["files"]} == taken, "store: only the pictures of before are left")
 
 
-def console(b, *lines, timeout=20.0):
+def console(b, *lines, timeout=20.0, quiet=0.3):
     con = bench.Console(b.port, "dashboard")
     con.cmd("log off", quiet=0.1)  # on again after every restart
     try:
-        return "".join(con.cmd(line, timeout=timeout) for line in lines)
+        return "".join(con.cmd(line, timeout=timeout, quiet=quiet) for line in lines)
     finally:
         con.close()
 
@@ -317,7 +317,7 @@ def case_unread(b):
     d, path = b.dash, "/config/display.json"
     d.call("PUT", "/api/screen", b.screen)
     pages = len(b.screen["pages"])
-    said = console(b, "bspoil " + path)
+    said = console(b, "bspoil " + path, quiet=3.0)
     half = num(r"(\d+) of \d+ bytes left", said)
     if not half:
         return report(False, "store: the file could not be spoiled (%s)" % said.strip())
@@ -330,7 +330,7 @@ def case_unread(b):
         restart(b)
         size = num(r"\[size\] (-?\d+)", console(b, "bsize " + path))
         report(size == half, "store: another page and two restarts do not write over it (%s bytes, it had %d)" % (size, half))
-        console(b, "bspoil " + path)
+        console(b, "bspoil " + path, quiet=3.0)
         restart(b)
         now = d.get("/api/screen")
         report(now["config"] == b.screen and not any("WITHOUT" in w for w in now["warnings"]), "store: with the file back, all %d pages are there again" % pages)
@@ -351,8 +351,8 @@ def case_early(b):
         time.sleep(1.5)
         con = bench.Console(b.port, "dashboard")
         con.cmd("brecord on")
-        time.sleep(2.5)
-        con.cmd("brecord off")  # hardly anything came in: this log is easily forgotten
+        time.sleep(3.8)
+        con.cmd("brecord off")  # before anything was written: this log is easily forgotten
         up = num(r"Uptime:\s+([\d.]+) s", con.cmd("stats"), None, float)
         con.close()
 
@@ -367,7 +367,7 @@ def case_early(b):
         new = [g for g in d.get("/api/logs")["logs"] if g["id"] not in before and g["kind"] == "recorded"]
         length = (new[0]["to"] - new[0]["from"]) / 1000 if new else 0
         # It begins with the first message, which comes 2 to 3 s after the start: before it there is nothing to log.
-        report(len(new) == 1 and 0 < length <= 3.5, "store: recorded for 2.5 s and stopped %s s after the start: a log of %.1f s" % (up, length))
+        report(len(new) == 1 and 0.5 < length <= 4.5, "store: recorded for 3.8 s and stopped %s s after the start: a log of %.1f s" % (up, length))
         for g in new:
             d.call("DELETE", "/api/logs/%d" % g["id"])
     finally:

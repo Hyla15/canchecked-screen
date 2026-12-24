@@ -326,6 +326,8 @@ Decided without the user, the most careful choice each time:
 - **The page's address there is on the Network tab**, with the reason when joining does not work.
   Tried first and taken out again at the user's request: a strip on the screen with the address for
   30 seconds after joining. It lay over the start animation and the values.
+- **One network, several boxes** (a repeater, a mesh; 2026-12-24): the dashboard listens on every channel before it joins and
+  takes the strongest box, not the first one it hears. That takes about 7 s after a start.
 - **Three networks** instead of one. The strongest is joined and kept until it is gone: no
   switching while it works. "Connect" on the Network tab goes to another one at once.
 - **It tries again every 20 seconds**, as a phone shows its hotspot only for a short time, and

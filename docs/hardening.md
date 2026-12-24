@@ -303,4 +303,43 @@ That file has the user's instructions, so it is not changed in this round. What 
 
 ## Left for the user
 
-Filled in while working: everything that needs hands, a real phone or the car.
+Everything that needs hands, a real phone or the car. The full lists with what is measured are in [test-plan.md](test-plan.md) (sections 7 to 9); these are the short ones.
+
+### At home, a quarter of an hour
+
+The dashboard on the bench with the simulator (`scenario drive`), and the profile of the ME442 chosen.
+
+1. **Phone on the dashboard's own Wi-Fi** (3 min): open `http://192.168.4.1/`. The Live tab can be used within 2 seconds, and within 1 second after a reload. Open every tab once. Nothing is
+   cut off, and a field does not zoom the page in.
+2. **Fingers, then the same with gloves** (3 min): swipe left and right, double tap, hold for a second ("Mark 1") and for two and a half ("Recording", a red dot). No page or mark by itself.
+3. **The CAN wire** (3 min): pull it out: "No CAN data" and a red screen within a second, and no other alarm. Put it back: the values are there within 2 seconds. Three times, and once with a
+   plug that is wiggled: after that it can take longer (the choice about the waits, above).
+4. **How it looks** (3 min): the needles on a quiet page (59 updates a second now) next to a page with a GIF (30), and the map over a GIF. Do they move evenly?
+5. **Hot screen** (1 min): Display tab, "Dim the screen when the display gets too hot" on; then on the console `test heat 95`: it dims in about 40 s, stays readable and says why. `test heat off`:
+   it comes back by itself. Switch it off again if it is not wanted.
+6. **Files on the phone** (2 min): send a GIF, open a log ("View"), download it.
+
+### In the car
+
+Standing still, ignition off:
+
+1. Power and wiring as in [hardware.md](hardware.md); 60 ohm between CANH and CANL; `pins 44 43` when the two CAN wires were swapped.
+2. Choose the profile of the ECU: the active one, `my_ecu`, is empty, so with it nothing is shown. In the settings of now an alert on the RPM is always on ("above 0") and the oil pressure is
+   called "hans": set those as they are meant.
+
+Standing still, engine on:
+
+3. Ignition on: values within about 3 seconds, the page on the phone within 10.
+4. Start the engine, ten times, also right after switching off: no alarm, no restart that stays, values back at once.
+5. Compare the values with another gauge or the ECU's software. CAN tab: note how often each ID really comes. Live tab, "CAN bus": no errors.
+6. The CAN plug out and in, with the engine idling: "No CAN data", and the engine does not react.
+7. Ignition off: no alarm that stays longer than 30 seconds. Ignition on again: the log of the last drive is on the Logs tab.
+8. "Level now..." for the G-meter, on level ground.
+
+Driving, with a passenger who looks at the screen:
+
+9. Half an hour: no false alarm, no "LO errors", no restart. Readable in the sun, not too bright at night.
+10. The G-meter: braking moves the ball up, a right-hand bend to the left. Calm on a bad road.
+11. The map: the dot stands in the right cell, and the cells fill.
+12. Hold a finger for a mark, once with gloves; on a bad road no marks by themselves.
+13. Afterwards: download the log over the dashboard's own Wi-Fi, look at the graph, and at the temperature of the display itself (Device tab): that says whether the limit of 80 degrees is right.

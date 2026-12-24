@@ -1371,7 +1371,7 @@ def main():
     rc.add_argument("--buses", type=names(BUSES), default=list(BUSES))
     rc.add_argument("--seed", type=int, default=1)
     rp = sub.add_parser("repeats")
-    rp.add_argument("--count", type=int, default=6)
+    rp.add_argument("--count", type=int, default=4, help="after the fifth time in ten minutes the dashboard listens for 5 minutes")
     rp.add_argument("--jam", type=int, default=3000, help="ms of trouble each time (at most 5000)")
     a = sub.add_parser("all")
     a.add_argument("--scenario", default="idle")
