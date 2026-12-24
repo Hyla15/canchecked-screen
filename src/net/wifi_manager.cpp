@@ -341,7 +341,8 @@ void handleSta(uint32_t now) {
                    dash::kJoinAgainMs);
     } else if (gotIp) {
         const std::string ip = WiFi.localIP().toString().c_str();
-        app::logf("[wifi] %s '%s' as %s", sta == StaState::Connected ? "still on" : "joined", current.ssid.c_str(), ip.c_str());
+        app::logf("[wifi] %s '%s' as %s (channel %d, %d dBm)", sta == StaState::Connected ? "still on" : "joined", current.ssid.c_str(), ip.c_str(),
+                  int(WiFi.channel()), int(WiFi.RSSI()));
         sta = StaState::Connected;
         wanted.clear();
         failedSsid.clear();
@@ -531,6 +532,10 @@ void begin() {
     // downloads and the web page stall. Applied when the station starts.
     WiFi.setSleep(false);
     WiFi.setHostname(cfg.hostname.c_str());
+    // A home network can come from more than one box (a repeater, a mesh). Arduino takes the first one it hears: that can be
+    // the one far away, over which no page loads. So it listens on every channel first, and takes the strongest.
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
     WiFi.onEvent(onEvent);
     const bool newPassword = cfg.hasDefaultPassword();
     // A file of firmware up to 0.9.1: its secret for the page is not used any more (parseWifiConfig), so
