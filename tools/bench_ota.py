@@ -106,7 +106,8 @@ def case_broken_off(o):
     before = o.state()
     for share in (0.0, 0.02, 0.5, 0.97, 0.9999):
         o.cut(o.good, share)
-        free = until(lambda: not o.state()["uploading"], 30, 0.5)
+        # What Windows still had to send arrives first: up to half a minute.
+        free = until(lambda: (o.answers() or {"uploading": True})["uploading"] is False, 90, 0.5)
         now = o.state()
         report(bool(free) and now["running"] == before["running"], "ota: broken off at %.2f %%: nothing changed, and another update can begin" % (share * 100))
 

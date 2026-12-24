@@ -12,20 +12,20 @@ and how that was tested, the choices made without the user, and where the work s
 | Part | State |
 |---|---|
 | 0. Baseline | done for a13c8b7 and main; the whole of it again at the end |
-| 1. CAN, automatic mapping, sniffer | busy: the mapping, the user's drives (36, all right) and every value of the ME442 are done; still to do: the other two ECUs, every bitrate up to a full bus, the sniffer for an hour |
+| 1. CAN, automatic mapping, sniffer | busy: the mapping, the user's drives (36, all right) and every value of the ME442, the Haltech and the EMU Black are done; still to do: every bitrate up to a full bus, the sniffer for an hour |
 | 2. Storing, loading, updating | busy: storing and reading back, 210 resets while writing, crashes in a row and the logs are done; updates are being tried; GitHub and the empty board still to do |
 | 3. Network | findings 2, 3, 16, 17, 44, 53 and 55 fixed; the cases with the simulator's board as router and phone (`tools/bench_net.py`) still to do |
 | 4. Updates of the screen a second | done: a pace per page and needles that glide, measured against main. Whether the late updates of heavy pages can go down further is being looked at |
 | 5. The web page | done but for the last look: 9 widths in 3 browsers, loading, smoothness, losing work, an hour open, the walk through as a new user |
-| 6. Security | readers fuzzed, every address read, finding 17; a fresh reviewer looks at it now |
+| 6. Security | readers fuzzed, every address read, finding 17; the reviewer of the second round found no hole; done but for the last look |
 | 7. Dimming when hot | done and tried with `test heat`; the return after cooling still to be timed |
 | 8. Memory, size, tidying up | done: 81.9 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
-| 9. Long run and last round | the second round of three fresh reviewers is busy (the first gave findings 24 to 52); the run of 12 hours still to do |
+| 9. Long run and last round | the second round of three fresh reviewers gave findings 56 to 77, all repaired but 77; a third round (the web page in use, the firmware in a car) is busy; the run of 12 hours still to do |
 
 **Next steps** (2026-12-24, night):
 
-1. `.pio/hardening/night3.sh` and `night4.sh` run on the board: logs, old values, the other ECUs, updates (results in `.pio/hardening/res`).
-2. Repair what the reviewers find that is serious.
+1. On the board: `tools/bench_ota.py`, then `.pio/hardening/night5.sh` (the late findings, the Haltech, a full bus, trouble on the bus; results in `.pio/hardening/res`).
+2. Repair what the third round of reviewers finds that is serious.
 3. GitHub: search and install with a build that calls itself 0.9.0 (`FW_VERSION=0.9.0`); then the newest firmware over USB again.
 4. `tools/bench_speed.py` with the count of late updates in which a log was written; every bitrate up to a full bus; the sniffer for an hour with 300 IDs.
 5. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`). It replaces the Wi-Fi settings by test
