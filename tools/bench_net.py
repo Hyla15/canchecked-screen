@@ -112,6 +112,8 @@ def case_join(n):
 
 def case_gone(n):
     n.router()
+    n.own(networks=[B])  # it can be on this network already, and then it says nothing
+    time.sleep(1.5)
     n.own(networks=[A])
     if n.joined(time.time(), 45) is None:
         return report(False, "net: gone: not joined at all")

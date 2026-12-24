@@ -199,11 +199,17 @@ export async function mount(view, ctx) {
     schedulePreview();
   }
 
+  // `view` stays when the tab goes.
+  const listening = [];
+  function onView(type, fn, capture = false) {
+    view.addEventListener(type, fn, capture);
+    listening.push(() => view.removeEventListener(type, fn, capture));
+  }
+  let touched = null;
+  onView('pointerdown', (e) => { touched = e.target; }, true);
+  onView('keydown', (e) => { touched = e.target; }, true);
   // Redraws with `fn` and scrolls back so the control just used (or its part of the page,
   // marked with data-keep, or its card) stays where it was: nothing jumps away under the finger.
-  let touched = null;
-  view.addEventListener('pointerdown', (e) => { touched = e.target; }, true);
-  view.addEventListener('keydown', (e) => { touched = e.target; }, true);
   function keepPlace(fn) {
     const from = touched && touched.isConnected && view.contains(touched) ? touched : null;
     const mark = from && from.closest('[data-keep]');
@@ -272,7 +278,7 @@ export async function mount(view, ctx) {
         // It is saved. How the dashboard wrote it comes with the next look (followServer).
         st.base = body;
         st.conflict = null;
-        if (allSaved()) clearDraft(DISPLAY_DRAFT);
+        if (allSaved()) dropDraft(body);
         else keepDraft();
       }
       st.opened = [];
@@ -291,9 +297,10 @@ export async function mount(view, ctx) {
   }
 
   // What somebody else saved meanwhile. Live messages say so as well, but not to a phone that was out of reach until now.
+  // Throws when the dashboard does not answer: what is not known may not be saved over.
   async function latest() {
     await checking;
-    await askServer();
+    await readServer();
   }
 
   // Whether a save would undo that.
@@ -349,11 +356,17 @@ export async function mount(view, ctx) {
     st.gen = screen.gen;
     st.conflict = null;
     if (asDraft()) {
+      dropDraft(st.draft);
       newDraft(screen.config);
-      clearDraft(DISPLAY_DRAFT);
     } else if (!gone) {
       keepDraft();
     }
+  }
+
+  // `saved` needs no draft any more. This tab can have been left meanwhile, and opened again with more changes.
+  function dropDraft(saved) {
+    const stored = gone ? loadDraft(DISPLAY_DRAFT) : null;
+    if (!stored?.draft || sameConfig(stored.draft, saved)) clearDraft(DISPLAY_DRAFT);
   }
 
   // Saves `config`, the saved settings with one change, without the draft's own changes, and
@@ -441,31 +454,30 @@ export async function mount(view, ctx) {
   function followServer(pg) {
     if (st.gen === null || st.saving || (waiting && busy())) return checking;
     waiting = false;
-    checking ??= askServer(pg, true).finally(() => { checking = null; });
+    checking ??= readServer(pg, true).catch(() => {}).finally(() => { checking = null; });  // again next time
     return checking;
   }
-  view.addEventListener('focusout', () => {
+  onView('focusout', () => {
     setTimeout(() => {  // the next field may have the cursor by then
       if (waiting) followServer();
     });
   });
 
-  async function askServer(pg, canWait = false) {
-    try {
-      if (st.cat && pg !== undefined && pg !== st.cat.pg) st.cat = await catalog.get(true);
-      const screen = await api('GET', '/api/screen');
-      if (screen.gen === st.gen) return;
-      if (canWait && busy()) {
-        waiting = true;
-        return;
-      }
-      const before = canonical(st.draft);
-      adoptServer(screen, false);
-      renderAll();
-      if (canonical(st.draft) !== before) schedulePreview();
-    } catch (e) {
-      // try again next time
+  async function readServer(pg, canWait = false) {
+    if (st.cat && pg !== undefined && pg !== st.cat.pg) {
+      st.cat = await catalog.get(true);
+      st.signals = null;  // those of the other profile
     }
+    const screen = await api('GET', '/api/screen');
+    if (screen.gen === st.gen) return;
+    if (canWait && busy()) {
+      waiting = true;
+      return;
+    }
+    const before = canonical(st.draft);
+    adoptServer(screen, false);
+    renderAll();
+    if (canonical(st.draft) !== before) schedulePreview();
   }
 
   // ---- rendering ---------------------------------------------------------------------
@@ -808,6 +820,9 @@ export async function mount(view, ctx) {
       h('div', { class: 'page-preview screen-stack' }, lookCard.backdrop(i, occupiedOf(pv)), previewSvg(pv, lay)),
     ];
     if (pv && pv.error) parts.push(h('p', { class: 'small muted' }, `Preview not available: ${pv.error}`));
+    // The dashboard only knows the values that are saved.
+    const later = pv?.slots && Array.isArray(page.assign) ? page.assign.filter((key, s) => key && pv.slots[s] && !pv.slots[s].key) : [];
+    if (later.length) parts.push(h('p', { class: 'small muted' }, `${later.map((key) => valueDisplay(key, d, st.cat).label).join(', ')}: in the picture after Save.`));
     if (pv && pv.fallback) {
       parts.push(h('div', { class: 'banner banner-warn', style: { margin: '10px 0' } },
         `This layout does not fit the screen; the dashboard shows ${layoutName(pv.layout)} instead.`));
@@ -818,10 +833,12 @@ export async function mount(view, ctx) {
     // Value assignment
     parts.push(h('h3', null, 'Values on this page'));
     const auto = page.assign === 'auto';
-    parts.push(switchRow('Choose automatically', auto, (on) => {
+    const choose = switchRow('Choose automatically', auto, (on) => {
       setAuto(page, on, currentKeys.length ? currentKeys : new Array(slotCount).fill(''));
       changed();
-    }, 'Fills the places in the order of the value list, each with the value it suits best.'));
+    }, 'Fills the places in the order of the value list, each with the value it suits best.');
+    choose.querySelector('input').disabled = auto && !currentKeys.length;  // which they are now is not known yet
+    parts.push(choose);
     if (lay) {
       parts.push(h('div', { class: 'field' }, h('span', null, 'Show values as'),
         segmented(PAGE_STYLES, commonStyle(page, slotCount), (style) => { setAllStyles(page, style, slotCount); changed(); }),
@@ -1036,6 +1053,7 @@ export async function mount(view, ctx) {
   return () => {
     gone = true;
     press.stop();
+    for (const stop of listening) stop();
     off();
     document.removeEventListener('visibilitychange', onVisible);
     saveBar.remove();

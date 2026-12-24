@@ -330,8 +330,8 @@ function preview(cfg, index) {
     screen: screenInfo(), fallback: layout.id !== page.layout, layout: layout.id,
     slots: layout.slots.map(([name, kind], i) => {
       const o = { name, kind, style: normalizeStyle((page.styles || [])[i]) };
-      if (keys[i]) {
-        const entry = cat.find((c) => c.key === keys[i]);
+      const entry = keys[i] && cat.find((c) => c.key === keys[i]);
+      if (entry) {  // the dashboard only knows the values that are saved
         const ov = cfg.values.find((v) => v.key === keys[i]) || {};
         o.rect = rect(layout.rects[i]);
         o.key = keys[i];

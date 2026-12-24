@@ -867,12 +867,24 @@ export function createLayoutEditor({
     return out;
   }
 
+  // The ends of the bar of `it`: the scale of its value.
+  function barOfValue(it) {
+    const unit = unitOf(it.key);
+    const { min, max } = scaleOf(it.key);
+    [it.barMin, it.barMax] = [ownNumber(unit, min), ownNumber(unit, max)];
+  }
+
   // To choose the value of an item with; `more()`: what else changes with it.
   function valueSelect(it, more = () => {}) {
     const opts = values();
     const sel = h('select', {
       'aria-label': 'Value',
-      onchange: () => edit(() => { it.key = sel.value; more(); }),
+      onchange: () => edit(() => {
+        it.key = sel.value;
+        for (const k of ['zoneLow', 'zoneHigh', 'middle']) delete it[k];  // those of another value
+        if (it.bar) barOfValue(it);
+        more();
+      }),
     }, opts.map((o) => h('option', { value: o.key, selected: o.key === it.key }, o.label)),
     opts.some((o) => o.key === it.key) ? null : h('option', { value: it.key, selected: true }, unofferedLabel(describe(it.key))));
     return sel;
@@ -978,7 +990,10 @@ export function createLayoutEditor({
       if (style === 'number') {
         parts.push(h('div', { class: 'field' }, h('span', null, 'Label'),
           segmented(LABEL_ALIGNS, normalizeAlign(it.labelAlign), (align) => edit(() => { if (align === 'center') delete it.labelAlign; else it.labelAlign = align; }), { label: 'Place of the label' })));
-        parts.push(switchRow('Bar', it.bar, (on) => edit(() => { it.bar = on; }), 'A bar along the bottom that fills from start to end.'));
+        parts.push(switchRow('Bar', it.bar, (on) => edit(() => {
+          it.bar = on;
+          if (on && (it.barMin ?? 0) === 0 && (it.barMax ?? 7500) === 7500 && it.key !== 'rpm') barOfValue(it);  // nobody chose those
+        }), 'A bar along the bottom that fills from start to end.'));
       }
       if (it.bar && style === 'number') {
         const unit = unitOf(it.key);

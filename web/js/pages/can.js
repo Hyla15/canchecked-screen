@@ -222,7 +222,9 @@ export async function mount(view, ctx) {
       remember(data.frames);
       last = data;
       draw();
+      listHost.classList.remove('old');
     } catch (e) {
+      listHost.classList.add('old');
       summary.textContent = `No answer from the dashboard (${e.message}).`;
     }
     if (!paused) timer = setTimeout(poll, POLL_MS);

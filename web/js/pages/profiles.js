@@ -542,7 +542,7 @@ export async function mount(view, ctx) {
   const off = live.on((msg) => {
     if (msg.t !== 'live' || msg.pg === pg) return;
     if (pg === null) pg = msg.pg;
-    if (msg.pg === pg || st.busy || following || advanced.hasForm()) return;
+    if (msg.pg === pg || !st.list || st.busy || following || advanced.hasForm()) return;
     following = true;
     const was = st.list.profiles.find((p) => p.active);
     const unsaved = isDirty();

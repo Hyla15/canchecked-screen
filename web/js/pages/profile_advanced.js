@@ -154,16 +154,21 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
 
   // ---- live values -------------------------------------------------------------------
 
+  let asking = false;
   const off = live.on(async (msg) => {
-    if (msg.t !== 'live' || !host.open || !liveSpans.size) return;
+    if (msg.t !== 'live' || !host.open || !liveSpans.size || asking) return;
     if (catPg !== msg.pg) {
-      catPg = msg.pg;
+      asking = true;
       try {
-        const cat = await catalog.get();
+        const cat = await catalog.get(true);
         catKeys = cat.values.map((v) => v.key);
+        catPg = cat.pg;
       } catch (e) {
-        catKeys = [];
+        catKeys = [];  // again with the next message
+      } finally {
+        asking = false;
       }
+      if (catPg !== msg.pg) return;
     }
     const values = msg.v || [];
     for (const [key, span] of liveSpans) {
@@ -321,6 +326,9 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
     }
   }
 
+  const same = (a, b) => canonical(a || null) === canonical(b || null);
+  const manualOf = (mapping, ref) => mapping.manual.find((s) => sameRef(s, ref));
+
   function renderChannels() {
     findDoubts();
     return h('div', { class: 'list' }, CHANNELS.map((ch) => {
@@ -328,8 +336,10 @@ export function createAdvanced(host, ctx, { onSaved, onChange }) {
       const base = st.loaded.base.channels[ch.id] || null;
       const changed = canonical(m) !== canonical(base);
       const isOpen = st.open === `ch:${ch.id}`;
-      const span = h('span', { class: 'mono small' }, '--');
-      if (m) liveSpans.set(ch.id, span);
+      // The dashboard still decodes what is saved: beside another signal its number would look like that of the new one.
+      const asSaved = !changed && (!m || same(overrideOf(st.draft.mapping, m), overrideOf(st.loaded.base, m)) && same(manualOf(st.draft.mapping, m), manualOf(st.loaded.base, m)));
+      const span = h('span', { class: asSaved ? 'mono small' : 'small muted' }, asSaved ? '--' : 'after Save');
+      if (m && asSaved) liveSpans.set(ch.id, span);
       return h('div', { class: `item${m ? '' : ' off'}` },
         h('div', { class: 'row' },
           rowButton(isOpen, () => { st.open = isOpen ? null : `ch:${ch.id}`; st.asking = null; render(); },

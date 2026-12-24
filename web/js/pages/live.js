@@ -167,7 +167,8 @@ export async function mount(view, ctx) {
     lastMsg = msg;
     renderPages(msg.pages || 1, msg.page, msg.rule);
     const values = msg.v || [];
-    for (let i = 0; i < tiles.length; i++) {
+    // Of another profile than the names on the page: those come in a moment, and until then the last numbers stay.
+    for (let i = 0; i < tiles.length && msg.pg === namesPg; i++) {
       const t = tiles[i];
       if (!t) continue;
       const v = values[i];
@@ -209,10 +210,12 @@ export async function mount(view, ctx) {
     }
   }
 
+  let namesPg = null;  // the profile that the tiles are of
   async function loadCatalog(force) {
     try {
       const [values, screen] = await Promise.all([catalog.get(force), api('GET', '/api/screen')]);
       cat = values;
+      namesPg = values.pg;
       config = screen.config;
     } catch (e) {
       cat = null;

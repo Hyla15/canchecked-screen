@@ -488,6 +488,19 @@ test('a profile without a DBC starts empty, with Advanced open', async () => {
   await until(() => hasText(adv(), 'button', 'Add a signal'));
 });
 
+test('another phone changes the profile while the list is still on its way', async () => {
+  const go = bench.hold('GET /api/profiles');
+  const opened = bench.open(profiles);
+  await until(() => dash.asked('GET /api/profiles').length, 'the request');
+  bench.live.say({ pg: 1 });
+  bench.live.say({ pg: 2 });
+  go();
+  await opened;
+  const asked = dash.asked('GET /api/profiles').length;
+  bench.live.say({ pg: 2 });
+  await until(() => dash.asked('GET /api/profiles').length > asked, 'the list of now');
+});
+
 test('a profile that another phone made meanwhile is not replaced by one with the same name', async () => {
   await bench.open(profiles);
   const put = (name, body) => call('PUT', `/api/profiles/file?id=my_ecu&name=${name}`, body);
@@ -537,6 +550,12 @@ test('Advanced: another signal for a channel, with a conversion, and the live va
   assert.ok(row('IAT').textContent.includes('by hand'));
   assert.ok(row('IAT').textContent.includes('changed'));
   assert.equal(profiles.isDirty(), true);
+  const all = await call('GET', '/api/catalog');
+  await until(() => {
+    bench.live.say({ pg: all.pg, v: all.values.map(() => 77) });
+    return row('CLT').textContent.includes('77');
+  }, 'the live values');
+  assert.ok(row('IAT').textContent.includes('after Save') && !row('IAT').textContent.includes('77'), 'not the value of the old signal');
 
   enter(control(row('IAT'), 'Conversion factor'), '0');
   assert.equal(control(row('IAT'), 'Conversion factor').getAttribute('aria-invalid'), 'true');
@@ -561,8 +580,10 @@ test('Advanced: another signal for a channel, with a conversion, and the live va
   assert.ok(row('IAT').textContent.includes('Not shown'));
 
   const cat = await call('GET', '/api/catalog');
-  bench.live.say({ v: cat.values.map((v) => (v.key === 'rpm' ? 2000 : null)) });
-  await until(() => row('RPM').textContent.includes('2000'));
+  await until(() => {
+    bench.live.say({ pg: cat.pg, v: cat.values.map((v) => (v.key === 'rpm' ? 2000 : null)) });
+    return row('RPM').textContent.includes('2000');
+  });
   assert.ok(row('CLT').textContent.includes('--'));
   await save();
   assert.equal(sent('mapping.json').channels.iat, null);
@@ -578,6 +599,12 @@ test('Advanced: the live values need a catalog; a channel without any signal', a
   bench.live.say({ t: 'other' });
   await wait(20);
   assert.ok(row('RPM').textContent.includes('--'));
+  delete dash.answers['GET /api/catalog'];
+  const { pg, values } = await call('GET', '/api/catalog');
+  await until(() => {
+    bench.live.say({ pg, v: values.map((v) => (v.key === 'rpm' ? 2000 : null)) });
+    return row('RPM').textContent.includes('2000');
+  }, 'the values, once the catalog comes');
   press(row('EGT'), 'Choose automatically');
   await until(() => draft()?.mapping.channels.egt1 || bench.toasts.some(([t]) => /looks like EGT/.test(t)), 'the answer');
 });

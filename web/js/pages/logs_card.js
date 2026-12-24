@@ -47,7 +47,7 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
   let logs = null;
   let drawn = '';
   let busy = '';  // the log that is being read, and what for: "view 4", "get 4"
-  let recordFrom = 0;  // when the button of the recorder may be tapped again
+  const again = new Map();  // what was asked -> when it may be asked again
   const sizes = new Map();  // id -> the element with how long and how large it is
   let roomBox = null;
 
@@ -62,7 +62,10 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
     render();
   }
 
-  async function change(method, path, said) {
+  // The second of two quick taps does nothing: it would ask for the same once more, or the button does the opposite by then.
+  async function change(method, path, said, what = path) {
+    if (Date.now() < (again.get(what) ?? 0)) return;
+    again.set(what, Infinity);
     try {
       await api(method, path);
       if (said) toast(said, 'ok');
@@ -70,6 +73,7 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
       toast(e.message, 'bad');
     }
     await refresh();
+    again.set(what, Date.now() + 700);  // from when the button is the new one
   }
 
   async function show(bytes, about) {
@@ -106,13 +110,7 @@ export function createLogsCard({ toast, open, showOf = () => asLogged }) {
     }
   }
 
-  // The button starts and stops, in the same place: the second of two quick taps is not meant to undo the first.
-  async function record(stop) {
-    if (Date.now() < recordFrom) return;
-    recordFrom = Infinity;
-    await change('POST', `/api/logs/${stop ? 'stop' : 'start'}`, stop ? 'Recording stopped.' : 'Recording started.');
-    recordFrom = Date.now() + 700;
-  }
+  const record = (stop) => change('POST', `/api/logs/${stop ? 'stop' : 'start'}`, stop ? 'Recording stopped.' : 'Recording started.', 'record');
 
   async function openFile() {
     const file = await pickFile('');

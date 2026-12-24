@@ -1,7 +1,8 @@
 // The correction maps on the pages: which there are, what a change does to what they collected, and what
 // keeps one from working. The rules themselves are in correction_map.js.
 
-import { MAX_MAPS, NEW_MAP, mapKey, mixtureUnit } from './correction_map.js';
+import { MAX_MAPS, NEW_MAP, mapKey, mapKeys, mixtureUnit } from './correction_map.js';
+import { differenceOf } from './own_values.js';
 
 /** Every map on the pages of `cfg`: { page, it, key }, `page` from 0. Two with the same key are one map. */
 export const mapsIn = (cfg) => (cfg?.pages || []).flatMap((page, i) => (page.layout === 'custom' && Array.isArray(page.custom?.items)
@@ -21,8 +22,14 @@ export function differentMaps(cfg) {
 /** The keys of the maps that start again when `next` is saved in the place of `now`: the ones that measure something else then. */
 export function restartedMaps(now, next) {
   const [before, after] = [differentMaps(now), differentMaps(next)].map((maps) => maps.map((m) => m.key));
+  // The same names, but one of them is a difference of two other values now.
+  const ofOthers = (it) => mapKeys({ ...it, warm: false }).some((key) => {
+    const [a, b] = [differenceOf(key, now), differenceOf(key, next)];
+    return !!a && !!b && (a.a !== b.a || a.b !== b.b);
+  });
+  const changed = differentMaps(next).filter((m) => before.includes(m.key) && ofOthers(m.it)).map((m) => m.key);
   // One that only went away keeps what it collected, for when it comes back.
-  return after.some((key) => !before.includes(key)) ? before.filter((key) => !after.includes(key)) : [];
+  return [...changed, ...(after.some((key) => !before.includes(key)) ? before.filter((key) => !after.includes(key)) : [])];
 }
 
 export const tooManyMaps = (cfg) => differentMaps(cfg).length > MAX_MAPS;

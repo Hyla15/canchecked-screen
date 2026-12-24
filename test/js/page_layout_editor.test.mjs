@@ -445,10 +445,15 @@ test('a number: which value, big, and a bar with its ends', () => {
   control(panel(), 'Big number').click();
   assert.equal(custom.items[1].big, true);
   control(panel(), 'Bar').click();
+  assert.deepEqual([custom.items[1].barMin, custom.items[1].barMax], [0, 100], 'the scale of the value');
   enter(control(panel(), 'Bar start'), '10');
   enter(control(panel(), 'Bar end'), '20.5');
   assert.deepEqual([custom.items[1].barMin, custom.items[1].barMax], [10, 20.5]);
   assert.ok(itemEl(1).querySelector('.bar'));
+  Object.assign(custom.items[1], { zoneLow: 11, zoneHigh: 14, middle: 12 });
+  enter(control(panel(), 'Value'), 'clt');
+  const { barMin, barMax, zoneLow, zoneHigh, middle } = custom.items[1];
+  assert.deepEqual([barMin, barMax, zoneLow, zoneHigh, middle], [0, 100, undefined, undefined, undefined], 'nothing of the other value');
   custom.items[1].key = '5:X';
   editor.setCustom(custom, false);
   assert.ok(hasText(panel(), 'option', 'X (not in the value list)'));

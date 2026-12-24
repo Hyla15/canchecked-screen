@@ -20,16 +20,18 @@ and how that was tested, the choices made without the user, and where the work s
 | 6. Security | readers fuzzed, every address read, findings 17 and 96; done but for the last look |
 | 7. Dimming when hot | done and tried with `test heat`, the return after cooling too |
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
-| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; a fifth round looks at the web page once more. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
+| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
 
-**Next steps** (2026-12-24, morning):
+**Next steps** (2026-12-24, 11:30; stopped at the usage limit):
 
-1. On the board, by itself: the sniffer for an hour with 300 IDs (`.pio/hardening/day5.sh`, until 11:10), then `.pio/hardening/day6.sh`: the firmware of the last commit, the numbers
-   of finding 104 at two starts, `tools/page_back.mjs` on the real board, and the networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py`). That
-   replaces the Wi-Fi settings by test ones, so the script writes the storage of the backup back after it and flashes the simulator again. Results in `.pio/hardening/res`.
-2. Repair what the fifth round of reviewers finds that is serious.
-3. `tools/page_layout.mjs` and `tools/page_work.mjs` on the last web page, in three browsers.
-4. `tools/bench_long.py --hours 12` with the last firmware, with the web page open next to it.
+1. Look at `.pio/hardening/res/day7.txt`: the script writes the storage of the backup back, flashes the simulator again, puts the measuring firmware `fw-fifo.bin` on the dashboard and runs
+   `fifo.py` (`res/fifo-250.txt`). Check that the storage is back and that the simulator runs. **`fw-fifo.bin` is no firmware to leave on the board.**
+2. Finding 125: find the cause with that measurement, repair it, and run the sniffer for an hour again.
+3. Finding 126: measure how often, repair it, and run the cases of `tools/bench_net.py`. Only `join` passed so far. `gone` and `password` failed because the test expects a message that does not come when the dashboard
+   is on that network already, and because of finding 126; `gone` is repaired in the test, `password` is not. The others (channel, address, two, weak, phone, busy, off) were not run.
+   All right on the real board: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
+4. The tests of findings 116 to 124 pass; whether each fails on the page of before (`git show 2094b6d`) is not tried yet. `tools/page_layout.mjs` and `tools/page_work.mjs` on the last web page, in three browsers.
+   Then `tools/bench_long.py --hours 12` with the last firmware, with the web page open next to it (the trial of half an hour was all right).
 5. The empty board and safe mode, the whole baseline again, and everything put back.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
@@ -194,6 +196,17 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 113 | Web page | low | Undo after "Make this the default look" left the other pages with the new look | fixed. `page_layout_editor.test.mjs`, `page_display.test.mjs` |
 | 114 | Web page | low | The Back of a phone left the Logs tab when a log was open; a very long name of a value or a mark in the log of somebody else made the page scroll sideways; the maps were asked for while a log was shown | fixed. `page_logs_list.test.mjs` |
 | 115 | Web page | low | Network: what was typed while a form was saved was gone, and two taps sent it twice. Advanced saved without the number that it had refused | fixed. `page_small.test.mjs`, `page_profiles.test.mjs` |
+| 116 | Web page | medium | Advanced showed the value of the old signal beside a signal that was only just chosen | fixed: "after Save" until it is saved. `page_profiles.test.mjs` |
+| 117 | Web page | medium | Logs: a difference that was one of something else when the log was made was shown in the unit that it has now | fixed: only converted when the unit of the log is the one it has now. `page_logs_list.test.mjs` |
+| 118 | Web page | medium | Save, and removing a picture, went on when the look at what another phone saved had failed, and wrote over that | fixed: not saved, and it says so. `page_two_phones.test.mjs` |
+| 119 | Web page | medium | What was changed on Display was gone when the tab was left and opened again during a slow save | fixed: only the draft that was saved goes. `page_two_phones.test.mjs` |
+| 120 | Web page | low | "Your own": another value kept the zones, the middle and the ends of the bar of the one before, and a new bar was always 0 to 7500 | fixed. `page_layout_editor.test.mjs` |
+| 121 | Web page | low | A value that is not saved yet stayed empty in the preview of a fixed layout, without a word; "Choose automatically" switched off before the preview was there emptied the page | fixed: a note, and the switch waits. `page_display.test.mjs` |
+| 122 | Web page | low | After another phone changed the profile: Live showed new values under old names for a moment, Advanced gave up when the catalog did not come once, Display kept the signals of the other profile, Profiles stopped following | fixed. `page_small.test.mjs`, `page_profiles.test.mjs`, `page_two_phones.test.mjs` |
+| 123 | Web page | low | A correction map went on with its old readings when its difference became one of two other values | fixed: it asks and starts again, as for other points. `correction_map.test.mjs` |
+| 124 | Web page | low | Display left listeners behind on the page each time; the CAN tab looked live without an answer; two taps on Save of a log asked twice | fixed. `page_two_phones.test.mjs`, `page_small.test.mjs`, `page_logs_list.test.mjs` |
+| 125 | CAN | not known yet | The sniffer for an hour with 300 extra IDs: no wrong ID until minute 53, then 22 IDs that the simulator does not send and 16 frames with wrong bytes. Suspected, not proven: the receive buffer of the CAN chip runs over during an erase of the flash (finding 84) and the driver then reads frames from the wrong place | open. `.pio/hardening/fifo.py` with a measuring firmware (`fw-fifo.bin`) erases flash on a full bus and shows the buffer |
+| 126 | Network | medium | A router that starts again at once, on the same channel: the dashboard sometimes does not notice (seen with the test router alone, and twice with a save at the same moment). It says "connected" for minutes while the router does not know it, also when it sends something | open. Idea: ask for the address of the router (ARP) once a minute, and join again when it does not answer a few times. How often it happens is not measured yet (`.pio/hardening/netstuck.py`) |
 
 ### 1. The right bitrate is rejected for a few error frames
 

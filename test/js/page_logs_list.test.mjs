@@ -5,7 +5,7 @@ import { after, afterEach, before, beforeEach, test } from 'node:test';
 
 import { byText, control, enter, hasText, press, until, wait } from './fake_browser.mjs';
 import { pageBench, startDashboard } from './mock_dashboard.mjs';
-import { readLog } from '../../web/js/model/log_file.js';
+import { logEncoder, logFileStart, readLog } from '../../web/js/model/log_file.js';
 import { createLogView } from '../../web/js/pages/log_view.js';
 import * as logs from '../../web/js/pages/logs.js';
 
@@ -84,8 +84,11 @@ test('recording and a mark, on the page', async () => {
 test('keeping an automatic log, and removing one after a question', async () => {
   await bench.open(logs);
   await until(() => row(1), 'the list');
-  press(row(1), 'Save');
+  const twice = byText(row(1), 'button', 'Save');
+  twice.click();
+  twice.click();
   await bench.toasted('Saved: a new drive does not replace it');
+  assert.equal(dash.asked('POST /api/logs/1/save').length, 1, 'the second of two quick taps');
   await until(() => /^.*Saved ·/.test(row(1).textContent), 'the new kind');
   assert.equal((await status()).logs.find((l) => l.id === 1).kind, 'saved');
   press(row(1), 'Remove…');
@@ -250,6 +253,18 @@ test('a long name in the log of somebody else is cut', async () => {
   const names = shown.el.querySelectorAll('.log-name').map((n) => n.textContent);
   assert.ok(names[0].endsWith('…') && names.every((n) => n.length < 150), names.join(' / '));
   shown.leave();
+});
+
+test('a difference that was one of something else then keeps the unit of the log', async () => {
+  const e = logEncoder();
+  e.head({ everyMs: 100, profile: 'Test', values: [{ key: 'diff1', label: 'Boost', unit: 'kPa', decimals: 0 }, { key: 'clt', label: 'CLT', unit: '°C', decimals: 0 }] });
+  for (let i = 0; i < 30; i++) e.sample(i * 100, [50, 100]);
+  const file = Uint8Array.from([...logFileStart({ id: 3, kind: 'saved', from: 0, to: 0 }), ...e.take()]);
+  dash.answers['GET /api/logs/3'] = { bytes: file };
+  await ask('PUT', '/api/screen', { ...original, units: { temperature: 'degF' }, differences: [{ id: 1, a: 'clt', b: 'iat' }] });
+  await openLog(3);
+  const names = view.querySelectorAll('.log-name').map((t) => t.textContent);
+  assert.deepEqual(names, ['Boost (kPa)', 'CLT (°F)']);
 });
 
 test('the maps are not asked for while a log is shown', async () => {

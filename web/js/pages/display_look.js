@@ -396,8 +396,8 @@ export function createLookCard({ st, changed, keepPlace, toast, screenInfo, save
   }
 
   async function removeNow(f) {
-    await latest();  // what is saved below has everything that another phone saved
     try {
+      await latest();  // what is saved below has everything that another phone saved
       await api('DELETE', `/api/background/${f.id}`);
     } catch (e) {
       toast(e.message, 'bad');

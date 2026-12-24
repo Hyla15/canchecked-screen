@@ -134,6 +134,30 @@ test('another layout keeps the choices of the old one', async () => {
   assert.deepEqual(bench.toasts.at(-1), ['Saved. The screen shows it now.', 'ok']);
 });
 
+test('"Choose automatically" goes off once it is known what the screen shows', async () => {
+  const go = bench.hold('POST /api/preview');
+  await bench.open(display);
+  assert.equal(control(view, 'Choose automatically').disabled, true, 'every place would be empty');
+  go();
+  await until(() => !control(view, 'Choose automatically').disabled, 'the preview');
+  control(view, 'Choose automatically').click();
+  assert.deepEqual(draft().pages[0].assign, ['rpm', 'clt', 'afr', 'batt', 'oil_temp']);
+});
+
+test('a value that is not saved yet has no picture in a fixed layout, and the page says so', async () => {
+  await open(['Values and alerts (']);
+  const add = () => control(view, 'Value to add');
+  enter(add(), '__signals');
+  await until(() => hasText(add(), 'option', /^TPS \(ME1_/), 'the signals');
+  const key = byText(add(), 'option', /^TPS \(ME1_/).value;
+  enter(add(), key);
+  control(view, 'Choose automatically').click();
+  enter(control(view, 'Value of Small 2'), key);
+  await until(() => hasText(view, 'p', /: in the picture after Save\.$/), 'the note');
+  await save();
+  await until(() => !hasText(view, 'p', /: in the picture after Save\.$/), 'the picture');
+});
+
 test('values by hand start as the screen has them now', async () => {
   await open();
   assert.equal(control(view, 'Value of Main value').disabled, true);

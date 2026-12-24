@@ -3,7 +3,7 @@
 
 import { api } from '../api.js';
 import { asLogged } from '../model/log_use.js';
-import { shownUnit } from '../model/shown_unit.js';
+import { shownUnit, unitKind } from '../model/shown_unit.js';
 import { shownDecimals, shownNumber } from '../profile/units.js';
 import { unitChannel } from '../model/own_values.js';
 import { replace } from '../ui.js';
@@ -24,7 +24,8 @@ export async function mount(view, { live, catalog, toast, navigate }) {
   function showOf(v) {
     const own = asLogged(v);
     const unit = screen ? shownUnit(v.key, screen) : null;
-    if (!unit) return own;
+    // A difference can have been one of something else then: only what is in the unit that it has now is converted.
+    if (!unit || v.unit !== unitKind(v.key, screen).units[0].text) return own;
     return { ...own, unit: unit.text, decimals: Math.max(v.decimals, shownDecimals(unitChannel(v.key, screen)?.id, unit)), shown: (x) => shownNumber(unit, x) };
   }
 

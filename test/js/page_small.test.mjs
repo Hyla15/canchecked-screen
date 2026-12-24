@@ -182,7 +182,9 @@ test('Live: another profile brings other values; one without signals says so, an
   await open(livePage, { catalog, navigate: (tab) => went.push(tab) });
   assert.ok(!hasText(view, 'button', 'Open Profiles'));
   values = [{ key: 'g_lat', label: 'G lat', unit: 'g', decimals: 2, available: true }, { ...CATALOG.values[0], available: false, signal: undefined }];
-  live.say({ pg: 2 });
+  live.say({ pg: 1, v: [2000, 85, null] });
+  live.say({ pg: 2, v: [0.3, 1, null] });
+  assert.equal(tile(0).querySelector('.num').textContent, '2000', 'a value of the new profile is not shown under a name of the old one');
   live.say({ pg: 2 });
   await until(() => hasText(view, 'div', /^The profile "Test ECU" has no signals of an ECU yet, so there are no engine values and NO ALERTS\./));
   press(view, 'Open Profiles');
@@ -286,6 +288,7 @@ test('CAN: pause, clear the counters, and wait while the page is not seen', asyn
 
   dash.answers['GET /api/frames'] = { status: 503, json: { error: 'The dashboard is busy.' } };
   await until(() => hasText(view, 'div', 'No answer from the dashboard (The dashboard is busy.).'));
+  assert.ok(rows()[0].closest('.list').classList.contains('old'), 'and the rows do not look like those of now');
   document.visibilityState = 'hidden';
   await wait(50);
   n = dash.asked('GET /api/frames').length;
@@ -293,6 +296,8 @@ test('CAN: pause, clear the counters, and wait while the page is not seen', asyn
   assert.equal(dash.asked('GET /api/frames').length, n);
   document.visibilityState = 'visible';
   await until(() => dash.asked('GET /api/frames').length > n);
+  delete dash.answers['GET /api/frames'];
+  await until(() => !rows()[0].closest('.list').classList.contains('old'), 'an answer again');
 });
 
 test('CAN: without a profile the IDs still show', async () => {

@@ -255,3 +255,64 @@ test('a number that can be below zero can be typed on an iPhone', () => {
   }
   assert.ok(found >= 5);
 });
+
+test('nothing is saved while it is not known what another phone saved', async () => {
+  await putPicture('3', 0x07E0);
+  await openDisplay('Background and colours');
+  control(view, 'Pixel shift').click();
+  dash.answers['GET /api/screen'] = { status: 503, json: { error: 'Busy now.' } };
+  press(savebar(), 'Save');
+  await bench.toasted('Not saved: Busy now.');
+  assert.equal(dash.asked('PUT /api/screen').length, 0);
+  assert.equal(savebar().hidden, false);
+
+  const look = card('Background and colours');
+  press(look, 'Picture');
+  const tile = await until(() => [...look.querySelectorAll('.bg-file')].find((f) => f.textContent.startsWith('Picture 3')), 'the picture');
+  press(tile, 'Remove');
+  press(await bench.dialog(), 'Remove');
+  await bench.toasted('Busy now.');
+  await dash.quiet();
+  assert.equal(dash.requests.filter((r) => r.method === 'DELETE').length, 0);
+  delete dash.answers['GET /api/screen'];
+  press(savebar(), 'Save');
+  await bench.toasted('Saved.');
+});
+
+test('a save that ends after the tab was left keeps what was changed since', async () => {
+  await openDisplay();
+  control(view, 'Pixel shift').click();
+  const go = bench.hold('PUT /api/screen');
+  press(savebar(), 'Save');
+  await until(() => dash.asked('PUT /api/screen').length, 'the save');
+  bench.leave();
+  replace(view);
+  await openDisplay();
+  press(view, '+ Add page');
+  const mine = JSON.stringify(draft());
+  go();
+  await bench.toasted('Saved.');
+  await dash.quiet();
+  assert.equal(JSON.stringify(draft()), mine);
+});
+
+test('the tab leaves nothing behind on the page', async () => {
+  for (let i = 0; i < 2; i++) {
+    await openDisplay();
+    bench.leave();
+    replace(view);
+  }
+  assert.deepEqual(['pointerdown', 'keydown', 'focusout'].map((type) => view.listenerCount(type)), [0, 0, 0]);
+});
+
+test('the signals to choose from are those of the profile that another phone chose', async () => {
+  await openDisplay('Values and alerts (');
+  const add = () => control(view, 'Value to add');
+  enter(add(), '__signals');
+  await until(() => !hasText(add(), 'option', 'Show all signals of the profile…'), 'the signals');
+  add().blur();
+  const cat = await (await direct('/api/catalog')).json();
+  await putScreen({ ...original, activePage: 1 });
+  bench.live.say({ gen: 999, pg: cat.pg + 1 });
+  await until(() => hasText(add(), 'option', 'Show all signals of the profile…'), 'the list to begin again');
+});

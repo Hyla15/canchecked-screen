@@ -123,6 +123,16 @@ test('which maps start again when settings are saved', () => {
   assert.deepEqual(restartedMaps(before, cfgOf(item(), item({ up: { key: 'map' } }), item({ target: 'x' }))), [], 'one more');
 });
 
+test('a map of a difference starts again when that is one of two other values', () => {
+  const cfg = (a, b, more = {}) => ({ ...cfgOf(item({ up: { key: 'diff1' } }), item()), differences: [{ id: 1, a, b, ...more }] });
+  const before = cfg('map', 'baro');
+  const [{ key }] = differentMaps(before);
+  assert.deepEqual(restartedMaps(before, cfg('map', 'baro', { label: 'Boost' })), [], 'another name');
+  assert.deepEqual(restartedMaps(before, cfg('clt', 'baro')), [key]);
+  assert.deepEqual(restartedMaps(before, cfg('map', 'clt')), [key]);
+  assert.deepEqual(restartedMaps(before, { ...before, differences: [] }), [], 'one that is gone: it can come back');
+});
+
 test('two items with the same map have the same rules; a new item starts as the map that is there', () => {
   const cfg = cfgOf(item({ low: 11 }), item({ low: 11 }), item({ target: 'x', low: 11 }));
   const [a, b, c] = cfg.pages.map((p) => p.custom.items[0]);
