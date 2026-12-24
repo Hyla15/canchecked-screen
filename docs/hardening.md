@@ -12,25 +12,24 @@ and how that was tested, the choices made without the user, and where the work s
 | Part | State |
 |---|---|
 | 0. Baseline | done for a13c8b7 and main; the whole of it again at the end |
-| 1. CAN, automatic mapping, sniffer | busy: the mapping, the user's drives (36, all right) and every value of the ME442, the Haltech and the EMU Black are done; still to do: every bitrate up to a full bus, the sniffer for an hour |
-| 2. Storing, loading, updating | busy: storing and reading back, 210 resets while writing, crashes in a row and the logs are done; updates are being tried; GitHub and the empty board still to do |
+| 1. CAN, automatic mapping, sniffer | done but for the sniffer that is open for an hour (busy): the mapping, the user's drives (36, all right), every value of the ME442, the Haltech and the EMU Black, every bitrate up to a full bus, trouble on the bus 156 times |
+| 2. Storing, loading, updating | done but for the empty board, which comes last: storing and reading back, 210 resets while writing, crashes in a row, logs, updates by file and from GitHub |
 | 3. Network | findings 2, 3, 16, 17, 44, 53 and 55 fixed; the cases with the simulator's board as router and phone (`tools/bench_net.py`) still to do |
-| 4. Updates of the screen a second | done: a pace per page and needles that glide, measured against main. Whether the late updates of heavy pages can go down further is being looked at |
+| 4. Updates of the screen a second | done: a pace per page and needles that glide, measured against main |
 | 5. The web page | done but for the last look: 9 widths in 3 browsers, loading, smoothness, losing work, an hour open, the walk through as a new user |
-| 6. Security | readers fuzzed, every address read, finding 17; the reviewer of the second round found no hole; done but for the last look |
-| 7. Dimming when hot | done and tried with `test heat`; the return after cooling still to be timed |
-| 8. Memory, size, tidying up | done: 81.9 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
-| 9. Long run and last round | the second round of three fresh reviewers gave findings 56 to 77, all repaired but 77; a third round (the web page in use, the firmware in a car) is busy; the run of 12 hours still to do |
+| 6. Security | readers fuzzed, every address read, findings 17 and 96; done but for the last look |
+| 7. Dimming when hot | done and tried with `test heat`, the return after cooling too |
+| 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
+| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 64, round 3 65 to 97 (two of them high for the web page, one high but very rare for the storage), all repaired or left on purpose; a fourth round is busy. The run of 12 hours (`tools/bench_long.py`) still to do |
 
 **Next steps** (2026-12-24, night):
 
-1. On the board: `tools/bench_ota.py`, then `.pio/hardening/night5.sh` (the late findings, the Haltech, a full bus, trouble on the bus; results in `.pio/hardening/res`).
-2. Repair what the third round of reviewers finds that is serious.
-3. GitHub: search and install with a build that calls itself 0.9.0 (`FW_VERSION=0.9.0`); then the newest firmware over USB again.
-4. `tools/bench_speed.py` with the count of late updates in which a log was written; every bitrate up to a full bus; the sniffer for an hour with 300 IDs.
-5. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`). It replaces the Wi-Fi settings by test
+1. On the board: a short `tools/bench_long.py`, then the sniffer for an hour with 300 IDs (`.pio/hardening/day5.sh`, results in `.pio/hardening/res`).
+2. Repair what the fourth round of reviewers finds that is serious.
+3. Networks that come and go, with the simulator's board as router and phone (`tools/bench_net.py` and the program in `tools/bench_net`). It replaces the Wi-Fi settings by test
    ones: write the storage of the backup back after it, and flash the simulator again.
-6. The empty board; then the run of 12 hours with the last firmware, the whole baseline again, and everything put back.
+4. `tools/bench_long.py --hours 12` with the last firmware, with the web page open next to it.
+5. The empty board and safe mode, the whole baseline again, and everything put back.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
 stays at an older commit until the end: bring it along with `git merge --ff-only origin/hardening`.
@@ -317,6 +316,23 @@ With the storage full, two logs made way for a picture and the settings could st
 Dimming when hot (`test heat`, on the board): 95 °C with the switch off changes nothing; with it on the screen dims, stays so at 77 °C, and the chosen brightness stays what it was.
 Back at 70 °C it is as bright as chosen again after 89 s, and it stays so.
 
+A full bus (`tools/bench.py full`, Haltech, 300 different IDs, 24 December). Messages sent, and how many of them did not arrive:
+
+| Bitrate | Messages a second | Logs off | Two browsers reading, logs off | With a log of the drive |
+|---|---|---|---|---|
+| 125 | 1021 | 0 of 12,506 | 0 of 12,508 | 40 of 12,492 |
+| 250 | 2038 | 0 of 24,944 | 0 of 24,920 | 85 of 24,999 |
+| 500 | 3991 | 0 of 48,822 | 0 of 48,765 | 194 of 48,815 |
+| 1000 | 7161 | 0 of 87,594 | 0 of 87,849 | 494 of 87,787 |
+
+The bitrate itself was found within 0.1 to 0.5 s. What a log costs is finding 84.
+
+Trouble on the bus (`tools/bench.py recover`, Haltech, 24 December), 156 times: values back after silence and disturbances within 0.19 s at the most, after another bitrate within 1.79 s, after a
+restart within 2.47 s; as well with other devices on the bus as with only the ECU. That is with the trouble far enough apart: after trouble that comes back within ten minutes the
+dashboard waits longer on purpose (see the choices).
+
+Searching and installing from GitHub (24 December): a firmware that calls itself 0.9.0 found release 0.9.1, installed it and started with it ("installed 0.9.1 from 0.9.0").
+
 The power that goes at any moment (`tools/bench_power.py --count 210`, seed 203943717, 23 December): 210 resets at random moments while a display.json, device.json, the chosen page, a
 picture, the startup animation, a profile or a log was written. Nothing was damaged and the dashboard always started; 69 times the new version was there, otherwise the old one. The page
 was back within 10.1 s after 207 of them, and after 16.3, 17.4 and 44.9 s after the others: that is the home network (finding 2).
@@ -351,6 +367,9 @@ purpose (`touchpanel::nap`), it is asked until it does not answer any more, and 
 On a slow phone (4 times slower) with slow Wi-Fi (150 KB/s, 80 ms there and back) every tap but the very first got its answer within 60 ms, scrolling and dragging go at 60 pictures a
 second and nothing jumps (`tools/page_smooth.mjs` through `tools/slow_link.mjs`).
 
+The heavy pages again on 24 December, with everything up to finding 77: quiet 58.8 updates a second, longest pause 20.5 ms; the others 30.2 or 30.3, 6 to 48 of 766 longer than 33 ms (136 while
+a log is downloaded), at least 58.2 KB of internal memory free. Loading the web page from the board: 1037, 549 and 316 ms (first, second, reload), with one tab's code more than before.
+
 ## Proposed for CLAUDE.md
 
 That file has the user's instructions, so it is not changed in this round. What is out of date in it or worth adding:
@@ -360,8 +379,11 @@ That file has the user's instructions, so it is not changed in this round. What 
 - `tools/web_page.py` and `tools/web_page.mjs` are a pair (what index.html lists, the version in the addresses). A new tab needs `load: () => import('./pages/<id>.js')` in `app.js`.
 - "A `malloc` of over 4096 bytes comes from PSRAM": over 512 bytes now (`src/main.cpp`), and `psram::NotInPsram` for what has to stay in internal RAM.
 - Building blocks that came: `repeat_filter.h`, `storage_count.h` (with `storage::OpenFile`: a file that is read for longer is opened with it, or the free room is counted wrong),
-  `frame_pace.h`, `value_glide.h`, `hot_dimmer.h`; for the web page `numberField` and `firstWrong` in `ui.js`.
-- `tools/bench_store.py`, `bench_power.py`, `bench_web.py`, `bench_drive.py` and `bench_net.py` next to `tools/bench.py` (what each does is at its top), and `tools/bench_hooks` for a measuring build.
+  `frame_pace.h`, `value_glide.h`, `hot_dimmer.h`; for the web page `numberField`, `firstWrong`, `showField` and `readFile` (a file that the user chose) in `ui.js`,
+  `screenToChange()` in `api.js` (display.json, to change one thing of it), and `DISPLAY_DRAFT` in `store.js`.
+- What goes on after a tab was left (an upload, a backup) belongs to the module and not to one `mount()`: see `job` in `pages/backup_card.js` and `mounted` / `left` in `pages/profiles.js`.
+- `test/support/board`: a storage in memory with which a file of `src/` can be built in a native test.
+- `tools/bench_store.py`, `bench_power.py`, `bench_web.py`, `bench_drive.py`, `bench_net.py`, `bench_ota.py`, `bench_logs.py` and `bench_long.py` next to `tools/bench.py` (what each does is at its top), and `tools/bench_hooks` for a measuring build.
 - The rules of the automatic mapping: `dbc/signal_names.js`, `dbc/signal_choice.js`, with `test/js/dbc_corpus.mjs` as the list of files and right answers.
 
 ## Left for the user
@@ -380,7 +402,7 @@ The dashboard on the bench with the simulator (`scenario drive`), and the profil
 4. **How it looks** (3 min): the needles on a quiet page (59 updates a second now) next to a page with a GIF (30), and the map over a GIF. Do they move evenly?
 5. **Hot screen** (1 min): Display tab, "Dim the screen when the display gets too hot" on; then on the console `test heat 95`: it dims in about 40 s, stays readable and says why. `test heat off`:
    it comes back by itself. Switch it off again if it is not wanted.
-6. **Files on the phone** (2 min): send a GIF, open a log ("View"), download it.
+6. **Files on the phone** (2 min): send a GIF, open a log ("View"), download it. On an iPhone: can a minus and a decimal point be typed in a number field (Display tab, a value, "Gauge from")?
 
 ### In the car
 
