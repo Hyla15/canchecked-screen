@@ -27,6 +27,11 @@ and how that was tested, the choices made without the user, and where the work s
 1. Look at `.pio/hardening/res/day7.txt`: the script writes the storage of the backup back, flashes the simulator again, puts the measuring firmware `fw-fifo.bin` on the dashboard and runs
    `fifo.py` (`res/fifo-250.txt`). Check that the storage is back and that the simulator runs. **`fw-fifo.bin` is no firmware to leave on the board.**
 2. Finding 125: find the cause with that measurement, repair it, and run the sniffer for an hour again.
+   A hint of the user (2026-12-24): `CONFIG_TWAI_ERRATA_FIX_RX_FIFO_CORRUPT` in ESP-IDF 5.5.6 (`hal/twai_hal_v1.c`, threshold 62) is only for the ESP32, not for the S3.
+   - Measure with `fifo.py` whether the wrong frames begin as soon as the RX counter gets near 64.
+   - If so: find out whether `__wrap_twai_hal_get_events` in `lib/twai_diag` can safely empty the FIFO or reset the controller at 62 or more, without disturbing events or the error state.
+   - Let `bench.py full` check IDs and content as well, not only counts.
+   - This is a suspicion: when the measurement does not agree, look further.
 3. Finding 126: measure how often, repair it, and run the cases of `tools/bench_net.py`. Only `join` passed so far. `gone` and `password` failed because the test expects a message that does not come when the dashboard
    is on that network already, and because of finding 126; `gone` is repaired in the test, `password` is not. The others (channel, address, two, weak, phone, busy, off) were not run.
    All right on the real board: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
