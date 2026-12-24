@@ -84,7 +84,7 @@ struct Watched {
     explicit Watched(uint32_t start) : now(start) { join(); }
     void join() { watch.joined(now, received); }
 
-    // What it does in `seconds`: "a" asks, "L" lost. A question is answered when the router `answers`, and other packets come in
+    // What it does in `seconds`, or until it is lost: "a" asks, "L" lost. A question is answered when the router `answers`, and other packets come in
     // every `otherMs` (0: none).
     std::string run(uint32_t seconds, bool answers, uint32_t otherMs = 0) {
         std::string out;
@@ -95,7 +95,7 @@ struct Watched {
                 out += 'a';
                 if (answers) ++received;
             }
-            if (what == RouterWatch::Do::Lost) out += 'L';
+            if (what == RouterWatch::Do::Lost) return out + 'L';  // it joins again
         }
         return out;
     }
@@ -116,12 +116,12 @@ void test_a_router_that_forgot_the_dashboard_is_lost() {
         Watched w(1000);
         w.run(after, true);
         const std::string gone = w.run(33, false);
-        TEST_ASSERT_EQUAL_STRING_MESSAGE("aaaaaaaaaaL", gone.substr(0, 11).c_str(), std::to_string(after).c_str());
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("aaaaaaaaaaL", gone.c_str(), std::to_string(after).c_str());
         w.join();
         w.run(10, true);
-        TEST_ASSERT_EQUAL_STRING("aaaaaaaaaaL", w.run(33, false).substr(0, 11).c_str());  // and again
+        TEST_ASSERT_EQUAL_STRING("aaaaaaaaaaL", w.run(33, false).c_str());  // and again
         w.join();
-        TEST_ASSERT_EQUAL_STRING("aaaaaaaaaaL", w.run(60, false).substr(0, 11).c_str());  // right after joining, twice in a row
+        TEST_ASSERT_EQUAL_STRING("aaaaaaaaaaL", w.run(60, false).c_str());  // right after joining, twice in a row
     }
 }
 
@@ -150,7 +150,7 @@ void test_a_router_that_never_answers_costs_the_connection_less_and_less() {
     TEST_ASSERT_UINT_WITHIN(3, 1290, longest);
     // It answers after all: quick again from then on.
     w.run(1300, true);
-    TEST_ASSERT_EQUAL_STRING("aaaaaaaaaaL", w.run(33, false).substr(0, 11).c_str());
+    TEST_ASSERT_EQUAL_STRING("aaaaaaaaaaL", w.run(33, false).c_str());
 }
 
 int main(int, char**) {
