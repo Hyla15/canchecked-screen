@@ -600,6 +600,21 @@ def sim_values(bench):
     return parse_sim_values(bench.sim("values"))
 
 
+def twin(bench, key):
+    """The simulator sends one value a signal. When two channels read the same signal (AFR and lambda of the Haltech) it may know
+    only the other one: (its key, what a value of `key` is in it, and back). Otherwise the key itself."""
+    msg, sig, conv = bench.dash.signal_of(key)
+    if sig is None or sim_values(bench).get(key) is not None:
+        return key, lambda v: v, lambda v: v
+    for other in channel_keys(bench):
+        m2, s2, c2 = bench.dash.signal_of(other)
+        if other != key and s2 is not None and (m2["id"], s2["name"]) == (msg["id"], sig["name"]) and sim_values(bench).get(other) is not None:
+            one, two = conv or {"scale": 1, "offset": 0}, c2 or {"scale": 1, "offset": 0}
+            return (other, lambda v: (v - one["offset"]) / one["scale"] * two["scale"] + two["offset"],
+                    lambda v: (v - two["offset"]) / two["scale"] * one["scale"] + one["offset"])
+    return key, lambda v: v, lambda v: v
+
+
 def cmd_compare(bench, args):
     """The simulator's value of every channel against the dashboard's live value."""
     bench.ensure_sending()
@@ -612,6 +627,18 @@ def cmd_compare(bench, args):
     elif args.scenario:
         bench.sim("scenario " + args.scenario)
     time.sleep(1.0)
+    twins = {key: twin(bench, key) for key in channel_keys(bench)}
+    left = set(twins)
+    for _ in range(3):  # noise that goes up and down is not always between the two readings; a wrong value is wrong every time
+        left -= compare_once(bench, twins)
+        if not left:
+            break
+    report(not left, "compare (%s): every channel the same on both sides%s" % (args.set or args.scenario or "as it is", "".join(" - not " + k for k in sorted(left))))
+    return not left
+
+
+def compare_once(bench, twins):
+    """The channels that are the same on both sides."""
     # The simulator's values just before and just after the dashboard's: a value that moves
     # (every scenario moves, idle a little, and the channels `--set` leaves alone) may be
     # anywhere between the two. A fixed value is the same in both, so it must match exactly.
@@ -619,13 +646,15 @@ def cmd_compare(bench, args):
     live = bench.dash.live()
     frames = frames_decoded(bench)
     sv2 = sim_values(bench)
-    ok_all = True
+    same = set()
     print("  %-16s %12s %12s %12s %10s" % ("channel", "simulator", "dashboard", "web decoder", "tolerance"))
     for key in channel_keys(bench):
         dv = live["values"].get(key)
         fv = frames.get(key)
-        s1, s2 = sv.get(key), sv2.get(key)
+        other, _, back = twins[key]
+        s1, s2 = (None if v.get(other) is None else back(v[other]) for v in (sv, sv2))
         if s1 is None and dv is None:
+            same.add(key)
             print("  %-16s %12s %12s %12s  (neither)" % (key, "--", "--", fv))
             continue
         tol = tolerance(bench, key)
@@ -634,11 +663,11 @@ def cmd_compare(bench, args):
         def near(v):
             return v is not None and ((s1 is not None and abs(v - s1) <= tol) or (s2 is not None and abs(v - s2) <= tol))
         ok = near(dv) and near(fv)
-        ok_all &= ok
+        if ok:
+            same.add(key)
         print("  %-16s %12s %12s %12s %10.4g  %s" % (key, s1, dv, None if fv is None else round(fv, 4), tol,
                                                       "" if ok else "<-- differs"))
-    report(ok_all, "compare (%s): every channel the same on both sides" % (args.set or args.scenario or "as it is"))
-    return ok_all
+    return same
 
 
 def frames_decoded(bench):
@@ -676,6 +705,7 @@ def cmd_edges(bench, args):
             report(False, "%s: no signal in the profile" % key)
             continue
         tol = tolerance(bench, key)
+        sent, value, _ = twin(bench, key)
         if sig.get("type", "int") != "int":
             tests = [0.0, 1.5, -1.5, 12345.25]
         else:
@@ -685,7 +715,7 @@ def cmd_edges(bench, args):
         bad = []
         for v in tests:
             want = quantize(sig, conv, v)
-            bench.sim("set %s %r" % (key, v))
+            bench.sim("set %s %r" % (sent, value(v)))
             ok, got = wait_value(bench, key, want, tol)
             if not ok:
                 bad.append("set %r: want %r, dashboard %r" % (v, want, got))
