@@ -398,7 +398,7 @@ That file has the user's instructions, so it is not changed in this round. What 
 - `tools/web_page.py` and `tools/web_page.mjs` are a pair (what index.html lists, the version in the addresses). A new tab needs `load: () => import('./pages/<id>.js')` in `app.js`.
 - "A `malloc` of over 4096 bytes comes from PSRAM": over 512 bytes now (`src/main.cpp`), and `psram::NotInPsram` for what has to stay in internal RAM.
 - Building blocks that came: `repeat_filter.h`, `storage_count.h` (with `storage::OpenFile`: a file that is read for longer is opened with it, or the free room is counted wrong),
-  `frame_pace.h`, `value_glide.h`, `hot_dimmer.h`; for the web page `numberField`, `firstWrong`, `showField` and `readFile` (a file that the user chose) in `ui.js`,
+  `frame_pace.h`, `value_glide.h`, `hot_dimmer.h`; for the web page `numberField`, `firstWrong`, `showField`, `createPressWatch` (what a change draws again waits for the tap that ended the typing) and `readFile` (a file that the user chose) in `ui.js`,
   `screenToChange()` in `api.js` (display.json, to change one thing of it), and `DISPLAY_DRAFT` in `store.js`.
 - What goes on after a tab was left (an upload, a backup) belongs to the module and not to one `mount()`: see `job` in `pages/backup_card.js` and `mounted` / `left` in `pages/profiles.js`.
 - `test/support/board`: a storage in memory with which a file of `src/` can be built in a native test.

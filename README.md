@@ -225,9 +225,10 @@ never takes the profile of another ECU instead. Your settings are all kept: save
 page, or restart, to leave safe mode.
 
 **A profile that cannot be read** (damaged files): the dashboard uses its built-in copy of that same
-profile when it has one, and says "Profile error: built-in copy" on the screen: without your own changes a value can be another one. Otherwise it shows no values, with "Profile error: no values" on the screen
-and why on the web page, until you choose or upload one on the Profiles tab. A wrong value looks as
-real as a right one.
+profile when it has one, and says "Profile error: built-in copy" on the screen: without your own
+changes a value can be another one. Otherwise it shows no values, with "Profile error: no values" on
+the screen and why on the web page, until you choose or upload one on the Profiles tab. A wrong value
+looks as real as a right one.
 
 **A storage that cannot be opened** (damaged flash memory, or power lost at a bad moment) is never
 erased by the dashboard itself. It starts with the standard settings: no values and no alerts, only
