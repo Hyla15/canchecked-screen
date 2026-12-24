@@ -14,7 +14,7 @@ and how that was tested, the choices made without the user, and where the work s
 | 0. Baseline | done for a13c8b7 and main; the whole of it again at the end |
 | 1. CAN, automatic mapping, sniffer | done but for the sniffer that is open for an hour, once more after finding 125: the mapping, the user's drives (36, all right), every value of the ME442, the Haltech and the EMU Black, every bitrate up to a full bus, trouble on the bus 156 times |
 | 2. Storing, loading, updating | done but for the empty board, which comes last: storing and reading back, 210 resets while writing, crashes in a row, logs, updates by file and from GitHub |
-| 3. Network | findings 2, 3, 16, 17, 44, 53 and 55 fixed; the cases with the simulator's board as router and phone (`tools/bench_net.py`) still to do |
+| 3. Network | done: findings 2, 3, 16, 17, 44, 53, 55 and 126 fixed; every case with the simulator's board as router and phone (`tools/bench_net.py`) all right, but for the redirect of a phone's own check, to be looked at with the empty board |
 | 4. Updates of the screen a second | done: a pace per page and needles that glide, measured against main |
 | 5. The web page | done but for the last look: 9 widths in 3 browsers, loading, smoothness, losing work, an hour open, the walk through as a new user |
 | 6. Security | readers fuzzed, every address read, findings 17 and 96; done but for the last look |
@@ -22,11 +22,12 @@ and how that was tested, the choices made without the user, and where the work s
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
 | 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
 
-**Next steps** (2026-12-24, 15:40):
+**Next steps** (2026-12-24, 16:20):
 
 1. Done: `bench.py buffer` and `bench.py full` with the first repair of finding 125, all right (0 wrong frames in 5,400 interrupts that were held up, and on a full bus of 125 to 1000 kbit/s).
-2. Running on the board (`.pio/hardening/day10.sh`, results in `.pio/hardening/res/day8.txt`), with the firmware of cf21a6b: all cases of `tools/bench_net.py`, the storage of the backup and the simulator
-   back, `buffer` and `full` once more, and the sniffer for an hour. **The board has a measuring firmware, and test settings until "storage back" is in that file.**
+2. Done with the firmware of cf21a6b: all cases of `tools/bench_net.py`, `buffer` and `full` once more, and the storage of the backup and the simulator are back. The sniffer is open for an hour, until 17:10
+   (`.pio/hardening/res/sniffer2.txt`). **The board has a measuring firmware.** One thing is left of the networks: whether Android's own check gets the redirect to the page. The measuring build answers to every
+   name while `bopen` is on; `bench_net.py phone` switches that off now. Do it with the empty board.
 3. After it `day9.sh` starts by itself: `tools/bench_long.py --hours 12` with the web page open next to it, results in `res/long12.txt` and `res/open12.txt`. When 1 or 2 find something: stop it, repair, start again.
    All right on the real board before: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
 4. The 15 tests of findings 116 to 124 pass, and all fail on the page of before (2094b6d). Done as well: `tools/page_layout.mjs` (all tabs and windows, some 4,200 views) and `tools/page_work.mjs` on the last web page, in three browsers.
@@ -375,6 +376,11 @@ The home network, with the simulator's board as the router and as a phone (`tool
 | The router is switched off for 3, 12 or 45 s, 5 times | noticed within 0.1 s (8.5 s once, when its goodbye got lost), joined again within 19.7 s after it was back |
 | The router starts again at once, 0 to 61 s after joining, 5 times | joined again within 38 s |
 | The router is without power for a second, 0 to 61 s after joining, 5 times | joined again within 39 s (before finding 126: not at all) |
+| The router moves to another channel, 5 times | joined again within 17.4 s |
+| Another range of addresses; one that is the dashboard's own (192.168.4.x) | joined with the new address; refused, and it says why |
+| Two networks on the list, of which the other one is there each time, 4 times | joined within 12.5 s |
+| A wrong password | said after 13.9 s; joined by itself once the router has the right one |
+| The own Wi-Fi goes off after its time | not in the 200 s that a phone downloaded 13 MB, although its time was one minute; 10 minutes after the phone had left |
 | A weak signal (the router at 2 dBm) | joined after 4.2 s, still there after 20 s |
 | A phone on the own Wi-Fi that walks away and comes back, 5 times | on it within 1.9 s |
 | A phone that asks all the time | `/api/info` 60 times, the page 301 times, a picture of 1.3 MB twice: none failed; the screen stays at 30 a second, once 91 ms between two pictures |

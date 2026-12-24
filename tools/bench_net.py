@@ -231,6 +231,7 @@ def on_own(n):
 
 
 def case_phone(n):
+    n.dash.write("bopen off")  # with that a measuring build answers to every name; do it again afterwards
     n.alone()
     took, wrong = [], []
     for _ in range(n.count):
