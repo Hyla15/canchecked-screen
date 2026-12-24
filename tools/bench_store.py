@@ -321,11 +321,12 @@ def case_reserve(b):
     try:
         with_values(b)
         time.sleep(8)
-        console(b, "btake 2700")
+        taken = num(r"really (\d+)", console(b, "btake 2700")) - 2700
         picture = animation(2, 300, 18)
         d.raw("PUT", "/api/background/32", picture, 120)
         time.sleep(10)
-        logs, free = d.get("/api/logs"), d.get("/api/background")["free"]
+        logs = d.get("/api/logs")
+        free = d.get("/api/background")["free"] - logs["all"] - taken * 1024  # that answer counts the logs as room, and nothing of `btake`
         thinks = logs["most"] + 1024 * 1024 - logs["all"]  # that is what they keep free
         report(abs(thinks - free) < 150 * 1024, "store: after a picture of %d KB %d KB is free, and the logs count on %d KB" % (len(picture) // 1024, free // 1024, thinks // 1024))
     finally:
@@ -339,6 +340,8 @@ def case_unread(b):
     d.call("PUT", "/api/screen", b.screen)
     pages = len(b.screen["pages"])
     said = console(b, "bspoil " + path, quiet=3.0)
+    if "back as it was" in said:  # an earlier run broke off
+        said = console(b, "bspoil " + path, quiet=3.0)
     half = num(r"(\d+) of \d+ bytes left", said)
     if not half:
         return report(False, "store: the file could not be spoiled (%s)" % said.strip())

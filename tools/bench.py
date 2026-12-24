@@ -1267,8 +1267,16 @@ TROUBLES = {"silence": (trouble_silence, 2.0), "jam": (trouble_jam, 2.0), "bitra
 BUSES = {"others": ("ack off", "resend off"), "alone": ("ack on", "resend on"), "once": ("ack on", "resend off")}
 
 
+def needs_auto(bench):
+    got = bench.dash.get("/api/profiles")
+    if not next(p for p in got["profiles"] if p["id"] == got["active"])["autoBitrate"]:
+        sys.exit("The active profile has a fixed bitrate: choose one that finds it by itself (console: bitrate auto).")
+
+
 def cmd_recover(bench, args):
     """Trouble on the bus over and over: how soon frames come in again."""
+    if "bitrate" in args.kinds:
+        needs_auto(bench)
     before = bench.sim_status()
     rate = before["kbps"]
     random.seed(args.seed)
@@ -1312,7 +1320,9 @@ def cmd_recover(bench, args):
 
 
 def cmd_full(bench, args):
-    """What the simulator sent and what the dashboard received, counted while the bus stands still."""
+    """What the simulator sent and what the dashboard received, counted while the bus stands still. For a profile with an
+    automatic bitrate: it gets a fixed one meanwhile."""
+    needs_auto(bench)
     before = bench.sim_status()
     reads = ["/api/frames", "/api/info", "/api/screen", "/", "/api/catalog", "/api/logs"]
     halt = threading.Event()
@@ -1347,6 +1357,10 @@ def cmd_full(bench, args):
             report(found is not None and found < 5, "full: %d kbit/s found within %s" % (rate, "never" if found is None else "%.1f s" % found))
             if found is None:
                 continue
+            # With an automatic bitrate it looks for another one while the bus is silent, and does not count the messages of the
+            # 50 ms in which it finds that it is the same. That is not what is measured here.
+            bench.dcmd("bitrate %d" % rate)
+            until_frames(bench, 20, rate)
             time.sleep(3)  # it acknowledges by now
             bench.sim("crowd %d" % args.ids)
             for what in ("alone", "two browsers reading"):
@@ -1361,8 +1375,10 @@ def cmd_full(bench, args):
                 report(sent > 0 and got == sent, "full: %d kbit/s, %d IDs, %s: %d messages a second; %d sent, %d arrived (%d missing, %d dropped by the driver)" % (
                     rate, args.ids, what, sent / took, sent, got, sent - got, dropped))
             bench.sim("crowd off")
+            bench.dcmd("bitrate auto")
     finally:
         halt.set()
+        bench.dcmd("bitrate auto")
         for line in ("crowd off", "bitrate %d" % before["kbps"], "start"):
             bench.sim(line)
 
