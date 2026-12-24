@@ -359,11 +359,25 @@ A full bus (`tools/bench.py full`, Haltech, 300 different IDs, 24 December). Mes
 | 500 | 3991 | 0 of 48,822 | 0 of 48,765 | 194 of 48,815 |
 | 1000 | 7161 | 0 of 87,594 | 0 of 87,849 | 494 of 87,787 |
 
+Once more after the repair of finding 125, now with a look at every ID and its content (all as sent): 0 missing with the logs off and with two browsers, and with a log 32, 121, 185 and 333.
+
 The bitrate itself was found within 0.1 to 0.5 s. What a log costs is finding 84.
 
 Trouble on the bus (`tools/bench.py recover`, Haltech, 24 December), 156 times: values back after silence and disturbances within 0.19 s at the most, after another bitrate within 1.79 s, after a
 restart within 2.47 s; as well with other devices on the bus as with only the ECU. That is with the trouble far enough apart: after trouble that comes back within ten minutes the
 dashboard waits longer on purpose (see the choices).
+
+The home network, with the simulator's board as the router and as a phone (`tools/bench_net.py`, 24 December):
+
+| What | Result |
+|---|---|
+| A network that is added, 5 times | joined within 4.3 s |
+| The router is switched off for 3, 12 or 45 s, 5 times | noticed within 0.1 s (8.5 s once, when its goodbye got lost), joined again within 19.7 s after it was back |
+| The router starts again at once, 0 to 61 s after joining, 5 times | joined again within 38 s |
+| The router is without power for a second, 0 to 61 s after joining, 5 times | joined again within 39 s (before finding 126: not at all) |
+| A weak signal (the router at 2 dBm) | joined after 4.2 s, still there after 20 s |
+| A phone on the own Wi-Fi that walks away and comes back, 5 times | on it within 1.9 s |
+| A phone that asks all the time | `/api/info` 60 times, the page 301 times, a picture of 1.3 MB twice: none failed; the screen stays at 30 a second, once 91 ms between two pictures |
 
 Searching and installing from GitHub (24 December): a firmware that calls itself 0.9.0 found release 0.9.1, installed it and started with it ("installed 0.9.1 from 0.9.0").
 
