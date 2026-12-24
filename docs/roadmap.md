@@ -328,6 +328,9 @@ Decided without the user, the most careful choice each time:
   30 seconds after joining. It lay over the start animation and the values.
 - **One network, several boxes** (a repeater, a mesh; 2026-12-24): the dashboard listens on every channel before it joins and
   takes the strongest box, not the first one it hears. That takes about 7 s after a start.
+- **It asks the router once a minute whether it is still there** (2026-12-24). A router that starts again at once keeps sending its beacons, so the
+  radio notices nothing while the router does not know the dashboard any more. Ten questions in a row without an answer, and it joins again. A router that never answered is
+  left alone.
 - **Three networks** instead of one. The strongest is joined and kept until it is gone: no
   switching while it works. "Connect" on the Network tab goes to another one at once.
 - **It tries again every 20 seconds**, as a phone shows its hotspot only for a short time, and
@@ -1076,6 +1079,9 @@ every 1.5 s for 15 s; an update of over 33 ms is late.
   Most of it is erasing a block, so fewer and not smaller writes are what helps.
 - **Every regular write starts right after an update** (`app::waitForUpdateEnd()`), at most 1 KB at a time. That leaves the most time until the next
   one. About two CAN frames are lost per write.
+- **The CAN controller begins its receive buffer again after such a moment** (2026-12-24). It has room for five frames, so an erase makes it run over. On the
+  ESP32-S3 that sometimes leaves it at a wrong place, and then frames come in with an ID and values that nobody sent. How that was found and measured:
+  [hardening.md](hardening.md#frames-that-nobody-sent).
 
 ## A correction map (asked 2026-12-23)
 
