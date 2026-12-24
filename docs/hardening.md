@@ -31,6 +31,9 @@ and how that was tested, the choices made without the user, and where the work s
 3. The first long run found finding 131 after an hour and ten minutes (a false alarm; the rest was right). Repaired, and seen on the board: 5 of 5 times wrong before, 0 of 5 now. 24 drives
    after it (`tools/bench_drive.py`, also with noise while starting) were all right. Running since 18:56: the twelve hours again from the beginning, until about 07:00 on 25 December (`day9.sh`, results
    in `res/long12.txt` and `res/open12.txt`).
+   Its lines about memory at the end are not to be trusted: that run looks at what is free on whatever page is there, and each page has its own use. After two and a half hours, read along by page
+   (`.pio/hardening/pages.py 275`, `res/pages-3h.txt`): internal 71.4, 66.0, 69.4, 72.9, 66.0, 67.6 KB free on pages 1 to 6, PSRAM 7988, 6273, 6442, 6275, 7669, 7891 KB. Do that again before it ends and compare.
+   The script looks at page 1 from now on.
    All right on the real board before: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
 4. The 15 tests of findings 116 to 124 pass, and all fail on the page of before (2094b6d). Done as well: `tools/page_layout.mjs` (all tabs and windows, some 4,200 views) and `tools/page_work.mjs` on the last web page, in three browsers.
 5. The empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, written, not run yet), the whole baseline again, and everything put back.

@@ -239,6 +239,9 @@ def main():
                 day.drive(began + args.round * 0.95)
                 day.alarms(since, silent=True)
                 since = bed.now()[0]
+                day.d.call("POST", "/api/page", {"index": 0})  # each page has its own use of the memory
+                day.page = 0
+                time.sleep(4)
             except (OSError, ValueError, KeyError, urllib.error.HTTPError) as e:
                 day.wrong.append("%s: %s" % (type(e).__name__, e))
                 time.sleep(5)
