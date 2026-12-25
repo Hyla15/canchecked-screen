@@ -603,7 +603,8 @@ void test_two_threads_lose_nothing_unsaid() {
             continue;
         }
         if (s->plan == 0) {
-            right = right && s->ms == last && s->toMs > s->ms + 1;
+            // The last one is offered again, so between it and the one before nothing has to be missing.
+            right = right && s->ms == last && (s->toMs > s->ms + 1 || s->toMs == kLast);
             last = s->toMs - 1;
         } else {
             right = right && s->ms == last + 1 && s->values[0] == float(s->ms) && s->values[kMaxLogValues - 1] == float(s->ms);

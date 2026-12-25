@@ -22,7 +22,7 @@ and how that was tested, the choices made without the user, and where the work s
 | 8. Memory, size, tidying up | done: 82.3 % full (was 93.0), 51 KB of internal memory left at the least instead of 18 |
 | 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours was right in all 72 rounds, two hours with the last version in all 24. The wait after bus errors (asked on 25 December) and its reviewer: 132 to 138; 139 was found while measuring. The whole baseline again and the empty board: done |
 
-**Next steps** (2026-12-25, 08:20):
+**All steps are done** (2026-12-25). What was done, in this order:
 
 1. Done: `bench.py buffer` and `bench.py full` with the first repair of finding 125, all right (0 wrong frames in 5,400 interrupts that were held up, and on a full bus of 125 to 1000 kbit/s).
 2. Done with the firmware of cf21a6b: all cases of `tools/bench_net.py`, `buffer` and `full` once more, and the storage of the backup and the simulator are back. The sniffer was open for an hour:
@@ -39,10 +39,8 @@ and how that was tested, the choices made without the user, and where the work s
    repaired). The last version (1cc1a66) went through every case, 16 drives and two hours.
 6. Done: the whole baseline again, [at the end](#the-baseline-again-at-the-end). It gave finding 140, repaired.
 7. Done: the empty board and safe mode, and the redirect of Android's own check, [below](#an-empty-board-and-safe-mode).
-8. Everything put back (`.pio/hardening/restore.sh` with the ordinary firmware, the simulator as it was found), and the test material removed.
-
-The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
-stays at an older commit until the end: bring it along with `git merge --ff-only origin/hardening`.
+8. Done: everything put back. The storage and the settings on the board were the backup byte for byte before the first start, and all 27 files still the same after it had run. The dashboard has the ordinary firmware of
+   41b7388 without test code (what came after it is only a test and this file), the simulator its new firmware with the settings that it was found with. `pio test -e native`: 713 of 713, `npm test`: 808 of 808.
 
 ## The bench
 
@@ -228,6 +226,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 138 | CAN | medium | From the last look of the seventh reviewer, made by the repair of 137: with another device that acknowledges, errors every second, and one message that is most of the traffic and hardly changes, its frames counted as repeats, so "CAN trouble" stayed on while all values came in (74 of 90 s in the model) | fixed: when the ID was another one three times within a second, nothing is stuck and the frames are new. In the model at most 0.1 s, and still no other device seen by mistake |
 | 139 | Web | medium | Found while measuring the pauses, older than this branch: choosing a page on the web page while the choice before it is just being written (2 s after it) was refused with "That page does not exist (or the screen is busy)", as the request waited 100 ms at the most | fixed: it waits for that, and "busy" is a 503 of its own; `tools/bench_pauses.py` stopped at it within four changes of the page |
 | 140 | Screen | low | Found with the baseline at the end, made on 23 December: the first page came 0.4 s later than on main, as blocks of a little over 512 bytes had moved to PSRAM | fixed: the limit is 700 bytes, which costs 5 KB of the internal memory (see the measurements) |
+| 141 | Tests | low | `test_two_threads_lose_nothing_unsaid` failed once in the last round: when the ring was full at the very last sample, the test offered that one again and took the empty gap for a mistake (393 of 20,000 times with short runs, always there). The dashboard never offers a sample twice | the test allows it for the last one; 0 of 20,000 |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -545,7 +544,7 @@ right, no message lost, values back within 0.1 s after silence and the ignition,
 
 ### An empty board and safe mode
 
-`tools/bench_empty.py --erase --pins "43 44" --shots <folder>`, 25 December, all 28 checks right, and the pictures of the screen looked at. (`--pins`, as the two CAN wires of this bench are the other way round than a new
+`tools/bench_empty.py --erase --pins "43 44" --shots <folder>`, 25 December, all 35 checks right, and the pictures of the screen looked at. (`--pins`, as the two CAN wires of this bench are the other way round than a new
 board expects.)
 
 - **First start with nothing on it:** the storage is made once, the built-in ECUs are there, and the dashboard makes a password of its own for its Wi-Fi (10 characters, the same after a restart). The screen says "Scan with
@@ -604,13 +603,13 @@ That file has the user's instructions, so it is not changed in this round. What 
 - `tools/web_page.py` and `tools/web_page.mjs` are a pair (what index.html lists, the version in the addresses). A new tab needs `load: () => import('./pages/<id>.js')` in `app.js`.
 - "A `malloc` of over 4096 bytes comes from PSRAM": over 700 bytes now (`src/main.cpp`), and `psram::NotInPsram` for what has to stay in internal RAM.
 - Building blocks that came: `repeat_filter.h`, `storage_count.h` (with `storage::OpenFile`: a file that is read for longer is opened with it, or the free room is counted wrong),
-  `frame_pace.h`, `value_glide.h`, `hot_dimmer.h`, `router_watch.h` (does the router still know the dashboard); for the web page `numberField`, `firstWrong`, `showField`, `createPressWatch` (what a change draws again waits for the tap that ended the typing) and `readFile` (a file that the user chose) in `ui.js`,
+  `frame_pace.h`, `value_glide.h`, `hot_dimmer.h`, `router_watch.h` (does the router still know the dashboard), `bus_company.h` (does another device acknowledge), `harm_limit.h` (what the ECU's error counter can have become, counted in the interrupt), `held_up.h` (when the screen says "CAN trouble" and which alarms it holds back); for the web page `numberField`, `firstWrong`, `showField`, `createPressWatch` (what a change draws again waits for the tap that ended the typing) and `readFile` (a file that the user chose) in `ui.js`,
   `screenToChange()` in `api.js` (display.json, to change one thing of it), and `DISPLAY_DRAFT` in `store.js`.
 - What goes on after a tab was left (an upload, a backup) belongs to the module and not to one `mount()`: see `job` in `pages/backup_card.js` and `mounted` / `left` in `pages/profiles.js`.
 - `lib/twai_diag` stands between the CAN driver and the chip, with functions that the linker puts in the place of the driver's own (`-Wl,--wrap=` in platformio.ini). After another version of
   the platform: `bench.py buffer` and `bench.py full`.
 - `test/support/board`: a storage in memory with which a file of `src/` can be built in a native test.
-- `tools/bench_store.py`, `bench_power.py`, `bench_web.py`, `bench_drive.py`, `bench_net.py`, `bench_ota.py`, `bench_logs.py` and `bench_long.py` next to `tools/bench.py` (what each does is at its top), and `tools/bench_hooks` for a measuring build.
+- `tools/bench_store.py`, `bench_power.py`, `bench_web.py`, `bench_drive.py`, `bench_net.py`, `bench_ota.py`, `bench_logs.py`, `bench_pauses.py`, `bench_empty.py` (erases the dashboard) and `bench_long.py` next to `tools/bench.py` (what each does is at its top), and `tools/bench_hooks` for a measuring build.
 - The rules of the automatic mapping: `dbc/signal_names.js`, `dbc/signal_choice.js`, with `test/js/dbc_corpus.mjs` as the list of files and right answers.
 
 ## Left for the user
