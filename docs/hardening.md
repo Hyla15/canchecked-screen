@@ -22,7 +22,7 @@ and how that was tested, the choices made without the user, and where the work s
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
 | 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
 
-**Next steps** (2026-12-24, 18:45):
+**Next steps** (2026-12-25, 01:55):
 
 1. Done: `bench.py buffer` and `bench.py full` with the first repair of finding 125, all right (0 wrong frames in 5,400 interrupts that were held up, and on a full bus of 125 to 1000 kbit/s).
 2. Done with the firmware of cf21a6b: all cases of `tools/bench_net.py`, `buffer` and `full` once more, and the storage of the backup and the simulator are back. The sniffer was open for an hour:
@@ -36,7 +36,25 @@ and how that was tested, the choices made without the user, and where the work s
    The script looks at page 1 from now on.
    All right on the real board before: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
 4. The 15 tests of findings 116 to 124 pass, and all fail on the page of before (2094b6d). Done as well: `tools/page_layout.mjs` (all tabs and windows, some 4,200 views) and `tools/page_work.mjs` on the last web page, in three browsers.
-5. The empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, written, not run yet), the whole baseline again, and everything put back.
+5. **Asked by the user on 25 December, for when the long run is done, and before the empty board and the baseline: the wait after bus errors** (`BusGuard::waitAfter`). Others will use this
+   dashboard as well, with other ECUs and sometimes more devices on the bus. Nothing of it is started while the long run goes: no change of the firmware or the boards.
+   - Only the ECU and the dashboard on the bus (nobody else acknowledges): 2 s, 5 s, and 10 s each time after that.
+   - Another device acknowledges the messages: 2, 10, 30, 60 and 300 s, as it is now.
+   - When in doubt always the long, safe times.
+   - When the difference cannot be told reliably, it becomes a setting on the web page: the long times as standard, with an option "only the ECU and this dashboard on the bus" for the short ones.
+     Explain in plain words what it does, and switch it on on the user's dashboard.
+
+   What the user sees:
+   - A short disturbance that passes by itself: the screen shows nothing.
+   - Only when there have been no values for more than 3 s because of the waiting, a small, calm notice in plain words. No red screen and no alarm with it. It goes as soon as the values are back.
+   - Details of the disturbance only on the web page and in the log.
+   - The notice "No CAN data" for a bus that is really silent stays as it is.
+
+   To test:
+   - `tools/bench.py repeats`, with and without a third device on the bus.
+   - That the ECU does not go bus-off with a bad contact.
+   - After that a short long run of 2 hours.
+6. The empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, written, not run yet), the whole baseline again, and everything put back.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
 stays at an older commit until the end: bring it along with `git merge --ff-only origin/hardening`.
