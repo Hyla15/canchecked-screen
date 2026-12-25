@@ -86,13 +86,13 @@ namespace {
 struct Screen {
     HeldUp heldUp;
     uint32_t t = 0xFFFFF000u;  // across the wrap of millis()
-    void look(uint32_t fresh, uint32_t repeats, uint32_t errors, bool moves = false) {
+    void look(uint32_t fresh, uint32_t repeats, uint32_t errors, bool moves = false, bool others = false) {
         HeldUp::Seen s;
         s.fresh = fresh;
         s.repeats = repeats;
         s.errors = errors;
         s.moves = moves;
-        heldUp.look(t += 100, s);
+        heldUp.look(t += 100, s, others);
     }
 };
 
@@ -110,8 +110,8 @@ void test_a_short_disturbance_is_not_worth_a_word() {
     }
     s.look(38, 0, 0);
     TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::None);
-    // And the next one begins to count from its own start.
-    for (int i = 0; i < 35; ++i) s.look(0, 180, 0);
+    // And the next one begins to count from the last values before it.
+    for (int i = 0; i < 34; ++i) s.look(0, 180, 0);
     TEST_ASSERT_FALSE(s.heldUp.say());
     s.look(0, 180, 0);
     TEST_ASSERT_TRUE(s.heldUp.say());
@@ -131,6 +131,24 @@ void test_a_silent_bus_is_not_trouble() {
         TEST_ASSERT_TRUE(s.heldUp.excuse() != Excuse::All);
         TEST_ASSERT_FALSE(s.heldUp.say());
     }
+    // At random moments, two a second: hardly ever anything else than silence.
+    uint32_t random = 5;
+    int excused = 0;
+    for (int i = 0; i < 6000; ++i) {
+        random = random * 1664525u + 1013904223u;
+        const bool error = (random >> 8) % 5 == 0;
+        s.look(0, 0, error);
+        excused += s.heldUp.excuse() != Excuse::None;
+    }
+    TEST_ASSERT_LESS_THAN(120, excused);
+    // An ECU that starts after that: the time without values does not count, the ignition was off.
+    for (int i = 0; i < 60; ++i) s.look(0, 0, 0);
+    for (int i = 0; i < 30; ++i) {
+        s.look(0, 180, 0);
+        TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::All);
+        TEST_ASSERT_FALSE(s.heldUp.say());
+    }
+    s.look(38, 0, 0);
     // Trouble that ends in silence: the ignition was switched off.
     for (int i = 0; i < 60; ++i) s.look(0, 0, 9);
     TEST_ASSERT_TRUE(s.heldUp.say());
@@ -149,7 +167,7 @@ void test_any_sign_of_life_counts() {
 
 void test_values_that_come_in_are_no_trouble() {
     Screen s;
-    // Somebody else acknowledges while the dashboard only listens; now and then an error.
+    // An error now and then. That is a large share of so few frames, for a moment.
     for (int i = 0; i < 100; ++i) {
         s.look(38, 0, i % 10 == 0);
         TEST_ASSERT_TRUE(s.heldUp.excuse() != Excuse::All);
@@ -162,10 +180,13 @@ void test_values_that_come_in_are_no_trouble() {
     }
     // One in four goes wrong: a slow message can be among them, but there are values.
     for (int i = 0; i < 50; ++i) {
-        s.look(30, 0, 10);
-        TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::Part);
+        s.look(30, 0, 10, false, true);
+        TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::Part);  // somebody else acknowledges: this can last
         TEST_ASSERT_FALSE(s.heldUp.say());
     }
+    s.look(30, 0, 10);
+    TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::All);
+    TEST_ASSERT_FALSE(s.heldUp.say());
     // An ECU that keeps the frame it repeats up to date: one message of many.
     for (int i = 0; i < 36; ++i) s.look(2, 170, 0);
     TEST_ASSERT_TRUE(s.heldUp.say());

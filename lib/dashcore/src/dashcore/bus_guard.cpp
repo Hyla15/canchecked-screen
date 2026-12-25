@@ -116,8 +116,9 @@ BusGuard::Change BusGuard::window(uint32_t nowMs, uint32_t frames, uint32_t erro
         troubles_ = 0;
         sinceMs_ = nowMs;  // so that it stays within the reach of msElapsed
     }
-    bad_ = ((bad_ << 1) | uint32_t(atLeast(errors, frames, kBadPermille))) & kLookBackMask;
-    severe_ = ((severe_ << 1) | uint32_t(atLeast(errors, frames, kSeverePermille))) & kLookBackMask;
+    const bool some = errors >= kFewErrors || frames == 0;
+    bad_ = ((bad_ << 1) | uint32_t(some && atLeast(errors, frames, kBadPermille))) & kLookBackMask;
+    severe_ = ((severe_ << 1) | uint32_t(some && atLeast(errors, frames, kSeverePermille))) & kLookBackMask;
     if (seconds(bad_) >= kBadSeconds || seconds(severe_) >= kSevereSeconds) return trouble(Reason::ManyErrors, nowMs);
     if (harmless() && ((mode_ == Mode::Checking && quiet) || (mode_ == Mode::Pause && quiet_ >= kQuietSeconds))) {
         enter(Mode::Normal, nowMs);

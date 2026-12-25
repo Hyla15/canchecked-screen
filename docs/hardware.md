@@ -264,7 +264,7 @@ header (J1 on the schematic), outer row, at the bottom:
   frame, which destroys that frame for every node. So with a bad contact of its own, or a wrong bitrate,
   the dashboard stops acknowledging and only listens (`dash::BusGuard`): after a second without a good
   frame in which there were 20 errors or the line did move (an overload frame is no error, but it does destroy the frame), after 5 seconds of the last 10 with 2 % errors or more, or after 3 with 10 % or
-  more. It acknowledges
+  more (and at least 3 errors: of an ECU with few messages one is 2 % already). It acknowledges
   again after two quiet seconds (at most 0.5 % errors), but not before 2 s, and the next times 10, 30, 60 s
   and 5 minutes; ten minutes without trouble start that again.
   - With only the ECU and the dashboard on the bus the waits are 2, 5 and then 10 s: nobody else is disturbed, and there are no
@@ -276,7 +276,7 @@ header (J1 on the schematic), outer row, at the bottom:
 - **Many errors at once:** the interrupt that counts them takes the TX pin off the controller as soon as eight frames more went wrong
   than good ones made up for (`dash::HarmLimit`), so a bad contact of the dashboard cannot put the ECU off the bus. After 0.3 s without errors it
   acknowledges again; the seventh time within ten seconds is the trouble above.
-  When it goes wrong again and again right after that, it waits for ten seconds without any error (or five minutes with few), as nothing else brings the ECU's error counter down.
+  When it goes wrong again and again right after that, it waits for ten seconds without any error (or half a minute with few), as nothing else brings the ECU's error counter down.
   - The price of only listening, with only the ECU and the dashboard on the bus: nobody acknowledges, the ECU reports CAN
     errors and keeps repeating the same frame. A frame that is the same as the one right before it is not
     taken for a new value then (`dash::RepeatFilter`), so no value stays on the screen as if it were of now:

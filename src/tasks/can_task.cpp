@@ -67,6 +67,7 @@ struct Heard {
     uint32_t fresh = 0, repeated = 0;  // frames: new ones, and the same one again
     bool low = false, high = false;    // how the line was since the last look
     bool unused = false;               // frames that only the bitrate detection saw
+    bool others = false;               // somebody else acknowledges while the dashboard only listens
     bool byChoice = false;             // it never acknowledges, so that frames are repeated is no trouble
 } heard;
 
@@ -93,7 +94,7 @@ void lookWhatIsHeldUp(uint32_t now) {
     repeated = heard.repeated;
     errors = all;
     heard.low = heard.high = heard.unused = false;
-    heldUp.look(now, s);
+    heldUp.look(now, s, heard.others);
     app::status.canExcuse.store(uint8_t(heldUp.excuse()));
     app::status.canHeldUp.store(heldUp.say());
 }
@@ -391,6 +392,7 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
     }
     bc.busOff = false;
 
+    heard.others = d.listenOnly() && bc.company.who() == dash::BusCompany::Who::Others;
     const CanDriver::Counters c = d.counters();
     bc.guard.harm(d.harm());
     if (d.stoppedItself()) {

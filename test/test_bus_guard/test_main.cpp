@@ -160,7 +160,7 @@ void test_errors_between_good_frames_make_it_listen_too() {
     TEST_ASSERT_EQUAL(9, seconds);
     // On a slow bus too: one error in 40 frames.
     Bus e;
-    TEST_ASSERT_EQUAL(5, e.started().until(Change::Trouble, 1, 40));
+    TEST_ASSERT_EQUAL(5, e.started().until(Change::Trouble, 3, 120));
 }
 
 void test_it_listens_in_trouble_before_it_ever_acknowledged() {
@@ -185,6 +185,18 @@ void test_what_a_bus_that_works_shows_is_not_enough() {
     for (int i = 0; i < 1000; ++i) TEST_ASSERT_EQUAL(int(Change::None), int(d.second(i % 10 == 0 ? 100 : 0)));
     // The ignition off.
     TEST_ASSERT_EQUAL(0, d.until(Change::Trouble, 0, 0));
+    // An ECU that sends little: one error in a second, or two, is a large share of it.
+    for (const uint32_t frames : {11u, 23u, 36u, 85u}) {
+        Bus few;
+        few.started();
+        TEST_ASSERT_EQUAL(0, few.until(Change::Trouble, 1, frames));
+        TEST_ASSERT_EQUAL(0, few.until(Change::Trouble, 2, frames));
+        TEST_ASSERT_GREATER_THAN(0, few.until(Change::Trouble, 3, frames));
+    }
+    // And without a good frame a few errors do count.
+    Bus none;
+    none.started();
+    TEST_ASSERT_EQUAL(3, none.until(Change::Trouble, 2, 0));
 }
 
 void test_it_waits_longer_each_time() {
@@ -415,7 +427,7 @@ void test_after_much_harm_it_waits_for_a_clean_bus() {
     // With an error now and then it does not go on for ever.
     b.until(Change::Trouble, 9);
     b.guard.setAlone(true);
-    TEST_ASSERT_EQUAL(300, b.until(Change::Back, 1));
+    TEST_ASSERT_EQUAL(30, b.until(Change::Back, 1));
     // Good frames bring the count down.
     b.until(Change::Trouble, 9);
     b.guard.setAlone(true);

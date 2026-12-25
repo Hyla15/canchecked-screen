@@ -43,6 +43,8 @@ public:
     // The same for so many errors that the ECU can go bus-off.
     static constexpr uint32_t kSeverePermille = 100;
     static constexpr int kSevereSeconds = 3;
+    // Neither of the two with fewer errors than this, as long as there are good frames: of an ECU that sends 36 a second one error is 2 % already.
+    static constexpr uint32_t kFewErrors = 3;
     static constexpr int kLookBackSeconds = 10;
     // A quiet second has good frames and hardly an error: one is enough at the start (with only the two on the bus the repeated
     // frames fill it, so an error now and then is in nearly every second); this many in a row before acknowledging again.
@@ -57,7 +59,7 @@ public:
     // When the ECU's error counter can be near its end (HarmLimit::kHeavy): so many seconds in a row without any error first, or this
     // many quiet ones.
     static constexpr uint32_t kCleanSeconds = 10;
-    static constexpr uint32_t kForgiveSeconds = 300;
+    static constexpr uint32_t kForgiveSeconds = 30;
     // The first frames that nobody acknowledges end in an error each, some 16 of them. In the first second of trouble so many
     // are no reason to wait for another one.
     static constexpr uint32_t kFirstErrors = 20;

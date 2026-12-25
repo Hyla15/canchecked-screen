@@ -1515,15 +1515,16 @@ class Watch:
         self.thread.join(8)
 
 
-def waits(bench, watch, n, timeout=70):
-    """After trouble: (the longest wait it said once it knew who is there, whether it said that nobody else is, s until the values were back)."""
+def waits(bench, watch, began, timeout=70):
+    """After trouble that `began` then: (the longest wait it said once it knew who is there, whether it said that nobody else is, s until the
+    values were back)."""
     t0 = time.time()
     said, alone = None, False
     while time.time() - t0 < timeout:
         now = watch.since(t0)
-        for _, can, _ in now:
+        for _, can, _ in watch.since(began):
             alone = alone or bool(can.get("alone"))
-        told = [can["wait"] for _, can, _ in now if can["state"] == "errors" and can.get("alone")]
+        told = [can["wait"] for _, can, _ in watch.since(began) if can["state"] == "errors" and can.get("alone")]
         said = max(told) if told else said
         fresh = [t for t, can, v in now if v is not None and can["state"] != "errors"]
         if fresh and now[-1][1]["state"] == "running":
@@ -1553,9 +1554,10 @@ def cmd_who(bench, args):
                 time.sleep(4)
                 with Watch(bench) as watch:
                     got = []
-                    for n in range(1, args.count + 1):
+                    for _ in range(args.count):
+                        began = time.time()
                         bench.sim("jam %d" % args.jam, quiet=args.jam / 1000 + 0.3, timeout=args.jam / 1000 + 4)
-                        got.append(waits(bench, watch, n))
+                        got.append(waits(bench, watch, began))
                     text = "; ".join("%s s" % ("never" if back is None else "%.1f" % back) for _, _, back in got)
                     if alone:
                         most = [2, 5] + [10] * args.count
@@ -1586,7 +1588,7 @@ def cmd_contact(bench, args):
                     sys.exit("contact: the dashboard needs firmware with tools/bench_hooks")
                 while time.time() - t0 < 5.2:
                     most = max(most, bench.sim_status().get("tec") or 0)
-                back = waits(bench, watch, 1, 30)[2]
+                back = waits(bench, watch, t0, 30)[2]
             offs = bench.sim_status()["bus_offs"] - offs
             report(offs == 0 and back is not None and back < 13, "contact: open for %s, closed for %s: the ECU went bus-off %d times (TEC up to %d seen); values back %s" % (
                 "%g ms" % (open_us / 1000), "%g ms" % (closed_us / 1000), offs, most, "never" if back is None else "%.1f s after it was over" % back))
