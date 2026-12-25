@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { installBrowser } from './fake_browser.mjs';
 import { DESIGN_IDS, designValues, gaugeScale } from '../../web/js/model/gauge.js';
-import { DESIGN_PARTS, partColor } from '../../web/js/model/gauge_design.js';
-import { filledParts, fitKey, fitParts, keysOf, normalizeParts } from '../../web/js/model/gauge_values.js';
+import { DESIGNS, DESIGN_PARTS, partColor } from '../../web/js/model/gauge_design.js';
+import { filledParts, fitKey, fitParts, keysOf, normalizeParts, sampleParts } from '../../web/js/model/gauge_values.js';
 import { itemSummary, normalizeItem } from '../../web/js/model/custom_layout.js';
 
 let browser;
@@ -51,6 +51,24 @@ test('the parts of an item as the firmware writes them', () => {
   assert.deepEqual(filledParts(item).map((p) => [p.key, p.color]), [['rpm', '#FFFFFF'], ['', '#85B7EB'], ['clt', '#D85A30']]);
   assert.equal(itemSummary({ items: [item, { type: 'status' }] }), '2 values and the CAN status');
   assert.ok(!('parts' in normalizeItem({ ...item, look: { design: 'zones' } })));
+});
+
+test('a picture of a design to choose from has a value in every place, and never one twice', () => {
+  const many = DESIGNS.map((d) => d.value).filter((id) => designValues(id) > 1);
+  assert.equal(many.length, 6);
+  for (const design of many) {
+    for (const key of ['rpm', 'clt', 'iat', 'oil_temp', '5:X']) {
+      const keys = sampleParts({ key, look: { design } }).map((p) => p.key);
+      assert.equal(keys.length, designValues(design));
+      assert.ok(keys.every(Boolean) && new Set(keys).size === keys.length, `${design} with ${key}: ${keys}`);
+      assert.equal(keys[0], key);
+    }
+  }
+  // What was chosen stays, also with its colour.
+  const parts = [{}, { key: 'batt', color: '#112233' }];
+  assert.deepEqual(sampleParts({ key: 'rpm', look: { design: 'halves' }, parts }).map((p) => p.key), ['rpm', 'batt', 'oil_temp']);
+  assert.equal(sampleParts({ key: 'rpm', look: { design: 'halves' }, parts })[1].color, '#112233');
+  assert.deepEqual(filledParts({ key: 'rpm', look: { design: 'halves' }, parts }).map((p) => p.key), ['rpm', 'batt', ''], 'on the page a place can be empty');
 });
 
 test('a gauge can have a scale of its own', () => {

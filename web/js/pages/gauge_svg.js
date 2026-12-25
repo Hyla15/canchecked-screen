@@ -36,7 +36,7 @@ function visibleTint(tint, patch, c, n) {
 
 // A design on a plate, as PlateGauge (lib/dashcore plate_gauge.cpp) shows it. `values`: what
 // gaugeSvg() takes for one value, for each of them.
-function plateParts(g, n, c, style, values, theme, rect) {
+function plateParts(g, n, c, style, values, theme, rect, empty) {
   const many = designValues(n.design) > 1;
   const shown = values.map((v, i) => {
     if (v.used === false) return v;
@@ -83,6 +83,9 @@ function plateParts(g, n, c, style, values, theme, rect) {
       style: `font-size:${f1(size)}px;font-weight:${/label|name|line|numberUnit|peak|cold/i.test(t.what) ? 400 : 600};text-anchor:middle;dominant-baseline:alphabetic`,
     }, parts.map(([text, color]) => svg('tspan', { style: `fill:${color}` }, text))));
   }
+  if (empty && shown.every((v) => v.used === false)) {
+    out.push(boxText({ x: g.cx - g.r, y: g.cy - g.r * 0.1, w: 2 * g.r, h: g.r * 0.2 }, rect, empty, c.label || '#FFFFFF', { cls: 'plate-text', weight: 400 }));
+  }
   return out;
 }
 
@@ -123,7 +126,7 @@ function plateText(t, v, c, patch) {
 // "number" or "background", color, text }), and `cold` for Limit: { rpm, line } while the engine is cold.
 // `tints(value)`: the colours of its gradient there, { number,
 // meter }. A design with more than one value takes `values`: all of
-// this for each of them, with its colour `fill`, or { used: false }. Returns null when the rect is too small for the dial:
+// this for each of them, with its colour `fill`, or { used: false }; `empty`: what it says when none is used. Returns null when the rect is too small for the dial:
 // the screen then shows the number.
 export function gaugeSvg(rect, opts) {
   const {
@@ -133,7 +136,7 @@ export function gaugeSvg(rect, opts) {
   const g = gaugeGeometry(rect.w, rect.h, style, n);
   if (!g.valid) return null;
   const c = lookColors(n, { ...theme, ...(needle && !theme.needle ? { needle } : {}) });
-  if (hasPlate(n.design)) return svg('g', { class: 'gauge' }, plateParts(g, n, c, style, opts.values?.length ? opts.values : [{ fill: partColor(n.design, 0), ...opts }], theme, rect));
+  if (hasPlate(n.design)) return svg('g', { class: 'gauge' }, plateParts(g, n, c, style, opts.values?.length ? opts.values : [{ fill: partColor(n.design, 0), ...opts }], theme, rect, opts.empty));
   const shown = Number.isFinite(value) ? value : scale.min + (scale.max - scale.min) * 0.62;
   const tints = opts.tints ? opts.tints(shown) : {};
   const tint = { number: visibleTint(tints.number, null, c, n), meter: visibleTint(tints.meter, null, c, n) };

@@ -15,7 +15,7 @@ import { pickFromGallery } from './gauge_gallery.js';
 import { lampsSvg, numberSvg, screenPreview } from './screen_svg.js';
 import { DESIGNS, storedLook } from '../model/gauge_design.js';
 import { STYLES, designOf, designValues, gaugeFraction, gaugeMiddle, gaugeScale, gaugeZones, hasDial } from '../model/gauge.js';
-import { filledParts, keysOf } from '../model/gauge_values.js';
+import { filledParts, keysOf, sampleParts } from '../model/gauge_values.js';
 import { gradientTints } from '../model/gradient.js';
 import { coldSample, normalizeColdEngine } from '../model/cold_engine.js';
 import { LABEL_ALIGNS } from '../model/label_align.js';
@@ -527,11 +527,12 @@ export async function mount(view, ctx) {
     return g ? (shown) => gradientTints(g, ownNumber(unit, shown)) : undefined;
   }
 
-  // The values of a gauge with more than one, for gaugeSvg(). One that the screen leaves out is not used.
-  function gaugeValues(item) {
-    return filledParts(item).map((part) => {
+  // The values of a gauge with more than one, for gaugeSvg(). One that is off or that the profile does not have is not used,
+  // but in a `sample`, a picture of a design to choose from: that shows all of it, as those of the designs with one value do.
+  function gaugeValues(item, { sample = false } = {}) {
+    return (sample ? sampleParts(item) : filledParts(item)).map((part) => {
       const d = part.key ? valueDisplay(part.key, st.draft, st.cat) : null;
-      if (!d || d.off || !d.available) return { used: false };
+      if (!d || (!sample && (d.off || !d.available))) return { used: false };
       const scale = gaugeScale(part.key, st.draft, st.cat, part);
       const alerts = st.draft.values.find((x) => x.key === part.key)?.alerts;
       return { ...d, label: part.label || d.label, scale, zones: gaugeZones(alerts, scale, shownUnit(part.key, st.draft)), fill: part.color, tints: tintsOf(part.key) };
@@ -590,6 +591,7 @@ export async function mount(view, ctx) {
         unitOf: (key) => shownUnit(key, st.draft),
         gauge: gaugeLook,
         gaugeValues,
+        toProfiles: () => navigate('profiles'),
         scaleOf: (key, part) => gaugeScale(key, st.draft, st.cat, part),
         wantPeak,
         limitNote,
@@ -661,7 +663,7 @@ export async function mount(view, ctx) {
     const design = await pickFromGallery((id) => {
       const item = gaugeOn(id);
       const { label, unit, decimals } = valueDisplay(item.key, st.draft, st.cat);
-      return { ...gaugeLook(item.key, item.look, item), label, unit, decimals, values: () => gaugeValues(item) };
+      return { ...gaugeLook(item.key, item.look, item), label, unit, decimals, values: () => gaugeValues(item, { sample: true }) };
     });
     const custom = design && fullScreenGauge(design, offered, screenInfo());
     if (!custom || !addPage(st.draft, CUSTOM_ID)) return;

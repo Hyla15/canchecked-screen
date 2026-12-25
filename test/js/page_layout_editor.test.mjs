@@ -436,6 +436,22 @@ test('a value that is off is marked too: the screen does not show it', () => {
   assert.ok(hasText(panel(), 'option', 'Oil P (off in the value list)'));
 });
 
+test('a gauge of which every value is missing says why; one with a value left does not', () => {
+  const gauge = (parts, key = '5:X') => edit([{ type: 'value', key, x: 98, y: 98, w: 232, h: 232, style: 'both', look: { design: 'halves' }, parts }]);
+  const why = () => editor.el.querySelector('.banner')?.textContent;
+  gauge([{}, { key: 'oil_press' }]);
+  assert.equal(why(), 'The gauge with X and Oil P is empty. The profile in use does not say where X is in the messages of your ECU. '
+    + 'Choose the profile of your ECU on the Profiles tab, or upload its DBC file there. Oil P is off in the value list below: turn it on there.');
+  assert.ok(!hasText(editor.el, 'p', /orange outline/), 'said once');
+  gauge([], 'oil_press');
+  assert.equal(why(), 'The gauge with Oil P is empty. Oil P is off in the value list below: turn it on there.');
+  gauge([{}, { key: 'clt' }]);
+  assert.equal(why(), undefined);
+  assert.ok(hasText(editor.el, 'p', /^1 value is not in the CAN data/));
+  edit([{ type: 'value', key: '5:X', x: 98, y: 98, w: 232, h: 232, style: 'both' }]);
+  assert.equal(why(), undefined, 'a gauge with one value is drawn');
+});
+
 // ---- the panel of an item ----------------------------------------------------------------------------
 
 test('a number: which value, big, and a bar with its ends', () => {

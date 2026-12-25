@@ -12,7 +12,7 @@ import { ask, field, focusOn, h, modal, replace, segmented, svg, switchRow } fro
 import { designTiles, lookPanel } from './look_editor.js';
 import { DESIGNS, DESIGN_PARTS, normalizeLook, partColor, sameLook } from '../model/gauge_design.js';
 import { clockText } from '../model/clock.js';
-import { STYLES, designOf, designValues, hasDial } from '../model/gauge.js';
+import { STYLES, designOf, designValues, gaugeGeometry, hasDial } from '../model/gauge.js';
 import { placesOnScale } from '../model/gauge_plate.js';
 import { filledParts, fitParts, keysOf, normalizeParts } from '../model/gauge_values.js';
 import { LABEL_ALIGNS, normalizeAlign } from '../model/label_align.js';
@@ -55,8 +55,8 @@ const UNDO_MAX = 30;
 
 // `clockStatus()`: a promise of GET /api/time, for the clock's panel. `gauge(key, look, item)`:
 // the scale, zones, theme and look of a value's dial, and where the item puts its limits.
-// `gaugeValues(item)`: the values of a gauge with more than one, for its picture; `scaleOf(key, part)`:
-// the scale of one of them. `shiftLights()`: the lights on the screen (shiftLamps). `backdrop(occupied)`: the page's background
+// `gaugeValues(item, { sample })`: the values of a gauge with more than one, for its picture, or for that of a design to choose
+// from (`sample`: none is left out); `toProfiles()`: opens the Profiles tab; `scaleOf(key, part)`: the scale of one of them. `shiftLights()`: the lights on the screen (shiftLamps). `backdrop(occupied)`: the page's background
 // (an element to put behind the items; occupied: where the items are, in screen pixels).
 // `theme()`: the theme colours. `motionNote()`: what the motion sensor needs before a G-meter works, or ''.
 // `helpValues(key)`: the values that the dashed line of a graph of `key` can follow, { key, label }.
@@ -70,7 +70,7 @@ const UNDO_MAX = 30;
 // shows the value's peak. `limitNote(key)`: what to say with the design Limit when it has nothing to mark, or ''.
 export function createLayoutEditor({
   screen, toast, onChange, describe, unitOf = () => null, values, clockStatus, shiftLights = () => [], gauge = () => null,
-  gaugeValues = () => [], scaleOf = () => ({ min: 0, max: 100 }),
+  gaugeValues = () => [], toProfiles = null, scaleOf = () => ({ min: 0, max: 100 }),
   backdrop = () => null, defaultLook = () => ({ design: 'classic' }), setDefaultLook = () => {}, looks = { get: () => undefined, set: () => {} },
   after = (fn) => fn(),
   wantPeak = () => {}, limitNote = () => '', theme = () => ({}), motionNote = () => '', helpValues = () => [], maps = null, pictures = null,
@@ -402,7 +402,7 @@ export function createLayoutEditor({
   function sampleOf(key, item = null) {
     const { label, unit, decimals } = describe(key);
     const withDesign = (design) => giveDesign({ ...item, type: 'value', key }, design);
-    return { ...gauge(key, null, item), label, unit, decimals, values: (design) => gaugeValues(withDesign(design)) };
+    return { ...gauge(key, null, item), label, unit, decimals, values: (design) => gaugeValues(withDesign(design), { sample: true }) };
   }
 
   // Gives a gauge another design. One with more values gets the ones that suit it, but for those that
@@ -516,7 +516,7 @@ export function createLayoutEditor({
     } else {
       const d = describe(it.key);
       const look = hasDial(it.style) ? gauge(it.key, it.look, it) : null;
-      const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals, peak: d.peak }) : null;
+      const dial = look ? gaugeSvg(r, { style: it.style, ...look, label: d.label, unit: d.unit, decimals: d.decimals, peak: d.peak, empty: 'No values' }) : null;
       kids.push(svg('rect', { class: `slot${big ? ' big' : ''}${d.available && !d.off ? '' : ' missing'}${dial ? ' dial' : ''} ${cls}`, x: r.x + 1, y: r.y + 1, width: Math.max(0, r.w - 2), height: Math.max(0, r.h - 2) }));
       if (dial) return svg('g', { 'data-item': i, class: 'item' }, kids, dial);
       const size = textSize(r, big);
@@ -615,6 +615,28 @@ export function createLayoutEditor({
     stage.classList.toggle('screen-stack', !!bd);
   }
 
+  // Whether `it` is a gauge with more than one value of which none is there.
+  function isEmptyGauge(it) {
+    return it.type === 'value' && hasDial(it.style) && designValues(designOf(it.look)) > 1 && gaugeGeometry(it.w, it.h, it.style, normalizeLook(it.look)).valid
+      && keysOf(it).map(describe).every((d) => d.off || !d.available);
+  }
+
+  // Why that is, and what to do about it.
+  function whyEmpty(it) {
+    const values = keysOf(it).map(describe);
+    const names = (list) => list.map((d) => d.label).join(', ').replace(/, ([^,]*)$/, ' and $1');
+    const off = values.filter((d) => d.off);
+    const unknown = values.filter((d) => !d.off);
+    const why = [];
+    if (unknown.length) {
+      const them = off.length ? names(unknown) : (unknown.length > 1 ? 'they' : 'it');
+      why.push(`The profile in use does not say where ${them} ${unknown.length > 1 ? 'are' : 'is'} in the messages of your ECU. Choose the profile of your ECU on the Profiles tab, or upload its DBC file there.`);
+    }
+    if (off.length) why.push(`${names(off)} ${off.length > 1 ? 'are' : 'is'} off in the value list below: turn ${off.length > 1 ? 'them' : 'it'} on there.`);
+    return h('div', { class: 'banner banner-info', style: { margin: '12px 0 0' } }, `The gauge with ${names(values)} is empty. ${why.join(' ')}`,
+      unknown.length && toProfiles ? h('div', { class: 'row' }, h('button', { class: 'small', onclick: toProfiles }, 'Open Profiles')) : null);
+  }
+
   function renderWarnings() {
     const parts = [];
     if (custom.mode === 'free') {
@@ -622,8 +644,10 @@ export function createLayoutEditor({
       const hidden = p.filter((x) => x.hidden).length;
       if (hidden) parts.push(h('p', { class: 'small warn-text' }, `${hidden} item${hidden === 1 ? ' sticks' : 's stick'} out of the screen: ${round ? 'the corners of the round screen are not visible' : 'that part is not visible'}.`));
     }
+    const empty = custom.items.filter(isEmptyGauge);
+    parts.push(...empty.map(whyEmpty));
     // A map says itself what it misses.
-    const values = custom.items.filter((it) => it.type !== 'map').flatMap(keysOf).map(describe);
+    const values = custom.items.filter((it) => it.type !== 'map' && !empty.includes(it)).flatMap(keysOf).map(describe);
     const leftOut = (n, why) => {
       if (n) parts.push(h('p', { class: 'small muted' }, `${n} value${n === 1 ? ' is' : 's are'} ${why} (orange outline): the screen leaves ${n === 1 ? 'it' : 'them'} out.`));
     };

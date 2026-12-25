@@ -51,6 +51,21 @@ export function filledParts(item) {
   }));
 }
 
+// The same for the picture of a design to choose from, where no place may be empty: one that has no value gets one that
+// suits it, whether the dashboard has it or not.
+export function sampleParts(item) {
+  const design = designOf(item.look);
+  const every = [...new Set(Object.values(FITS).flat(2))];
+  const parts = filledParts(item);
+  const taken = parts.map((p) => p.key).filter(Boolean);
+  return parts.map((part, i) => {
+    if (part.key) return part;
+    const key = pick(FITS[design][i], every, taken);
+    taken.push(key);
+    return { ...part, key };
+  });
+}
+
 // The keys of the values an item shows, or looks at.
 export function keysOf(item) {
   if (item.type === 'graph') return [item.key, item.helpKey].filter(Boolean);

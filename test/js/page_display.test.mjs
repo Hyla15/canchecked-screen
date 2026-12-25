@@ -9,6 +9,8 @@ import { byText, control, enter, hasText, press, until, wait } from './fake_brow
 import { makeGif } from './gif_maker.mjs';
 import { pageBench, startDashboard } from './mock_dashboard.mjs';
 import * as display from '../../web/js/pages/display.js';
+import { designValues } from '../../web/js/model/gauge.js';
+import { DESIGNS } from '../../web/js/model/gauge_design.js';
 import { builtSummary } from '../../web/js/pages/picture_upload.js';
 import { decodeAnimation, encodeAnimation } from '../../web/js/model/boot_anim.js';
 import { forgetBackgroundFile } from '../../web/js/pages/background_view.js';
@@ -603,6 +605,64 @@ test('the gallery puts a gauge over the whole screen of a new page', async () =>
   assert.deepEqual((await save()).pages[2].custom.items[0], item);
   for (let i = 0; i < 4; i++) press(view, '+ Add page');
   assert.equal(byText(view, 'button', '+ Full-screen gauge…').disabled, true);
+});
+
+// The pictures of the designs with more than one value show a number for each of them.
+function allFilled(root, where) {
+  for (const { value: design } of DESIGNS) {
+    if (designValues(design) < 2) continue;
+    const texts = root.querySelector(`[data-choice="${design}"]`).querySelectorAll('.plate-text').map((t) => t.textContent);
+    assert.ok(texts.filter((t) => /\d/.test(t)).length >= designValues(design), `${where}, ${design}: ${texts}`);
+  }
+}
+
+test('with an empty profile the designs show sample values, and a gauge that stays empty says why', async () => {
+  const call = async (method, path, body) => {
+    const r = await fetch(path, { method, body: JSON.stringify(body), headers: JSON_TYPE });
+    assert.ok(r.ok, `${method} ${path}: ${r.status}`);
+  };
+  const files = { 'profile.json': { schema: 1, id: 'my_ecu', name: 'My ECU' }, 'mapping.json': { schema: 1, channels: {} }, 'signals.json': { schema: 1, messages: [] } };
+  for (const [name, body] of Object.entries(files)) await call('PUT', `/api/profiles/file?id=my_ecu&name=${name}`, body);
+  await call('POST', '/api/profiles/commit', { id: 'my_ecu', files: Object.keys(files) });
+  await call('POST', '/api/profiles/active', { id: 'my_ecu' });
+  try {
+    // Also with one value in the list: there is nothing else to fill the other places with.
+    for (const values of [original.values, [{ key: 'rpm' }]]) {
+      await call('PUT', '/api/screen', { ...original, values });
+      await bench.open(display);
+      press(view, '+ Full-screen gauge…');
+      const gallery = await bench.dialog();
+      allFilled(gallery, 'the gallery');
+      gallery.querySelector('[data-choice="halves"]').click();
+      await until(() => hasText(view, 'span', '3 of 8'));
+
+      const editor = () => view.querySelector('.layout-editor');
+      const names = values.length > 1 ? 'RPM, CLT and Oil T' : 'RPM';
+      const why = editor().querySelector('.banner');
+      assert.ok(why.textContent.startsWith(`The gauge with ${names} is empty. The profile in use does not say where ${values.length > 1 ? 'they are' : 'it is'} in the messages of your ECU. `), why.textContent);
+      assert.ok(hasText(editor(), 'p', /not in the CAN data/) === false, 'said once');
+      const item = editor().querySelector('.editor .item');
+      assert.deepEqual(item.querySelectorAll('.plate-text').map((t) => t.textContent), ['No values'], 'on the page a value that is missing stays away');
+      press(why, 'Open Profiles');
+      assert.equal(bench.navigated.at(-1), 'profiles');
+
+      item.fire('pointerdown', { clientX: 0, clientY: 0, pointerId: 1 });
+      editor().querySelector('.editor').fire('pointerup', { clientX: 0, clientY: 0, pointerId: 1 });
+      allFilled(await until(() => editor().querySelector('.design-choice'), 'the panel of the gauge'), 'the panel');
+      if (values.length > 1) {
+        byText(editor(), 'button', '+ AFR').fire('keydown', { key: 'Enter' });
+        const showAs = await bench.dialog();
+        allFilled(showAs, 'Show as');
+        showAs.querySelector('[data-choice="number"]').click();
+      }
+      bench.leave();
+      sessionStorage.removeItem('draft.display');
+      for (const child of [...view.children]) child.remove();
+    }
+  } finally {
+    await call('POST', '/api/profiles/active', { id: 'me442' });
+    await call('DELETE', '/api/profiles?id=my_ecu');
+  }
 });
 
 // ---- values --------------------------------------------------------------------------------------
