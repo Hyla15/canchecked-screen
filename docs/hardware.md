@@ -278,8 +278,8 @@ header (J1 on the schematic), outer row, at the bottom:
   acknowledges again; the seventh time within ten seconds is the trouble above.
   When it goes wrong again and again right after that, it waits for ten seconds without any error (or half a minute with few), as nothing else brings the ECU's error counter down.
   - The price of only listening, with only the ECU and the dashboard on the bus: nobody acknowledges, the ECU reports CAN
-    errors and keeps repeating the same frame. A frame that is the same as the one right before it is not
-    taken for a new value then (`dash::RepeatFilter`), so no value stays on the screen as if it were of now:
+    errors and keeps repeating the same frame. A frame that is the same as the one right before it (while there are errors: as the
+    last one within a second) is not taken for a new value then (`dash::RepeatFilter`), so no value stays on the screen as if it were of now:
     they show "--" until the dashboard acknowledges again.
 - **Bit timing:** 20 time quanta per bit, sample point 80 %, SJW 3, at every bitrate
   (`dash::standardBitTiming`). The ESP-IDF 5.5 default at 125k/250k (sample point 85 %,

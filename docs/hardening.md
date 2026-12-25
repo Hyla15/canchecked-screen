@@ -20,7 +20,7 @@ and how that was tested, the choices made without the user, and where the work s
 | 6. Security | readers fuzzed, every address read, findings 17 and 96; done but for the last look |
 | 7. Dimming when hot | done and tried with `test heat`, the return after cooling too |
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
-| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
+| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours was right in all 72 rounds, two hours with the last version in all 24. The wait after bus errors (asked on 25 December) and its reviewer: 132 to 138; 139 was found while measuring. Still to do: the whole baseline again, the empty board |
 
 **Next steps** (2026-12-25, 08:20):
 
@@ -33,29 +33,13 @@ and how that was tested, the choices made without the user, and where the work s
    beginning (24 December 18:53 to 25 December 06:54): done, 72 of 72 rounds right, see [the measurements](#twelve-hours).
    All right on the real board before: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
 4. The 15 tests of findings 116 to 124 pass, and all fail on the page of before (2094b6d). Done as well: `tools/page_layout.mjs` (all tabs and windows, some 4,200 views) and `tools/page_work.mjs` on the last web page, in three browsers.
-5. **Asked by the user on 25 December, for when the long run is done, and before the empty board and the baseline: the wait after bus errors** (`BusGuard::waitAfter`). Others will use this
-   dashboard as well, with other ECUs and sometimes more devices on the bus. Nothing of it is started while the long run goes: no change of the firmware or the boards.
-   - Only the ECU and the dashboard on the bus (nobody else acknowledges): 2 s, 5 s, and 10 s each time after that.
-   - Another device acknowledges the messages: 2, 10, 30, 60 and 300 s, as it is now.
-   - When in doubt always the long, safe times.
-   - When the difference cannot be told reliably, it becomes a setting on the web page: the long times as standard, with an option "only the ECU and this dashboard on the bus" for the short ones.
-     Explain in plain words what it does, and switch it on on the user's dashboard.
-
-   What the user sees:
-   - A short disturbance that passes by itself: the screen shows nothing.
-   - Only when there have been no values for more than 3 s because of the waiting, a small, calm notice in plain words. No red screen and no alarm with it. It goes as soon as the values are back.
-   - Details of the disturbance only on the web page and in the log.
-   - The notice "No CAN data" for a bus that is really silent stays as it is.
-
-   **Built**, what was chosen is in [roadmap.md](roadmap.md) ("The wait after errors on the bus"), the measurements [below](#the-wait-after-errors-on-the-bus). No setting
-   was needed: the dashboard sees by itself who is there. A reviewer found findings 133 and 134 in the first version; those of the rounds after it (135 to 138) are repaired as well, and its last look
-   found nothing else. Running with that version: all cases for it once more, 16 drives with noise while starting, and the two hours (`.pio/hardening/day16.sh`, results in `.pio/hardening/res/day16.txt`).
-
-   To test:
-   - `tools/bench.py repeats`, with and without a third device on the bus.
-   - That the ECU does not go bus-off with a bad contact.
-   - After that a short long run of 2 hours.
-6. The empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, written, not run yet), the whole baseline again, and everything put back.
+5. Done, asked by the user on 25 December: the wait after bus errors. Only the ECU and the dashboard on the bus: 2, 5 and then 10 s each time; with another device that acknowledges, or when in doubt,
+   2, 10, 30, 60 and 300 s. No setting was needed: the dashboard sees by itself who is there. On the screen nothing for a short disturbance, and a small calm label after 3 s without values. What was
+   chosen is in [roadmap.md](roadmap.md) ("The wait after errors on the bus"), the measurements are [below](#the-wait-after-errors-on-the-bus). A reviewer looked four times (findings 133 to 138, all
+   repaired). The last version (1cc1a66) went through every case, 16 drives and two hours.
+6. The whole baseline again (`.pio/hardening/base17.sh`, results in `.pio/hardening/res/base17.txt`), started 25 December 12:00.
+7. After that, as it erases the storage: the empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, not run yet), the redirect of Android's own check (`tools/bench_net.py phone`),
+   and everything put back (`.pio/hardening/restore.sh`).
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
 stays at an older commit until the end: bring it along with `git merge --ff-only origin/hardening`.
@@ -496,6 +480,12 @@ a picture, a recording, a profile or the settings, and the bus silent, disturbed
 | The web page | 1827 KB, 474 elements | 1892 KB, 474 elements; 0.7 to 1 % busy |
 
 The script itself says FAIL about the PSRAM: it compared rounds that ended on different pages. It looks at page 1 from now on.
+
+### Two hours with the last version
+
+`tools/bench_long.py --hours 2 --round 300 --seed 12`, 25 December 09:55 to 11:55, firmware 1cc1a66, the web page open next to it, now also with a bad contact of the dashboard as trouble: 24 of 24 rounds
+right, no message lost, values back within 0.1 s after silence and the ignition, 1.3 s after a disturbance or another bitrate, and 2.0 s after a bad contact. Internal memory 72.2 KB at the beginning and 72.3 KB at the end,
+57.7 KB at the least; 2.0 % of the updates late. The web page: 1701 to 1897 KB, 0.7 % busy.
 
 ### Where the longest pauses come from
 

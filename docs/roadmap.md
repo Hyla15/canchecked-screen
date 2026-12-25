@@ -1230,7 +1230,7 @@ Others are going to use the dashboard too, with other ECUs and sometimes more de
   there are no values until the dashboard does, and it can disturb nobody else. With another device on the bus the values come in
   while it listens, so there the waits stay 2, 10, 30, 60 and 300 s.
 - **No setting:** the dashboard sees it by itself while it listens. An ECU that nobody acknowledges fills the bus with one repeated frame; when somebody does,
-  its messages go on. Tried on the bench at 125, 250, 500 and 1000 kbit/s, with a full bus and with two ECUs: right every time. The third device was played by the simulator
+  its messages go on. Tried on the bench at 125, 250, 500 and 1000 kbit/s, with a full bus and as three ECUs: right every time. The third device was played by the simulator
   (frames that need no acknowledge); a real one was not there.
 - **In doubt the long waits,** and once another device was seen, it counts as being there until the bitrate or the profile changes, or a restart: it can be the one with
   the bad contact.
@@ -1241,7 +1241,10 @@ Others are going to use the dashboard too, with other ECUs and sometimes more de
   that is too much. It then listens for 0.3 s: long enough to see whether the errors go on, and too short to be seen on the screen.
   Six times in ten seconds, so that noise while the engine starts does not cost a wait of seconds. In a model of the ECU's controller 4,800 bad contacts of all kinds, of one
   and of ten minutes, never put it off the bus.
-- **While one in ten frames goes wrong** a signal that is lost still gives its alarm, but after 2 s instead of a half. An error now and then on a wire that hangs loose is a silent
+- **An old value never passes for a new one.** While there are errors, the same frame again is taken for a repeated one, unless the messages take turns or another device was
+  seen. The price: an ECU with one single message that never changes shows no values as long as the dashboard only listens and there are errors.
+- **It takes three errors in a second to be trouble,** as one is 2 % already for an ECU that sends less than 50 frames a second.
+- **While one in ten frames goes wrong and another device acknowledges** a signal that is lost still gives its alarm, but after 2 s instead of a half. An error now and then on a wire that hangs loose is a silent
   bus, so "No CAN data" comes.
 - **Not covered:** while the flash is erased for a log, at most some 30 ms, no interrupt counts. And a contact that is bad in step with the ECU's frames only, between many of another device.
 
