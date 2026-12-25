@@ -111,7 +111,7 @@ void test_the_file_is_what_the_web_page_writes() {
             } else if (!s["mark"].isNull()) {
                 LogMark m;
                 m.ms = s["mark"]["ms"];
-                m.kind = s["mark"]["kind"] == "alarm" ? LogMark::Kind::Alarm : LogMark::Kind::Hand;
+                m.kind = s["mark"]["kind"] == "alarm" ? LogMark::Kind::Alarm : s["mark"]["kind"] == "note" ? LogMark::Kind::Note : LogMark::Kind::Hand;
                 m.text = s["mark"]["text"].as<std::string>();
                 e.mark(m);
             } else if (!s["gap"].isNull()) {

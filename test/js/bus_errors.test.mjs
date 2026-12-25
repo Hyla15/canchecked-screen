@@ -22,6 +22,8 @@ test('the state and the mode on the Live tab', () => {
     'Listen only, so as not to disturb the ECU, until the bus is quiet (at least 28 s more)');
   assert.equal(busModeText({ state: 'errors', lo: true, wait: 0 }),
     'Listen only, so as not to disturb the ECU, until the bus is quiet');
+  assert.equal(busModeText({ state: 'errors', lo: true, wait: 4, alone: true }),
+    'Listen only, so as not to disturb the ECU, until the bus is quiet (at least 4 s more). Only the ECU and this dashboard are on the bus, so no new values come in until then');
 });
 
 test('the line on the Live tab', () => {

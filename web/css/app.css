@@ -528,6 +528,8 @@ ul.facts .badge { margin-left: 4px; }
 .log-mark path { fill: var(--text); }
 .log-mark.alarm line { stroke: var(--danger); }
 .log-mark.alarm path { fill: var(--danger); }
+.log-mark.note line { stroke: var(--muted); }
+.log-mark.note path { fill: var(--muted); }
 .log-zoom { gap: 6px; flex-wrap: nowrap; margin: 8px 0; }
 .log-save { margin-top: 16px; }
 .log-readout { font-variant-numeric: tabular-nums; }

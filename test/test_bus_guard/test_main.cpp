@@ -210,6 +210,29 @@ void test_it_waits_longer_each_time() {
     TEST_ASSERT_EQUAL_UINT32(1, b.guard.troubles());
 }
 
+void test_alone_with_the_ecu_it_does_not_wait_long() {
+    Bus b;
+    b.started();
+    const int waits[] = {2, 5, 10, 10, 10, 10, 10};
+    for (const int wait : waits) {
+        TEST_ASSERT_EQUAL(5, b.until(Change::Trouble, 9));
+        TEST_ASSERT_FALSE(b.guard.alone());  // that has to show again each time
+        b.guard.setAlone(true);
+        TEST_ASSERT_TRUE(b.guard.alone());
+        TEST_ASSERT_EQUAL_UINT32(uint32_t(wait) * 1000, b.guard.waitLeftMs(b.t));
+        TEST_ASSERT_EQUAL(wait, b.until(Change::Back, 0));
+        TEST_ASSERT_FALSE(b.guard.alone());
+    }
+    // It shows after a second or two, and another device can turn up.
+    TEST_ASSERT_EQUAL(5, b.until(Change::Trouble, 9));
+    TEST_ASSERT_EQUAL_UINT32(300000, b.guard.waitLeftMs(b.t));
+    for (int s = 0; s < 3; ++s) TEST_ASSERT_EQUAL(int(Change::None), int(b.second(0)));
+    b.guard.setAlone(true);
+    TEST_ASSERT_EQUAL_UINT32(7000, b.guard.waitLeftMs(b.t));
+    b.guard.setAlone(false);
+    TEST_ASSERT_EQUAL_UINT32(297000, b.guard.waitLeftMs(b.t));
+}
+
 void test_it_goes_back_only_on_a_quiet_bus() {
     Bus b;
     b.started().until(Change::Trouble, 9);
@@ -264,6 +287,7 @@ int main(int, char**) {
     RUN_TEST(test_it_listens_in_trouble_before_it_ever_acknowledged);
     RUN_TEST(test_what_a_bus_that_works_shows_is_not_enough);
     RUN_TEST(test_it_waits_longer_each_time);
+    RUN_TEST(test_alone_with_the_ecu_it_does_not_wait_long);
     RUN_TEST(test_it_goes_back_only_on_a_quiet_bus);
     RUN_TEST(test_the_bitrate_detection);
     RUN_TEST(test_listen_only_by_choice_does_not_wait);

@@ -34,7 +34,7 @@ struct LogHead {
 };
 
 struct LogMark {
-    enum class Kind : uint8_t { Hand, Alarm };
+    enum class Kind : uint8_t { Hand, Alarm, Note };  // Note: something about the dashboard or the bus
     uint32_t ms = 0;
     Kind kind = Kind::Hand;
     std::string text;

@@ -21,6 +21,9 @@ namespace dash {
 // slow ones have not had their turn yet. The same for time in which nobody looked (a page that took long to draw): only the
 // newest reading of each signal is known, so what came in meanwhile, and when it did not, cannot be seen.
 //
+// Nor does time in which there was trouble on the bus (`excused`, dash::HeldUp): then nothing is said about a signal, or about all
+// of them, that was not gone before.
+//
 // Messages that stop together are not old together: the one that had its turn first is, a moment before the others. So while
 // nothing at all comes in, no signal is named before it is clear that not all of them are gone.
 //
@@ -34,7 +37,7 @@ public:
     void configure(size_t slots, int rpmSlot, uint32_t source);
     // Forgets what came in (the demo starts or ends). A value table that was cleared does the same.
     void reset();
-    void update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs);
+    void update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs, bool excused = false);
 
     // The signal in `slot` is gone, while others still come in.
     bool lost(int slot) const;

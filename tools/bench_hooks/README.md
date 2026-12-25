@@ -17,6 +17,7 @@ After that the console knows, besides its own commands:
 | `btrial on\|off` | the buffer is the display.json now and `me442` the active profile; nothing of it is saved, also not from the web page |
 | `brounds` | the display task's updates since the last time: how many a second, how long they took, how far apart |
 | `bload <s>`, `bload last` | how busy both cores are, by task, and the chip's temperature / the last answer again |
+| `bcontact <open us> <closed us>` | the dashboard's own contact is bad for five seconds: for about so long at a time it does not see the bus, while its error frames do get there (`bench.py contact`) |
 | `bblock <us> <times>` | keeps the interrupts of the CAN task's core off for 1 ms to `<us>`, over and over, as an erase of the flash does (`bench.py buffer`) |
 | `bpins` | the CAN transceiver's lines: how much of the time they are low (dominant) |
 | `bext <bytes>` | from the next restart on `malloc()` takes what is larger than that from PSRAM (0: as built, 512; 4096 is how it was before) |

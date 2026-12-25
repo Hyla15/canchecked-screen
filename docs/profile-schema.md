@@ -1258,7 +1258,7 @@ is in milliseconds since the dashboard started.
 | 0 Info | version (1 byte, now 1), id, kind (1 byte: 0 automatic, 1 recorded, 2 saved), from, to (0: open), firmware. Only what lies between from and to is of this log. |
 | 1 Head | version (1 byte), milliseconds between samples (2 bytes), name of the profile, number of values (up to 24), and of each: key, label, unit, decimals (1 byte). A new one follows when the values change. |
 | 2 Samples | the last byte of the head's checksum they belong to (a head that is lost does not give wrong names), time of the first, how long after it the last is; then the samples: from the second on first the difference of its time with what `rate` gives, then one bit per value that changed, and of those the difference |
-| 3 Mark | time, kind (1 byte: 0 by hand, 1 an alert that began), text |
+| 3 Mark | time, kind (1 byte: 0 by hand, 1 an alert that began, 2 a note: trouble on the CAN bus that began or was over), text |
 | 4 Gap | from, how long: the dashboard could not write this part |
 
 A value is a whole number of its last decimal; 0 stands for "not there", so 0 and more are written one higher. It is in the unit of its channel (°C, kPa, km/h), also

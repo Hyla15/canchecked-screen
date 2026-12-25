@@ -16,9 +16,11 @@
 #include "app/runtime.h"
 #include "can/bitrate_detect.h"
 #include "can/can_driver.h"
+#include "dashcore/bus_company.h"
 #include "dashcore/bus_errors.h"
 #include "dashcore/bus_guard.h"
 #include "dashcore/can_retry.h"
+#include "dashcore/held_up.h"
 #include "dashcore/ms_time.h"
 #include "dashcore/repeat_filter.h"
 #include "dashcore/rtc_count.h"
@@ -60,6 +62,41 @@ bool demo = false;  // made-up values instead of real ones
 dash::OwnValueFeed ownValues;
 dash::RepeatFilter repeats;
 
+// What came in, for who else is on the bus and for what the screen says about it. The counts go on for ever.
+struct Heard {
+    uint32_t fresh = 0, repeated = 0;  // frames: new ones, and the same one again
+    bool low = false, high = false;    // how the line was since the last look
+    bool unused = false;               // frames that only the bitrate detection saw
+} heard;
+
+// How the bus's line is at a moment that no frame came.
+void lookAtLine(dash::BusGuard* guard) {
+    const bool low = driver->lineLow();
+    (low ? heard.low : heard.high) = true;
+    if (guard != nullptr) guard->line(low);
+}
+
+// Every 100 ms, also while the bitrate is looked for: whether trouble on the bus keeps the values away.
+void lookWhatIsHeldUp(uint32_t now) {
+    static dash::HeldUp heldUp;
+    static uint32_t lastMs = 0, fresh = 0, repeated = 0, errors = 0;
+    if (!dash::msElapsed(now, lastMs, 100)) return;
+    lastMs = now;
+    dash::HeldUp::Seen s;
+    s.fresh = heard.fresh - fresh;
+    s.repeats = heard.repeated - repeated;
+    const uint32_t all = driver->running() ? driver->counters().busErrors : 0;
+    s.errors = all < errors ? all : all - errors;  // they begin at 0 again with every start of the controller
+    s.moves = heard.unused || (heard.low && heard.high);
+    fresh = heard.fresh;
+    repeated = heard.repeated;
+    errors = all;
+    heard.low = heard.high = heard.unused = false;
+    heldUp.look(now, s);
+    app::status.canExcuse.store(heldUp.excuse());
+    app::status.canHeldUp.store(heldUp.say());
+}
+
 // The G-forces and the differences. Also called while the bitrate is looked for.
 void updateOwnValues() {
     dash::MotionReading motion;
@@ -79,6 +116,9 @@ void configureOwnValues(const app::Runtime& rt) {
 void whileDetecting() {
     watchdog::feed();
     app::status.canBeat.beat(millis());
+    lookAtLine(nullptr);
+    heard.unused = heard.unused || driver->counters().rxFrames > 0;
+    lookWhatIsHeldUp(millis());
     if (const auto rt = app::runtime(); rt && rt->profileGeneration == ownGeneration) updateOwnValues();
 }
 
@@ -96,6 +136,9 @@ struct BusControl {
     size_t tryAt = 0;
     uint32_t failedDetections = 0;
     dash::BusGuard guard;           // when to acknowledge, when to listen only
+    dash::BusCompany company;       // who else does
+    uint32_t windowFresh = 0;       // of `heard`
+    uint32_t windowRepeated = 0;
     uint32_t windowStartMs = 0;
     uint32_t windowFrames = 0;
     uint32_t windowErrors = 0;
@@ -122,6 +165,7 @@ void publishRunning(const CanDriver& d, const dash::BusGuard& guard) {
     app::status.bitrate.store(d.bitrate());
     app::status.listenOnly.store(d.listenOnly());
     app::status.canWaitS.store((guard.waitLeftMs(millis()) + 999) / 1000);
+    app::status.canAlone.store(guard.alone());
     setState(guard.trouble() ? app::CanState::Errors
              : d.listenOnly() ? app::CanState::ListenOnly
                               : app::CanState::Running);
@@ -213,6 +257,8 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
     bc.guard.started(bc.windowStartMs);
     bc.windowFrames = 0;
     bc.windowErrors = 0;
+    bc.windowFresh = heard.fresh;
+    bc.windowRepeated = heard.repeated;
     bc.minute.reset(bc.windowStartMs, 0, 0);
     publishMinute(bc.minute);
     publishRunning(d, bc.guard);
@@ -226,6 +272,7 @@ void processFrame(const dash::CanFrame& f, const app::Runtime& rt, bool listenOn
 
     // What nobody acknowledges is sent again and again, so it says nothing about now.
     const bool isNew = !listenOnly || repeats.isNew(f);
+    ++(isNew ? heard.fresh : heard.repeated);
     if (isNew && !demo) rt.profile.table.decode(f, app::values, f.timestampMs);
 
     app::status.lastFrameMs.store(f.timestampMs);
@@ -305,13 +352,17 @@ void logGuard(const dash::BusGuard& guard, dash::BusGuard::Change change, uint32
                 app::logf("[can] too many bus errors between the good frames (%lu errors, %lu frames in the last second): a bad contact?",
                           (unsigned long)errors, (unsigned long)frames);
             }
-            if (wait > 0) app::logf("[can] listening only, so as not to disturb the ECU, for at least %lu s", wait);
+            if (wait > 0) {
+                app::logf("[can] listening only, so as not to disturb the ECU, for at least %lu s", wait);
+                logs::mark(dash::LogMark::Kind::Note, "CAN errors: only listening", now);
+            }
             break;
         case dash::BusGuard::Change::Checked:
             app::logf("[can] clean frames at %lu kbit/s: acknowledging them from now on", kbps);
             break;
         case dash::BusGuard::Change::Back:
             app::logf("[can] clean frames at %lu kbit/s, back to normal mode", kbps);
+            logs::mark(dash::LogMark::Kind::Note, "CAN back to normal", now);
             break;
         case dash::BusGuard::Change::None: break;
     }
@@ -351,7 +402,20 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
     bc.windowErrors = c.busErrors;
     bc.windowStartMs = now;
 
+    if (d.listenOnly() && !deaf) {
+        bc.company.second(d.bitrate(), heard.fresh - bc.windowFresh, heard.repeated - bc.windowRepeated);
+        const bool alone = bc.company.who() == dash::BusCompany::Who::Nobody;
+        if (alone && bc.guard.trouble() && !bc.guard.alone()) {
+            bc.guard.setAlone(true);
+            app::logf("[can] nobody else acknowledges the ECU's frames, so no new values come in: listening for %lu s more at most",
+                      (unsigned long)(bc.guard.waitLeftMs(now) + 999) / 1000);
+        }
+        bc.guard.setAlone(alone);
+    }
+    bc.windowFresh = heard.fresh;
+    bc.windowRepeated = heard.repeated;
     if (!deaf) change = bc.guard.window(now, frames, errors);
+    if (change == dash::BusGuard::Change::Trouble) bc.company.trouble();
     const bool byChoice = app::getConfig().can.listenOnly;
     if (!byChoice || change == dash::BusGuard::Change::Trouble) {
         logGuard(bc.guard, change, now, d.bitrate(), frames, errors);
@@ -427,7 +491,7 @@ void canTask(void*) {
             // Drain whatever else is queued before doing housekeeping.
             for (int i = 0; i < 64 && d.receive(f, 0); ++i) processFrame(f, *rt, d.listenOnly());
         } else if (d.running()) {
-            bc.guard.line(d.lineLow());
+            lookAtLine(&bc.guard);
         } else {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
@@ -452,6 +516,7 @@ void canTask(void*) {
                     startBus(d, bc, /*allowAuto=*/true);
                 }
             }
+            lookWhatIsHeldUp(now);
             guardBus(d, bc, now);
             if (d.running()) {
                 const CanDriver::Counters c = d.counters();

@@ -2,7 +2,8 @@
 // errors and `fpm` frames in the last `win` seconds (up to a minute; see docs/web-api.md).
 // The percentage is errors per frame attempt (frames + errors), as the console's "stats".
 // With too many of them the state is "errors": the dashboard then only listens, for `wait` more seconds
-// at least (dash::BusGuard in the firmware).
+// at least (dash::BusGuard in the firmware). `alone`: nobody else on the bus acknowledges the ECU's frames, so
+// there are no new values meanwhile, and the dashboard does not wait long (dash::BusCompany).
 
 export function busErrorPercent(errors, frames) {
   const attempts = errors + frames;
@@ -19,7 +20,8 @@ export function busModeText(can) {
   if (!can.lo) return 'Normal (acknowledges, never sends)';
   if (can.state !== 'errors') return 'Listen only (never acknowledges)';
   const wait = Number(can.wait) || 0;
-  return `Listen only, so as not to disturb the ECU, until the bus is quiet${wait ? ` (at least ${wait} s more)` : ''}`;
+  return `Listen only, so as not to disturb the ECU, until the bus is quiet${wait ? ` (at least ${wait} s more)` : ''}`
+    + (can.alone ? '. Only the ECU and this dashboard are on the bus, so no new values come in until then' : '');
 }
 
 export function busErrorsText(can) {

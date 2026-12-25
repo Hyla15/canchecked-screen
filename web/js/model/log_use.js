@@ -38,7 +38,7 @@ export function logCsv(log, { showOf = asLogged } = {}) {
   return out;
 }
 
-export const markName = (m) => m.text || (m.kind === 'alarm' ? 'Alarm' : 'Mark');
+export const markName = (m) => m.text || { alarm: 'Alarm', note: 'Note' }[m.kind] || 'Mark';
 
 /**
  * The correction map that the dashboard would have made of this log, with the same rules (model/correction_map.js).

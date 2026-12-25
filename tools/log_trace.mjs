@@ -31,6 +31,7 @@ const FILES = [
       { ms: 4900, values: [3000, 12.5, 90, 0] },
       { ms: 5000, values: [-1, -0.004, -40, -0.005] },
       { mark: { ms: 5000, kind: 'hand', text: '' } },
+      { mark: { ms: 5100, kind: 'note', text: 'CAN errors: only listening' } },
       { ms: 5200, values: [null, null, null, null] },
     ],
   },

@@ -11,6 +11,7 @@
 #include <esp_attr.h>
 #include <esp_private/gpio.h>
 #include <esp_heap_caps.h>
+#include <esp_rom_gpio.h>
 #include <esp_random.h>
 #include <esp_rtc_time.h>
 #include <esp_system.h>
@@ -18,6 +19,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <lwip/sockets.h>
+#include <soc/gpio_sig_map.h>
 #include <soc/usb_serial_jtag_struct.h>
 
 #include <algorithm>
@@ -448,6 +450,32 @@ void blockCan(uint32_t mostUs, uint32_t times) {
     Serial.printf("[block] %lu times\n", (unsigned long)times);
 }
 
+// `bcontact <open us> <closed us>`: the dashboard's own contact is bad for five seconds. For about so long at a time (half to one and a half
+// times it) it does not see the bus, while what it sends, error frames, does get there: the worst for the ECU.
+void badContact(uint32_t openUs, uint32_t closedUs) {
+    static esp_timer_handle_t timer = nullptr;
+    static uint32_t open, closed;
+    static int64_t until;
+    static volatile bool cut;
+    open = std::max<uint32_t>(openUs, 60);
+    closed = std::max<uint32_t>(closedUs, 60);
+    until = esp_timer_get_time() + 5000000;
+    cut = false;
+    if (timer == nullptr) {
+        const esp_timer_create_args_t args = {[](void*) {
+            const bool over = esp_timer_get_time() > until;
+            cut = !cut && !over;
+            esp_rom_gpio_connect_in_signal(cut ? GPIO_MATRIX_CONST_ONE_INPUT : app::getConfig().can.rxPin, TWAI_RX_IDX, false);
+            const uint32_t us = cut ? open : closed;
+            if (!over) esp_timer_start_once(timer, us / 2 + esp_random() % us);
+        }, nullptr, ESP_TIMER_TASK, "contact", true};
+        esp_timer_create(&args, &timer);
+    }
+    esp_timer_stop(timer);
+    esp_timer_start_once(timer, 100);
+    Serial.println("[contact] bad for five seconds");
+}
+
 bool command(const char* name, char* a1, char* a2) {
     const auto is = [name](const char* word) { return strcmp(name, word) == 0; };
     if (is("b+") && a1) {
@@ -530,6 +558,8 @@ bool command(const char* name, char* a1, char* a2) {
         Serial.println("[ext] from the next restart on malloc() takes what is larger than that from PSRAM; 0: as built");
     } else if (is("bblock") && a1 && a2) {
         blockCan(uint32_t(atoi(a1)), uint32_t(atoi(a2)));
+    } else if (is("bcontact") && a1 && a2) {
+        badContact(uint32_t(atoi(a1)), uint32_t(atoi(a2)));
     } else if (is("bpins")) {
         showPins();
     } else if (is("bheap")) {

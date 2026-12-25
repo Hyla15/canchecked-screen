@@ -12,7 +12,7 @@ export const LOG_RATE = { min: 1, max: 20 };
 const START = [0x4d, 0x58, 0x4c, 0x4f, 0x47, 0x0d, 0x0a, 0x00];  // "MXLOG\r\n" and a 0
 const SYNC = [0x4c, 0x47];
 const BLOCK = { info: 0, head: 1, samples: 2, mark: 3, gap: 4 };
-const MARK_KINDS = ['hand', 'alarm'];
+const MARK_KINDS = ['hand', 'alarm', 'note'];
 const MOST_TEXT = 256;       // bytes of a name in it
 const MOST_SAMPLES = 4e6;    // of all files that the dashboard can hold
 // Values x samples, each a number in memory (192 MB): a drive of almost 14 hours with 24 values, 20 times a second. The largest log
@@ -96,7 +96,7 @@ const TOO_NEW = 'This log was made by a newer version. Update the dashboard firs
  *  - `info`: { id, kind, from, to, firmware }: which log it was; times in ms since the dashboard started;
  *  - `values`: [{ key, label, unit, decimals, data }], `data` a Float64Array with one number per time, NaN where it was not there;
  *  - `times`: a Float64Array, in ms, rising; `everyMs`: about how far apart; `profile`: the name of the profile;
- *  - `marks`: [{ ms, kind: 'hand' or 'alarm', text }]; `gaps`: [{ from, to }]: what the dashboard could not keep up with;
+ *  - `marks`: [{ ms, kind: 'hand', 'alarm' or 'note', text }]; `gaps`: [{ from, to }]: what the dashboard could not keep up with;
  *  - `damaged`: a part could not be read.
  */
 export function readLog(bytes) {

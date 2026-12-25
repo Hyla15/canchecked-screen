@@ -240,6 +240,7 @@ std::string buildLive(uint32_t now) {
     if (state == app::CanState::Errors) {
         s += ",\"wait\":";  // seconds that it still listens at least
         appendNumber(s, app::status.canWaitS.load());
+        if (app::status.canAlone.load()) s += ",\"alone\":true";
     }
     s += ",\"rx\":";
     appendNumber(s, app::status.framesRx.load());

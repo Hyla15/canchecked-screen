@@ -20,8 +20,9 @@ int seconds(uint32_t history) {
 
 }  // namespace
 
-uint32_t BusGuard::waitAfter(uint32_t n) {
+uint32_t BusGuard::waitAfter(uint32_t n, bool alone) {
     if (n <= 1) return 2000;
+    if (alone) return n == 2 ? 5000 : 10000;
     if (n == 2) return 10000;
     if (n == 3) return 30000;
     if (n == 4) return 60000;
@@ -38,12 +39,13 @@ void BusGuard::enter(Mode mode, uint32_t nowMs) {
 
 uint32_t BusGuard::waitLeftMs(uint32_t nowMs) const {
     if (!trouble() || !acknowledges_) return 0;
-    const uint32_t wait = waitAfter(troubles_);
+    const uint32_t wait = waitAfter(troubles_, alone_);
     return msElapsed(nowMs, sinceMs_, wait) ? 0 : wait - msAge(nowMs, sinceMs_);
 }
 
 BusGuard::Change BusGuard::trouble(Reason reason, uint32_t nowMs) {
     reason_ = reason;
+    alone_ = false;
     if (troubles_ < 0xFFFFFFFFu) ++troubles_;
     enter(Mode::Trouble, nowMs);
     return Change::Trouble;

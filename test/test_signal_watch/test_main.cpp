@@ -44,6 +44,7 @@ struct Bench {
     std::vector<Message> ecu;
     uint32_t now = 1000;
     bool on = true;  // the setting
+    bool trouble = false;  // on the bus (dash::HeldUp)
     uint32_t source = 1;
 
     explicit Bench(const std::string& list, const std::vector<const char*>& channels = {"rpm", "oil_press", "clt"})
@@ -62,7 +63,7 @@ struct Bench {
         look();
     }
     void look() {
-        watch.update(values, now, kStale);
+        watch.update(values, now, kStale, trouble);
         alerts.update(values, now, kStale, on ? &watch : nullptr);
     }
     void send() {
@@ -636,6 +637,63 @@ void test_no_alarm_when_the_values_are_cleared() {
 }
 
 // Without an RPM there is no telling whether the engine runs: an alarm, with an end.
+void test_trouble_on_the_bus_is_no_alarm() {
+    Bench b(R"({"key":"oil_press","alerts":[{"when":"below","limit":100}]},{"key":"clt","alerts":[{"when":"above","limit":110}]})");
+    b.ecu[Bench::kClt].everyMs = 300;
+    const auto seconds = [&](float s, bool quiet) {
+        for (int i = 0; i < int(s * 1000 / kFrameMs); ++i) {
+            b.tick();
+            if (quiet) {
+                TEST_ASSERT_FALSE(b.alerts.noData());
+                TEST_ASSERT_TRUE(b.alerts.began().empty());
+            }
+        }
+    };
+    const std::vector<Message> sends = b.ecu;
+    seconds(5, true);
+    // The dashboard only listens, for so long, and nothing new comes in; then all of it again.
+    for (const float wait : {0.7f, 3.0f, 12.0f}) {
+        b.trouble = true;
+        for (Message& m : b.ecu) m.everyMs = 0;
+        seconds(wait, true);
+        b.trouble = false;
+        b.ecu = sends;
+        seconds(5, true);
+    }
+    // Only the message that the ECU keeps up to date while it repeats it.
+    b.trouble = true;
+    b.ecu[Bench::kOil].everyMs = b.ecu[Bench::kClt].everyMs = 0;
+    seconds(10, true);
+    b.trouble = false;
+    b.ecu = sends;
+    seconds(5, true);
+    // Trouble that ends in a silent bus: the alarm for that, half a second later.
+    b.trouble = true;
+    for (Message& m : b.ecu) m.everyMs = 0;
+    seconds(4, true);
+    b.trouble = false;
+    seconds(0.4f, true);
+    seconds(1, false);
+    TEST_ASSERT_TRUE(b.alerts.noData());
+    // And the other way round: something happens on the bus again, but there are no values yet.
+    b.trouble = true;
+    seconds(1.1f, false);  // an alarm that ends stays for a second
+    TEST_ASSERT_FALSE(b.alerts.noData());
+    seconds(5, true);
+    // Back, but one of them does not come any more: that is an alarm as always.
+    b.trouble = false;
+    b.ecu = sends;
+    b.ecu[Bench::kOil].everyMs = 0;
+    seconds(3, false);
+    TEST_ASSERT_TRUE(b.watch.lost(Bench::kOil));
+    TEST_ASSERT_FALSE(b.watch.lost(Bench::kClt));
+    // Trouble does not take that one away.
+    b.trouble = true;
+    for (Message& m : b.ecu) m.everyMs = 0;
+    seconds(3, false);
+    TEST_ASSERT_TRUE(b.watch.lost(Bench::kOil));
+}
+
 void test_without_an_rpm() {
     Bench b(R"({"key":"clt","alerts":[{"when":"above","limit":105,"style":"flash","color":"#FF0000"}]})", {"clt", "oil_press"});
     b.run(5000);
@@ -727,6 +785,7 @@ int main(int, char**) {
     RUN_TEST(test_back_after_a_gap_that_nobody_saw);
     RUN_TEST(test_a_slow_bus);
     RUN_TEST(test_no_alarm_when_the_values_are_cleared);
+    RUN_TEST(test_trouble_on_the_bus_is_no_alarm);
     RUN_TEST(test_without_an_rpm);
     RUN_TEST(test_when_the_clock_wraps);
     RUN_TEST(test_the_setting_in_the_file);

@@ -16,6 +16,10 @@
 // enough, and the first time the dashboard is back within seconds. When it goes wrong again it waits
 // longer each time: after about 16 frames without an acknowledge the ECU's error frames cannot be seen
 // any more, so frames that look clean say nothing about the contact.
+//
+// How long depends on who else is there (dash::BusCompany). With another device on the bus the ECU's frames are acknowledged
+// anyway and the values come in while the dashboard listens: it takes its time, up to five minutes. When nobody else
+// acknowledges there are no values until it does, and nobody else to disturb: ten seconds at the most.
 
 #include <cstdint>
 
@@ -82,8 +86,13 @@ public:
     // In trouble: how long it listens at least from now on. 0 when only the bus has to be quiet.
     uint32_t waitLeftMs(uint32_t nowMs) const;
 
-    // The shortest time to listen after trouble number `n` (1, 2, ...): 2, 10, 30, 60 s, then 5 minutes.
-    static uint32_t waitAfter(uint32_t n);
+    // While in trouble: it is certain that only the ECU and the dashboard are on the bus. Forgotten when it goes wrong again.
+    void setAlone(bool alone) { alone_ = alone; }
+    bool alone() const { return trouble() && alone_; }
+
+    // The shortest time to listen after trouble number `n` (1, 2, ...): 2, 10, 30, 60 s, then 5 minutes; with only the ECU and
+    // the dashboard on the bus 2, 5, then 10 s.
+    static uint32_t waitAfter(uint32_t n, bool alone);
 
 private:
     enum class Mode : uint8_t { Checking, Normal, Trouble };
@@ -93,6 +102,7 @@ private:
     Change trouble(Reason reason, uint32_t nowMs);
 
     bool acknowledges_;
+    bool alone_ = false;
     Mode mode_ = Mode::Checking;
     Reason reason_ = Reason::None;
     uint32_t sinceMs_ = 0;  // when mode_ began

@@ -101,6 +101,7 @@ void printStats() {
     if (app::CanState(app::status.canState.load()) == app::CanState::Errors) {
         Serial.printf("          too many bus errors: listening only, for at least %lu s more and until the bus is quiet\n",
                       (unsigned long)app::status.canWaitS.load());
+        if (app::status.canAlone.load()) Serial.println("          only the ECU and the dashboard are on the bus, so no new values until then");
     }
     const uint32_t startFailures = app::status.canStartFailures.load();
     if (startFailures > 0) Serial.printf("          %lu failed starts of the controller since boot\n", (unsigned long)startFailures);

@@ -563,7 +563,7 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
         clearPeaks();
         for (const auto& m : graphMemory_) m->log.clear();
     }
-    signals_.update(app::values, nowMs, app::kStaleAfterMs);
+    signals_.update(app::values, nowMs, app::kStaleAfterMs, !demo && app::status.canExcuse.load());
     alerts_.update(app::values, nowMs, app::kStaleAfterMs, rt_->screen.signalLostAlert ? &signals_ : nullptr);
     if (switched) return;
     if (!demo) {
@@ -755,6 +755,11 @@ void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) 
             c.text = rt_->notice;
             return show(dash::kNoDataColor);
         }
+        // No alarm: the dashboard sees to it. Why, and for how long, is on the web page.
+        if (app::status.canHeldUp.load() && !app::requests.demo.load()) {
+            c.text = "CAN trouble, trying again";
+            return show(kSaidColor);
+        }
         // About the display itself, so after everything about the car, and in the calm colour of what somebody did. An
         // alert on the page needs no strip, but all of the attention.
         if (alerts_.any() || !hotNotice_.shows(app::status.displayDimmed.load(), nowMs)) return strip_.hide();
@@ -808,10 +813,12 @@ void LayoutEngine::updateStatus(uint32_t nowMs, const dash::Behind& behind) {
                          state == app::CanState::ListenOnly ? " LO" : "", frames ? "" : " no data");
                 dot = frames ? kGreen : kAmber;
                 break;
-            case app::CanState::Errors:
-                snprintf(text, sizeof text, "CAN %uk LO errors", kbps);  // it only listens
-                dot = kRed;
+            case app::CanState::Errors: {  // it only listens for a while: a short one is not worth a word (dash::HeldUp)
+                const bool waits = app::status.canHeldUp.load();
+                snprintf(text, sizeof text, "CAN %uk%s", kbps, waits ? " waiting" : frames ? "" : " no data");
+                dot = frames && !waits ? kGreen : kAmber;
                 break;
+            }
             case app::CanState::BusOff:
                 strlcpy(text, "CAN bus-off", sizeof text);
                 dot = kRed;
