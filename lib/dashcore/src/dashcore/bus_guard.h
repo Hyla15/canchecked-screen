@@ -46,10 +46,11 @@ public:
     // frames fill it, so an error now and then is in nearly every second); this many in a row before acknowledging again.
     static constexpr uint32_t kQuietPermille = 5;
     static constexpr uint32_t kQuietSeconds = 2;
-    // After tooMuch(): so long without an error, and with frames, before acknowledging again. The third time within kPausesMs is
-    // trouble, with its wait.
+    // After tooMuch(): so long without an error, and with frames, before acknowledging again. More than kPauses of them within
+    // kPausesMs is trouble, with its wait. A starter that gives noise in bursts stays below that, and the ECU is safe with it: also when
+    // every one of them ends in an error at once, its counter stays below 256 (HarmLimit).
     static constexpr uint32_t kPauseMs = 300;
-    static constexpr uint32_t kPauses = 2;
+    static constexpr uint32_t kPauses = 6;
     static constexpr uint32_t kPausesMs = 10000;
     // This long without trouble: the next wait is the first one again.
     static constexpr uint32_t kForgetAfterMs = 600000;

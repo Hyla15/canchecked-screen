@@ -257,10 +257,14 @@ void test_many_errors_at_once_are_a_pause_first() {
         }
     };
     TEST_ASSERT_EQUAL_UINT32(300, pause(0));
-    t += 1000;
+    t += 700;
     TEST_ASSERT_EQUAL_UINT32(800, pause(500));  // for as long as errors come
-    t += 1000;
-    TEST_ASSERT_EQUAL(int(Change::Trouble), int(b.guard.tooMuch(t)));  // the third time in ten seconds
+    for (int i = 0; i < 4; ++i) {
+        t += 700;
+        TEST_ASSERT_EQUAL_UINT32(300, pause(0));
+    }
+    t += 700;
+    TEST_ASSERT_EQUAL(int(Change::Trouble), int(b.guard.tooMuch(t)));  // the seventh time in ten seconds
     TEST_ASSERT_EQUAL_UINT32(2000, b.guard.waitLeftMs(t));
 
     // Now and then it stays a pause.
@@ -270,7 +274,7 @@ void test_many_errors_at_once_are_a_pause_first() {
         TEST_ASSERT_EQUAL(int(Change::Pause), int(c.guard.tooMuch(c.t)));
         c.guard.started(c.t);
         TEST_ASSERT_EQUAL(int(Change::Checked), int(c.guard.look(c.t + 300, 100, 0)));
-        c.guard.started(c.t += 6000);
+        c.guard.started(c.t += 2000);
     }
     // Only errors, or nothing at all, in a pause.
     Bus d;
