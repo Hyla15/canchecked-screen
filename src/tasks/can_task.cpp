@@ -67,6 +67,7 @@ struct Heard {
     uint32_t fresh = 0, repeated = 0;  // frames: new ones, and the same one again
     bool low = false, high = false;    // how the line was since the last look
     bool unused = false;               // frames that only the bitrate detection saw
+    bool byChoice = false;             // it never acknowledges, so that frames are repeated is no trouble
 } heard;
 
 // How the bus's line is at a moment that no frame came.
@@ -84,7 +85,7 @@ void lookWhatIsHeldUp(uint32_t now) {
     lastMs = now;
     dash::HeldUp::Seen s;
     s.fresh = heard.fresh - fresh;
-    s.repeats = heard.repeated - repeated;
+    s.repeats = heard.byChoice ? 0 : heard.repeated - repeated;
     const uint32_t all = driver->running() ? driver->counters().busErrors : 0;
     s.errors = all < errors ? all : all - errors;  // they begin at 0 again with every start of the controller
     s.moves = heard.unused || (heard.low && heard.high);
@@ -166,7 +167,7 @@ void publishRunning(const CanDriver& d, const dash::BusGuard& guard) {
     app::status.listenOnly.store(d.listenOnly());
     app::status.canWaitS.store((guard.waitLeftMs(millis()) + 999) / 1000);
     app::status.canAlone.store(guard.alone());
-    setState(guard.trouble() ? app::CanState::Errors
+    setState(guard.trouble() || guard.pausing() ? app::CanState::Errors
              : d.listenOnly() ? app::CanState::ListenOnly
                               : app::CanState::Running);
 }
@@ -241,6 +242,7 @@ bool startBus(CanDriver& d, BusControl& bc, bool allowAuto) {
 
     if (bc.autoBitrate && allowAuto) detectBitrate(d, bc, cfg);
 
+    heard.byChoice = cfg.listenOnly;
     const bool listenOnly = cfg.listenOnly || bc.guard.listening();
     dash::BitTiming timing;
     const bool ownTiming = timingSamplePermille.load() != 0 &&
@@ -349,13 +351,16 @@ void logGuard(const dash::BusGuard& guard, dash::BusGuard::Change change, uint32
                 else app::logf("[can] the bus is busy, but no valid frame at %lu kbit/s: wrong bitrate or wiring", kbps);
                 app::logf("[can] the bitrate can be set with 'bitrate <125|250|500|1000>'");
             } else {
-                app::logf("[can] too many bus errors between the good frames (%lu errors, %lu frames in the last second): a bad contact?",
+                app::logf("[can] too many bus errors between the good frames (%lu errors, %lu good frames within a second): a bad contact?",
                           (unsigned long)errors, (unsigned long)frames);
             }
             if (wait > 0) {
                 app::logf("[can] listening only, so as not to disturb the ECU, for at least %lu s", wait);
                 logs::mark(dash::LogMark::Kind::Note, "CAN errors: only listening", now);
             }
+            break;
+        case dash::BusGuard::Change::Pause:
+            app::logf("[can] many bus errors at once: listening only until the bus is quiet, so as not to disturb the ECU");
             break;
         case dash::BusGuard::Change::Checked:
             app::logf("[can] clean frames at %lu kbit/s: acknowledging them from now on", kbps);
@@ -393,7 +398,19 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
         startBus(d, bc, /*allowAuto=*/true);
         return;
     }
+    if (d.stoppedItself()) {
+        const dash::BusGuard::Change stop = bc.guard.tooMuch(now);
+        logGuard(bc.guard, stop, now, d.bitrate(), c.rxFrames - bc.windowFrames, c.busErrors - bc.windowErrors);
+        if (stop == dash::BusGuard::Change::Trouble) bc.company.trouble();
+        startBus(d, bc, /*allowAuto=*/false);
+        return;
+    }
     dash::BusGuard::Change change = bc.guard.look(now, c.rxFrames, c.busErrors);
+    if (change == dash::BusGuard::Change::Checked) {  // the end of a pause
+        logGuard(bc.guard, change, now, d.bitrate(), 0, 0);
+        startBus(d, bc, /*allowAuto=*/false);
+        return;
+    }
     const bool deaf = change == dash::BusGuard::Change::Trouble;
     if (!deaf && !dash::msElapsed(now, bc.windowStartMs, dash::BusGuard::kWindowMs)) return;
     const uint32_t frames = c.rxFrames - bc.windowFrames;
@@ -504,7 +521,7 @@ void canTask(void*) {
         }
         updateOwnValues();
         logs::sample(*rt, gen, demo, now);
-        if (dash::msElapsed(now, lastTick, 100)) {
+        if (dash::msElapsed(now, lastTick, 100) || (d.running() && d.stoppedItself())) {
             lastTick = now;
             if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(5)}) app::frameStats.tick(now);
             app::values.forgetOld(now);

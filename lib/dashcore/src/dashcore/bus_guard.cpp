@@ -46,6 +46,7 @@ uint32_t BusGuard::waitLeftMs(uint32_t nowMs) const {
 BusGuard::Change BusGuard::trouble(Reason reason, uint32_t nowMs) {
     reason_ = reason;
     alone_ = false;
+    pauses_ = 0;
     if (troubles_ < 0xFFFFFFFFu) ++troubles_;
     enter(Mode::Trouble, nowMs);
     return Change::Trouble;
@@ -59,9 +60,34 @@ void BusGuard::lookFrom(uint32_t nowMs, uint32_t frames, uint32_t errors) {
     high_ = 0;
 }
 
-void BusGuard::started(uint32_t nowMs) { lookFrom(nowMs, 0, 0); }
+void BusGuard::started(uint32_t nowMs) {
+    lookFrom(nowMs, 0, 0);
+    cleanMs_ = nowMs;
+    cleanFrames_ = cleanErrors_ = 0;
+}
+
+BusGuard::Change BusGuard::tooMuch(uint32_t nowMs) {
+    if (mode_ == Mode::Trouble || mode_ == Mode::Pause) return Change::None;
+    if (pauses_ == 0 || msElapsed(nowMs, pausesMs_, kPausesMs)) {
+        pauses_ = 0;
+        pausesMs_ = nowMs;
+    }
+    if (++pauses_ > kPauses) return trouble(Reason::ManyErrors, nowMs);
+    enter(Mode::Pause, nowMs);
+    return Change::Pause;
+}
 
 BusGuard::Change BusGuard::look(uint32_t nowMs, uint32_t frames, uint32_t errors) {
+    if (mode_ == Mode::Pause) {
+        if (errors != cleanErrors_) {
+            cleanMs_ = nowMs;
+            cleanFrames_ = frames;
+            cleanErrors_ = errors;
+        } else if (frames != cleanFrames_ && msElapsed(nowMs, cleanMs_, kPauseMs)) {
+            enter(Mode::Normal, nowMs);
+            return Change::Checked;
+        }
+    }
     const bool none = frames == lookFrames_;
     if (none && !msElapsed(nowMs, lookMs_, kWindowMs)) return Change::None;
     const bool busy = errors - lookErrors_ >= kNoFrameErrors || (low_ >= kLineLooks && high_ >= kLineLooks);

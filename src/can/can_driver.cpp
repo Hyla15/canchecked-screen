@@ -1,7 +1,9 @@
 #include "can_driver.h"
 
 #include <driver/gpio.h>
+#include <esp_rom_gpio.h>
 #include <esp_timer.h>
+#include <soc/gpio_sig_map.h>
 
 #include <cstring>
 #include <utility>
@@ -52,7 +54,10 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
     rxPin_ = rxPin;
 
     // Listening, the controller gets no TX pin at all: nothing it does can reach the bus.
+    listenOnly_ = listenOnly;
+    cut_.store(false);
     if (listenOnly) holdRecessive(txPin);
+    else gpio_set_level(gpio_num_t(txPin), 1);  // what the pin has when onError() takes it from the controller
     twai_onchip_node_config_t cfg = {};
     cfg.io_cfg.tx = listenOnly ? GPIO_NUM_NC : gpio_num_t(txPin);
     cfg.io_cfg.rx = gpio_num_t(rxPin);
@@ -93,7 +98,6 @@ bool CanDriver::start(int txPin, int rxPin, uint32_t bitrate, bool listenOnly, c
     lastError_ = ESP_OK;
     node_ = node;
     bitrate_ = bitrate;
-    listenOnly_ = listenOnly;
     return true;
 }
 
@@ -177,6 +181,7 @@ bool CanDriver::onRxDone(twai_node_handle_t handle, const twai_rx_done_event_dat
     f.timestampMs = uint32_t(esp_timer_get_time() / 1000);
 
     self->rxFrames_.fetch_add(1, std::memory_order_relaxed);
+    if (!self->listenOnly_) self->harm_.frame();
     BaseType_t woken = pdFALSE;
     if (xQueueSendFromISR(self->queue_, &f, &woken) != pdTRUE) {
         self->rxQueueDrops_.fetch_add(1, std::memory_order_relaxed);
@@ -189,6 +194,11 @@ bool CanDriver::onError(twai_node_handle_t, const twai_error_event_data_t*, void
     self->busErrors_.fetch_add(1, std::memory_order_relaxed);
     // The driver's flags leave out CRC errors and where the error was: the register has both.
     self->codes_.add(twai_diag::lastErrorCode());
+    if (!self->listenOnly_ && self->harm_.error() && !self->cut_.load(std::memory_order_relaxed)) {
+        // The pin becomes a plain output again, which is high: recessive. The controller goes on, but nobody hears it.
+        esp_rom_gpio_connect_out_signal(uint32_t(self->txPin_), SIG_GPIO_OUT_IDX, false, false);
+        self->cut_.store(true);
+    }
     return false;
 }
 

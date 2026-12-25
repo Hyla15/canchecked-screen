@@ -1479,6 +1479,120 @@ def cmd_repeats(bench, args):
     report(None not in took, "repeats: the new value came every time")
 
 
+class Watch:
+    """The live messages while something else goes on: when, the bus, and the RPM."""
+
+    def __init__(self, bench):
+        self.seen, self.halt, self.bench = [], threading.Event(), bench
+        bench.dash.load_catalog()
+        keys = [e["key"] for e in bench.dash.catalog["values"]]
+        self.slot = keys.index("rpm") if "rpm" in keys else None
+        self.thread = threading.Thread(target=self.read, daemon=True)
+        self.thread.start()
+
+    def read(self):
+        while not self.halt.is_set():
+            try:
+                for m in self.bench.dash.ws_messages(5):
+                    if m.get("t") == "live":
+                        self.seen.append((time.time(), m["can"], None if self.slot is None else m["v"][self.slot]))
+                    if self.halt.is_set():
+                        return
+            except (IOError, OSError, ValueError):
+                time.sleep(0.2)
+
+    def since(self, t):
+        return [s for s in list(self.seen) if s[0] >= t]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.halt.set()
+        self.thread.join(8)
+
+
+def waits(bench, watch, n, timeout=70):
+    """After trouble: (the longest wait it said once it knew who is there, whether it said that nobody else is, s until the values were back)."""
+    t0 = time.time()
+    said, alone = None, False
+    while time.time() - t0 < timeout:
+        now = watch.since(t0)
+        for _, can, _ in now:
+            alone = alone or bool(can.get("alone"))
+        told = [can["wait"] for _, can, _ in now if can["state"] == "errors" and can.get("alone")]
+        said = max(told) if told else said
+        fresh = [t for t, can, v in now if v is not None and can["state"] != "errors"]
+        if fresh and now[-1][1]["state"] == "running":
+            return said, alone, fresh[0] - t0
+        if not alone and now and now[-1][0] - t0 > 6 and all(v is not None for t, _, v in now if t - t0 > 1.5):
+            return said, alone, 0.0  # somebody else acknowledges: the values never went away
+        time.sleep(0.1)
+    return said, alone, None
+
+
+def own_bitrate(bench):
+    """The console command that puts the bitrate of the active profile back."""
+    p = bench.dash.load_catalog()["profile"]
+    return "bitrate auto" if p["autoBitrate"] else "bitrate %d" % (p["bitrate"] // 1000)
+
+
+def cmd_who(bench, args):
+    """Whether the dashboard sees that nobody else acknowledges the ECU's frames, at every bitrate, and how long it then listens.
+    A third device is played by the simulator's self-test mode: its frames then need no ACK, as when somebody else gives it."""
+    before, own = bench.sim_status(), own_bitrate(bench)
+    try:
+        for rate in args.rates:
+            for alone in (True, False):
+                for line in ("bitrate %d" % rate, "ack %s" % ("on" if alone else "off"), "resend on", "start"):
+                    bench.sim(line)
+                bench.dcmd("bitrate %d" % rate)  # who was there is forgotten too
+                time.sleep(4)
+                with Watch(bench) as watch:
+                    got = []
+                    for n in range(1, args.count + 1):
+                        bench.sim("jam %d" % args.jam, quiet=args.jam / 1000 + 0.3, timeout=args.jam / 1000 + 4)
+                        got.append(waits(bench, watch, n))
+                    text = "; ".join("%s s" % ("never" if back is None else "%.1f" % back) for _, _, back in got)
+                    if alone:
+                        most = [2, 5] + [10] * args.count
+                        ok = all(a and b is not None and b < most[i] + 3 for i, (_, a, b) in enumerate(got))
+                        report(ok, "who: %d kbit/s, only the two boards: seen %d of %d times; values back after %s" % (rate, sum(a for _, a, _ in got), len(got), text))
+                    else:
+                        report(not any(a for _, a, _ in got) and all(b is not None and b < 2 for _, _, b in got),
+                               "who: %d kbit/s, somebody else acknowledges: taken for nobody %d times; values away for %s" % (rate, sum(a for _, a, _ in got), text))
+    finally:
+        bench.dcmd(own)
+        for line in ("resend off", "ack on", "bitrate %d" % before["kbps"], "start"):
+            bench.sim(line)
+
+
+def cmd_contact(bench, args):
+    """The dashboard's own contact is bad for five seconds, in several ways. Its error frames must not drive the ECU off the bus."""
+    own = own_bitrate(bench)
+    for line in ("ack on" if args.alone else "ack off", "resend on", "start"):
+        bench.sim(line)
+    try:
+        for open_us, closed_us in args.ways:
+            bench.dcmd("bitrate %d" % bench.sim_status()["kbps"])
+            time.sleep(4)
+            offs, most, t0 = bench.sim_status()["bus_offs"], 0, time.time()
+            with Watch(bench) as watch:
+                said = bench.dcmd("bcontact %d %d" % (open_us, closed_us))
+                if "Unknown" in said:
+                    sys.exit("contact: the dashboard needs firmware with tools/bench_hooks")
+                while time.time() - t0 < 5.2:
+                    most = max(most, bench.sim_status().get("tec") or 0)
+                back = waits(bench, watch, 1, 30)[2]
+            offs = bench.sim_status()["bus_offs"] - offs
+            report(offs == 0 and back is not None and back < 13, "contact: open for %s, closed for %s: the ECU went bus-off %d times (TEC up to %d seen); values back %s" % (
+                "%g ms" % (open_us / 1000), "%g ms" % (closed_us / 1000), offs, most, "never" if back is None else "%.1f s after it was over" % back))
+    finally:
+        bench.dcmd(own)
+        for line in ("resend off", "ack on", "start"):
+            bench.sim(line)
+
+
 def cmd_all(bench, args):
     a = argparse.Namespace(**vars(args))
     for scenario in ("idle", "drive"):
@@ -1547,6 +1661,14 @@ def main():
     rp = sub.add_parser("repeats")
     rp.add_argument("--count", type=int, default=4, help="after the fifth time in ten minutes the dashboard listens for 5 minutes")
     rp.add_argument("--jam", type=int, default=3000, help="ms of trouble each time (at most 5000)")
+    wh = sub.add_parser("who")
+    wh.add_argument("--rates", type=lambda t: [int(x) for x in t.split(",")], default=[125, 250, 500, 1000])
+    wh.add_argument("--count", type=int, default=2)
+    wh.add_argument("--jam", type=int, default=1500)
+    ct = sub.add_parser("contact")
+    ct.add_argument("--ways", type=lambda t: [tuple(int(x) for x in w.split("/")) for w in t.split(",")],
+                    default=[(100, 20000), (100, 3000), (300, 1000), (1000, 1000), (5000, 5000), (30000, 30000), (200000, 200000)], help="us open/us closed, ...")
+    ct.add_argument("--others", dest="alone", action="store_false", help="with somebody else on the bus who acknowledges")
     a = sub.add_parser("all")
     a.add_argument("--scenario", default="idle")
     a.add_argument("--set")
@@ -1557,7 +1679,8 @@ def main():
     try:
         {"status": cmd_status, "errors": cmd_errors, "compare": cmd_compare, "edges": cmd_edges, "flags": cmd_flags,
          "skip": cmd_skip, "noise": cmd_noise, "bitrate": cmd_bitrate, "boot": cmd_boot, "soak": cmd_soak,
-         "stress": cmd_stress, "canlimit": cmd_canlimit, "recover": cmd_recover, "full": cmd_full, "buffer": cmd_buffer, "repeats": cmd_repeats, "all": cmd_all}[args.cmd](bench, args)
+         "stress": cmd_stress, "canlimit": cmd_canlimit, "recover": cmd_recover, "full": cmd_full, "buffer": cmd_buffer, "repeats": cmd_repeats,
+         "who": cmd_who, "contact": cmd_contact, "all": cmd_all}[args.cmd](bench, args)
     finally:
         bench.close()
     if FAILURES:

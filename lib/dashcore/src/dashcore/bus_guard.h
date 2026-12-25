@@ -46,6 +46,11 @@ public:
     // frames fill it, so an error now and then is in nearly every second); this many in a row before acknowledging again.
     static constexpr uint32_t kQuietPermille = 5;
     static constexpr uint32_t kQuietSeconds = 2;
+    // After tooMuch(): so long without an error, and with frames, before acknowledging again. The third time within kPausesMs is
+    // trouble, with its wait.
+    static constexpr uint32_t kPauseMs = 300;
+    static constexpr uint32_t kPauses = 2;
+    static constexpr uint32_t kPausesMs = 10000;
     // This long without trouble: the next wait is the first one again.
     static constexpr uint32_t kForgetAfterMs = 600000;
 
@@ -53,7 +58,8 @@ public:
     enum class Change : uint8_t {
         None,
         Trouble,  // listen only
-        Checked,  // the first quiet second: acknowledge
+        Pause,    // listen only for a moment
+        Checked,  // the first quiet second, or the end of a pause: acknowledge
         Back,     // the trouble is over: acknowledge again
     };
 
@@ -70,6 +76,8 @@ public:
     // Every kWindowMs: the good frames and the errors since the last call. It sees errors between the good frames, and
     // when they are over.
     Change window(uint32_t nowMs, uint32_t frames, uint32_t errors);
+    // So many errors at once that the ECU can go bus-off (dash::HarmLimit): the dashboard has stopped acknowledging already.
+    Change tooMuch(uint32_t nowMs);
     // The bitrate detection found clean frames, at another bitrate than the one in use or the same.
     void detected(uint32_t nowMs, bool otherBitrate);
 
@@ -77,9 +85,10 @@ public:
     // first a quiet second again.
     void unknown(uint32_t nowMs);
 
-    // Do not acknowledge: before the first quiet second, and in trouble.
+    // Do not acknowledge: before the first quiet second, in a pause, and in trouble.
     bool listening() const { return mode_ != Mode::Normal; }
     bool trouble() const { return mode_ == Mode::Trouble; }
+    bool pausing() const { return mode_ == Mode::Pause; }
     Reason reason() const { return trouble() ? reason_ : Reason::None; }
     // How many times in a row it went wrong, without kForgetAfterMs in between.
     uint32_t troubles() const { return troubles_; }
@@ -95,7 +104,7 @@ public:
     static uint32_t waitAfter(uint32_t n, bool alone);
 
 private:
-    enum class Mode : uint8_t { Checking, Normal, Trouble };
+    enum class Mode : uint8_t { Checking, Normal, Pause, Trouble };
 
     void enter(Mode mode, uint32_t nowMs);
     void lookFrom(uint32_t nowMs, uint32_t frames, uint32_t errors);
@@ -112,6 +121,8 @@ private:
     uint32_t severe_ = 0;
     uint32_t lookMs_ = 0, lookFrames_ = 0, lookErrors_ = 0;  // since the last good frame, or for a second
     uint32_t low_ = 0, high_ = 0;                            // how the line was in that time
+    uint32_t cleanMs_ = 0, cleanFrames_ = 0, cleanErrors_ = 0;  // in a pause: since the last error
+    uint32_t pauses_ = 0, pausesMs_ = 0;                        // since then
 };
 
 }  // namespace dash

@@ -11,6 +11,7 @@
 
 #include "dashcore/bus_errors.h"
 #include "dashcore/can_frame.h"
+#include "dashcore/harm_limit.h"
 
 // Receive-only wrapper around the ESP-IDF 5.5 TWAI node driver.
 //
@@ -48,6 +49,9 @@ public:
     bool running() const { return node_ != nullptr; }
     uint32_t bitrate() const { return bitrate_; }
     bool listenOnly() const { return listenOnly_; }
+    // It stopped acknowledging, and answering with error frames, by itself: that could have put the ECU off the bus
+    // (dash::HarmLimit). Until the next start(), which has to be a listening one.
+    bool stoppedItself() const { return cut_.load(); }
 
     // Waits up to `timeout` for a frame. Returns false on timeout. Call it all the time: it also makes room for the next
     // bus errors (twai_diag::allowErrors).
@@ -85,6 +89,8 @@ private:
     esp_err_t lastError_ = ESP_OK;
     uint32_t bitrate_ = 0;
     bool listenOnly_ = false;
+    dash::HarmLimit harm_;             // only in the interrupt; goes on over a stop
+    std::atomic<bool> cut_{false};
 
     std::atomic<uint32_t> rxFrames_{0};
     std::atomic<uint32_t> rxQueueDrops_{0};
