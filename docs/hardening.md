@@ -72,10 +72,9 @@ and how that was tested, the choices made without the user, and where the work s
 - `malloc()` takes from PSRAM what is larger than 700 bytes, instead of 4096. What the drawing uses in every update asks for internal RAM by name (`psram::NotInPsram`).
 - When another phone or tab saved something in the meantime, Save does not go on without a choice of whose changes to keep.
 - The sniffer keeps 384 IDs apart instead of 96. The memory for it (22 KB) is PSRAM.
-- After an error on the bus the dashboard only listens for 2, 10, 30, 60 s and then 5 minutes (docs/roadmap.md); that stays. On a bus with only the ECU and the dashboard, nobody
-  acknowledges the ECU meanwhile, so it repeats one old frame and the values show "--". After trouble of a second or longer the values are then back later than the 2 s that were
-  asked for. Measured with trouble of 3 s, five times within three minutes (`tools/bench.py repeats`): 0.2, 4.4, 24.6 and 54.5 s after it was over, and the fifth time
-  5 minutes. After 10 minutes without trouble it begins again at 2 s. Short trouble does not bring this about, and with a third node on the bus it is 0.2 s. To put to the user.
+- The wait after errors on the bus: first left as it was (2, 10, 30, 60 s and 5 minutes), which cost minutes without values after trouble that came back, on a bus with only the ECU and the dashboard. The user decided
+  on 25 December: 2, 5 and 10 s on such a bus, the long ones otherwise. That needed no setting, as the dashboard sees who is there.
+- After noise that did a lot of harm the dashboard waits half a minute longer when errors still come in now and then, and an ECU's error counter is given the time to come down.
 - A repeat of the frame right before it, within 3 ms and while only listening, is not taken as a new value (finding 24).
 - A number that cannot be used stays in its field with what it has to be, and Save refuses until it is right (finding 28). It used to be left out.
 
@@ -89,7 +88,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 1 | CAN | high | After a restart while the ECU sends, the bitrate is sometimes found only after 8.6 s (2 of 7 restarts): the right bitrate is rejected for a few error frames, and the next try waits 5 s | fixed; on the board over 40 restarts found within 2.3 s each time (before: 8.6 s) |
 | 2 | Network | medium | When the first try to join the home network fails, the dashboard waits 20 s although the router takes the next try: 25 to 33 s in 4 of 19 restarts (reasons 2, 4 and 200) | fixed: 40 restarts, the slowest 11.9 s (before 33.2 s); 8 first tries failed and were joined at 6.3 s |
 | 3 | Network | medium | Joined, but deaf: nothing of the router comes in and after 6 s the connection is lost (reason 200), 2 of 19 restarts | the cause was found later: finding 55. Starting the own Wi-Fi on the channel of last time stays, so it need not move while it joins |
-| 4 | Sniffer | medium | Not more than 96 IDs; the messages of the others were only counted. And every row was written again three times a second | fix written, unit tests pass; not on the board yet |
+| 4 | Sniffer | medium | Not more than 96 IDs; the messages of the others were only counted. And every row was written again three times a second | fixed: 384 IDs, and only what changed is drawn; an hour with 309 IDs on the board, nothing wrong |
 | 5 | All | low | A stamp of 25 to 49 days ago counted as one of the future, so as brand new: something that had not happened for that long was held back for weeks. Only when the dashboard stays on that long | fixed, unit tests fail without it; not on the board yet |
 | 6 | Mapping | high | The automatic mapping gave wrong signals: on 66 DBC files of which the right answer is known 125 right, 48 wrong, 106 not found, and only 3 of the 8 files that cannot be used got a message that says why | fixed: 227 right, 0 wrong, 0 not found, 39 asked with the reason; 8 of 8 messages. Not with a real ECU |
 | 7 | Web page | low | Buttons of 28 to 40 pixels high on every tab, texts over their edge at 320 wide on the Logs tab, and with large letters the tab bar stuck out | fixed, checked in three browsers with `tools/page_layout.mjs` |
