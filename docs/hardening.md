@@ -71,7 +71,7 @@ stays at an older commit until the end: bring it along with `git merge --ff-only
 - What is built into the firmware and is not for a browser (the ECU profiles, the startup animations, the walking animals, the icons) is packed now, and unpacked into PSRAM
   by the chip's own ROM when it is needed. That made room without leaving anything out: 93.0 % full before, 81.5 % after.
 - A request that takes more than 5 s to send its head is dropped. The web server takes one request at a time, so it kept everybody else waiting.
-- `malloc()` takes from PSRAM what is larger than 512 bytes, instead of 4096. What the drawing uses in every update asks for internal RAM by name (`psram::NotInPsram`).
+- `malloc()` takes from PSRAM what is larger than 700 bytes, instead of 4096. What the drawing uses in every update asks for internal RAM by name (`psram::NotInPsram`).
 - When another phone or tab saved something in the meantime, Save does not go on without a choice of whose changes to keep.
 - The sniffer keeps 384 IDs apart instead of 96. The memory for it (22 KB) is PSRAM.
 - After an error on the bus the dashboard only listens for 2, 10, 30, 60 s and then 5 minutes (docs/roadmap.md); that stays. On a bus with only the ECU and the dashboard, nobody
@@ -227,6 +227,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 137 | CAN | medium | From the third round of the seventh reviewer, older than this branch: alone with the ECU and with a contact that rattles, the frame that the ECU repeats comes in with gaps, and `dash::RepeatFilter` took it for a new one. So an old value could pass for a new one, the dashboard could believe until a restart that another device acknowledges (19 of 800 contacts in the model, with waits of up to 300 s), and nothing was shown while the values were away (22 of 1,000, more than 10 s) | fixed: while there are errors on the bus and nobody else is known to acknowledge, the same frame again is a repeat, also after a longer time; the calm notice also comes when only a value now and then gets through. In the model 0 of 1,600, values back within 11 s after the contact is good again. What it costs: an ECU with one single message that never changes shows no values while the dashboard only listens and there are errors |
 | 138 | CAN | medium | From the last look of the seventh reviewer, made by the repair of 137: with another device that acknowledges, errors every second, and one message that is most of the traffic and hardly changes, its frames counted as repeats, so "CAN trouble" stayed on while all values came in (74 of 90 s in the model) | fixed: when the ID was another one three times within a second, nothing is stuck and the frames are new. In the model at most 0.1 s, and still no other device seen by mistake |
 | 139 | Web | medium | Found while measuring the pauses, older than this branch: choosing a page on the web page while the choice before it is just being written (2 s after it) was refused with "That page does not exist (or the screen is busy)", as the request waited 100 ms at the most | fixed: it waits for that, and "busy" is a 503 of its own; `tools/bench_pauses.py` stopped at it within four changes of the page |
+| 140 | Screen | low | Found with the baseline at the end, made on 23 December: the first page came 0.4 s later than on main, as blocks of a little over 512 bytes had moved to PSRAM | fixed: the limit is 700 bytes, which costs 5 KB of the internal memory (see the measurements) |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -337,7 +338,18 @@ What `malloc()` takes from PSRAM, larger than 512 bytes instead of 4096, in turn
 | heavy, most logs, what the parts of a page keep (1 to 4 KB each) in internal RAM | 45 / 18 to 26 | 71 / 55 | 40 and 33 of 765 | 35 and 38 |
 | heavy, logs, download, the same | 45 / 18 to 22 | 72 / 55 | 75 and 86 of 765 | 89 and 68 |
 
-The last two are how it is now.
+The last two are how it was until 25 December. The baseline showed then that the first page came 0.4 s later than on main. With the same firmware and another limit (`bext`), two starts
+each, and the heaviest page (rolling scale over GIF) for 15 s:
+
+| Limit | First page after | Free, just started | Rolling scale: longer than 33 ms |
+|---|---|---|---|
+| 512 | 9.78 to 9.86 s | 76 KB | 42 to 69 of 463 |
+| **700** | 9.44, 9.45 s | 71 KB | 52 |
+| 920, 940, 1010, 1024 | 9.40 to 9.53 s | 65 to 69 KB | 43 to 68 |
+| 4096 | 9.43 to 9.55 s | 54 KB | 36, 49 |
+| main (4096) | 9.48, 9.48 s | 56 KB | 18 |
+
+So it is 700 now.
 
 Loading the web page from the dashboard itself, over the home network (3 to 5 ms away), Chrome 159 with a processor four times as slow, the median of three
 (`tools/page_speed.mjs http://<address>/`), ME442 with values coming in:
@@ -533,7 +545,7 @@ That file has the user's instructions, so it is not changed in this round. What 
 - "The mock fixes the web build id when it starts, so after changing web files it reports "new software" until it is restarted": not any more, it reads `web/` again when
   the page is opened.
 - `tools/web_page.py` and `tools/web_page.mjs` are a pair (what index.html lists, the version in the addresses). A new tab needs `load: () => import('./pages/<id>.js')` in `app.js`.
-- "A `malloc` of over 4096 bytes comes from PSRAM": over 512 bytes now (`src/main.cpp`), and `psram::NotInPsram` for what has to stay in internal RAM.
+- "A `malloc` of over 4096 bytes comes from PSRAM": over 700 bytes now (`src/main.cpp`), and `psram::NotInPsram` for what has to stay in internal RAM.
 - Building blocks that came: `repeat_filter.h`, `storage_count.h` (with `storage::OpenFile`: a file that is read for longer is opened with it, or the free room is counted wrong),
   `frame_pace.h`, `value_glide.h`, `hot_dimmer.h`, `router_watch.h` (does the router still know the dashboard); for the web page `numberField`, `firstWrong`, `showField`, `createPressWatch` (what a change draws again waits for the tap that ended the typing) and `readFile` (a file that the user chose) in `ui.js`,
   `screenToChange()` in `api.js` (display.json, to change one thing of it), and `DISPLAY_DRAFT` in `store.js`.
