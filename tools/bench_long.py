@@ -26,16 +26,16 @@ import sys
 import time
 import urllib.error
 
-from bench import report
+from bench import parse_sim_status, report
 from bench_drive import ALERTS
 from bench_logs import Bed
 from bench_power import PLACE, PROFILE, Bench, Profile, animation
 from bench_speed import HEAVY, KEYS, MAP, QUIET, Board, gauge, read_stats, screen
 
 ROUND_S = 600
-TROUBLES = ["silence", "jam", "ignition", "bitrate"]
+TROUBLES = ["silence", "jam", "ignition", "bitrate", "contact"]
 BACK_S = 2.0
-GUARD_S = 13.0  # after errors on the bus the dashboard only listens for 2 s, or 10 s the second time within ten minutes (dash::BusGuard)
+GUARD_S = 13.0  # after errors on the bus the dashboard only listens for 2, 5 or 10 s, alone with the ECU (dash::BusGuard)
 LEAST_FREE = 30 * 1024  # of the internal memory
 NEAR = {"rpm": 2, "tps": 1, "clt": 1, "oil_press": 3, "batt": 0.1}
 
@@ -49,7 +49,8 @@ def pages():
 
 
 class Day:
-    def __init__(self, bed, rnd):
+    def __init__(self, bed, rnd, args):
+        self.args = args
         self.bed, self.d, self.rnd = bed, bed.d, rnd
         self.wrong, self.page, self.driving = [], 0, {}
         self.profile = Profile(bed.b)
@@ -158,10 +159,18 @@ class Day:
             sim.cmd("bitrate 500", **fast)
             time.sleep(3)
             sim.cmd("bitrate 250", **fast)
+        elif kind == "contact":  # of the dashboard itself, for five seconds
+            offs = parse_sim_status(sim.cmd("status"))["bus_offs"]
+            with Board(self.args) as c:
+                c.cmd("bcontact %d %d" % (self.rnd.choice([(100, 3000), (300, 1000), (1000, 1000), (5000, 5000), (30000, 30000)])))
+            time.sleep(4.8)
+            offs = parse_sim_status(sim.cmd("status"))["bus_offs"] - offs
+            if offs:
+                self.wrong.append("a bad contact put the ECU off the bus %d times" % offs)
         self.bed.set(**self.driving)
         back = time.time()
         sim.cmd("start", **fast)
-        limit = GUARD_S if kind in ("bitrate", "jam") else BACK_S
+        limit = GUARD_S if kind in ("bitrate", "jam", "contact") else BACK_S
         took = self.shown(back, limit, "after " + kind)
         if took is not None and took > limit:
             self.wrong.append("after %s the values were back after %.1f s" % (kind, took))
@@ -214,7 +223,7 @@ def main():
     b = Bench(args)
     bed = Bed(b)
     bed.sim.cmd("resend on")  # alone with the dashboard on the bus, as in the car
-    day = Day(bed, rnd)
+    day = Day(bed, rnd, args)
     rows, wrong, whole = [], 0, False
     files = [day.file_picture, day.file_record, day.file_profile, day.file_settings]
     end = time.time() + args.hours * 3600
