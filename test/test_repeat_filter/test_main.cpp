@@ -87,6 +87,27 @@ void test_an_old_frame_through_a_contact_that_rattles() {
     TEST_ASSERT_TRUE(filter.isNew(frame(0x301, 7, now += 1500), false));
 }
 
+void test_messages_that_take_turns_are_new_also_with_errors() {
+    // Somebody else acknowledges: one message a hundred times a second with the same data, and two that come now and then.
+    RepeatFilter filter;
+    int repeats = 0;
+    for (uint32_t i = 0; i < 1000; ++i) {
+        const uint32_t now = 1000 + i * 10;
+        repeats += !filter.isNew(frame(0x300, 7, now), false);
+        if (i % 20 == 3) repeats += !filter.isNew(frame(0x301, 7, now + 2), false);
+        if (i % 50 == 7) repeats += !filter.isNew(frame(0x302, 7, now + 4), false);
+    }
+    TEST_ASSERT_LESS_THAN(30, repeats);  // only until it is seen
+    // They stop taking turns: the ECU is stuck at one of them.
+    uint32_t now = 1000 + 1000 * 10;
+    int fresh = 0;
+    for (int i = 0; i < 1000; ++i) fresh += filter.isNew(frame(0x300, 7, now += 5), false);
+    TEST_ASSERT_LESS_THAN(210, fresh);  // a second
+    // What was a while ago says nothing any more.
+    TEST_ASSERT_TRUE(filter.isNew(frame(0x301, 7, now += 5), false));
+    TEST_ASSERT_FALSE(filter.isNew(frame(0x301, 7, now += 5), false));
+}
+
 void test_what_makes_a_frame_another_one() {
     const CanFrame f = frame(0x300, 1, 1000);
     const auto after = [&](CanFrame next) {
@@ -117,6 +138,7 @@ int main(int, char**) {
     RUN_TEST(test_a_pause_does_not_make_it_new);
     RUN_TEST(test_a_message_that_stands_still_is_new_each_time);
     RUN_TEST(test_an_old_frame_through_a_contact_that_rattles);
+    RUN_TEST(test_messages_that_take_turns_are_new_also_with_errors);
     RUN_TEST(test_what_makes_a_frame_another_one);
     return UNITY_END();
 }

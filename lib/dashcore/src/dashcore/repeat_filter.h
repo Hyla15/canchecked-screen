@@ -16,7 +16,8 @@ namespace dash {
 // there the frames of the other messages come in between.
 //
 // With a contact that rattles some of them get lost, and the same frame comes after a longer time. That looks like the only message of
-// a quiet ECU, with the same data as last time. Which of the two it is, the errors tell: whoever asks has to say it.
+// a quiet ECU, with the same data as last time. Which of the two it is, the errors tell: whoever asks has to say it. When the messages
+// keep taking turns nothing is stuck either.
 class RepeatFilter {
 public:
     // Two of them follow each other in 1.5 ms at the most (125 kbit/s, the longest frame), and the stamps are whole ms.
@@ -25,12 +26,21 @@ public:
     // storage) does not make the next one new.
     static constexpr uint32_t kSure = 5;
     static constexpr uint32_t kPauseMs = 1000;
+    // The messages take turns: the ID was another one so many times within a second.
+    static constexpr uint32_t kTurns = 3;
+    static constexpr uint32_t kTurnsMs = 1000;
 
     // For every frame that comes in while the dashboard only listens. False: it is the one before it again. `quiet`: there
     // are no errors on the bus, or somebody acknowledges, so the same frame after a longer time is a new one.
     bool isNew(const CanFrame& f, bool quiet = true) {
         const bool same = any_ && f.id == last_.id && f.extended == last_.extended && f.rtr == last_.rtr && f.dlc == last_.dlc &&
                           std::memcmp(f.data, last_.data, sizeof f.data) == 0;
+        if (any_ && (f.id != last_.id || f.extended != last_.extended)) {
+            turnMs_[turns_ % kTurns] = f.timestampMs;
+            turns_ = turns_ + 1 < 2 * kTurns ? turns_ + 1 : kTurns;
+        }
+        // The oldest of the last three is the one that is written over next.
+        if (turns_ >= kTurns && !msElapsed(f.timestampMs, turnMs_[turns_ % kTurns], kTurnsMs)) quiet = true;
         const bool again = same && !msElapsed(f.timestampMs, last_.timestampMs, (repeats_ >= kSure || !quiet ? kPauseMs : kGapMs) + 1);
         repeats_ = !again ? 0 : repeats_ < kSure ? repeats_ + 1 : kSure;
         last_ = f;
@@ -44,6 +54,8 @@ private:
     CanFrame last_;
     bool any_ = false;
     uint32_t repeats_ = 0;
+    uint32_t turns_ = 0;  // times that the ID was another one; goes round
+    uint32_t turnMs_[kTurns] = {};
 };
 
 }  // namespace dash
