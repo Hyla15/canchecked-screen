@@ -54,9 +54,10 @@ public:
         if (busy || s.fresh > 0 || !started_) aliveMs_ = nowMs;
         const bool longSilence = msElapsed(nowMs, aliveMs_, kLongSilenceMs);
         if (longSilence) aliveMs_ = nowMs - kLongSilenceMs;  // so that it stays within the reach of msElapsed
-        if (longSilence || (s.fresh > 0 && !busy) || !started_) sinceMs_ = nowMs;
+        const bool few = rough_ && !others_;  // some of the values come in, now and then
+        if (longSilence || (s.fresh > 0 && !busy && !few) || !started_) sinceMs_ = nowMs;
         started_ = true;
-        long_ = held_ && (long_ || msElapsed(nowMs, sinceMs_, kSayAfterMs));
+        long_ = (held_ || few) && (long_ || msElapsed(nowMs, sinceMs_, kSayAfterMs));
     }
 
     // While one in ten goes wrong a message or two can be among them, but not all of them, for seconds. That can last when somebody else

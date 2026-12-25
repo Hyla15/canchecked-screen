@@ -76,6 +76,17 @@ void test_a_message_that_stands_still_is_new_each_time() {
     }
 }
 
+void test_an_old_frame_through_a_contact_that_rattles() {
+    // The ECU repeats it, but there are gaps of some ms in what comes in, and errors.
+    RepeatFilter filter;
+    TEST_ASSERT_TRUE(filter.isNew(frame(0x300, 7, 1000), false));
+    uint32_t now = 1000;
+    for (const uint32_t gap : {5u, 9u, 2u, 40u, 5u, 300u, 12u}) TEST_ASSERT_FALSE(filter.isNew(frame(0x300, 7, now += gap), false));
+    TEST_ASSERT_TRUE(filter.isNew(frame(0x300, 8, now += 5), false));
+    TEST_ASSERT_TRUE(filter.isNew(frame(0x301, 7, now += 5), false));
+    TEST_ASSERT_TRUE(filter.isNew(frame(0x301, 7, now += 1500), false));
+}
+
 void test_what_makes_a_frame_another_one() {
     const CanFrame f = frame(0x300, 1, 1000);
     const auto after = [&](CanFrame next) {
@@ -105,6 +116,7 @@ int main(int, char**) {
     RUN_TEST(test_an_old_value_does_not_stay_fresh);
     RUN_TEST(test_a_pause_does_not_make_it_new);
     RUN_TEST(test_a_message_that_stands_still_is_new_each_time);
+    RUN_TEST(test_an_old_frame_through_a_contact_that_rattles);
     RUN_TEST(test_what_makes_a_frame_another_one);
     return UNITY_END();
 }

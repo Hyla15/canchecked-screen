@@ -67,6 +67,8 @@ struct Heard {
     uint32_t fresh = 0, repeated = 0;  // frames: new ones, and the same one again
     bool low = false, high = false;    // how the line was since the last look
     bool unused = false;               // frames that only the bitrate detection saw
+    uint32_t errorMs = 0;              // the last look with errors
+    bool quiet = false;                // none for a second
     bool others = false;               // somebody else acknowledges while the dashboard only listens
     bool byChoice = false;             // it never acknowledges, so that frames are repeated is no trouble
 } heard;
@@ -94,6 +96,8 @@ void lookWhatIsHeldUp(uint32_t now) {
     repeated = heard.repeated;
     errors = all;
     heard.low = heard.high = heard.unused = false;
+    if (s.errors > 0) heard.errorMs = now;
+    heard.quiet = dash::msElapsed(now, heard.errorMs, 1000);
     heldUp.look(now, s, heard.others);
     app::status.canExcuse.store(uint8_t(heldUp.excuse()));
     app::status.canHeldUp.store(heldUp.say());
@@ -274,7 +278,7 @@ void processFrame(const dash::CanFrame& f, const app::Runtime& rt, bool listenOn
     if (const app::Lock lock{app::statsMutex, pdMS_TO_TICKS(5)}) app::frameStats.record(f);
 
     // What nobody acknowledges is sent again and again, so it says nothing about now.
-    const bool isNew = !listenOnly || repeats.isNew(f);
+    const bool isNew = !listenOnly || repeats.isNew(f, heard.quiet || heard.others);
     ++(isNew ? heard.fresh : heard.repeated);
     if (isNew && !demo) rt.profile.table.decode(f, app::values, f.timestampMs);
 

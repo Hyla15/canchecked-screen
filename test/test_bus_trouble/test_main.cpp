@@ -187,6 +187,12 @@ void test_values_that_come_in_are_no_trouble() {
     s.look(30, 0, 10);
     TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::All);
     TEST_ASSERT_FALSE(s.heldUp.say());
+    // Alone, with a contact that rattles: a new frame now and then says little, so it is told as well.
+    s.look(38, 0, 0);
+    for (int i = 0; i < 36; ++i) s.look(3, 2, 10);
+    TEST_ASSERT_TRUE(s.heldUp.say());
+    s.look(38, 0, 0);
+    TEST_ASSERT_FALSE(s.heldUp.say());
     // An ECU that keeps the frame it repeats up to date: one message of many.
     for (int i = 0; i < 36; ++i) s.look(2, 170, 0);
     TEST_ASSERT_TRUE(s.heldUp.say());
