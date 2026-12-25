@@ -1222,6 +1222,25 @@ Display opened at that very moment, the first time: 1.3 s more (12 ms per reques
 - **No value.** This temperature is not in a log and cannot be chosen for a page, an alert or a rule: people would take it for their engine's. It is on the web page with the device's details,
   as "Temperature of the display itself", and on the console (`stats`). `test heat <°C>` there pretends that it is so warm.
 
+## The wait after errors on the bus (asked 2026-12-25)
+
+Others are going to use the dashboard too, with other ECUs and sometimes more devices on the bus.
+
+- **Short waits when only the ECU and the dashboard are there:** 2, 5 and then 10 s, instead of up to 5 minutes. Without anybody who acknowledges
+  there are no values until the dashboard does, and it can disturb nobody else. With another device on the bus the values come in
+  while it listens, so there the waits stay 2, 10, 30, 60 and 300 s.
+- **No setting:** the dashboard sees it by itself while it listens. An ECU that nobody acknowledges fills the bus with one repeated frame; when somebody does,
+  its messages go on. Tried on the bench at 125, 250, 500 and 1000 kbit/s, with a full bus and with two ECUs: right every time. The third device was played by the simulator
+  (frames that need no acknowledge); a real one was not there.
+- **In doubt the long waits,** and once another device was seen, it counts as being there until the bitrate or the profile changes, or a restart: it can be the one with
+  the bad contact.
+- **A calm notice instead of an alarm:** "CAN trouble, trying again", after 3 s without values. A short one shows nothing, and no signal is
+  called lost while there is trouble. "No CAN data" stays for a bus on which nothing happens.
+- **The ECU must not go bus-off by a bad contact of the dashboard.** It did, on the bench, long before any of these rules had their second: 12 to 17 times in
+  five seconds. So what the ECU's error counter can have become is now counted in the interrupt, and the dashboard's TX pin goes off the controller well before
+  that is too much. It then listens for 0.3 s: long enough to see whether the errors go on, and too short to be seen on the screen.
+- **Not covered:** while the flash is erased for a log, at most some 30 ms, no interrupt counts.
+
 ## Later
 
 - Rotary/push knob: check the part before ordering. Free pins: 1, 2, 5, 6 and 16

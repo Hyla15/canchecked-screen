@@ -198,7 +198,8 @@ airtime):
 
 - `can.state`: `stopped`, `detecting` (finding the bitrate), `running`, `listen-only`,
   `errors` (too many bus errors, also with good frames in between: the dashboard only listens, for
-  `can.wait` more seconds at least; `wait` is only there in this state), `bus-off`, or `failed` (the controller did not start;
+  `can.wait` more seconds at least; `wait` is only there in this state, and `can.alone` (true) when nobody else on the bus
+  acknowledges the ECU's frames, so that no new values come in until then), `bus-off`, or `failed` (the controller did not start;
   the dashboard tries again, see the README).
 - `can.err`, `can.fpm`: bus errors and frames received in the last `can.win` seconds (a
   minute, less just after the CAN start). The Live tab shows them as errors per frame attempt

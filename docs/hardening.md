@@ -231,6 +231,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 129 | CAN | low, suspected | More than 25 bus errors in a moment switch their interrupt off for a while (finding 12). The code of an error meanwhile stays unread, and until it is read no other one is said to interrupt: the count could stand still. Found by a reviewer in the header of ESP-IDF, not seen | the code is read before the interrupt is switched on again |
 | 130 | Web page | low | A message at the top ("Counters cleared.") can lie over a button for 3.5 s, and a tap there did nothing | fixed: a tap takes the message away; the test fails without it |
 | 131 | Alarms | high | False alarms "RPM signal lost", "CLT signal lost" and so on, found by the first long run in its seventh round: the bus had another bitrate for 3 s. With only the ECU and the dashboard on the bus the dashboard only listens for 2 s after that, and the ECU repeats one frame meanwhile: one message, and then nothing again. The silence before it had been counted in the usual time between messages, so the second silence was not seen as one, and every other signal was called lost (the rest of finding 23). A bad contact does the same | fixed: a silence counts in no time between messages, not of the bus and not of a signal. `test_back_in_pieces` and `test_a_bus_that_comes_and_goes` fail without it. On the board (`tools/bench_long.py --only bitrate`): 19 false alarms in 5 times before, none in 5 times now |
+| 132 | CAN | high | A bad contact of the dashboard itself put the ECU off the bus: 12 to 17 times in five seconds with a contact that opened and closed about every millisecond (`bench.py contact`, with a contact played by the firmware of `tools/bench_hooks`). Each frame that the dashboard reads wrong it answers with an error frame, and `BusGuard` only looks at whole seconds. Older than this branch; found with the question of 25 December whether the ECU stays on the bus | being tried: the interrupt counts what the ECU's error counter can have become and takes the TX pin off the controller in time (`dash::HarmLimit`); a model of the ECU's controller with 400 bad contacts goes bus-off without it and never with it |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -537,7 +538,7 @@ Standing still, engine on:
 
 Driving, with a passenger who looks at the screen:
 
-9. Half an hour: no false alarm, no "LO errors", no restart. Readable in the sun, not too bright at night.
+9. Half an hour: no false alarm, no "CAN trouble", no restart. Readable in the sun, not too bright at night.
 10. The G-meter: braking moves the ball up, a right-hand bend to the left. Calm on a bad road.
 11. The map: the dot stands in the right cell, and the cells fill.
 12. Hold a finger for a mark, once with gloves; on a bad road no marks by themselves.

@@ -244,10 +244,11 @@ What is still open of it after the changes of 2026-12-22, step by step: [test-pl
    listen-only and says to set the bitrate. With `ack off`: bitrate auto-detection finds
    125k, 250k, 500k and 1M.
    - **Bad contact:** `timing <sample point> 1` in the dashboard's console, with other sample points
-     until `stats` shows more than 2 % errors: after 5 to 10 seconds "CAN ... LO errors", and the
+     until `stats` shows more than 2 % errors: after 5 to 10 seconds it only listens ("errors" on the Live tab), and the
      simulator's bus errors stop (without ACK it counts ACK errors). `timing default`: normal at once. Then
-     wiggle CANH at the dashboard: the waits in the log grow (2, 10, 30, 60, 300 s); one short pull
-     must not start it.
+     wiggle CANH at the dashboard: the waits in the log grow (2, 5, 10, 10 s with only the two boards, 2, 10, 30, 60, 300 s with `ack off`); one short pull
+     must not start it. `bench.py who` tries whether it sees who is there, at every bitrate, and `bench.py contact` (with the firmware of
+     `tools/bench_hooks`) whether a bad contact of the dashboard puts the ECU off the bus.
 4. **ME442 values:** the Live tab shows the simulator's `values`, in the right units.
 5. **Profiles:** `ecu emu` while the dashboard uses the ME442 profile: missing messages are
    reported. Switch to the built-in EMU Black profile, or upload its DBC: values right. The

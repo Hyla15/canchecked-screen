@@ -1,7 +1,7 @@
 // Stand-in for the dashboard, to work on the web interface without the hardware:
 //
 //   node tools/mock_server.mjs [port] [--ecu=me442|emu|haltech] [--skip=1543,...] [--silent] [--safe[=novalues]]
-//        [--no-profile] [--bad-contact] [--storage=error|new] [--free=<KB>] [--elsewhere] [--replay=drive.mxlog [--speed=4]]
+//        [--no-profile] [--bad-contact[-alone]] [--storage=error|new] [--free=<KB>] [--elsewhere] [--replay=drive.mxlog [--speed=4]]
 //        [--web=<folder>]
 //
 // (default port 8466; 0: any free one) then open http://localhost:8466/. Serves web/ (or --web, a copy of it) as the
@@ -152,7 +152,8 @@ const ECUS = {
 const ECU = ECUS[option('ecu', 'me442')] ? option('ecu', 'me442') : 'me442';
 const SKIP = new Set(option('skip', '').split(',').filter(Boolean).map(Number));
 const SILENT = args.includes('--silent');
-const BAD_CONTACT = args.includes('--bad-contact');
+const BAD_CONTACT_ALONE = args.includes('--bad-contact-alone');  // with only the ECU and the dashboard on the bus
+const BAD_CONTACT = args.includes('--bad-contact') || BAD_CONTACT_ALONE;
 let elsewhere = args.includes('--elsewhere');  // not web::onOwnWifi()
 // As dash::crashReportText writes it.
 const MOCK_CRASH = {
@@ -461,13 +462,14 @@ function canStatus(now) {
   const can = { state: 'running', kbps: 500, lo: false, rx: state.rx, data: false, err: 0, fpm: 0, win };
   if (storage === 'error') return { ...can, state: 'listen-only', lo: true };
   if (!BAD_CONTACT) return can;
-  const wait = 300 - Math.floor((now - state.started) / 1000) % 300;
-  return { ...can, state: 'errors', lo: true, wait, data: true, err: win * 21, fpm: win * 380 };
+  const longest = BAD_CONTACT_ALONE ? 10 : 300;
+  const wait = longest - Math.floor((now - state.started) / 1000) % longest;
+  return { ...can, state: 'errors', lo: true, wait, ...(BAD_CONTACT_ALONE ? { alone: true } : {}), data: true, err: win * 21, fpm: win * 380 };
 }
 
 function live() {
   const now = Date.now();
-  const v = liveValues(now);
+  const v = BAD_CONTACT_ALONE ? liveValues(now).map(() => null) : liveValues(now);
   const { page, rule } = shownPage(now, v);
   return JSON.stringify({
     t: 'live', gen: state.gen, pg: state.pg, page, ...(rule ? { rule } : {}), pages: state.screen.pages.length,

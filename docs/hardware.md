@@ -264,10 +264,19 @@ header (J1 on the schematic), outer row, at the bottom:
   frame, which destroys that frame for every node. So with a bad contact of its own, or a wrong bitrate,
   the dashboard stops acknowledging and only listens (`dash::BusGuard`): after a second without a good
   frame in which there were 20 errors or the line did move (an overload frame is no error, but it does destroy the frame), after 5 seconds of the last 10 with 2 % errors or more, or after 3 with 10 % or
-  more. The screen shows "CAN 500k LO errors", the web page "CAN error", the log why. It acknowledges
+  more. It acknowledges
   again after two quiet seconds (at most 0.5 % errors), but not before 2 s, and the next times 10, 30, 60 s
   and 5 minutes; ten minutes without trouble start that again.
-  - The price, with only the ECU and the dashboard on the bus: nobody acknowledges, the ECU reports CAN
+  - With only the ECU and the dashboard on the bus the waits are 2, 5 and then 10 s: nobody else is disturbed, and there are no
+    values until it acknowledges. It sees that by itself (`dash::BusCompany`): the ECU then fills the bus with one and the same frame,
+    while with another device that acknowledges the messages go on. In doubt the waits are the long ones.
+  - The screen shows nothing of a short one. After 3 s without values it says "CAN trouble, trying again", in the calm colour of a
+    notice, until they are back (`dash::HeldUp`). That is no alarm, and no signal is called lost meanwhile. "No CAN data" is for a bus on
+    which nothing happens. The Live tab has the state, the errors and the wait, the log of a drive a mark.
+- **Many errors at once:** the interrupt that counts them takes the TX pin off the controller as soon as eight frames more went wrong
+  than good ones made up for (`dash::HarmLimit`), so a bad contact of the dashboard cannot put the ECU off the bus. After 0.3 s without errors it
+  acknowledges again; the third time within ten seconds is the trouble above.
+  - The price of only listening, with only the ECU and the dashboard on the bus: nobody acknowledges, the ECU reports CAN
     errors and keeps repeating the same frame. A frame that is the same as the one right before it is not
     taken for a new value then (`dash::RepeatFilter`), so no value stays on the screen as if it were of now:
     they show "--" until the dashboard acknowledges again.

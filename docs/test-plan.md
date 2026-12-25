@@ -72,11 +72,11 @@ Only on the bench: this disturbs the bus on purpose. Simulator on `drive`.
 | ✓ | Do | Expect |
 |---|---|---|
 | ☐ | Dashboard: `timing <sample point> 1`, wait 10 s, `stats` ("last ... s: ... % of frames") | A sample point that gives more than 2 % errors. **None found at 250k:** 600 gives no errors, 850 only 0.3 %, and the CAN driver refuses 500, 900 and 950 (the dashboard then restarts itself after 30 s, with the normal timing). So make the bad contact by hand, below |
-| ☐ | Leave that one on for 10 s | "CAN ... LO errors" in the status line; the log says "a bad contact?" and "listening only"; the CAN pill on the web page says "CAN error" |
+| ☐ | Leave that one on for 10 s | "CAN trouble, trying again" on the screen after 3 s without values, and no alarm; the log says "a bad contact?" and "listening only"; the CAN pill on the web page says "CAN error" |
 | ☐ | Simulator: `errors clear`, wait 10 s, `errors` | No bit, stuff, form or CRC errors any more. ACK errors are normal: nobody acknowledges |
 | ☐ | Dashboard: `timing default` | Back to normal, no errors |
 | ☐ | Pull CANH out and back once, quickly | It stays or comes back to normal by itself within a few seconds |
-| ☐ | Wiggle CANH for a while so that it keeps making and losing contact | The waits in the log get longer (2, 10, 30, 60, 300 s); it does not switch back and forth every second |
+| ☐ | Wiggle CANH for a while so that it keeps making and losing contact | The waits in the log get longer (2, 5, 10, 10 s with only the ECU and the dashboard on the bus, otherwise 2, 10, 30, 60, 300 s); no red screen, and no alarm unless the bus is really silent |
 | ☐ | Leave the wire alone | Back to normal after the wait and two quiet seconds |
 | ☐ | The same with `ack off` on the simulator, as in a car with other nodes | The values stay on the screen while it only listens |
 
@@ -174,7 +174,7 @@ Standing still, engine idling:
 - [ ] Unplug the dashboard's CAN connector: "No CAN data" and a red screen within a second, 30 s at most.
       Plug it in: values back, and the engine never reacts.
 - [ ] Ignition off: no alarm that stays longer than 30 s.
-- [ ] Ignition on and start the engine, ten times: no alarm, no "LO errors", no safe mode, no storage error.
+- [ ] Ignition on and start the engine, ten times: no alarm, no "CAN trouble", no safe mode, no storage error.
 
 Pulling the plug of the oil pressure **sensor** gives no "signal lost": the ECU goes on sending a value.
 Whether your low-pressure alert comes on depends on what the ECU sends then. Worth knowing: try it,
@@ -182,7 +182,7 @@ standing still, and write down the value.
 
 Driving (a passenger looks at the dashboard, not the driver):
 
-- [ ] A normal drive of half an hour: no false alarm, no "LO errors", no restart. Afterwards the Live tab
+- [ ] A normal drive of half an hour: no false alarm, no "CAN trouble", no restart. Afterwards the Live tab
       shows the errors of the last minute.
 - [ ] The strip and the flashing are readable in sunlight, and at night not too bright.
 
