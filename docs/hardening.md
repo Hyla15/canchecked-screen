@@ -13,14 +13,14 @@ and how that was tested, the choices made without the user, and where the work s
 |---|---|
 | 0. Baseline | done for a13c8b7 and main; the whole of it again at the end |
 | 1. CAN, automatic mapping, sniffer | done: the sniffer open for an hour (309 IDs, nothing wrong, after finding 125), the mapping, the user's drives (36, and 24 more with noise while starting; all right), every value of the ME442, the Haltech and the EMU Black, every bitrate up to a full bus, trouble on the bus 156 times |
-| 2. Storing, loading, updating | done but for the empty board, which comes last: storing and reading back, 210 resets while writing, crashes in a row, logs, updates by file and from GitHub |
-| 3. Network | done: findings 2, 3, 16, 17, 44, 53, 55 and 126 fixed; every case with the simulator's board as router and phone (`tools/bench_net.py`) all right, but for the redirect of a phone's own check, to be looked at with the empty board |
+| 2. Storing, loading, updating | done: storing and reading back, 210 resets while writing, crashes in a row, logs, updates by file and from GitHub, an empty board and safe mode |
+| 3. Network | done: findings 2, 3, 16, 17, 44, 53, 55 and 126 fixed; every case with the simulator's board as router and phone (`tools/bench_net.py`) all right, also the redirect of a phone's own check |
 | 4. Updates of the screen a second | done: a pace per page and needles that glide, measured against main |
-| 5. The web page | done but for the last look: 9 widths in 3 browsers, loading, smoothness, losing work, an hour open, the walk through as a new user |
-| 6. Security | readers fuzzed, every address read, findings 17 and 96; done but for the last look |
+| 5. The web page | done: 9 widths in 3 browsers, loading, smoothness, losing work, an hour open, the walk through as a new user |
+| 6. Security | readers fuzzed, every address read, findings 17 and 96; done |
 | 7. Dimming when hot | done and tried with `test heat`, the return after cooling too |
 | 8. Memory, size, tidying up | done: 82.3 % full (was 93.0), 51 KB of internal memory left at the least instead of 18 |
-| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours was right in all 72 rounds, two hours with the last version in all 24. The wait after bus errors (asked on 25 December) and its reviewer: 132 to 138; 139 was found while measuring. The whole baseline again: done. Still to do: the empty board |
+| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours was right in all 72 rounds, two hours with the last version in all 24. The wait after bus errors (asked on 25 December) and its reviewer: 132 to 138; 139 was found while measuring. The whole baseline again and the empty board: done |
 
 **Next steps** (2026-12-25, 08:20):
 
@@ -38,8 +38,8 @@ and how that was tested, the choices made without the user, and where the work s
    chosen is in [roadmap.md](roadmap.md) ("The wait after errors on the bus"), the measurements are [below](#the-wait-after-errors-on-the-bus). A reviewer looked four times (findings 133 to 138, all
    repaired). The last version (1cc1a66) went through every case, 16 drives and two hours.
 6. Done: the whole baseline again, [at the end](#the-baseline-again-at-the-end). It gave finding 140, repaired.
-7. After that, as it erases the storage: the empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, not run yet), the redirect of Android's own check (`tools/bench_net.py phone`),
-   and everything put back (`.pio/hardening/restore.sh`).
+7. Done: the empty board and safe mode, and the redirect of Android's own check, [below](#an-empty-board-and-safe-mode).
+8. Everything put back (`.pio/hardening/restore.sh` with the ordinary firmware, the simulator as it was found), and the test material removed.
 
 The working copy of this branch is a worktree, `.claude/worktrees/agent-afd02ad37c2340dda` (its local branch is pushed to `origin/hardening`). The main folder
 stays at an older commit until the end: bring it along with `git merge --ff-only origin/hardening`.
@@ -542,6 +542,19 @@ The script itself says FAIL about the PSRAM: it compared rounds that ended on di
 `tools/bench_long.py --hours 2 --round 300 --seed 12`, 25 December 09:55 to 11:55, firmware 1cc1a66, the web page open next to it, now also with a bad contact of the dashboard as trouble: 24 of 24 rounds
 right, no message lost, values back within 0.1 s after silence and the ignition, 1.3 s after a disturbance or another bitrate, and 2.0 s after a bad contact. Internal memory 72.2 KB at the beginning and 72.3 KB at the end,
 57.7 KB at the least; 2.0 % of the updates late. The web page: 1701 to 1897 KB, 0.7 % busy.
+
+### An empty board and safe mode
+
+`tools/bench_empty.py --erase --pins "43 44" --shots <folder>`, 25 December, all 28 checks right, and the pictures of the screen looked at. (`--pins`, as the two CAN wires of this bench are the other way round than a new
+board expects.)
+
+- **First start with nothing on it:** the storage is made once, the built-in ECUs are there, and the dashboard makes a password of its own for its Wi-Fi (10 characters, the same after a restart). The screen says "Scan with
+  your phone", with a QR code, the name and the password. Every address of the web page that was asked answers.
+- **After choosing the ME442:** 16 values within 10 s, on the standard page, and again after a restart.
+- **Six crashes in a row** (`test crash`): after the third the standard page with the 16 values and "SAFE" next to the bitrate, after the sixth no values, with "Safe mode: no values" in red above the QR code. The web page says why
+  each time. After `reboot` everything is as before.
+- The standard is a screen that is turned a quarter (`rotation` 1, from the first version on); on the user's board it is 0.
+- **A phone on the own Wi-Fi** (`tools/bench_net.py phone`): on it within 1.3 s, 5 of 5 times, and Android's own check (`/generate_204`) gets a redirect to the page every time.
 
 ### Where the longest pauses come from
 

@@ -238,7 +238,7 @@ def case_phone(n):
         took.append(on_own(n))
         for path in ("/", "/api/info", "/api/screen", "/generate_204 connectivitycheck.gstatic.com"):  # the last: Android's own check
             text = n.tell("get " + path)
-            if not re.search(r"answer (200|302)", text):
+            if not re.search(r"answer 302" if "204" in path else r"answer 200", text):  # sent on to the page
                 wrong.append("%s: %s" % (path, text[-120:]))
         n.tell("sta off")
         time.sleep(3)
