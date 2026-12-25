@@ -47,6 +47,10 @@ and how that was tested, the choices made without the user, and where the work s
    - Details of the disturbance only on the web page and in the log.
    - The notice "No CAN data" for a bus that is really silent stays as it is.
 
+   **Built** (0b7189d), what was chosen is in [roadmap.md](roadmap.md) ("The wait after errors on the bus"), the measurements [below](#the-wait-after-errors-on-the-bus). No setting
+   was needed: the dashboard sees by itself who is there. Running since 08:00: 16 drives with noise while starting, and the two hours (`.pio/hardening/res/day12.txt`). Then `bench.py recover` with an automatic
+   bitrate, and what a reviewer with a fresh eye finds.
+
    To test:
    - `tools/bench.py repeats`, with and without a third device on the bus.
    - That the ECU does not go bus-off with a bad contact.
@@ -231,7 +235,7 @@ but in a way that hinders or misleads), **low** (cosmetic, or very unlikely).
 | 129 | CAN | low, suspected | More than 25 bus errors in a moment switch their interrupt off for a while (finding 12). The code of an error meanwhile stays unread, and until it is read no other one is said to interrupt: the count could stand still. Found by a reviewer in the header of ESP-IDF, not seen | the code is read before the interrupt is switched on again |
 | 130 | Web page | low | A message at the top ("Counters cleared.") can lie over a button for 3.5 s, and a tap there did nothing | fixed: a tap takes the message away; the test fails without it |
 | 131 | Alarms | high | False alarms "RPM signal lost", "CLT signal lost" and so on, found by the first long run in its seventh round: the bus had another bitrate for 3 s. With only the ECU and the dashboard on the bus the dashboard only listens for 2 s after that, and the ECU repeats one frame meanwhile: one message, and then nothing again. The silence before it had been counted in the usual time between messages, so the second silence was not seen as one, and every other signal was called lost (the rest of finding 23). A bad contact does the same | fixed: a silence counts in no time between messages, not of the bus and not of a signal. `test_back_in_pieces` and `test_a_bus_that_comes_and_goes` fail without it. On the board (`tools/bench_long.py --only bitrate`): 19 false alarms in 5 times before, none in 5 times now |
-| 132 | CAN | high | A bad contact of the dashboard itself put the ECU off the bus: 12 to 17 times in five seconds with a contact that opened and closed about every millisecond (`bench.py contact`, with a contact played by the firmware of `tools/bench_hooks`). Each frame that the dashboard reads wrong it answers with an error frame, and `BusGuard` only looks at whole seconds. Older than this branch; found with the question of 25 December whether the ECU stays on the bus | being tried: the interrupt counts what the ECU's error counter can have become and takes the TX pin off the controller in time (`dash::HarmLimit`); a model of the ECU's controller with 400 bad contacts goes bus-off without it and never with it |
+| 132 | CAN | high | A bad contact of the dashboard itself put the ECU off the bus: 12 to 17 times in five seconds with a contact that opened and closed about every millisecond (`bench.py contact`, with a contact played by the firmware of `tools/bench_hooks`). Each frame that the dashboard reads wrong it answers with an error frame, and `BusGuard` only looks at whole seconds. Older than this branch; found with the question of 25 December whether the ECU stays on the bus | fixed: the interrupt counts what the ECU's error counter can have become and takes the TX pin off the controller in time (`dash::HarmLimit`); a model of the ECU's controller with 400 bad contacts goes bus-off without it and never with it (`test_the_ecu_does_not_go_bus_off`), and on the board seven kinds of bad contact give 0 times bus-off |
 
 ### 1. The right bitrate is rejected for a few error frames
 
@@ -445,6 +449,29 @@ second and nothing jumps (`tools/page_smooth.mjs` through `tools/slow_link.mjs`)
 
 The heavy pages again on 24 December, with everything up to finding 77: quiet 58.8 updates a second, longest pause 20.5 ms; the others 30.2 or 30.3, 6 to 48 of 766 longer than 33 ms (136 while
 a log is downloaded), at least 58.2 KB of internal memory free. Loading the web page from the board: 1037, 549 and 316 ms (first, second, reload), with one tab's code more than before.
+
+### The wait after errors on the bus
+
+On the board, 25 December. "Alone": the simulator sends a frame again until it is acknowledged, and only the dashboard can do that. "Others": its frames need no acknowledge, as when a
+third device gives it. A real third device was not there.
+
+| | Alone | Others |
+|---|---|---|
+| `bench.py who`: 125, 250, 500, 1000 kbit/s, ME442; 500 with a full bus of 300 IDs; 1000 with Haltech | seen as alone 12 of 12 times | taken for alone 0 of 12 times |
+| Values back after a first and a second disturbance (from the end of it) | 0.7 to 0.9 s, 2.7 to 2.8 s | never away for longer than the disturbance and 0.8 s |
+| `bench.py repeats`: disturbances of 3 s, one after the other | back within 11 s of the start of each (waits of 10 s); before up to 5 minutes. An old value was shown 0 times | 0.1 to 0.2 s |
+
+`bench.py contact`, five seconds of a bad contact of the dashboard itself, alone with the ECU:
+
+| Open / closed, about | ECU off the bus before | Now | Values back after it |
+|---|---|---|---|
+| 0.1 / 20 ms, 0.1 / 3 ms | 0, 0 | 0, 0 | 2.2, 2.1 s |
+| 0.3 / 1 ms | **12 times** | 0 | 2.2 s |
+| 1 / 1 ms | **17 times** | 0 | 2.1 s |
+| 5 / 5 ms, 30 / 30 ms, 200 / 200 ms | 0, 0, 0 | 0, 0, 0 | 2.1, 2.2, 0.0 s |
+
+On the screen (pictures of what goes to the panel): nothing but "--" during a short disturbance, the small label "CAN trouble, trying again" after 3 s, gone with the first values. No "No CAN data" and no lost
+signal in three disturbances.
 
 ### Twelve hours
 
