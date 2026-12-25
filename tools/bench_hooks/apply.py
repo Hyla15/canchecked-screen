@@ -61,7 +61,8 @@ def main():
     sub("src/display/display_driver.cpp",
         ("void DisplayDriver::sendStrip(const Rect& area) {\n",
          "void DisplayDriver::sendStrip(const Rect& area) {\n    bench::strip(strip(), area.x, area.y, area.w, area.h);\n"))
-    sub("src/display/layout_engine.cpp", ("    compositor_.flush();\n", "    compositor_.flush();\n    bench::flushed();\n"))
+    sub("src/display/layout_engine.cpp", ("    compositor_.flush();\n", "    compositor_.flush();\n    bench::flushed();\n"),
+        ("if (needsRebuild(nowMs) || backdropIn) rebuild();", "if (needsRebuild(nowMs) || backdropIn || bench::drawAgain()) rebuild();"))
     with open(os.path.join(tree, "src/display/layout_engine.cpp"), encoding="utf-8") as f:
         if "logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);" in f.read():  # not in the firmware of before the logs
             sub("src/display/layout_engine.cpp", ("        logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);\n",

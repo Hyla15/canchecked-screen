@@ -20,6 +20,7 @@ bool simProfile();  // a trial is on, or `bboot me442` was asked for: the ECU th
 size_t extmem(size_t built);  // `bext`: what malloc() takes from PSRAM is larger than this
 void started();                                                   // first thing in setup()
 void strip(const uint16_t* px, int x, int y, int w, int h);       // what goes to the panel
+bool drawAgain();                                                 // `bshadow`: everything on the page once more, for the copy
 void flushed();                                                   // a whole update of the page did
 void updated(uint32_t startUs, uint32_t tookUs);                  // the display task's round
 void alarm(const std::string& text, uint32_t nowMs);              // one that begins, `bsay on`

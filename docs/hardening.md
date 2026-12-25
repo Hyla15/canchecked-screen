@@ -495,7 +495,7 @@ now run on between two readings, so that every update has something to draw. The
 Right after one another (`ab.sh`, two starts each) main had its first page after 9.48 s and now 9.41 s: the start differs a little from one series to the next.
 
 Half an hour of everything at once with this version (`tools/bench_long.py --hours 0.5 --seed 21`): 6 of 6 rounds right, 1.1 % of the updates late (2.0 % in the two hours before, with the limit of 512 bytes), the longest
-pause of a round 125 to 175 ms (155 to 354), internal memory 69 KB at the beginning and the end and 51.0 KB at the least.
+pause of a round 125 to 175 ms (150 to 354), internal memory 69 KB at the beginning and the end and 51.0 KB at the least.
 
 ### The wait after errors on the bus
 

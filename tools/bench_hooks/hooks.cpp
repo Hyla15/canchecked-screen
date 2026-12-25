@@ -142,6 +142,7 @@ void showPins() {
 // --- what the panel shows ------------------------------------------------------------------------------
 
 std::atomic<uint16_t*> shadow{nullptr};
+std::atomic<bool> again{false};
 uint16_t* shot = nullptr;
 std::atomic<bool> wanted{false};
 
@@ -369,6 +370,8 @@ void strip(const uint16_t* px, int x, int y, int w, int h) {
     }
 }
 
+bool drawAgain() { return again.exchange(false); }
+
 void flushed() {
     if (pageMs.load(std::memory_order_relaxed) == 0) pageMs.store(sinceAsked());
     if (valueMs.load(std::memory_order_relaxed) == 0) {
@@ -591,6 +594,7 @@ bool command(const char* name, char* a1, char* a2) {
             shot = static_cast<uint16_t*>(heap_caps_calloc(kSide * kSide, 2, MALLOC_CAP_SPIRAM));
             shadow.store(static_cast<uint16_t*>(heap_caps_calloc(kSide * kSide, 2, MALLOC_CAP_SPIRAM)));
         }
+        again.store(true);  // the copy only has what is drawn from now on
         Serial.println("ok");
     } else if (is("bshot") && shot != nullptr) {
         showPanel();

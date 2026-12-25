@@ -103,7 +103,7 @@ class Board:
 
     def values(self):
         """How many values have a number now."""
-        return len(re.findall(r"^\s*\S+.*?\s-?\d+(?:\.\d+)?\b.*$", self.say("values"), re.M))
+        return len(re.findall(r"^[ \t]*\d+[ \t]+\w+[ \t]+-?\d+(?:\.\d+)?\b.*$", self.say("values"), re.M))
 
     def shot(self, name):
         if not self.shots:
@@ -123,6 +123,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--erase", action="store_true", help="yes, everything on the dashboard may go")
     p.add_argument("--shots")
+    p.add_argument("--pins", help="'<tx> <rx>' of the CAN transceiver, when the bench is not wired as a new board expects")
     p.add_argument("--dash")
     p.add_argument("--sim")
     args = p.parse_args()
@@ -152,6 +153,8 @@ def main():
     text = b.reboot("the second start")
     report("formatted" not in text and b.password() == first, "empty: the password is still the same")
 
+    if args.pins:
+        b.say("pins " + args.pins)
     code, _ = b.get("/api/profiles/active", {"id": "me442"})
     time.sleep(10)
     report(code == 200 and "running" in b.say("stats"), "empty: an ECU can be chosen")
