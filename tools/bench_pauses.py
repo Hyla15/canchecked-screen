@@ -12,7 +12,9 @@ import random
 import sys
 import threading
 import time
+import urllib.error
 
+from bench import report
 from bench_long import Day
 from bench_logs import Bed
 from bench_power import Bench
@@ -34,9 +36,14 @@ def main():
         with Board(args) as c:
             return c.rounds()
 
+    refused = [0]
+
     def turn():
         day.page = (day.page + 1) % len(day.cfg["pages"])
-        day.d.call("POST", "/api/page", {"index": day.page})
+        try:
+            day.d.call("POST", "/api/page", {"index": day.page})
+        except urllib.error.HTTPError:
+            refused[0] += 1
 
     def store(kind, n):
         {"picture": day.file_picture, "profile": day.file_profile, "settings": day.file_settings}[kind](n)
@@ -68,6 +75,7 @@ def main():
             print("%-38s longest pause: half %4.0f ms, most %4.0f ms   (%s)%s" % (
                 name, got[len(got) // 2], got[-1], " ".join("%.0f" % g for g in got), "".join("\n  " + w for w in day.wrong)))
             day.wrong = []
+        report(not refused[0], "pauses: %d times another page was refused" % refused[0])
     finally:
         bed.close()
         b.put_back()

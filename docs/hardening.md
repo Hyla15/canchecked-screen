@@ -48,8 +48,8 @@ and how that was tested, the choices made without the user, and where the work s
    - The notice "No CAN data" for a bus that is really silent stays as it is.
 
    **Built**, what was chosen is in [roadmap.md](roadmap.md) ("The wait after errors on the bus"), the measurements [below](#the-wait-after-errors-on-the-bus). No setting
-   was needed: the dashboard sees by itself who is there. A reviewer found findings 133 and 134 in the first version; those of the second round (135 and 136) are repaired as well. Running with
-   that version: all cases for it once more, 16 drives with noise while starting, and the two hours (`.pio/hardening/day16.sh`, results in `.pio/hardening/res/day16.txt`).
+   was needed: the dashboard sees by itself who is there. A reviewer found findings 133 and 134 in the first version; those of the rounds after it (135 to 138) are repaired as well, and its last look
+   found nothing else. Running with that version: all cases for it once more, 16 drives with noise while starting, and the two hours (`.pio/hardening/day16.sh`, results in `.pio/hardening/res/day16.txt`).
 
    To test:
    - `tools/bench.py repeats`, with and without a third device on the bus.
@@ -496,6 +496,25 @@ a picture, a recording, a profile or the settings, and the bus silent, disturbed
 | The web page | 1827 KB, 474 elements | 1892 KB, 474 elements; 0.7 to 1 % busy |
 
 The script itself says FAIL about the PSRAM: it compared rounds that ended on different pages. It looks at page 1 from now on.
+
+### Where the longest pauses come from
+
+In the twelve hours the longest pause of a round was 160 to 330 ms. `tools/bench_pauses.py --count 5`, 25 December, ms, half of the five / most; the new firmware twice:
+
+| What was done | Before this round (main) | Now | Now, again |
+|---|---|---|---|
+| nothing | 34 / 34 | 21 / 22 | 21 / 21 |
+| another page | 75 / 131 | 104 / 194 | 108 / 167 |
+| storing a picture | 50 / 55 | 37 / 44 | 39 / 51 |
+| storing a profile | 105 / 229 | 98 / 187 | 90 / 309 |
+| storing the settings | 51 / 56 | 54 / 138 | 50 / 196 |
+| another page while a picture is stored | 237 / 376 | 339 / 461 | 194 / 365 |
+| another page while a profile is stored | 224 / 284 | 243 / 466 | 252 / 478 |
+| another page while the settings are stored | 194 / 230 | 176 / 402 | 144 / 281 |
+
+So it is one update that takes longer: the first one of another page, which opens files and paints the plates, and it waits when the storage is being written from the
+web page at that moment. While driving nothing is stored from the web page, and the logs are written in small pieces between two updates. Going to another page takes some
+25 ms longer than before on average (120 against 93 ms, of ten and five times); that is left as it is.
 
 ### Frames that nobody sent
 
