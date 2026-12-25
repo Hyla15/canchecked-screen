@@ -1446,11 +1446,12 @@ def cmd_buffer(bench, args):
 
 
 def cmd_repeats(bench, args):
-    """The value changes while the ECU can only repeat an old frame: nothing, or the new value, but never the old one."""
+    """The value changes while the ECU can only repeat an old frame: nothing, or the new value, but never the old one. The dashboard
+    listens for 2, 5 and then 10 s; with somebody else who acknowledges (--others) the values just come in."""
     old, limit = 1000, 1.0  # a second is what the display gives a value before it is of the past
-    wrong, took, listened = [], [], 0
+    wrong, late, took, listened = [], [], [], 0
     try:
-        for line in ("ack on", "resend on", "set rpm %d" % old):
+        for line in ("ack %s" % ("off" if args.others else "on"), "resend on", "set rpm %d" % old):
             bench.sim(line)
         for i in range(args.count):
             bench.sim("set rpm %d" % old)
@@ -1469,6 +1470,8 @@ def cmd_repeats(bench, args):
                     wrong.append("%.1f s" % at)
                 time.sleep(0.1)
             listened += back is None or back > 2
+            most = 1.5 if args.others else (2, 5, 10)[min(i, 2)] + 3
+            late += ["%s s" % ("never" if back is None else "%.1f" % back)] if back is None or back > most else []
             took.append(back)
             print("  %d: the new value after %s" % (i + 1, "never" if back is None else "%.1f s" % back))
     finally:
@@ -1476,7 +1479,7 @@ def cmd_repeats(bench, args):
             bench.sim(line)
     report(not wrong, "repeats: %d times trouble of %.1f s, %d of them with the dashboard only listening for a while; the old value was shown %d times%s" % (
         args.count, args.jam / 1000, listened, len(wrong), ": after " + ", ".join(wrong[:8]) if wrong else ""))
-    report(None not in took, "repeats: the new value came every time")
+    report(not late, "repeats: the new value came in time every time" + (": not after " + ", ".join(late) if late else ""))
 
 
 class Watch:
@@ -1659,7 +1662,8 @@ def main():
     bu.add_argument("--most", type=int, default=30000, help="us that the interrupt is held up at most")
     bu.add_argument("--seconds", type=float, default=120.0)
     rp = sub.add_parser("repeats")
-    rp.add_argument("--count", type=int, default=4, help="after the fifth time in ten minutes the dashboard listens for 5 minutes")
+    rp.add_argument("--count", type=int, default=5)
+    rp.add_argument("--others", action="store_true", help="with somebody else on the bus who acknowledges")
     rp.add_argument("--jam", type=int, default=3000, help="ms of trouble each time (at most 5000)")
     wh = sub.add_parser("who")
     wh.add_argument("--rates", type=lambda t: [int(x) for x in t.split(",")], default=[125, 250, 500, 1000])

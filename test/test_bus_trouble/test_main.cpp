@@ -36,7 +36,10 @@ void test_an_ecu_that_nobody_acknowledges_fills_the_bus_with_one_frame() {
 void test_frames_that_go_on_are_acknowledged_by_somebody() {
     for (const uint32_t frames : {5u, 50u, 380u, 4000u}) {
         BusCompany c;
-        c.second(500000, frames, 0);
+        for (int s = 0; s < 3; ++s) {
+            TEST_ASSERT_TRUE(c.who() == Who::Unknown);
+            c.second(500000, frames, 0);
+        }
         TEST_ASSERT_TRUE(c.who() == Who::Others);
         // Known for good: that device can have the bad contact, or be the one that is disturbed.
         c.trouble();
@@ -48,7 +51,18 @@ void test_frames_that_go_on_are_acknowledged_by_somebody() {
     c.second(500000, 1, 3500);
     TEST_ASSERT_TRUE(c.who() == Who::Nobody);
     c.second(500000, 380, 12);
+    TEST_ASSERT_TRUE(c.who() == Who::Unknown);
+    c.second(500000, 380, 12);
+    c.second(500000, 380, 12);
     TEST_ASSERT_TRUE(c.who() == Who::Others);
+    // One second that looks like it, while the ECU starts: in doubt that time, and no longer.
+    BusCompany d;
+    d.second(500000, 380, 0);
+    d.second(500000, 1, 3500);
+    TEST_ASSERT_TRUE(d.who() == Who::Unknown);
+    d.trouble();
+    d.second(500000, 1, 3500);
+    TEST_ASSERT_TRUE(d.who() == Who::Nobody);
 }
 
 void test_in_doubt_nobody_knows() {
