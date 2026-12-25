@@ -56,11 +56,12 @@ ValueWidget::Style styleFor(const dash::CustomItem& how, const Rect& r, const da
 
 // The strip while it says what somebody has just done (say()).
 constexpr uint32_t kSaidColor = 0x3C4650;
+constexpr uint32_t kNoteColor = 0xB4BEC8;  // the letters and the edge of a note on it
 
 // The colours (0xRRGGBB) that texts, lines, alerts and the strip are drawn in.
 std::vector<uint32_t> usedColors(const dash::ScreenConfig& screen, const dash::PageConfig& page) {
     const dash::Theme& t = screen.themeOf(page);
-    std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle, RecordSign::kColor, kSaidColor};
+    std::vector<uint32_t> out = {0x000000, 0xFFFFFF, t.background, t.value, t.label, t.unit, t.bar, t.needle, RecordSign::kColor, kSaidColor, kNoteColor};
     for (const dash::ScreenValue& v : screen.values) {
         for (const dash::AlertRule& r : v.alerts) out.push_back(r.color);
         v.gradient.colors(out);
@@ -758,7 +759,10 @@ void LayoutEngine::updateAlertStrip(uint32_t nowMs, const dash::Behind& behind) 
         // No alarm: the dashboard sees to it. Why, and for how long, is on the web page.
         if (app::status.canHeldUp.load() && !app::requests.demo.load()) {
             c.text = "CAN trouble, trying again";
-            return show(kSaidColor);
+            c.note = true;
+            c.fill = dash::toRgb565(kSaidColor);
+            c.color = dash::toRgb565(kNoteColor);
+            return strip_.show(c);
         }
         // About the display itself, so after everything about the car, and in the calm colour of what somebody did. An
         // alert on the page needs no strip, but all of the attention.

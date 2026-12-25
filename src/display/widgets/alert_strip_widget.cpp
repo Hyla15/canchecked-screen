@@ -21,10 +21,32 @@ AlertStripWidget::Widths AlertStripWidget::measure(const Content& c, const std::
     return w;
 }
 
+void AlertStripWidget::drawNote(const Content& c) {
+    lgfx::LGFX_Sprite& s = sprite_;
+    s.fillScreen(background_);  // see-through
+    s.setFont(&fonts::DejaVu24);
+    s.setTextSize(1.0f);
+    const int16_t h = int16_t(s.fontHeight() * 1.6f), side = int16_t(h / 2);
+    const float room = float(display_->viewport().bandPx(area_.y, area_.h, 10).w - 2 * side);
+    s.setTextSize(std::min(1.0f, room / float(std::max<int32_t>(1, s.textWidth(c.text.c_str())))));
+    const int16_t w = int16_t(s.textWidth(c.text.c_str()) + 2 * side);
+    const int16_t x = int16_t((area_.w - w) / 2), y = int16_t((area_.h - h) / 2);
+    s.fillRoundRect(x, y, w, h, side, c.color);
+    s.fillRoundRect(x + 1, y + 1, w - 2, h - 2, side - 1, c.fill);
+    s.setTextColor(c.color);
+    s.setTextDatum(lgfx::textdatum_t::baseline_left);
+    s.drawString(c.text.c_str(), x + side, int16_t(y + (h + s.fontHeight() * 0.72f) / 2));
+}
+
 void AlertStripWidget::show(const Content& c) {
     if (!allocated_ || (shown_ && drawnOnce_ && c == content_)) return;
     drawnOnce_ = shown_ = true;
     content_ = c;
+    if (c.note) {
+        drawNote(c);
+        drawn(Rect{0, 0, area_.w, area_.h});
+        return;
+    }
     lgfx::LGFX_Sprite& s = sprite_;
     s.fillScreen(c.fill);
 

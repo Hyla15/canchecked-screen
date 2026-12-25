@@ -1234,7 +1234,7 @@ Others are going to use the dashboard too, with other ECUs and sometimes more de
   (frames that need no acknowledge); a real one was not there.
 - **In doubt the long waits,** and once another device was seen, it counts as being there until the bitrate or the profile changes, or a restart: it can be the one with
   the bad contact.
-- **A calm notice instead of an alarm:** "CAN trouble, trying again", after 3 s without values. A short one shows nothing, and no signal is
+- **A calm notice instead of an alarm:** "CAN trouble, trying again", a small label where the strip of an alert is, after 3 s without values. A short one shows nothing, and no signal is
   called lost while there is trouble. "No CAN data" stays for a bus on which nothing happens.
 - **The ECU must not go bus-off by a bad contact of the dashboard.** It did, on the bench, long before any of these rules had their second: 12 to 17 times in
   five seconds. So what the ECU's error counter can have become is now counted in the interrupt, and the dashboard's TX pin goes off the controller well before
