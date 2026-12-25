@@ -63,6 +63,8 @@ def main():
          "void DisplayDriver::sendStrip(const Rect& area) {\n    bench::strip(strip(), area.x, area.y, area.w, area.h);\n"))
     sub("src/display/layout_engine.cpp", ("    compositor_.flush();\n", "    compositor_.flush();\n    bench::flushed();\n"),
         ("if (needsRebuild(nowMs) || backdropIn) rebuild();", "if (needsRebuild(nowMs) || backdropIn || bench::drawAgain()) rebuild();"))
+    sub("src/display/wifi_screen.cpp", ("if (now.shows != Shows::Nothing && !(now == drawn_) && !draw(display, now)) {",
+                                        "if (now.shows != Shows::Nothing && (bench::drawAgain() || !(now == drawn_)) && !draw(display, now)) {"))
     with open(os.path.join(tree, "src/display/layout_engine.cpp"), encoding="utf-8") as f:
         if "logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);" in f.read():  # not in the firmware of before the logs
             sub("src/display/layout_engine.cpp", ("        logs::mark(dash::LogMark::Kind::Alarm, name, nowMs);\n",
@@ -72,7 +74,8 @@ def main():
         sub("src/app/logs.cpp", ("        at += n;\n        const app::Lock lock(stateMutex);\n", "        at += n;\n        bench::writes.fetch_add(1);\n        const app::Lock lock(stateMutex);\n"))
     sub("src/tasks/display_task.cpp",
         ("        const uint32_t took = micros() - t0;\n",
-         "        const uint32_t took = micros() - t0;\n        bench::updated(t0, took);\n"))
+         "        const uint32_t took = micros() - t0;\n        bench::updated(t0, took);\n"),
+        ("            wifiShown = true;\n", "            wifiShown = true;\n            bench::flushed();\n"))
     sub("src/tasks/console_task.cpp",
         ("constexpr size_t kLineMax = 96;", "constexpr size_t kLineMax = 400;"),
         ("    for (const auto& command : kCommands) {\n",
