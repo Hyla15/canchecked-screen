@@ -22,7 +22,7 @@ and how that was tested, the choices made without the user, and where the work s
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
 | 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
 
-**Next steps** (2026-12-25, 07:00):
+**Next steps** (2026-12-25, 08:20):
 
 1. Done: `bench.py buffer` and `bench.py full` with the first repair of finding 125, all right (0 wrong frames in 5,400 interrupts that were held up, and on a full bus of 125 to 1000 kbit/s).
 2. Done with the firmware of cf21a6b: all cases of `tools/bench_net.py`, `buffer` and `full` once more, and the storage of the backup and the simulator are back. The sniffer was open for an hour:
@@ -47,9 +47,9 @@ and how that was tested, the choices made without the user, and where the work s
    - Details of the disturbance only on the web page and in the log.
    - The notice "No CAN data" for a bus that is really silent stays as it is.
 
-   **Built** (0b7189d), what was chosen is in [roadmap.md](roadmap.md) ("The wait after errors on the bus"), the measurements [below](#the-wait-after-errors-on-the-bus). No setting
-   was needed: the dashboard sees by itself who is there. Running since 08:00: 16 drives with noise while starting, and the two hours (`.pio/hardening/res/day12.txt`). Then `bench.py recover` with an automatic
-   bitrate, and what a reviewer with a fresh eye finds.
+   **Built** (b1d43bb), what was chosen is in [roadmap.md](roadmap.md) ("The wait after errors on the bus"), the measurements [below](#the-wait-after-errors-on-the-bus). No setting
+   was needed: the dashboard sees by itself who is there. A reviewer found findings 133 and 134 in the first version; they are repaired, and the reviewer looks at that now. Running since 08:14 with
+   the repaired version: all cases for it once more, 16 drives with noise while starting, and the two hours (`.pio/hardening/day13.sh`, results in `.pio/hardening/res/day13.txt`).
 
    To test:
    - `tools/bench.py repeats`, with and without a third device on the bus.
