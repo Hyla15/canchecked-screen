@@ -19,8 +19,8 @@ and how that was tested, the choices made without the user, and where the work s
 | 5. The web page | done but for the last look: 9 widths in 3 browsers, loading, smoothness, losing work, an hour open, the walk through as a new user |
 | 6. Security | readers fuzzed, every address read, findings 17 and 96; done but for the last look |
 | 7. Dimming when hot | done and tried with `test heat`, the return after cooling too |
-| 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
-| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours was right in all 72 rounds, two hours with the last version in all 24. The wait after bus errors (asked on 25 December) and its reviewer: 132 to 138; 139 was found while measuring. Still to do: the whole baseline again, the empty board |
+| 8. Memory, size, tidying up | done: 82.3 % full (was 93.0), 51 KB of internal memory left at the least instead of 18 |
+| 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours was right in all 72 rounds, two hours with the last version in all 24. The wait after bus errors (asked on 25 December) and its reviewer: 132 to 138; 139 was found while measuring. The whole baseline again: done. Still to do: the empty board |
 
 **Next steps** (2026-12-25, 08:20):
 
@@ -37,7 +37,7 @@ and how that was tested, the choices made without the user, and where the work s
    2, 10, 30, 60 and 300 s. No setting was needed: the dashboard sees by itself who is there. On the screen nothing for a short disturbance, and a small calm label after 3 s without values. What was
    chosen is in [roadmap.md](roadmap.md) ("The wait after errors on the bus"), the measurements are [below](#the-wait-after-errors-on-the-bus). A reviewer looked four times (findings 133 to 138, all
    repaired). The last version (1cc1a66) went through every case, 16 drives and two hours.
-6. The whole baseline again (`.pio/hardening/base17.sh`, results in `.pio/hardening/res/base17.txt`), started 25 December 12:00.
+6. Done: the whole baseline again, [at the end](#the-baseline-again-at-the-end). It gave finding 140, repaired.
 7. After that, as it erases the storage: the empty board and safe mode (`tools/bench_empty.py --erase --shots <folder>`, not run yet), the redirect of Android's own check (`tools/bench_net.py phone`),
    and everything put back (`.pio/hardening/restore.sh`).
 
@@ -452,6 +452,50 @@ second and nothing jumps (`tools/page_smooth.mjs` through `tools/slow_link.mjs`)
 
 The heavy pages again on 24 December, with everything up to finding 77: quiet 58.8 updates a second, longest pause 20.5 ms; the others 30.2 or 30.3, 6 to 48 of 766 longer than 33 ms (136 while
 a log is downloaded), at least 58.2 KB of internal memory free. Loading the web page from the board: 1037, 549 and 316 ms (first, second, reload), with one tab's code more than before.
+
+### The baseline again, at the end
+
+25 December, one after the other on the same board with the same storage, the simulator and the pages as [before](#before): "old" 5a47110, "main" 03e5ed3, "now" abd3022 (the limit of finding 140). No message was
+lost on any page. Times in ms, memory in KB (internal), 25 s a page.
+
+| Page | Version | Updates/s | Longer than 33 ms | Took: half / 95 % / most | Longest pause | Free | Lowest |
+|---|---|---|---|---|---|---|---|
+| quiet | old | 30.3 | 0 of 765 | 4.0 / 6.0 / 8.3 | 34.8 | 77 | 48.7 |
+| | main | 30.3 | 0 of 765 | 4.5 / 5.5 / 12.3 | 33.5 | 61 | 27.4 |
+| | **now** | **58.8** | 0 of 1484 | 4.0 / 5.5 / 8.5 | **17.9** | 74 | **56.9** |
+| heavy | old | 30.3 | 29 of 766 | 27.0 / 33.0 / 37.5 | 37.5 | 63 | 48.7 |
+| | main | 30.3 | 30 of 764 | 26.5 / 33.0 / 45.9 | 45.9 | 46 | 27.4 |
+| | **now** | 30.3 | 33 of 765 | 27.5 / 33.0 / 45.7 | 45.9 | 66 | 56.9 |
+| heavy, logs | main | 30.2 | 40 of 763 | 26.5 / 33.5 / 87.5 | 87.6 | 46 | 22.5 |
+| | **now** | 30.2 | 55 of 763 | 27.0 / 34.0 / 88.9 | 90.5 | 66 | 56.9 |
+| heavy, most logs | main | 30.3 | 40 of 764 | 27.0 / 33.5 / 83.8 | 83.8 | 43 | 20.0 |
+| | **now** | 30.3 | 48 of 764 | 27.5 / 34.5 / 55.5 | 55.9 | 65 | 56.9 |
+| heavy, logs, download | main | 30.3 | 170 of 766 | 29.0 / 37.5 / 81.1 | 81.2 | 44 | 18.8 |
+| | **now** | 30.3 | 255 of 764 | 30.5 / 40.0 / 70.2 | 70.4 | 66 | 56.4 |
+| map over GIF, logs | main | 30.2 | 10 of 764 | 25.5 / 30.5 / 82.8 | 83.2 | 40 | 18.8 |
+| | **now** | 30.2 | 12 of 763 | 26.0 / 31.5 / 91.5 | 93.2 | 68 | 55.8 |
+| rolling scale over GIF | old | 30.3 | 11 of 764 | 30.5 / 32.5 / 45.1 | 44.7 | 59 | 40.5 |
+| | main | 30.3 | 14 of 765 | 30.5 / 32.5 / 46.6 | 47.6 | 40 | 15.8 |
+| | **now** | 30.3 | 119 of 765 | 31.5 / 34.0 / 49.9 | 50.0 | 73 | 55.8 |
+
+How busy the cores are (0 / 1), main and now: quiet 11 / 16 and 19 / 27 %, heavy with logs 28 / 66 and 29 / 68 %, rolling scale 46 / 81 and 47 / 84 %. The chip: 38 to 41 °C, the same for all three (a colder room than on the 23rd).
+
+The late updates of the heavy pages did not become fewer. The heaviest one takes 30 to 32 ms for an update of 33, so half a millisecond decides how many are late, and that differs from one measurement to the next:
+main had 14, 18 and 74 of them on this day, now 100 and 119, and the firmware of 23 December 17:22 (20efd81) 39 and 111. What is sure is some 0.5 to 1 ms more for each update, probably because needles and scales
+now run on between two readings, so that every update has something to draw. The pace stays 30 a second.
+
+| | main | Now |
+|---|---|---|
+| The program runs / the first picture after | 0.55 / 3.60 s | 0.51 / 3.78 s |
+| The page and the values after (with the user's startup animation of 5 s) | 9.20 s | 9.43 s |
+| The web page usable: first visit, again, reload | 2191, 1728, 1539 ms | **1002, 458, 201 ms** |
+| Requests and KB until then | 107, 367 KB | 38, 124 KB |
+| Joined with the home network, 20 restarts | (23 December, 19 restarts) half within 5.2 s, 4 times 25 to 33 s | 7.0 to 7.6 s, every time |
+
+Right after one another (`ab.sh`, two starts each) main had its first page after 9.48 s and now 9.41 s: the start differs a little from one series to the next.
+
+Half an hour of everything at once with this version (`tools/bench_long.py --hours 0.5 --seed 21`): 6 of 6 rounds right, 1.1 % of the updates late (2.0 % in the two hours before, with the limit of 512 bytes), the longest
+pause of a round 125 to 175 ms (155 to 354), internal memory 69 KB at the beginning and the end and 51.0 KB at the least.
 
 ### The wait after errors on the bus
 
