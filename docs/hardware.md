@@ -276,6 +276,7 @@ header (J1 on the schematic), outer row, at the bottom:
 - **Many errors at once:** the interrupt that counts them takes the TX pin off the controller as soon as eight frames more went wrong
   than good ones made up for (`dash::HarmLimit`), so a bad contact of the dashboard cannot put the ECU off the bus. After 0.3 s without errors it
   acknowledges again; the seventh time within ten seconds is the trouble above.
+  When it goes wrong again and again right after that, it waits for ten seconds without any error (or five minutes with few), as nothing else brings the ECU's error counter down.
   - The price of only listening, with only the ECU and the dashboard on the bus: nobody acknowledges, the ECU reports CAN
     errors and keeps repeating the same frame. A frame that is the same as the one right before it is not
     taken for a new value then (`dash::RepeatFilter`), so no value stays on the screen as if it were of now:

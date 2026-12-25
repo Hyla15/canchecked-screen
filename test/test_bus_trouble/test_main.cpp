@@ -101,17 +101,17 @@ struct Screen {
 void test_a_short_disturbance_is_not_worth_a_word() {
     Screen s;
     for (int i = 0; i < 20; ++i) s.look(38, 0, 0);
-    TEST_ASSERT_FALSE(s.heldUp.excuse());
-    // A second of errors, then the ECU repeats one frame for two: 2.9 s.
-    for (int i = 0; i < 29; ++i) {
+    TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::None);
+    // A second of errors, then the ECU repeats one frame for two and a bit: 3.4 s.
+    for (int i = 0; i < 34; ++i) {
         i < 10 ? s.look(0, 0, 60) : s.look(i == 10, 180, 0);
-        TEST_ASSERT_TRUE(s.heldUp.excuse());
+        TEST_ASSERT_TRUE(s.heldUp.excuse() != Excuse::None);
         TEST_ASSERT_FALSE(s.heldUp.say());
     }
     s.look(38, 0, 0);
-    TEST_ASSERT_FALSE(s.heldUp.excuse());
+    TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::None);
     // And the next one begins to count from its own start.
-    for (int i = 0; i < 30; ++i) s.look(0, 180, 0);
+    for (int i = 0; i < 35; ++i) s.look(0, 180, 0);
     TEST_ASSERT_FALSE(s.heldUp.say());
     s.look(0, 180, 0);
     TEST_ASSERT_TRUE(s.heldUp.say());
@@ -123,13 +123,19 @@ void test_a_silent_bus_is_not_trouble() {
     Screen s;
     for (int i = 0; i < 100; ++i) {
         s.look(0, 0, 0);
-        TEST_ASSERT_FALSE(s.heldUp.excuse());
+        TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::None);
+    }
+    // A wire that hangs loose picks up something now and then: every 600 ms.
+    for (int i = 0; i < 600; ++i) {
+        s.look(0, 0, i % 6 == 0, i % 6 == 0);
+        TEST_ASSERT_TRUE(s.heldUp.excuse() != Excuse::All);
+        TEST_ASSERT_FALSE(s.heldUp.say());
     }
     // Trouble that ends in silence: the ignition was switched off.
     for (int i = 0; i < 60; ++i) s.look(0, 0, 9);
     TEST_ASSERT_TRUE(s.heldUp.say());
     int looks = 0;
-    for (; s.heldUp.excuse(); ++looks) s.look(0, 0, 0);
+    for (; s.heldUp.excuse() != Excuse::None; ++looks) s.look(0, 0, 0);
     TEST_ASSERT_EQUAL_INT(5, looks);
     TEST_ASSERT_FALSE(s.heldUp.say());
 }
@@ -146,17 +152,22 @@ void test_values_that_come_in_are_no_trouble() {
     // Somebody else acknowledges while the dashboard only listens; now and then an error.
     for (int i = 0; i < 100; ++i) {
         s.look(38, 0, i % 10 == 0);
-        TEST_ASSERT_FALSE(s.heldUp.excuse());
+        TEST_ASSERT_TRUE(s.heldUp.excuse() != Excuse::All);
         TEST_ASSERT_FALSE(s.heldUp.say());
+    }
+    // Another device begins to acknowledge: a repeated frame or two between the others.
+    for (int i = 0; i < 50; ++i) {
+        s.look(35, 1, 0);
+        TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::None);
     }
     // One in four goes wrong: a slow message can be among them, but there are values.
     for (int i = 0; i < 50; ++i) {
         s.look(30, 0, 10);
-        TEST_ASSERT_TRUE(s.heldUp.excuse());
+        TEST_ASSERT_TRUE(s.heldUp.excuse() == Excuse::Part);
         TEST_ASSERT_FALSE(s.heldUp.say());
     }
     // An ECU that keeps the frame it repeats up to date: one message of many.
-    for (int i = 0; i < 31; ++i) s.look(2, 170, 0);
+    for (int i = 0; i < 36; ++i) s.look(2, 170, 0);
     TEST_ASSERT_TRUE(s.heldUp.say());
 }
 

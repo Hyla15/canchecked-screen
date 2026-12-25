@@ -46,7 +46,7 @@ struct Status {
     std::atomic<bool> listenOnly{false};
     std::atomic<uint32_t> canWaitS{0};  // state Errors: how long it still listens at least
     std::atomic<bool> canAlone{false};  // and that only the ECU and the dashboard are on the bus (dash::BusCompany)
-    std::atomic<bool> canExcuse{false};  // trouble on the bus: a signal that does not come in is no alarm (dash::HeldUp)
+    std::atomic<uint8_t> canExcuse{0};  // dash::Excuse: trouble on the bus, so a signal that does not come in is no alarm (dash::HeldUp)
     std::atomic<bool> canHeldUp{false};  // and there have been no values for so long that the screen says why
     std::atomic<uint32_t> lastFrameMs{0};
     std::atomic<bool> anyFrame{false};

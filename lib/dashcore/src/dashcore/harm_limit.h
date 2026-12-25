@@ -11,13 +11,18 @@ namespace dash {
 //
 // By the CAN standard the sender adds 8 to its error counter for each frame that is destroyed and takes off 1 for a good one; at 256 it is
 // off the bus. A frame that nobody acknowledges adds 8 too, but not above 128. So whatever happened before, the counter is
-// at most 135 and what is counted here, and kMost leaves room for seven more times that the first frames after a pause go wrong.
+// at most 135 and what is counted here.
+//
+// The count goes over kMost when the first frames after a pause go wrong again: 8 each time. From kHeavy on the dashboard only
+// acknowledges again after a long time without any error (dash::BusGuard), as nothing brings the ECU's counter down while it does not.
 //
 // It is counted in the interrupt, so that the dashboard stops at once. An error that was not its own counts too: it cannot tell.
+// Nor whose frame a good one was: a contact that is bad in step with the ECU's frames, between many of another device, is not covered.
 class HarmLimit {
 public:
     static constexpr uint32_t kPerError = 8;
     static constexpr uint32_t kMost = 64;
+    static constexpr uint32_t kHeavy = 88;
 
     // Only while the dashboard acknowledges. True: it has to stop now.
     bool error() {

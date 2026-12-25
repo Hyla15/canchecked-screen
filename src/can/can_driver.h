@@ -52,6 +52,8 @@ public:
     // It stopped acknowledging, and answering with error frames, by itself: that could have put the ECU off the bus
     // (dash::HarmLimit). Until the next start(), which has to be a listening one.
     bool stoppedItself() const { return cut_.load(); }
+    // HarmLimit::count().
+    uint32_t harm() const { return harmNow_.load(); }
 
     // Waits up to `timeout` for a frame. Returns false on timeout. Call it all the time: it also makes room for the next
     // bus errors (twai_diag::allowErrors).
@@ -90,6 +92,7 @@ private:
     uint32_t bitrate_ = 0;
     bool listenOnly_ = false;
     dash::HarmLimit harm_;             // only in the interrupt; goes on over a stop
+    std::atomic<uint32_t> harmNow_{0};
     std::atomic<bool> cut_{false};
 
     std::atomic<uint32_t> rxFrames_{0};

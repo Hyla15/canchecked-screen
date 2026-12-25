@@ -285,77 +285,173 @@ void test_many_errors_at_once_are_a_pause_first() {
     TEST_ASSERT_EQUAL(int(Change::Trouble), int(d.second(100, 0)));
 }
 
-// An ECU's controller by the CAN standard, and a dashboard whose contact is bad in every way that chance comes up with.
-void test_the_ecu_does_not_go_bus_off() {
-    uint32_t random = 12345;
-    const auto below = [&random](uint32_t n) {
-        random = random * 1664525u + 1013904223u;
-        return (random >> 8) % n;
+namespace {
+
+struct Random {
+    uint32_t s;
+    uint32_t below(uint32_t n) { return ((s = s * 1664525u + 1013904223u) >> 8) % n; }
+};
+
+// The dashboard's contact: bursts of `burstUs` every `everyUs` (0: always) in which it opens for about `openUs` and closes for about `closedUs`.
+struct Contact {
+    uint32_t everyUs, burstUs, openUs, closedUs;
+    bool open = false;
+    uint64_t changeUs = 0;
+
+    // Whether it opens or closes before `end`.
+    bool changes(uint64_t t, uint64_t end, Random& r) {
+        for (; changeUs <= t; next(changeUs, r)) {}
+        return changeUs < end;
+    }
+    void next(uint64_t t, Random& r) {
+        const uint64_t in = everyUs != 0 ? t % everyUs : 0;
+        if (everyUs != 0 && in >= burstUs) {
+            open = false;
+            changeUs = t - in + everyUs;
+            return;
+        }
+        open = !open;
+        const uint32_t us = open ? openUs : closedUs;
+        changeUs = t + us / 2 + r.below(us) + 1;
+    }
+};
+
+// A minute with only an ECU's controller, by the CAN standard, and the dashboard on the bus, frame by frame; how high the ECU's error counter gets
+// (256: it is off the bus). `limited` false: without HarmLimit.
+uint32_t highestCount(Contact contact, uint32_t frameUs, uint32_t everyUs, bool limited, Random& r) {
+    HarmLimit harm;
+    BusGuard guard;
+    uint64_t t = 1000000, nextUs = t;
+    const auto ms = [&t] { return uint32_t(t / 1000); };
+    uint32_t tec = 0, highest = 0, frames = 0, errors = 0, lookMs = ms(), windowMs = ms(), windowFrames = 0, windowErrors = 0;
+    bool cut = false, listens = false;
+    const auto start = [&] {
+        guard.started(ms());
+        frames = errors = windowFrames = windowErrors = 0;
+        windowMs = ms();
+        cut = false;
+        listens = guard.listening();
     };
-    uint32_t highest = 0;
-    int offWithout = 0;
-    for (const bool limited : {true, false}) {
-        for (int contact = 0; contact < 400; ++contact) {
-            const uint32_t openUs = 50u << below(12), closedUs = 50u << below(14), frameUs = 130u << below(4);
-            HarmLimit harm;
-            BusGuard guard;
-            uint32_t tec = 0, frames = 0, errors = 0, us = 0, ms = 1000, lookMs = 1000, windowMs = 1000, windowFrames = 0, windowErrors = 0;
-            bool open = false;
-            int32_t untilUs = 0;
-            guard.started(ms);
-            const auto start = [&] {
-                guard.started(ms);
-                frames = errors = windowFrames = windowErrors = 0;
-                windowMs = ms;
-            };
-            for (int i = 0; i < 40000 && tec < 256; ++i) {
-                us += frameUs;
-                ms += us / 1000;
-                us %= 1000;
-                // Three seconds well, so that it acknowledges, and three seconds badly.
-                const bool bad = (ms / 3000) % 2 == 1;
-                bool changed = open && !bad;
-                if (!bad) open = false;
-                for (untilUs -= int32_t(frameUs); bad && untilUs <= 0; changed = true) {
-                    open = !open;
-                    untilUs += int32_t((open ? openUs : closedUs) / 2 + below(open ? openUs : closedUs));
-                }
-                const bool acknowledges = !guard.listening();
-                if (changed) {  // it reads a part of the frame
-                    ++errors;
-                    if (acknowledges) {
-                        tec += 8;
-                        if (harm.error() && limited) {
-                            guard.tooMuch(ms);
-                            start();
-                        }
-                    }
-                } else if (open || !acknowledges) {
-                    if (tec < 128) tec += 8;  // nobody acknowledges
-                    frames += !open;
-                } else {
-                    ++frames;
-                    harm.frame();
-                    if (tec > 0) --tec;
-                }
-                highest = limited && tec > highest ? tec : highest;
-                if (ms - lookMs < 100) continue;
-                lookMs = ms;
-                Change c = guard.look(ms, frames, errors);
-                if (c == Change::None && ms - windowMs >= 1000) {
-                    c = guard.window(ms, frames - windowFrames, errors - windowErrors);
-                    windowFrames = frames;
-                    windowErrors = errors;
-                    windowMs = ms;
-                }
-                if (c != Change::None) start();
+    guard.started(ms());
+    guard.window(ms(), 100, 0);  // it acknowledges
+    while (t < 61000000 && highest < 256) {
+        if (nextUs > t) {
+            t += 100;
+        } else {
+            const bool changes = contact.changes(t, t + frameUs, r), acknowledges = !listens && !cut;
+            t += frameUs;
+            if (changes && acknowledges) {  // it reads a part of the frame
+                tec += 8;
+                ++errors;
+                cut = harm.error() && limited;
+            } else if (!changes && !contact.open && acknowledges) {
+                ++frames;
+                harm.frame();
+                if (tec > 0) --tec;
+                nextUs += everyUs;
+            } else {  // nobody acknowledges, and the ECU sends it again at once
+                const bool clean = !changes && !contact.open && tec >= 128;
+                if (!cut && (clean || !contact.open)) ++(clean ? frames : errors);
+                if (tec < 128) tec += 8;
             }
-            if (limited) TEST_ASSERT_LESS_THAN_UINT32(256, tec);
-            else offWithout += tec >= 256;
+            highest = tec > highest ? tec : highest;
+        }
+        if (ms() - lookMs < 100 && !cut) continue;
+        lookMs = ms();
+        guard.harm(harm.count());
+        if (cut) {
+            guard.tooMuch(ms());
+            start();
+            continue;
+        }
+        const Change c = guard.look(ms(), frames, errors);
+        if (c == Change::None && ms() - windowMs >= 1000) {
+            guard.window(ms(), frames - windowFrames, errors - windowErrors);
+            windowFrames = frames;
+            windowErrors = errors;
+            windowMs = ms();
+        }
+        if (guard.listening() != listens) start();
+    }
+    return highest;
+}
+
+}  // namespace
+
+void test_a_bad_contact_does_not_put_the_ecu_off_the_bus() {
+    int off = 0;
+    for (const bool limited : {true, false}) {
+        Random r{99};
+        for (int i = 0; i < 500; ++i) {
+            const uint32_t frameUs = 130u << r.below(4);
+            const uint32_t perSecond[] = {10, 20, 50, 100, 200, 380, 700};
+            const uint32_t everyUs = 1000000 / perSecond[r.below(7)];
+            const uint32_t bursts = r.below(4) == 0 ? 0 : 20000 + r.below(3000) * 1000;
+            const Contact contact = {bursts, 1000 + r.below(bursts != 0 ? bursts : 1000), 50u << r.below(12), 50u << r.below(12)};
+            const uint32_t highest = highestCount(contact, frameUs, everyUs, limited, r);
+            if (limited) TEST_ASSERT_LESS_THAN_UINT32(240, highest);
+            else off += highest >= 256;
         }
     }
-    TEST_ASSERT_GREATER_THAN(20, offWithout);  // the contacts are bad enough to say something
-    TEST_ASSERT_LESS_THAN_UINT32(240, highest);
+    TEST_ASSERT_GREATER_THAN(100, off);  // the contacts are bad enough to say something
+}
+
+void test_after_much_harm_it_waits_for_a_clean_bus() {
+    Bus b;
+    b.started();
+    b.guard.tooMuch(b.t);
+    b.guard.started(b.t);
+    b.allFrames = b.allErrors = 0;
+    b.guard.harm(HarmLimit::kHeavy);
+    TEST_ASSERT_EQUAL(int(Change::None), int(b.second(1)));   // quiet, but not clean
+    TEST_ASSERT_EQUAL(10, b.until(Change::Checked, 0));
+    // In trouble too, and what it says about the wait is that.
+    b.until(Change::Trouble, 9);
+    b.guard.setAlone(true);
+    TEST_ASSERT_EQUAL_UINT32(10000, b.guard.waitLeftMs(b.t));
+    for (int s = 0; s < 4; ++s) b.second(0);
+    TEST_ASSERT_EQUAL_UINT32(6000, b.guard.waitLeftMs(b.t));
+    TEST_ASSERT_EQUAL(6, b.until(Change::Back, 0));
+    // With an error now and then it does not go on for ever.
+    b.until(Change::Trouble, 9);
+    b.guard.setAlone(true);
+    TEST_ASSERT_EQUAL(300, b.until(Change::Back, 1));
+    // Good frames bring the count down.
+    b.until(Change::Trouble, 9);
+    b.guard.setAlone(true);
+    b.guard.harm(HarmLimit::kHeavy - 1);
+    TEST_ASSERT_EQUAL(10, b.until(Change::Back, 0));
+}
+
+void test_a_pause_ends_with_an_error_now_and_then() {
+    Bus b;
+    b.started();
+    b.guard.tooMuch(b.t);
+    b.guard.started(b.t);
+    uint32_t t = b.t, frames = 0, errors = 0;
+    int looks = 0;
+    for (Change c = Change::None; c != Change::Checked && looks < 100; ++looks) {  // one every 200 ms, 3800 frames a second
+        c = b.guard.look(t += 100, frames += 380, errors += looks % 2);
+        if (c == Change::None && looks % 10 == 9) c = b.guard.window(t, 3800, 5);
+        TEST_ASSERT_NOT_EQUAL(int(Change::Trouble), int(c));
+        if (c == Change::Checked) break;
+    }
+    TEST_ASSERT_EQUAL(19, looks);  // two seconds
+    TEST_ASSERT_FALSE(b.guard.listening());
+}
+
+void test_the_first_errors_of_a_wait_do_not_make_it_longer() {
+    // Nobody acknowledges any more: the ECU's first 16 frames end in an error, of 850 in a second at 125 kbit/s.
+    Bus b;
+    b.started().until(Change::Trouble, 9);
+    TEST_ASSERT_EQUAL(int(Change::None), int(b.second(16, 850)));
+    TEST_ASSERT_EQUAL(int(Change::Back), int(b.second(0, 850)));
+    b.until(Change::Trouble, 9);  // later ones do
+    b.guard.setAlone(true);
+    for (int s = 0; s < 4; ++s) TEST_ASSERT_EQUAL(int(Change::None), int(b.second(0, 850)));
+    TEST_ASSERT_EQUAL(int(Change::None), int(b.second(16, 850)));
+    TEST_ASSERT_EQUAL(int(Change::None), int(b.second(0, 850)));
+    TEST_ASSERT_EQUAL(int(Change::Back), int(b.second(0, 850)));
 }
 
 void test_it_goes_back_only_on_a_quiet_bus() {
@@ -414,7 +510,10 @@ int main(int, char**) {
     RUN_TEST(test_it_waits_longer_each_time);
     RUN_TEST(test_alone_with_the_ecu_it_does_not_wait_long);
     RUN_TEST(test_many_errors_at_once_are_a_pause_first);
-    RUN_TEST(test_the_ecu_does_not_go_bus_off);
+    RUN_TEST(test_a_bad_contact_does_not_put_the_ecu_off_the_bus);
+    RUN_TEST(test_after_much_harm_it_waits_for_a_clean_bus);
+    RUN_TEST(test_a_pause_ends_with_an_error_now_and_then);
+    RUN_TEST(test_the_first_errors_of_a_wait_do_not_make_it_longer);
     RUN_TEST(test_it_goes_back_only_on_a_quiet_bus);
     RUN_TEST(test_the_bitrate_detection);
     RUN_TEST(test_listen_only_by_choice_does_not_wait);

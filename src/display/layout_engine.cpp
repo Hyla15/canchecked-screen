@@ -564,7 +564,7 @@ void LayoutEngine::updateAlerts(uint32_t nowMs) {
         clearPeaks();
         for (const auto& m : graphMemory_) m->log.clear();
     }
-    signals_.update(app::values, nowMs, app::kStaleAfterMs, !demo && app::status.canExcuse.load());
+    signals_.update(app::values, nowMs, app::kStaleAfterMs, demo ? dash::Excuse::None : dash::Excuse(app::status.canExcuse.load()));
     alerts_.update(app::values, nowMs, app::kStaleAfterMs, rt_->screen.signalLostAlert ? &signals_ : nullptr);
     if (switched) return;
     if (!demo) {

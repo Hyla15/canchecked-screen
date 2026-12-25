@@ -94,7 +94,7 @@ void lookWhatIsHeldUp(uint32_t now) {
     errors = all;
     heard.low = heard.high = heard.unused = false;
     heldUp.look(now, s);
-    app::status.canExcuse.store(heldUp.excuse());
+    app::status.canExcuse.store(uint8_t(heldUp.excuse()));
     app::status.canHeldUp.store(heldUp.say());
 }
 
@@ -392,17 +392,18 @@ void guardBus(CanDriver& d, BusControl& bc, uint32_t now) {
     bc.busOff = false;
 
     const CanDriver::Counters c = d.counters();
-    if (bc.autoBitrate && bc.failedDetections == 0 && c.rxFrames == 0 && c.busErrors > 0) {
-        // The bus was silent until now, and what comes in is not good at this bitrate.
-        ++bc.tryAt;
-        startBus(d, bc, /*allowAuto=*/true);
-        return;
-    }
+    bc.guard.harm(d.harm());
     if (d.stoppedItself()) {
         const dash::BusGuard::Change stop = bc.guard.tooMuch(now);
         logGuard(bc.guard, stop, now, d.bitrate(), c.rxFrames - bc.windowFrames, c.busErrors - bc.windowErrors);
         if (stop == dash::BusGuard::Change::Trouble) bc.company.trouble();
         startBus(d, bc, /*allowAuto=*/false);
+        return;
+    }
+    if (bc.autoBitrate && bc.failedDetections == 0 && c.rxFrames == 0 && c.busErrors > 0) {
+        // The bus was silent until now, and what comes in is not good at this bitrate.
+        ++bc.tryAt;
+        startBus(d, bc, /*allowAuto=*/true);
         return;
     }
     dash::BusGuard::Change change = bc.guard.look(now, c.rxFrames, c.busErrors);

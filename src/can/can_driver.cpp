@@ -181,7 +181,10 @@ bool CanDriver::onRxDone(twai_node_handle_t handle, const twai_rx_done_event_dat
     f.timestampMs = uint32_t(esp_timer_get_time() / 1000);
 
     self->rxFrames_.fetch_add(1, std::memory_order_relaxed);
-    if (!self->listenOnly_) self->harm_.frame();
+    if (!self->listenOnly_) {
+        self->harm_.frame();
+        self->harmNow_.store(self->harm_.count(), std::memory_order_relaxed);
+    }
     BaseType_t woken = pdFALSE;
     if (xQueueSendFromISR(self->queue_, &f, &woken) != pdTRUE) {
         self->rxQueueDrops_.fetch_add(1, std::memory_order_relaxed);
@@ -191,13 +194,19 @@ bool CanDriver::onRxDone(twai_node_handle_t handle, const twai_rx_done_event_dat
 
 bool CanDriver::onError(twai_node_handle_t, const twai_error_event_data_t*, void* ctx) {
     auto* self = static_cast<CanDriver*>(ctx);
+    // Once its pin is off the controller, it does not see its own acknowledge on the bus: these are no errors of the bus.
+    if (self->cut_.load(std::memory_order_relaxed)) return false;
     self->busErrors_.fetch_add(1, std::memory_order_relaxed);
     // The driver's flags leave out CRC errors and where the error was: the register has both.
     self->codes_.add(twai_diag::lastErrorCode());
-    if (!self->listenOnly_ && self->harm_.error() && !self->cut_.load(std::memory_order_relaxed)) {
-        // The pin becomes a plain output again, which is high: recessive. The controller goes on, but nobody hears it.
-        esp_rom_gpio_connect_out_signal(uint32_t(self->txPin_), SIG_GPIO_OUT_IDX, false, false);
-        self->cut_.store(true);
+    if (!self->listenOnly_) {
+        const bool stop = self->harm_.error();
+        self->harmNow_.store(self->harm_.count(), std::memory_order_relaxed);
+        if (stop) {
+            // The pin becomes a plain output again, which is high: recessive. The controller goes on, but nobody hears it.
+            esp_rom_gpio_connect_out_signal(uint32_t(self->txPin_), SIG_GPIO_OUT_IDX, false, false);
+            self->cut_.store(true);
+        }
     }
     return false;
 }

@@ -23,6 +23,8 @@
 
 #include <cstdint>
 
+#include "harm_limit.h"
+
 namespace dash {
 
 class BusGuard {
@@ -47,11 +49,18 @@ public:
     static constexpr uint32_t kQuietPermille = 5;
     static constexpr uint32_t kQuietSeconds = 2;
     // After tooMuch(): so long without an error, and with frames, before acknowledging again. More than kPauses of them within
-    // kPausesMs is trouble, with its wait. A starter that gives noise in bursts stays below that, and the ECU is safe with it: also when
-    // every one of them ends in an error at once, its counter stays below 256 (HarmLimit).
+    // kPausesMs is trouble, with its wait. A starter that gives noise in bursts stays below that. With an error now and then a
+    // pause ends as trouble does, after kQuietSeconds.
     static constexpr uint32_t kPauseMs = 300;
     static constexpr uint32_t kPauses = 6;
     static constexpr uint32_t kPausesMs = 10000;
+    // When the ECU's error counter can be near its end (HarmLimit::kHeavy): so many seconds in a row without any error first, or this
+    // many quiet ones.
+    static constexpr uint32_t kCleanSeconds = 10;
+    static constexpr uint32_t kForgiveSeconds = 300;
+    // The first frames that nobody acknowledges end in an error each, some 16 of them. In the first second of trouble so many
+    // are no reason to wait for another one.
+    static constexpr uint32_t kFirstErrors = 20;
     // This long without trouble: the next wait is the first one again.
     static constexpr uint32_t kForgetAfterMs = 600000;
 
@@ -71,6 +80,8 @@ public:
     void started(uint32_t nowMs);
     // How the bus's line is at a moment that no frame came.
     void line(bool low) { ++(low ? low_ : high_); }
+    // Before each look(): what HarmLimit counts.
+    void harm(uint32_t count) { heavy_ = count >= HarmLimit::kHeavy; }
     // As often as there is time for: the good frames and the errors since the start. It sees a second without a good
     // frame, counted from the last one.
     Change look(uint32_t nowMs, uint32_t frames, uint32_t errors);
@@ -108,6 +119,7 @@ private:
     enum class Mode : uint8_t { Checking, Normal, Pause, Trouble };
 
     void enter(Mode mode, uint32_t nowMs);
+    bool harmless() const { return !heavy_ || clean_ >= kCleanSeconds || quiet_ >= kForgiveSeconds; }
     void lookFrom(uint32_t nowMs, uint32_t frames, uint32_t errors);
     Change trouble(Reason reason, uint32_t nowMs);
 
@@ -117,7 +129,10 @@ private:
     Reason reason_ = Reason::None;
     uint32_t sinceMs_ = 0;  // when mode_ began
     uint32_t troubles_ = 0;
+    bool heavy_ = false;
+    bool first_ = false;    // the first second in trouble
     uint32_t quiet_ = 0;    // quiet seconds in a row
+    uint32_t clean_ = 0;    // and those without any error
     uint32_t bad_ = 0;      // the last ten seconds, one bit each
     uint32_t severe_ = 0;
     uint32_t lookMs_ = 0, lookFrames_ = 0, lookErrors_ = 0;  // since the last good frame, or for a second

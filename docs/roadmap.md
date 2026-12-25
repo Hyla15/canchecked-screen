@@ -1239,7 +1239,11 @@ Others are going to use the dashboard too, with other ECUs and sometimes more de
 - **The ECU must not go bus-off by a bad contact of the dashboard.** It did, on the bench, long before any of these rules had their second: 12 to 17 times in
   five seconds. So what the ECU's error counter can have become is now counted in the interrupt, and the dashboard's TX pin goes off the controller well before
   that is too much. It then listens for 0.3 s: long enough to see whether the errors go on, and too short to be seen on the screen.
-- **Not covered:** while the flash is erased for a log, at most some 30 ms, no interrupt counts.
+  Six times in ten seconds, so that noise while the engine starts does not cost a wait of seconds. In a model of the ECU's controller 4,800 bad contacts of all kinds, of one
+  and of ten minutes, never put it off the bus.
+- **While one in ten frames goes wrong** a signal that is lost still gives its alarm, but after 2 s instead of a half. An error now and then on a wire that hangs loose is a silent
+  bus, so "No CAN data" comes.
+- **Not covered:** while the flash is erased for a log, at most some 30 ms, no interrupt counts. And a contact that is bad in step with the ECU's frames only, between many of another device.
 
 ## Later
 

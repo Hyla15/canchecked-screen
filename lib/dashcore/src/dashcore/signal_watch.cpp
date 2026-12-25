@@ -52,7 +52,7 @@ void SignalWatch::reset() {
     looked_ = false;
 }
 
-void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs, bool excused) {
+void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t staleAfterMs, Excuse excused) {
     engine_.update(table, nowMs, staleAfterMs);
     const uint32_t blind = looked_ ? msAge(nowMs, lookedMs_) : 0;
     lookedMs_ = nowMs;
@@ -85,14 +85,15 @@ void SignalWatch::update(const ValueTable& table, uint32_t nowMs, uint32_t stale
         s.take(s.seenMs);
         turnToCome = turnToCome || (s.seen == ValueState::Fresh && !s.missedTurn(nowMs));
     }
-    if (blind >= kBlindMs || excused) {
+    if (blind >= kBlindMs || excused != Excuse::None) {
+        const uint32_t gap = blind >= kBlindMs || excused == Excuse::All ? blind : blind * 3 / 4;
         for (Signal& s : signals_) {
-            if (s.readings > 0) s.excuse(blind, nowMs, staleAfterMs);
+            if (s.readings > 0) s.excuse(gap, nowMs, staleAfterMs);
         }
     }
     // A silence is not the usual time between two messages: the next one, right after a single message, has to be seen as one too.
     all_.take(newestMs, all_.readings < kKnownAfter ? kMaxPeriodMs : std::max(kSilentMs, all_.periodMs * 7 / 2));
-    if (excused) {
+    if (excused == Excuse::All) {
         // A silence begins when the trouble is over, also one that was there before it.
         all_.excusedMs = msAge(nowMs, all_.lastMs);
         all_.late = false;
