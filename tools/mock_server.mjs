@@ -989,7 +989,7 @@ const routes = {
   'POST /api/frames/reset': () => { framesResetAt = Date.now(); frameState.clear(); return { ok: true }; },
   'POST /api/page': async (req) => {
     const { index } = await json(req);
-    if (!(index >= 0 && index < state.screen.pages.length)) return [400, { ok: false, error: 'That page does not exist (or the screen is busy).' }];
+    if (!(index >= 0 && index < state.screen.pages.length)) return [400, { ok: false, error: 'That page does not exist.' }];
     choosePage(index);
     return { ok: true, page: index };
   },

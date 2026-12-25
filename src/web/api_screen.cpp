@@ -30,6 +30,8 @@ namespace {
 // colour changed, and 30 values with a gradient and two alerts take 55 KB; on each page also a G-meter and
 // all graphs, texts, icons and pictures that it can have, 87 KB.
 constexpr size_t kMaxScreenJson = 96 * 1024;
+// The longest that a choice of a page waits for something else that is being saved.
+constexpr uint32_t kWaitForSaveMs = 3000;
 
 const char* kindName(dash::WidgetKind k) { return k == dash::WidgetKind::BigValue ? "big" : "value"; }
 
@@ -306,9 +308,9 @@ esp_err_t postPage(httpd_req_t* req) {
     if (!readJson(req, body)) return ESP_OK;
     if (!body["index"].is<int>()) return sendError(req, "400 Bad Request", "Give the page index.");
     const int index = body["index"].as<int>();
-    if (index < 0 || index > 255 || !app::showPage(uint8_t(index))) {
-        return sendError(req, "400 Bad Request", "That page does not exist (or the screen is busy).");
-    }
+    if (index < 0 || size_t(index) >= app::runtime()->screen.pages.size()) return sendError(req, "400 Bad Request", "That page does not exist.");
+    // The choice before this one can just be on its way to the storage: that takes longer than the display or a knob can wait.
+    if (!app::showPage(uint8_t(index), kWaitForSaveMs)) return sendError(req, "503 Service Unavailable", "The screen is busy. Try again.");
     JsonDocument doc;
     doc["ok"] = true;
     doc["page"] = index;
