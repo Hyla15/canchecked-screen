@@ -556,7 +556,7 @@ The dashboard on the bench with the simulator (`scenario drive`), and the profil
    cut off, and a field does not zoom the page in.
 2. **Fingers, then the same with gloves** (3 min): swipe left and right, double tap, hold for a second ("Mark 1") and for two and a half ("Recording", a red dot). No page or mark by itself.
 3. **The CAN wire** (3 min): pull it out: "No CAN data" and a red screen within a second, and no other alarm. Put it back: the values are there within 2 seconds. Three times, and once with a
-   plug that is wiggled: after that it can take longer (the choice about the waits, above).
+   plug that is wiggled: then a small label "CAN trouble, trying again" can come instead, with the values back within some 12 seconds.
 4. **How it looks** (3 min): the needles on a quiet page (59 updates a second now) next to a page with a GIF (30), and the map over a GIF. Do they move evenly?
 5. **Hot screen** (1 min): Display tab, "Dim the screen when the display gets too hot" on; then on the console `test heat 95`: it dims in about 40 s, stays readable and says why. `test heat off`:
    it comes back by itself. Switch it off again if it is not wanted.
