@@ -43,8 +43,8 @@ def main():
 
     sub("src/main.cpp", ("void setup() {\n", "void setup() {\n    bench::started();\n"))
     with open(os.path.join(tree, "src/main.cpp"), encoding="utf-8") as f:
-        if "heap_caps_malloc_extmem_enable(512)" in f.read():  # not in the firmware of before
-            sub("src/main.cpp", ("heap_caps_malloc_extmem_enable(512)", "heap_caps_malloc_extmem_enable(bench::extmem(512))"), include=False)
+        if "heap_caps_malloc_extmem_enable(700)" in f.read():  # not in the firmware of before
+            sub("src/main.cpp", ("heap_caps_malloc_extmem_enable(700)", "heap_caps_malloc_extmem_enable(bench::extmem(700))"), include=False)
     with open(os.path.join(tree, "src/app/runtime.cpp"), encoding="utf-8") as f:
         now = "storage::readOwnFile(kScreenPath, text);\n" in f.read()  # or the firmware of before
     sub("src/app/runtime.cpp",
