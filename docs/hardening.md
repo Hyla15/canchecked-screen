@@ -22,18 +22,15 @@ and how that was tested, the choices made without the user, and where the work s
 | 8. Memory, size, tidying up | done: 82.0 % full (was 93.0), 55 KB of internal memory left at the least instead of 18 |
 | 9. Long run and last round | fresh reviewers: round 2 gave findings 56 to 77, round 3 78 to 97 (two of them high for the web page, one high but very rare for the storage), round 4 98 to 115 (none high for the firmware, one for the web page), all repaired or left on purpose; round 5 (web page) 116 to 124, none high. The run of 12 hours (`tools/bench_long.py`) still to do; its trial of half an hour was all right |
 
-**Next steps** (2026-12-25, 01:55):
+**Next steps** (2026-12-25, 07:00):
 
 1. Done: `bench.py buffer` and `bench.py full` with the first repair of finding 125, all right (0 wrong frames in 5,400 interrupts that were held up, and on a full bus of 125 to 1000 kbit/s).
 2. Done with the firmware of cf21a6b: all cases of `tools/bench_net.py`, `buffer` and `full` once more, and the storage of the backup and the simulator are back. The sniffer was open for an hour:
    309 IDs, 0 wrong, slowest answer 88 ms, 3390 -> 3462 KB. **The board has a measuring firmware.** One thing is left of the networks: whether Android's own check gets the redirect to the page. The measuring build answers to every
    name while `bopen` is on; `bench_net.py phone` switches that off now. Do it with the empty board.
 3. The first long run found finding 131 after an hour and ten minutes (a false alarm; the rest was right). Repaired, and seen on the board: 5 of 5 times wrong before, 0 of 5 now. 24 drives
-   after it (`tools/bench_drive.py`, also with noise while starting) were all right. Running since 18:56: the twelve hours again from the beginning, until about 07:00 on 25 December (`day9.sh`, results
-   in `res/long12.txt` and `res/open12.txt`).
-   Its lines about memory at the end are not to be trusted: that run looks at what is free on whatever page is there, and each page has its own use. After two and a half hours, read along by page
-   (`.pio/hardening/pages.py 275`, `res/pages-3h.txt`): internal 71.4, 66.0, 69.4, 72.9, 66.0, 67.6 KB free on pages 1 to 6, PSRAM 7988, 6273, 6442, 6275, 7669, 7891 KB. Do that again before it ends and compare.
-   The script looks at page 1 from now on.
+   after it (`tools/bench_drive.py`, also with noise while starting) were all right. The twelve hours again from the
+   beginning (24 December 18:53 to 25 December 06:54): done, 72 of 72 rounds right, see [the measurements](#twelve-hours).
    All right on the real board before: finding 104 (other numbers at each start) and `tools/page_back.mjs` (10 of 10).
 4. The 15 tests of findings 116 to 124 pass, and all fail on the page of before (2094b6d). Done as well: `tools/page_layout.mjs` (all tabs and windows, some 4,200 views) and `tools/page_work.mjs` on the last web page, in three browsers.
 5. **Asked by the user on 25 December, for when the long run is done, and before the empty board and the baseline: the wait after bus errors** (`BusGuard::waitAfter`). Others will use this
@@ -447,6 +444,23 @@ second and nothing jumps (`tools/page_smooth.mjs` through `tools/slow_link.mjs`)
 
 The heavy pages again on 24 December, with everything up to finding 77: quiet 58.8 updates a second, longest pause 20.5 ms; the others 30.2 or 30.3, 6 to 48 of 766 longer than 33 ms (136 while
 a log is downloaded), at least 58.2 KB of internal memory free. Loading the web page from the board: 1037, 549 and 316 ms (first, second, reload), with one tab's code more than before.
+
+### Twelve hours
+
+`tools/bench_long.py --hours 12` with the ME442 simulator, the web page open next to it (`tools/page_smooth.mjs --open=715`), 24 and 25 December, firmware of 5fd1564. Every ten minutes driving on six pages,
+a picture, a recording, a profile or the settings, and the bus silent, disturbed, at another bitrate, or the ignition off and on.
+
+| | First hours | Last hours |
+|---|---|---|
+| Rounds with something wrong (a restart, a value that stays, a false alarm, a log that cannot be read) | 0 | 0 of 72 in all |
+| Internal memory free, by page (1 to 6) | 71.4, 66.0, 69.4, 72.9, 66.0, 67.6 KB | 71.4, 66.1, 69.6, 73.1, 66.2, 67.9 KB |
+| PSRAM free, by page | 7988, 6273, 6442, 6275, 7669, 7891 KB | 7987, 6275, 6441, 6275, 7670, 7893 KB |
+| Least internal memory free | 57.7 KB | 51.9 KB |
+| Updates that were late | 1.93 % | 1.86 % |
+| Values back after trouble | 0.1 to 0.2 s; after another bitrate or a disturbance 0.1 to 2.3 s | the same |
+| The web page | 1827 KB, 474 elements | 1892 KB, 474 elements; 0.7 to 1 % busy |
+
+The script itself says FAIL about the PSRAM: it compared rounds that ended on different pages. It looks at page 1 from now on.
 
 ### Frames that nobody sent
 
